@@ -2,7 +2,8 @@
 //! SQLite and, where `QUANTFORGE_TEST_POSTGRES_URL` names a server, on
 //! PostgreSQL: a job runs on exactly the candles its server read for it, a
 //! crash fails only its own job, every job gets a worker of its own, a
-//! worker sees nothing of the store its server holds open, a backtest run
+//! worker sees nothing of the store its server holds open, nor of the one
+//! that keeps its job and its result as the queue runs it, a backtest run
 //! in a worker is downloaded as the files a local run writes, and what a
 //! job writes is followed while its worker runs and replayed from the
 //! store afterwards. Each scenario is one generic body, run once per
@@ -19,7 +20,9 @@ use quantforge::server::{
     self, History, HistoryLimits, JobLimits, Jobs, LogLimits, ServedStore, ServerStore,
     StoreLimits, WorkerPool,
 };
-use quantforge::{CandleStore, ExchangeId, Interval, MarketId, SqliteStore, Symbol};
+use quantforge::{
+    CandleStore, ExchangeId, Interval, JobStore, MarketId, ResultHash, SqliteStore, Symbol,
+};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
@@ -44,6 +47,14 @@ pub(crate) trait Backend {
     /// What a server holds open of its store: a connection, with its
     /// descriptor, until dropped.
     fn hold_open(&self) -> Box<dyn Any>;
+
+    /// Runs a statement behind the store's back, as whoever altered or lost
+    /// what it keeps would have: plain SQL over the tables of
+    /// `docs/storage-schema.md`, the same text on both backends.
+    fn execute(&self, sql: &str);
+
+    /// `bytes` as a literal of the backend's SQL.
+    fn blob(&self, bytes: &[u8]) -> String;
 }
 
 pub(crate) struct Sqlite {
@@ -76,6 +87,17 @@ impl Backend for Sqlite {
             })
             .expect("a read");
         Box::new(connection)
+    }
+
+    fn execute(&self, sql: &str) {
+        rusqlite::Connection::open(&self.path)
+            .expect("a connection")
+            .execute_batch(sql)
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+
+    fn blob(&self, bytes: &[u8]) -> String {
+        format!("X'{}'", hex::encode(bytes))
     }
 }
 
@@ -553,6 +575,57 @@ async fn a_worker_sees_nothing_of_the_store_its_server_holds_open<B: Backend>(ba
     }
 }
 
+/// The same through the queue, where the server is at its store for every
+/// step of a job: the worker reports what it was given, and the server
+/// keeps the job's states and its result in the store the worker saw
+/// nothing of. Twice, since the second job's worker was started while the
+/// server was at its store for the first.
+async fn a_job_through_the_queue_sees_nothing_of_the_store_that_keeps_its_result<B: Backend>(
+    backend: &B,
+) {
+    backend
+        .store()
+        .upsert_candles(&market(), &candles(5))
+        .expect("the candles");
+    let _open = backend.hold_open();
+    let pool = Pool::start(1, roomy());
+    let address = serve(backend, &pool.pool, 1).await;
+    let hash = upload(address, &bundle(r#"workload = "inspect""#)).await;
+    let mut workers = Vec::new();
+    for _ in 0..2 {
+        let job = submit(address, &hash, 4).await;
+        let state = ended(address, &job).await;
+        assert_eq!(state["kind"], "succeeded", "{state}");
+        assert!(state["started_at_ms"].as_i64() <= state["finished_at_ms"].as_i64());
+
+        // What the worker reported, read back from the store by its name.
+        let [listed] = state["results"].as_array().expect("the results").as_slice() else {
+            panic!("one result, not {state}");
+        };
+        assert_eq!(listed["name"], "report");
+        let name: ResultHash = listed["hash"]
+            .as_str()
+            .expect("a hash")
+            .parse()
+            .expect("a result's name");
+        let size = usize::try_from(listed["size_bytes"].as_u64().expect("a size")).expect("a size");
+        let kept = backend
+            .store()
+            .load_result(&name)
+            .expect("a read")
+            .expect("the report");
+        let report = zstd::bulk::decompress(&kept, size).expect("one zstd frame");
+        assert_eq!(report.len(), size);
+        let seen: Value = serde_json::from_slice(&report).expect("a JSON report");
+        assert_eq!(given_env(&seen), worker_env());
+        if cfg!(unix) {
+            assert_eq!(seen["descriptors"], json!([0, 1, 2]));
+        }
+        workers.push(seen["pid"].clone());
+    }
+    assert_ne!(workers[0], workers[1]);
+}
+
 /// Each scenario as a test per backend: `<scenario>::sqlite`, and
 /// `<scenario>::postgres` with the feature.
 macro_rules! on_each_backend {
@@ -579,6 +652,7 @@ on_each_backend!(
     a_crash_fails_only_its_own_job,
     every_job_gets_a_worker_of_its_own,
     a_worker_sees_nothing_of_the_store_its_server_holds_open,
+    a_job_through_the_queue_sees_nothing_of_the_store_that_keeps_its_result,
     a_backtest_run_in_a_worker_downloads_as_a_local_runs_files,
     a_jobs_log_is_followed_while_its_worker_runs_and_replayed_from_the_store,
 );
@@ -592,14 +666,14 @@ mod server_helpers;
 /// `QUANTFORGE_TEST_POSTGRES_URL` names, with the server's pool.
 #[cfg(feature = "postgres")]
 pub(crate) mod postgres {
-    use super::server_helpers::{IsolatedDatabase, VARIABLE, server_url, settings};
+    use super::server_helpers::{IsolatedDatabase, VARIABLE, query, server_url, settings};
     use super::*;
     use quantforge::storage::postgres::PostgresStore;
 
     pub(crate) struct Postgres {
         // Dropped before the database.
         store: PostgresStore,
-        _database: IsolatedDatabase,
+        database: IsolatedDatabase,
     }
 
     impl Postgres {
@@ -613,10 +687,7 @@ pub(crate) mod postgres {
             settings.pool_size = 8;
             let store = PostgresStore::connect(&settings).expect("a store");
             CandleStore::init(&store).expect("init");
-            Some(Self {
-                store,
-                _database: database,
-            })
+            Some(Self { store, database })
         }
     }
 
@@ -632,6 +703,14 @@ pub(crate) mod postgres {
             let store = self.store();
             store.market_coverage().expect("a read");
             Box::new(store)
+        }
+
+        fn execute(&self, sql: &str) {
+            query(&self.database.url, sql);
+        }
+
+        fn blob(&self, bytes: &[u8]) -> String {
+            format!("'\\x{}'", hex::encode(bytes))
         }
     }
 }

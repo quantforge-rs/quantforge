@@ -57,13 +57,17 @@ fn every_test_the_threat_model_names_is_a_test_that_exists() {
             .fold(root.to_path_buf(), |path, part| path.join(part));
         let source = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{claim:?} names {file}: {error}"));
+        // A scenario run on each store is declared once, over its backend.
         let declared = if file.ends_with(".py") {
-            format!("def {function}(")
+            vec![format!("def {function}(")]
         } else {
-            format!("fn {function}(")
+            vec![
+                format!("fn {function}("),
+                format!("fn {function}<B: Backend>("),
+            ]
         };
         assert!(
-            source.contains(&declared),
+            declared.iter().any(|declared| source.contains(declared)),
             "{claim:?} names {function}, and {file} has no such test"
         );
     }

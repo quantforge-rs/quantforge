@@ -43,7 +43,7 @@ fn market() -> MarketId {
 }
 
 /// Ten `1m` bars from `T`.
-fn seed(bed: &TestBed) {
+pub(crate) fn seed(bed: &TestBed) {
     let candles: Vec<Candle> = (0..10)
         .map(|i| {
             let close = Decimal::new(100 + i, 0);
@@ -64,7 +64,7 @@ fn seed(bed: &TestBed) {
         .expect("the candles");
 }
 
-fn bundle() -> Bundle {
+pub(crate) fn bundle() -> Bundle {
     Bundle::from_files(
         [
             (
@@ -80,7 +80,7 @@ fn bundle() -> Bundle {
 }
 
 /// A submission of the ten bars, running `bundle`.
-fn submission(bundle: &Bundle) -> Value {
+pub(crate) fn submission(bundle: &Bundle) -> Value {
     json!({
         "bundle": bundle.code_hash().to_string(),
         "data": {"exchange": "binance", "category": "spot", "symbol": "BTCUSDT", "interval": "1m",
@@ -95,7 +95,7 @@ fn get(address: SocketAddr, path: &str) -> Fetched {
 
 /// The job's status once its state is `kind`, or a failed test after 30
 /// seconds.
-fn until_state(address: SocketAddr, job: &str, kind: &str) -> Value {
+pub(crate) fn until_state(address: SocketAddr, job: &str, kind: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let fetched = get(address, &format!("/v1/backtests/{job}"));

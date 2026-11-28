@@ -260,7 +260,14 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   package the server does not offer, refused at upload and at submission;
   imports the rules refuse; what a strategy writes; a worker per job; a
   worker's environment, parameters, traceback and log, which hold no part
-  of the store's URL; and how long a job takes to start;
+  of the store's URL, and its descriptors, none of them a socket, while
+  its server keeps the job and its result in a PostgreSQL database; and
+  how long a job takes to start;
+- `test_server_stores.py` ends a server and starts the next on its store,
+  on both stores: one killed while a job runs and another waits, and one
+  asked to stop. The finished job keeps its result, its log and its
+  provenance byte for byte, the one that ran is failed, and the queued one
+  runs once;
 - `test_hostile_bundles.py` runs bundles that mean harm the same way, on
   both stores: each tries one thing a job has no business doing, and is
   held to what the server's workers say they enforce

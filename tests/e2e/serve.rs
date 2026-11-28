@@ -1,10 +1,13 @@
 //! `serve run` as a process: it says where it listens, answers its routes,
-//! and stops cleanly on a signal, finishing a request in progress first
-//! unless a second signal says not to wait. Only unix has the signals, so
-//! those tests sit in [`signals`]; every platform runs the rest.
+//! keeps the store its settings select and never the other one, and stops
+//! cleanly on a signal, finishing a request in progress first unless a
+//! second signal says not to wait. Only unix has the signals, so those
+//! tests sit in [`signals`], and the two stores side by side need a
+//! PostgreSQL server ([`selected`]); every platform runs the rest.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
@@ -29,7 +32,8 @@ pub(crate) struct Served {
     _temp: tempfile::TempDir,
     lines: Receiver<String>,
     stderr: Option<JoinHandle<String>>,
-    storage: String,
+    /// The store it says it keeps, as `storage:` names it.
+    pub(crate) storage: String,
     /// How many jobs the server says it runs at once.
     pub(crate) job_concurrency: String,
     /// The limits it says each job runs within.
@@ -51,14 +55,23 @@ impl Served {
     /// [`Served::start`], with `configure` adding settings of `serve run`
     /// after its own.
     pub(crate) fn start_with(bed: &TestBed, configure: impl FnOnce(&mut Command)) -> Self {
+        Self::start_in(bed.dir(), |cmd| {
+            match bed.postgres_url() {
+                Some(url) => cmd
+                    .args(["--storage", "postgres"])
+                    .env("QF_POSTGRES_URL", url),
+                None => cmd.arg("--db").arg(bed.db_path()),
+            };
+            configure(cmd);
+        })
+    }
+
+    /// Starts `serve run` in `dir` with no store selected but by what
+    /// `configure` adds, a flag or a variable, and waits until it says
+    /// where it listens.
+    pub(crate) fn start_in(dir: &Path, configure: impl FnOnce(&mut Command)) -> Self {
         let mut cmd = isolated_std_cmd();
-        cmd.current_dir(bed.dir());
-        match bed.postgres_url() {
-            Some(url) => cmd
-                .args(["--storage", "postgres"])
-                .env("QF_POSTGRES_URL", url),
-            None => cmd.arg("--db").arg(bed.db_path()),
-        };
+        cmd.current_dir(dir);
         cmd.args(["--log-level", "error", "serve", "run"])
             .args(["--listen", "127.0.0.1:0"]);
         let temp = tempfile::tempdir().expect("a temporary directory");
@@ -220,6 +233,161 @@ fn serve_run_fails_naming_an_address_it_cannot_listen_on() {
         .stderr(predicate::str::contains(format!(
             "failed to listen on {address}"
         )));
+}
+
+/// The store `serve run` keeps is the one its settings select, by a flag
+/// or, where there is none, by a variable, and it never touches the other:
+/// these need a real PostgreSQL server beside a SQLite file.
+#[cfg(feature = "postgres")]
+mod selected {
+    use super::*;
+    use crate::history::request;
+    use crate::jobs::{bundle, seed, submission, until_state};
+    use crate::server::query;
+
+    /// Stores the bundle through the server at `address`, as a client does:
+    /// `201` where the store did not hold it, `200` where it did.
+    fn upload(address: SocketAddr) -> u16 {
+        let bundle = bundle();
+        let stored = request(
+            address,
+            "PUT",
+            &format!("/v1/bundles/{}", bundle.code_hash()),
+            &[("Content-Type", "application/x-tar")],
+            Some(&bundle.canonical_tar()),
+        );
+        stored.status
+    }
+
+    /// One number the database answers `sql` with.
+    fn counted(url: &str, sql: &str) -> u64 {
+        query(url, sql)[0][0]
+            .as_deref()
+            .and_then(|count| count.parse().ok())
+            .unwrap_or_else(|| panic!("no count from {sql}"))
+    }
+
+    /// How many tables the database holds: none until a store is made in it.
+    fn tables(url: &str) -> u64 {
+        counted(
+            url,
+            "SELECT CAST(count(*) AS TEXT) FROM pg_tables WHERE schemaname = current_schema()",
+        )
+    }
+
+    fn holds_nothing(dir: &Path) -> bool {
+        std::fs::read_dir(dir)
+            .expect("the directory")
+            .next()
+            .is_none()
+    }
+
+    #[test]
+    fn serve_run_keeps_the_store_its_flags_select_or_its_variables_and_never_the_other() {
+        let Some(bed) = TestBed::on_postgres() else {
+            return;
+        };
+        let url = bed.postgres_url().expect("a URL").to_string();
+        let exported = |cmd: &mut Command| {
+            cmd.env("QF_STORAGE", "postgres")
+                .env("QF_POSTGRES_URL", &url);
+        };
+
+        // A flag over the variables: SQLite, though PostgreSQL is exported.
+        // The file takes the bundle, and the database gains no table.
+        let flagged = tempfile::tempdir().expect("a directory");
+        {
+            let served = Served::start_in(flagged.path(), |cmd| {
+                exported(cmd);
+                cmd.args(["--storage", "sqlite", "--db", "flagged.sqlite"]);
+            });
+            assert_eq!(served.storage, "sqlite flagged.sqlite");
+            assert_eq!(upload(served.address), 201);
+        }
+        let file = rusqlite::Connection::open(flagged.path().join("flagged.sqlite"))
+            .expect("the file the flag named");
+        let kept: i64 = file
+            .query_row("SELECT count(*) FROM bundles", [], |row| row.get(0))
+            .expect("a count");
+        assert_eq!(kept, 1);
+        assert_eq!(
+            tables(&url),
+            0,
+            "a server on SQLite made a store in PostgreSQL"
+        );
+
+        // The variables alone: PostgreSQL, and no file where the server ran.
+        let by_variables = tempfile::tempdir().expect("a directory");
+        {
+            let served = Served::start_in(by_variables.path(), exported);
+            assert_eq!(served.storage, bed.storage_text());
+            assert_eq!(upload(served.address), 201);
+        }
+        assert_eq!(
+            counted(&url, "SELECT CAST(count(*) AS TEXT) FROM bundles"),
+            1
+        );
+        assert!(holds_nothing(by_variables.path()));
+
+        // The flags alone, beside a variable that says SQLite: the same
+        // database, which holds the bundle already.
+        let by_flags = tempfile::tempdir().expect("a directory");
+        {
+            let served = Served::start_in(by_flags.path(), |cmd| {
+                cmd.env("QF_STORAGE", "sqlite").args([
+                    "--storage",
+                    "postgres",
+                    "--postgres-url",
+                    &url,
+                ]);
+            });
+            assert_eq!(served.storage, bed.storage_text());
+            assert_eq!(upload(served.address), 200);
+        }
+        assert!(holds_nothing(by_flags.path()));
+        assert!(holds_nothing(bed.dir()));
+    }
+
+    /// Anything that opened the default SQLite path would choke on this
+    /// file. A server on PostgreSQL neither reads it nor changes it, through
+    /// a bundle, a job and a look at its history.
+    #[test]
+    fn serve_run_on_postgresql_never_opens_a_file_at_the_default_sqlite_path() {
+        let Some(bed) = TestBed::on_postgres() else {
+            return;
+        };
+        let path = bed.dir().join("data").join("market.sqlite");
+        let beside = path.parent().expect("a directory");
+        std::fs::create_dir_all(beside).expect("the directory");
+        std::fs::write(&path, b"not a database").expect("the file");
+        seed(&bed);
+        {
+            let served = Served::start(&bed);
+            assert_eq!(served.storage, bed.storage_text());
+            assert_eq!(upload(served.address), 201);
+            let body = submission(&bundle()).to_string();
+            let submitted = request(
+                served.address,
+                "POST",
+                "/v1/backtests",
+                &[("Content-Type", "application/json")],
+                Some(body.as_bytes()),
+            );
+            assert_eq!(submitted.status, 201, "{}", submitted.text());
+            let queued: serde_json::Value = submitted.json();
+            let job = queued["job_id"].as_str().expect("a job id");
+            until_state(served.address, job, "failed");
+            let markets = request(served.address, "GET", "/v1/markets", &[], None);
+            assert_eq!(markets.status, 200, "{}", markets.text());
+            assert!(markets.text().contains("BTCUSDT"), "{}", markets.text());
+        }
+        assert_eq!(std::fs::read(&path).expect("the file"), b"not a database");
+        assert_eq!(
+            std::fs::read_dir(beside).expect("the directory").count(),
+            1,
+            "a journal appeared beside it"
+        );
+    }
 }
 
 #[cfg(unix)]

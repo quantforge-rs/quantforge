@@ -320,6 +320,7 @@ to what a worker started on each system says it enforces.
 | Worker | A job signals no process but itself, takes no other's limits, and starts none | `tests/workers/hostile.rs::a_job_reaches_no_process_but_itself_and_starts_none` |
 | Worker | A job cannot leave its worker's process group | `tests/workers/isolation.rs::a_job_cannot_leave_its_workers_process_group_where_seccomp_holds` |
 | Worker | A worker gets no environment and no descriptor of its server | `tests/workers/isolation.rs::a_worker_gets_no_environment_and_no_descriptor_of_the_server` |
+| Worker | The same through the queue, on SQLite and on PostgreSQL, while the server keeps the job and its result in the store | `tests/workers/backends.rs::a_job_through_the_queue_sees_nothing_of_the_store_that_keeps_its_result` |
 | Worker | Every job gets a fresh worker | `tests/workers/isolation.rs::every_job_gets_a_fresh_worker_that_holds_nothing_of_the_last` |
 | Worker | A job that uses up its CPU time is stopped, and the limit named | `tests/workers/limits.rs::a_job_that_uses_up_its_cpu_time_is_stopped_and_named` |
 | Worker | A job that takes more memory than it may is stopped, and the limit named | `tests/workers/limits.rs::a_job_that_takes_more_memory_than_it_may_is_stopped_and_named` |
@@ -332,7 +333,7 @@ to what a worker started on each system says it enforces.
 | Frames | A failure no job fails as is refused | `src/server/workers/job/tests.rs::a_failure_no_job_fails_as_is_refused` |
 | Client | A job's words are printed with their control characters written out | `src/cli/backtest/remote.rs::a_jobs_words_are_shown_with_their_control_characters_written_out` |
 | Bundles | Every hostile bundle above, through a real server on both stores | `quantforge-py/tests/test_hostile_bundles.py::test_the_page_lists_the_suite_and_what_holds_each_bundle` |
-| Bundles | A worker holds nothing of its server's store, its URL and password included | `quantforge-py/tests/test_worker_jobs.py::test_a_worker_holds_nothing_of_its_servers_store` |
+| Bundles | A worker holds nothing of its server's store, its URL and password included, and no socket among its descriptors | `quantforge-py/tests/test_worker_jobs.py::test_a_worker_holds_nothing_of_its_servers_store` |
 <!-- end: evidence -->
 
 A test of a guard skips where the workers do not enforce it, and says so.

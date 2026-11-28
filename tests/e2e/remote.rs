@@ -581,6 +581,62 @@ fn every_flag_is_checked_before_any_server_is_asked() {
     );
 }
 
+/// A command that runs on a server opens no store, so it reads no storage
+/// setting: PostgreSQL selected with no URL, which every command that opens
+/// a store refuses, and which the SQLite-only build refuses as not built,
+/// stops neither a run nor a look at a job. Each goes on to the server,
+/// which is not there, and nothing is made where it ran.
+#[test]
+fn a_command_that_runs_on_a_server_reads_no_storage_setting_and_opens_no_store() {
+    let job = "0123456789abcdef0123456789abcdef";
+    let strategy = golden_path("sma_cross.py");
+    let strategy = strategy.to_str().expect("a path");
+    let run = [
+        "backtest",
+        "--symbol",
+        "BTCUSDT",
+        "--remote",
+        "http://127.0.0.1:9",
+        "--strategy",
+        strategy,
+        "--entry",
+        "sma_cross.py:SmaCross",
+    ];
+    let look = [
+        "backtest",
+        "jobs",
+        "status",
+        job,
+        "--remote",
+        "http://127.0.0.1:9",
+    ];
+    let dir = tempfile::tempdir().expect("a directory");
+    for command in [&run[..], &look[..]] {
+        for by_flag in [true, false] {
+            let mut cmd = isolated_cmd();
+            cmd.current_dir(dir.path()).args(["--log-level", "error"]);
+            if by_flag {
+                cmd.args(["--storage", "postgres"]);
+            } else {
+                cmd.env("QF_STORAGE", "postgres");
+            }
+            let output = cmd.args(command).output().expect("a run");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{command:?}: {stderr}");
+            assert!(
+                stderr.contains("could not reach the server at http://127.0.0.1:9/: "),
+                "{command:?}, by a flag: {by_flag}: {stderr}"
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .expect("the directory")
+            .count(),
+        0
+    );
+}
+
 #[test]
 fn the_built_in_strategy_and_a_python_one_do_not_mix() {
     for (args, said) in [

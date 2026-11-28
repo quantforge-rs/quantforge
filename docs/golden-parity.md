@@ -462,6 +462,7 @@ also have to say what the new ones are held to.
 | `tests/golden/main.rs` | `checks` | The engine alone: the recorded decisions, played back, give the recorded result, on each Spot product line. And the pinned hash |
 | `tests/golden/dataset.rs` | `checks` | The generator to `candles.csv`, and the dataset to what this page says of it |
 | `tests/golden/docs.rs` | `checks` | This page to the files |
+| `tests/workers/frozen.rs` | `checks`, and each `postgres` leg | A server's job over the day, in a real worker, on candles the server read from a SQLite store and from a PostgreSQL one: its summary, its trades and its equity curve, digit for digit, as the job's result files hold them, between the day read back over the history routes and a rerun that comes out the same; and every answer of the two stores alike. Its worker runs the built-in strategy, and takes another when that goes |
 | `quantforge-py/tests/test_golden_parity.py` | `python` | The strategy written in Python, through `run_backtest` and as a host that embeds Python runs one: every decision, and the result digit for digit. The strategies that differ, the decimal contexts, and this page's example |
 | `quantforge-py/tests/test_worker_jobs.py` | `python`, every `wheel` leg | The strategy as a bundle, run by a server's worker on candles the server read from SQLite and from PostgreSQL: its trades, its equity curve and its summary, digit for digit, as the job's result files hold them |
 <!-- end: held by -->

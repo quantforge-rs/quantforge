@@ -479,6 +479,7 @@ quantforge-py/
     ├── test_results.py     a job's result, against servers of the test's own: its metrics held to their file's hash, each table downloaded when it is first asked for and held to what its job lists, the result format's shared cases read by the package, and every result and every file that is refused
     ├── test_run_backtest.py  run_backtest: what it takes, the order it checks that in, the market a batch names, what the engine refuses, and that a run repeats
     ├── test_runtime.py     the runtime a bundle runs in, in this process: its strategy built from its entry and its parameters, what its own code may import and what quantforge_py imports for it, every refusal and its traceback, its lines, and what a worker offers
+    ├── test_server_stores.py  a real `serve run` on each backend over the goldens' day: a server killed or stopped, and the next one on its store, which keeps a finished job's result, log and provenance, fails the one that ran and runs the queued one once; the two backends answering alike; and a client that holds no storage setting on a server whose store is PostgreSQL
     ├── test_source.py      a class as submit_class sends one: its statement found in a file and in a notebook's cell, the imports written above it, every name it reads and does not define refused with what to do, the same on every Python and held to what running the file gives, and every class that is not sent
     ├── test_strategy.py    a target, a context, and the class a strategy derives from
     ├── test_strategy_cases.py  the strategy boundary's shared cases: a Python strategy called and obeyed as the engine's own is
@@ -725,7 +726,8 @@ They hold the installed package to the checkout they are in:
   submitted, and an import a bundle may not make as it runs; what a
   strategy writes is its job's log; every job has a worker of its own,
   whose environment, parameters, traceback and log hold nothing of the
-  store's URL; and how long a job takes to reach its first bar is measured
+  store's URL, and whose descriptors hold no socket, so no connection of
+  its server's; and how long a job takes to reach its first bar is measured
   and printed. Then the runtime in the test's own process: every import
   rule and every refusal, word for word, and what a worker offers
   ([the Python worker](python-worker.md#testing-it)).
@@ -845,6 +847,21 @@ They hold the installed package to the checkout they are in:
   submissions of one thing share the identity of. And every table and
   example of [python-jobs.md](python-jobs.md), the examples against such a
   server.
+- **A server on each store** (`test_server_stores.py`): a real
+  `quantforge serve run` over the goldens' day, on SQLite and on
+  PostgreSQL. A server killed while one job runs and another waits, and
+  one asked to stop, leaves every job to the next server on its store: the
+  job that had succeeded keeps its result, its log and its provenance,
+  byte for byte; the one that ran is failed, with the provenance it
+  recorded; the queued one runs, once; all are listed as they were, and a
+  third start changes nothing. On PostgreSQL no file appears where the
+  servers ran. A server on either store gives the same history, the same
+  segments, the same result files and the same inputs under the same
+  identity, and names only its backend. And a client that holds no storage
+  setting submits, follows and reads back a job on a server whose store is
+  PostgreSQL, which the SQLite-only build runs too: its package opens no
+  such store, and needs none
+  ([what a server keeps](storage-schema.md#what-a-server-keeps)).
 - **The page of the types** (`test_types_page.py`): every table of
   [python-types.md](python-types.md), every signature, every refusal it
   shows, and its examples, which run as they are written.

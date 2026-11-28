@@ -2,8 +2,9 @@
 //! `docs/storage-schema.md`'s schema version, its SQLite DDL as a fresh
 //! store has it, every index on its columns included, its PostgreSQL DDL
 //! naming the same tables and columns, its
-//! indexes differing only as the doc lists, and its ownership table
-//! covering every table; and
+//! indexes differing only as the doc lists, its ownership table
+//! covering every table, and its table of what a server keeps naming
+//! every column of bytes; and
 //! `docs/storage-conformance.md`'s lists of every scenario and check; and
 //! `docs/storage-migration.md`'s tables a transfer copies and keeps, which
 //! cover the schema, its format, and its worked example; and
@@ -363,6 +364,111 @@ fn every_table_has_an_owner() {
             owners.contains(&format!("`{}`", table.name)),
             "{} has no owner in the table",
             table.name
+        );
+    }
+}
+
+/// The rows of a table after its header and its separator, cell by cell.
+fn rows(lines: &[String]) -> Vec<Vec<String>> {
+    lines
+        .iter()
+        .filter(|line| line.trim_start().starts_with('|'))
+        .skip(2)
+        .map(|line| {
+            line.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// What a cell's first code span quotes.
+fn quoted(cell: &str) -> Option<&str> {
+    cell.split('`').nth(1)
+}
+
+/// Everything a server keeps is a row of its store, and the doc's table of
+/// it is the whole: each table it names is one of the schema that a
+/// transfer copies, named by a column it has; the columns of bytes it
+/// names are every column of bytes there is, on SQLite, on PostgreSQL and
+/// in a transfer's own list; and no table a store keeps to itself, which
+/// no transfer copies, holds bytes.
+#[test]
+fn what_a_server_keeps_is_every_column_of_bytes_and_a_transfer_copies_each() {
+    let (sqlite, _) = parse(&section("sqlite schema"));
+    let mut postgres_ddl = section("postgres schema");
+    for step in 6..=SCHEMA_VERSION {
+        postgres_ddl.extend(section(&format!("postgres step {step}")));
+    }
+    let (postgres, _) = parse(&postgres_ddl);
+    let of_kind = |tables: &[Table], kind: &str| -> Vec<(String, String)> {
+        tables
+            .iter()
+            .flat_map(|table| {
+                table
+                    .columns
+                    .iter()
+                    .filter(|column| column.kind == kind)
+                    .map(|column| (table.name.clone(), column.name.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+
+    let mut listed: Vec<(String, String)> = Vec::new();
+    let kept = rows(&section("server artifacts"));
+    assert!(kept.len() >= 6, "{kept:?}");
+    for row in &kept {
+        let [_, table, named_by, bytes, _, _] = &row[..] else {
+            panic!("a row of six cells, not {row:?}");
+        };
+        let table = quoted(table).unwrap_or_else(|| panic!("no table in {row:?}"));
+        let schema = sqlite
+            .iter()
+            .find(|each| each.name == table)
+            .unwrap_or_else(|| panic!("{table} is not a table of the schema"));
+        assert!(
+            TRANSFER_TABLES.iter().any(|each| each.name == table),
+            "{table} is not a table a transfer copies"
+        );
+        let key = quoted(named_by).unwrap_or_else(|| panic!("no name in {row:?}"));
+        assert!(
+            schema.columns.iter().any(|column| column.name == key),
+            "{table} has no column {key}"
+        );
+        if bytes.starts_with("none") {
+            continue;
+        }
+        let column = quoted(bytes).unwrap_or_else(|| panic!("no bytes in {row:?}"));
+        assert!(bytes.starts_with('`'), "{bytes}");
+        listed.push((table.to_string(), column.to_string()));
+    }
+    listed.sort();
+
+    let mut on_sqlite = of_kind(&sqlite, "BLOB");
+    on_sqlite.sort();
+    assert_eq!(listed, on_sqlite, "the columns of bytes on SQLite");
+    let mut on_postgres = of_kind(&postgres, "BYTEA");
+    on_postgres.sort();
+    assert_eq!(listed, on_postgres, "the columns of bytes on PostgreSQL");
+    let mut copied: Vec<(String, String)> = TRANSFER_TABLES
+        .iter()
+        .flat_map(|table| {
+            table
+                .columns
+                .iter()
+                .filter(|column| column.kind == ColumnKind::Blob)
+                .map(|column| (table.name.to_string(), column.name.to_string()))
+        })
+        .collect();
+    copied.sort();
+    assert_eq!(listed, copied, "the columns of bytes a transfer copies");
+    for (table, column) in &on_sqlite {
+        assert!(
+            !KEPT_BY_EACH_STORE.contains(&table.as_str()),
+            "{table}.{column} holds bytes, and no transfer copies {table}"
         );
     }
 }

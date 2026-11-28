@@ -6,7 +6,8 @@
 //! `QUANTFORGE_TEST_POSTGRES_URL` names a server, on PostgreSQL. With the
 //! server, the same job on both stores has the same inputs, identity and
 //! result, and a store copied from SQLite into PostgreSQL, or restored from
-//! a copy of its file, reruns the jobs it holds to the same result.
+//! a copy of its file, answers a client what its source answered and reruns
+//! the jobs it holds to the same result.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -65,7 +66,7 @@ fn corrected<B: Backend>(backend: &B) {
 
 /// A started queue over `store` on `pool`, served, and its jobs, which a
 /// test stops before it copies the store.
-async fn serve(store: ServerStore, pool: &Pool) -> (SocketAddr, Jobs) {
+pub(crate) async fn serve(store: ServerStore, pool: &Pool) -> (SocketAddr, Jobs) {
     let jobs = Jobs::new(
         store.clone(),
         pool.pool.clone(),
@@ -88,7 +89,7 @@ async fn serve(store: ServerStore, pool: &Pool) -> (SocketAddr, Jobs) {
     (address, jobs)
 }
 
-fn served<B: Backend>(backend: &B) -> ServerStore {
+pub(crate) fn served<B: Backend>(backend: &B) -> ServerStore {
     ServerStore::new(backend.store(), StoreLimits::default())
 }
 
@@ -116,7 +117,7 @@ async fn ran(address: SocketAddr) -> String {
     job
 }
 
-async fn provenance(address: SocketAddr, job: &str) -> Provenance {
+pub(crate) async fn provenance(address: SocketAddr, job: &str) -> Provenance {
     let response = client()
         .get(format!("http://{address}/v1/backtests/{job}/provenance"))
         .send()
@@ -126,7 +127,7 @@ async fn provenance(address: SocketAddr, job: &str) -> Provenance {
     response.json().await.expect("a provenance")
 }
 
-async fn rerun(address: SocketAddr, job: &str) -> RerunReport {
+pub(crate) async fn rerun(address: SocketAddr, job: &str) -> RerunReport {
     let response = client()
         .post(format!("http://{address}/v1/backtests/{job}/rerun"))
         .timeout(Duration::from_secs(60))
@@ -138,7 +139,7 @@ async fn rerun(address: SocketAddr, job: &str) -> RerunReport {
 }
 
 /// Asserts that a rerun of `job` came out the same as `recorded` lists.
-async fn verified(address: SocketAddr, job: &str, recorded: &Provenance) {
+pub(crate) async fn verified(address: SocketAddr, job: &str, recorded: &Provenance) {
     let report = rerun(address, job).await;
     assert_eq!(report.verdict, RerunVerdict::Verified, "{report:?}");
     assert_eq!(report.identity, recorded.identity);
@@ -263,10 +264,50 @@ async fn the_same_job_on_either_store_has_the_same_inputs_identity_and_result() 
     verified(on_postgres, &second, &other).await;
 }
 
+/// Everything a client reads of a job that has ended and of the history it
+/// ran on, each answer under its path: the job, its result and each of its
+/// files, its log, the markets, the plan of its range, and every segment
+/// its provenance names.
+#[cfg(feature = "postgres")]
+async fn read_of(address: SocketAddr, job: &str, recorded: &Provenance) -> Vec<(String, Vec<u8>)> {
+    crate::frozen::whole_log(address, job).await;
+    let mut paths = vec![
+        format!("/v1/backtests/{job}"),
+        format!("/v1/backtests/{job}/result"),
+        format!("/v1/backtests/{job}/logs"),
+        "/v1/markets".to_string(),
+        crate::frozen::candles_path(START, END),
+    ];
+    for file in ["metrics.json", "trades.arrow", "equity.arrow"] {
+        paths.push(format!("/v1/backtests/{job}/result/{file}"));
+    }
+    for segment in &recorded.inputs.data.segments {
+        paths.push(format!("/v1/segments/{}", segment.hash));
+    }
+    let mut read = Vec::new();
+    for path in paths {
+        let bytes = crate::frozen::body(address, &path).await;
+        read.push((path, bytes));
+    }
+    read
+}
+
+/// Holds what one server answered to what another did, path by path: a
+/// difference is named, never printed.
+#[cfg(feature = "postgres")]
+fn same_answers(read: &[(String, Vec<u8>)], expected: &[(String, Vec<u8>)]) {
+    assert_eq!(read.len(), expected.len());
+    for ((path, one), (asked, other)) in read.iter().zip(expected) {
+        assert_eq!(path, asked);
+        assert!(one == other, "{path}: every byte");
+    }
+}
+
 /// A store copied from SQLite into PostgreSQL holds every job's provenance
-/// as it was recorded, and reruns the job to the same result, before and
-/// after a correction on the copy; so does a copy of the SQLite file, as a
-/// restore leaves it.
+/// as it was recorded, answers a client what the source answered, byte for
+/// byte, the job's result files and the segments it ran on among it, and
+/// reruns the job to the same result, before and after a correction on the
+/// copy; so does a copy of the SQLite file, as a restore leaves it.
 #[cfg(feature = "postgres")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_copied_or_restored_reruns_its_jobs_to_the_same_result() {
@@ -283,6 +324,7 @@ async fn a_store_copied_or_restored_reruns_its_jobs_to_the_same_result() {
     let job = ran(address).await;
     let recorded = provenance(address, &job).await;
     jobs.stop().await;
+    let answered = read_of(address, &job, &recorded).await;
 
     let target = postgres.store();
     let copied = tokio::task::spawn_blocking({
@@ -299,6 +341,7 @@ async fn a_store_copied_or_restored_reruns_its_jobs_to_the_same_result() {
     assert!(copied.expect("the copy") > 0);
     let (on_postgres, _jobs) = serve(served(&postgres), &pool).await;
     assert_eq!(provenance(on_postgres, &job).await, recorded);
+    same_answers(&read_of(on_postgres, &job, &recorded).await, &answered);
     verified(on_postgres, &job, &recorded).await;
     corrected(&postgres);
     verified(on_postgres, &job, &recorded).await;
@@ -310,5 +353,6 @@ async fn a_store_copied_or_restored_reruns_its_jobs_to_the_same_result() {
     CandleStore::init(&store).expect("init");
     let (on_restored, _jobs) = serve(ServerStore::new(store, StoreLimits::default()), &pool).await;
     assert_eq!(provenance(on_restored, &job).await, recorded);
+    same_answers(&read_of(on_restored, &job, &recorded).await, &answered);
     verified(on_restored, &job, &recorded).await;
 }
