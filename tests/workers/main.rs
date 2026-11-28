@@ -24,9 +24,16 @@
 //! - `backends`: jobs through the queue to real workers on each backend.
 //! - `provenance`: what a job records it ran on, and its rerun, on each
 //!   backend, across both, and on a store copied or restored.
+//! - `frozen`: the goldens' frozen day through a server on each backend,
+//!   from history to a verified rerun, and the same bytes from both.
+//! - `artifacts`: what a server answers once its store no longer holds a
+//!   segment, a bundle, a result, a provenance or a log as it was recorded,
+//!   the same on each backend.
 
+mod artifacts;
 mod backends;
 mod docs;
+mod frozen;
 mod hostile;
 mod isolation;
 mod limits;

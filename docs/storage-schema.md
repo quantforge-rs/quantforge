@@ -29,6 +29,7 @@ operator's side of the same contract.
 - [Keeping segments](#keeping-segments)
 - [Keeping jobs](#keeping-jobs)
 - [Keeping provenance](#keeping-provenance)
+- [What a server keeps](#what-a-server-keeps)
 - [Keeping policies](#keeping-policies)
 - [Keeping the execution store](#keeping-the-execution-store)
 - [The shared cases](#the-shared-cases)
@@ -1512,6 +1513,90 @@ backends to the same answers.
 - **Kept as long as its job.** No release deletes a provenance, nor a job
   or a segment one names. A job an earlier build ran has none: step 11
   adds the table empty, and such a job is never rerun.
+
+## What a server keeps
+
+Everything `serve run` reads and keeps is a row of the store its settings
+selected, on SQLite and on PostgreSQL alike: the candles it serves, which
+`data sync` wrote, and what the server writes itself: the segments packed
+from them, the bundles it was sent, its jobs, and each job's results, log
+and provenance. It keeps nothing anywhere else. There is no cache
+directory, no file beside the store and no blob store behind it, so
+selecting PostgreSQL puts all of it in the database and leaves nothing in
+a SQLite file (QUA-115); the scratch directories of its job workers go
+with the workers, and hold nothing a server reads again
+([worker-isolation.md](worker-isolation.md)). The three sections above are
+the detail. This table is all a server writes, held to the schema by
+`tests/storage/docs.rs`: the columns of bytes named here are every column
+of bytes the schema has, and every table named here is one a transfer
+copies.
+
+<!-- begin: server artifacts -->
+| What | Table | Named by | Its bytes | Written | Named in |
+| --- | --- | --- | --- | --- | --- |
+| A segment | `segments` | `hash`, the SHA-256 of its payload | `data`, the payload as one zstd frame | By a refresh, with the index entry that names it; or by a job as it starts, with the job's provenance | `segment_index.hash`, and the `inputs.data.segments` of a provenance |
+| A bundle | `bundles` | `code_hash`, the SHA-256 of its canonical tar | `data`, the tar | By an upload | `jobs.bundle_hash`, and the `inputs.code_hash` of a provenance |
+| A result file | `job_results` | `hash`, the SHA-256 of the file | `data`, the file as one zstd frame | With the end of the job that produced it | `jobs.results_json` |
+| A job | `jobs` | `job_id` | none | At its submission, then once for each state it moves to | Its log and its provenance, by its ID |
+| A job's log | `job_logs` | `job_id` | none: `log_json` is text | Once, as the job's run ends, before its end is written | Nothing |
+| A job's provenance | `job_provenance` | `job_id` | none: `provenance_json` is text | Once, as the job starts, before its worker runs | Nothing |
+<!-- end: server artifacts -->
+
+- **The server's parent process owns all of it.** It alone reads and writes
+  these rows, through the store's ports, with the store's pool and
+  credentials ([Backends and ownership](#backends-and-ownership)). A job's
+  worker is handed the job's bundle and its bars and hands back rows of a
+  result; a client is handed bytes over HTTP and needs neither a database
+  driver nor the store's URL. Neither ever holds a connection, a setting or
+  a credential of the store.
+- **A name is checked wherever its bytes are read.** A segment, a bundle
+  and a result file are each named by the SHA-256 of their bytes, and a
+  provenance is recorded under the identity of its inputs. The server
+  holds what it read from its store to that name before it serves it, runs
+  it or compares with it, so a row that was altered behind it is never
+  taken for what it was: a segment or a result is refused as damaged, a
+  job that would read an altered segment or run an altered bundle fails
+  before any worker runs it, a provenance that no longer hashes to its
+  identity is not shown, and a rerun is refused naming every segment and
+  the bundle that the store no longer holds as recorded. Put back as it
+  was, each is served and rerun from again. A log has no hash to be held
+  to: one that does not read as a log is refused, and nothing more is
+  checked of it.
+- **A reference is written with what it names, or after it.** A job's
+  results are stored in the change that ends the job; the segments packed
+  for a job in the change that records its provenance, which refuses a
+  segment the store does not hold; a segment's index entry in the change
+  that stores the segment; and a job is accepted only for a bundle the
+  store holds. No foreign key says so on either backend, and none has to
+  while nothing is deleted: no release deletes a segment, a bundle, a
+  result, a log, a provenance or a job, so a name once written stays good.
+  A correction makes a new segment under a new name and leaves the old
+  one, which a job that read it still names.
+- **A transfer and a backup carry all of it.** `data migrate` copies and
+  verifies each of these tables, bytes included
+  ([storage-migration.md](storage-migration.md#what-is-copied)), and the
+  tables each store keeps to itself hold no bytes. A store copied to
+  PostgreSQL therefore answers a client what its source answered, byte for
+  byte, and reruns its jobs to the same result; and a backup of the store,
+  whichever backend holds it, is a backup of every artifact, with nothing
+  beside it to collect. The cutover and the restore of ALG-768 start from
+  this list.
+- **The backend is no part of an artifact.** The same candles make the
+  same segments, the same result files and the same identity on both
+  backends, byte for byte. `job_provenance.backend` says which one
+  recorded a job, `sqlite` or `postgres`, and that word is all a server
+  tells a client of its store: never a URL, a user, a database's name or a
+  path.
+
+What holds a server to this on both backends: `tests/workers/frozen.rs`
+runs the frozen day of [golden-parity.md](golden-parity.md) from history
+through a job in a real worker to a verified rerun on each, and compares
+every answer of the two; `tests/workers/artifacts.rs` corrects, alters and
+deletes each kind of row behind a server and holds its answers to the same
+words on each; and `quantforge-py/tests/test_server_stores.py` kills and
+stops a real `serve run` on each and starts the next one on its store. A
+store copied from SQLite into PostgreSQL, and one restored from a copy of
+its file, are held to their source's answers by `tests/workers/provenance.rs`.
 
 ## Keeping policies
 

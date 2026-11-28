@@ -139,6 +139,11 @@ every pull request:
   and `a_file_at_the_default_sqlite_path_is_never_opened`
   (`tests/e2e/backends.rs`), and every command scenario on PostgreSQL, which
   ends by finding no SQLite file;
+- for the server, in the same legs, `serve_run_keeps_the_store_its_flags_select_or_its_variables_and_never_the_other`
+  and `serve_run_on_postgresql_never_opens_a_file_at_the_default_sqlite_path`
+  (`tests/e2e/serve.rs`): a server on SQLite makes no table in an exported
+  PostgreSQL database, and one on PostgreSQL makes no file where it runs,
+  through a bundle, a job and a look at its history;
 - in the SQLite-only lines of `checks`, the settings test that refuses
   PostgreSQL as not built (`src/storage/settings/tests/`).
 
@@ -275,10 +280,14 @@ both from Python. The step sets `QUANTFORGE_TEST_POSTGRES_URL`, the
 variable the crate's tests read, and `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`,
 so a test that could not reach the server fails where it would otherwise
 skip. The SQLite-only wheel opens no PostgreSQL store, and its run skips
-those tests whatever it is told. The server is the newest major of the
-three the `postgres` legs cover: the reader's statements are the store's
-own, which those legs run on every major, and this job holds the Python
-side of them.
+those tests whatever it is told, but for one: a job submitted, followed and
+read back from a server whose store is PostgreSQL
+(`test_server_stores.py`). A client opens no store and a worker is handed
+none, so the package that cannot open one runs that job as any other does:
+only the binary, which serves, holds the database. The server is the newest
+major of the three the `postgres` legs cover: the reader's statements are
+the store's own, which those legs run on every major, and this job holds
+the Python side of them.
 
 maturin, pytest, NumPy and pandas come from PyPI, at the versions
 `pyproject.toml` asks for, and NumPy and pandas as wheels or not at all:
@@ -445,15 +454,51 @@ release gate, ALG-769, turns runs into records in `evidence.jsonl`.
 | `storage.migrations` | `tests/storage/migration.rs`, `migration_execution.rs` and `migration_provenance.rs`, which migrate every earlier schema, 1 to 10, on SQLite; the PostgreSQL chain's tests; and `data migrate`'s copy and verification (`tests/storage/transfer/`) |
 | `data.segments`, `data.backend_identity` | The segment groups and the segment spec's cases on both backends, and `both_backends_tell_the_same_story` (`tests/e2e/backends.rs`) |
 | `data.sync`, `data.validate` | The command scenarios of `tests/e2e/offline.rs` on both backends, against the mock exchange |
-| `data.history` | `tests/e2e/history.rs`: `serve run`'s history routes read back against the store on both backends, and `both_backends_answer_byte_for_byte_alike`; the routes' own tests in `src/server/tests/` run on SQLite |
-| `config.storage`, `release.no_hidden_sqlite` | `tests/e2e/backends.rs`, and every command scenario on PostgreSQL; for Python, `test_reader.py` and `test_reader_stores.py` in `python`: an argument over its variable over the default, and no SQLite file made, opened or read where PostgreSQL is selected |
+| `data.history` | `tests/e2e/history.rs`: `serve run`'s history routes read back against the store on both backends, and `both_backends_answer_byte_for_byte_alike`; `tests/workers/frozen.rs`: the goldens' frozen day read back over the routes on each, and the same bytes from both; the routes' own tests in `src/server/tests/` run on SQLite |
+| `config.storage`, `release.no_hidden_sqlite` | `tests/e2e/backends.rs`, and every command scenario on PostgreSQL; for the server, `tests/e2e/serve.rs`: `serve run` keeps the store its flags select, or its variables where no flag does, and never touches the other; for Python, `test_reader.py` and `test_reader_stores.py` in `python`: an argument over its variable over the default, and no SQLite file made, opened or read where PostgreSQL is selected |
 | `release.artifact` (`sqlite-build`) | The SQLite-only lines of `checks` and `package` |
 | `release.artifact` (`wheel`) | The `wheel` legs: each platform's wheel, built as a release would publish it, passes the package's suite on that platform, the candle reader's tests on SQLite, and on Linux on PostgreSQL too; a wheel without the `postgres` feature fails it ([The wheels](#the-wheels)) |
 | `release.wheel_surface` | `test_package.py` in the `wheel` legs: each wheel publishes the names `__all__` lists and no other, none of them a webhook or a Telegram API |
-| `jobs.isolation` | `tests/workers/` in every `checks` and `postgres` leg, on each store: workers within their limits, with nothing of the store, and every way out refused where the sandbox holds, which on Linux it has to ([The workers' sandbox](#the-workers-sandbox)); and the hostile-bundle suite, `test_hostile_bundles.py`, in `python` and the `wheel` legs, each bundle through a real server on SQLite and on PostgreSQL |
+| `jobs.isolation` | `tests/workers/` in every `checks` and `postgres` leg, on each store: workers within their limits, with nothing of the store, alone and through the queue of a server that keeps their jobs and results in it, and every way out refused where the sandbox holds, which on Linux it has to ([The workers' sandbox](#the-workers-sandbox)); and the hostile-bundle suite, `test_hostile_bundles.py`, in `python` and the `wheel` legs, each bundle through a real server on SQLite and on PostgreSQL |
 
-`data.history`'s release evidence on both exchanges is ALG-703's, and the
-server surface of `config.storage` waits for its story.
+`data.history`'s release evidence on both exchanges is ALG-703's.
+
+**The server on PostgreSQL has ALG-530, ALG-703 and ALG-730 for its
+evidence** in the matrix: `strategy.backtest_remote`, `jobs.lifecycle`,
+`jobs.results` and `jobs.recovery`. Until they land, what holds a server to
+doing on PostgreSQL what it does on SQLite
+([what a server keeps](storage-schema.md#what-a-server-keeps)) is, on every
+pull request:
+
+- **`tests/workers/frozen.rs`**, in every `checks` leg on SQLite and in
+  each `postgres` leg on both: the goldens' frozen day stored as a sync
+  leaves it, read back over the history routes, run as a job in a real
+  worker to the goldens' result digit for digit, recorded with the segment
+  history serves and the one packed for the job, and rerun to the same
+  result; and every answer of the two stores compared, byte for byte, with
+  only the backend that recorded the job differing.
+- **`tests/workers/artifacts.rs`**, in the same legs: behind a server on
+  each store, a candle corrected, and a segment, a bundle, a result, a
+  provenance and a log altered and deleted in SQL. A correction changes
+  what history lists and nothing a job ran on; nothing altered is served,
+  shown or run; a rerun names every part the store no longer holds as
+  recorded; and each answer is the same words on both.
+- **`tests/backtest_jobs/`** and **`tests/e2e/jobs.rs`**, in the same legs:
+  a job's states, a cancel, the order jobs start in, and a server that
+  starts on jobs another left running and queued, on each store.
+- **`test_server_stores.py`**, in `python` and in each `wheel` leg, on
+  SQLite and, where the job has a server, on PostgreSQL: a real `serve run`
+  whose workers are the Python of the run, killed while a job runs and
+  another waits, and stopped the same way where a signal can ask it to. The
+  next server on its store serves the finished job's result, log and
+  provenance byte for byte, fails the one that ran, runs the queued one
+  once, and lists all three as they were; on PostgreSQL no file appears
+  where the servers ran. A server on each store tells the frozen day alike
+  there as well, and a client that holds no storage setting runs a job on a
+  server whose store is PostgreSQL.
+
+What a server does while PostgreSQL itself fails or restarts under it, or
+while writers race, is ALG-730's.
 
 **The candle reader's own capability, `strategy.python_reader`, has ALG-530
 for its evidence,** the parity run that reads the goldens' candles out of

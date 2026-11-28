@@ -519,6 +519,31 @@ def test_a_worker_holds_nothing_of_its_servers_store(postgres_server, tmp_path):
                         raise RuntimeError(repr(dict(os.environ)))
             """
             files = bundle(source, "strategy.py:Snoop", params='window = 3\nlabel = "x"')
+            # A job that looks at every descriptor its worker holds, and
+            # ends well: a connection of the server's pool would be a socket
+            # among them.
+            looks = """
+                import json
+                import os
+                import stat
+
+                import quantforge_py as qf
+
+
+                class Looks(qf.Strategy):
+                    def on_start(self, ctx):
+                        kinds = {}
+                        for descriptor in range(256):
+                            try:
+                                mode = os.fstat(descriptor).st_mode
+                            except OSError:
+                                continue
+                            kinds[descriptor] = "socket" if stat.S_ISSOCK(mode) else "other"
+                        print("descriptors " + json.dumps(kinds))
+
+                    def on_bar(self, ctx, bar):
+                        return None
+            """
             with jobs.served(place, scratch(tmp_path)) as server:
                 job = server.submit(server.upload(files), FIRST, FIRST + stores.MINUTE)
                 state = server.ended(job)
@@ -526,11 +551,34 @@ def test_a_worker_holds_nothing_of_its_servers_store(postgres_server, tmp_path):
                 status = server.status(job)
                 # Recorded as the job started, before its strategy raised.
                 provenance = server.json("GET", f"/v1/backtests/{job}/provenance")
+                # The second job's worker was started while the server was
+                # at its store for the first: the server keeps the job's
+                # states, its provenance, its log and its result in the
+                # database the worker holds nothing of.
+                looked = server.submit(
+                    server.upload(bundle(looks, "strategy.py:Looks")),
+                    FIRST,
+                    FIRST + stores.MINUTE,
+                )
+                ended = server.ended(looked)
+                kept = [
+                    server.status(looked),
+                    server.log(looked),
+                    server.result(looked),
+                    server.json("GET", f"/v1/backtests/{looked}/provenance"),
+                ]
+                stored = database.server.value(
+                    "SELECT CAST(count(*) AS TEXT) FROM job_results r JOIN jobs j "
+                    f"ON j.results_json LIKE '%' || r.hash || '%' WHERE j.job_id = '{looked}'"
+                )
     finally:
         postgres_server.query(f"DROP ROLE IF EXISTS {role}")
     assert state["kind"] == "failed"
     assert provenance["recorded"]["backend"] == "postgres"
-    said = repr(state) + repr(log) + repr(status) + repr(provenance)
+    assert ended["kind"] == "succeeded", ended
+    # Its three files are rows of the server's database, and read back.
+    assert stored == "3" and len(kept[2]["equity"]) == 2
+    said = repr(state) + repr(log) + repr(status) + repr(provenance) + repr(kept)
     for secret in (password, role, url, database.name, "postgres://"):
         assert secret not in said, secret
     names = [line.split(" ", 2)[1] for line in messages(log, "info") if line.startswith("env ")]
@@ -538,6 +586,12 @@ def test_a_worker_holds_nothing_of_its_servers_store(postgres_server, tmp_path):
         name.startswith(("QF_", "PG", "QUANTFORGE")) for name in names
     ), names
     assert "params [('label', 'x'), ('window', 3)]" in messages(log, "info")
+    # What the worker holds open: its standard streams among it, and no
+    # socket, so no connection to anything.
+    (line,) = [each for each in messages(kept[1], "info") if each.startswith("descriptors ")]
+    descriptors = json.loads(line.removeprefix("descriptors "))
+    assert {"0", "1", "2"} <= set(descriptors), descriptors
+    assert "socket" not in descriptors.values(), descriptors
 
 
 def test_a_server_without_a_python_runs_no_bundle(tmp_path):

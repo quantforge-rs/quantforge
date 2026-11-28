@@ -499,14 +499,24 @@ pub(crate) mod real_server {
         );
     }
 
-    /// `store status` on `url`, refused: the bed stays empty, and what it
-    /// said is returned once it is known to show neither user nor password.
-    fn refused(url: &Url) -> String {
+    /// The commands a refused connection is shown through: one that reads
+    /// the store and ends, and the server, which would keep it for as long
+    /// as it ran.
+    const REFUSED: [&[&str]; 2] = [
+        &["store", "status"],
+        &["serve", "run", "--listen", "127.0.0.1:0"],
+    ];
+
+    /// `command` on `url`, refused: the bed stays empty, and what it said
+    /// is returned once it is known to show neither user nor password. A
+    /// server that started all the same would never end: it has a minute.
+    fn refused(url: &Url, command: &[&str]) -> String {
         let bed = TestBed::new();
         let output = unpinned_cmd(&bed)
             .args(["--log-level", "error", "--storage", "postgres"])
             .env("QF_POSTGRES_URL", url.as_str())
-            .args(["store", "status"])
+            .args(command)
+            .timeout(std::time::Duration::from_secs(60))
             .output()
             .expect("run quantforge");
         let text = format!(
@@ -516,7 +526,8 @@ pub(crate) mod real_server {
         );
         assert!(!text.contains(SENTINEL), "the password leaked");
         assert!(!text.contains(NO_SUCH_ROLE), "the user leaked");
-        assert_eq!(output.status.code(), Some(1), "{text}");
+        assert_eq!(output.status.code(), Some(1), "{command:?}: {text}");
+        assert!(!text.contains("listening:"), "{command:?}: {text}");
         assert!(bed.created().is_empty(), "{:?}", bed.created());
         text
     }
@@ -537,26 +548,28 @@ pub(crate) mod real_server {
         let mut no_role = reachable.clone();
         no_role.set_username(NO_SUCH_ROLE).expect("a user");
         no_role.set_password(Some(SENTINEL)).expect("a password");
-        let text = refused(&no_role);
-        assert!(
-            text.contains(&format!(
-                "failed to initialize postgres store at postgres://{host}{}",
-                reachable.path()
-            )),
-            "{text}"
-        );
-        assert!(
-            text.contains("the server refused the URL's user or password"),
-            "{text}"
-        );
-
         let mut no_database = reachable.clone();
         no_database.set_path("/qf_no_such_database");
-        let text = refused(&no_database);
-        assert!(
-            text.contains("the database the URL names does not exist"),
-            "{text}"
-        );
+        for command in REFUSED {
+            let text = refused(&no_role, command);
+            assert!(
+                text.contains(&format!(
+                    "failed to initialize postgres store at postgres://{host}{}",
+                    reachable.path()
+                )),
+                "{command:?}: {text}"
+            );
+            assert!(
+                text.contains("the server refused the URL's user or password"),
+                "{command:?}: {text}"
+            );
+
+            let text = refused(&no_database, command);
+            assert!(
+                text.contains("the database the URL names does not exist"),
+                "{command:?}: {text}"
+            );
+        }
     }
 
     /// A login role of its own on a server, dropped with it, so declare it
