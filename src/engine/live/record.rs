@@ -1,0 +1,234 @@
+//! What a filled order leaves in its run's journal: the run's state with
+//! the position the fill left, the order event, and for an exit the closed
+//! trade. Each is written until the store takes it. A store that cannot
+//! answer is waited out, and only the operator's Ctrl-C ends the wait; a
+//! write whose outcome is unknown is found out before it is made again, so
+//! nothing is journaled twice; and the order is never sent again, only its
+//! journal written again (`docs/storage-durability.md`, "Retrying").
+
+use std::fmt;
+use std::time::Duration;
+
+use tracing::warn;
+
+use crate::EngineError;
+use crate::engine::data_sync::sleep_or_shutdown;
+use crate::{
+    BotRunState, ClosedTrade, ExchangeOrder, RunJournalStore, StorageError, StorageErrorKind,
+};
+
+/// How long the first wait before a write is made again lasts; each wait
+/// after it lasts twice as long, up to `LONGEST_PAUSE`.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+
+/// The longest wait between two tries of a write.
+const LONGEST_PAUSE: Duration = Duration::from_secs(8);
+
+/// How many of a run's newest order events or closed trades are read to
+/// find out whether a write whose outcome is unknown landed: it would be
+/// the newest.
+const NEWEST: usize = 20;
+
+/// Writes what a filled order leaves in a run's journal, until the store
+/// takes it. `trade run` and `trade close` write through it, so that a
+/// store failing as an order fills never leaves the run without the
+/// position the venue now holds, and never sends the order twice.
+#[derive(Clone, Copy)]
+pub struct FillJournal<'a> {
+    store: &'a dyn RunJournalStore,
+}
+
+impl fmt::Debug for FillJournal<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FillJournal").finish_non_exhaustive()
+    }
+}
+
+/// Why a write that a filled order left was not taken.
+enum Unrecorded {
+    /// The store refused it for good.
+    Refused(StorageError),
+    /// The store could not take it before the operator stopped the run.
+    Stopped(StorageError),
+}
+
+impl<'a> FillJournal<'a> {
+    /// Writes into `store`'s run journal.
+    pub fn new(store: &'a dyn RunJournalStore) -> Self {
+        Self { store }
+    }
+
+    /// Saves `state`, the run with the position `order` left, until the
+    /// store takes it. A save writes the whole state, so one made again
+    /// after an unknown outcome lands the same. A store that refuses it for
+    /// good, or a run stopped before the store could take it, fails with a
+    /// message that names the order, which the run's journal then does not
+    /// hold.
+    pub async fn save_state(
+        &self,
+        state: &BotRunState,
+        order: &ExchangeOrder,
+    ) -> Result<(), EngineError> {
+        let saved = patiently("the run's position", || self.store.save_run_state(state)).await;
+        saved.map_err(|unrecorded| {
+            let (failure, when) = match unrecorded {
+                Unrecorded::Refused(failure) => (failure, ""),
+                Unrecorded::Stopped(failure) => (failure, " before the run was stopped"),
+            };
+            EngineError::InvalidState(format!(
+                "order {} executed, but the store did not take the run's new position{when} \
+                 ({failure}); run {} does not record it: reconcile manually with \
+                 `monitor status` before resuming the run",
+                named(order),
+                state.run_id
+            ))
+        })
+    }
+
+    /// Appends `order` to run `run_id`'s order events, unless it is there:
+    /// `first` is how the append made as the order filled ended, and an
+    /// append whose outcome is unknown is looked for before it is made
+    /// again.
+    pub async fn append_order_event(
+        &self,
+        run_id: &str,
+        order: &ExchangeOrder,
+        first: Result<(), StorageError>,
+    ) -> Result<(), EngineError> {
+        let mut first = Some(first);
+        // Once an append's outcome is unknown, the event may be there.
+        let mut unknown = false;
+        let appended = patiently("the order event", || {
+            let answer = match first.take() {
+                Some(answer) => answer,
+                None => {
+                    if unknown && self.holds_event(run_id, order)? {
+                        return Ok(());
+                    }
+                    self.store.append_order_event(run_id, order)
+                }
+            };
+            unknown = unknown || is_unknown(&answer);
+            answer
+        })
+        .await;
+        appended.map_err(|unrecorded| {
+            let (failure, when) = match unrecorded {
+                Unrecorded::Refused(failure) => (failure, ""),
+                Unrecorded::Stopped(failure) => (failure, " before the run was stopped"),
+            };
+            EngineError::InvalidState(format!(
+                "order executed but journaling the order event failed{when} ({failure}); \
+                 reconcile manually with `monitor status`"
+            ))
+        })
+    }
+
+    /// Appends `trade`, the round trip `order` closed, to run `run_id`'s
+    /// closed trades, unless it is there: one whose outcome is unknown is
+    /// looked for before it is made again.
+    pub async fn append_closed_trade(
+        &self,
+        run_id: &str,
+        order: &ExchangeOrder,
+        trade: &ClosedTrade,
+    ) -> Result<(), EngineError> {
+        // Once an append's outcome is unknown, the trade may be there.
+        let mut unknown = false;
+        let appended = patiently("the closed trade", || {
+            if unknown && self.holds_trade(run_id, trade)? {
+                return Ok(());
+            }
+            let answer = self.store.append_closed_trade(run_id, trade);
+            unknown = unknown || is_unknown(&answer);
+            answer
+        })
+        .await;
+        appended.map_err(|unrecorded| {
+            let (failure, when) = match unrecorded {
+                Unrecorded::Refused(failure) => (failure, ""),
+                Unrecorded::Stopped(failure) => (failure, " before the run was stopped"),
+            };
+            EngineError::InvalidState(format!(
+                "order {} executed and the run's position is recorded, but journaling the \
+                 closed trade failed{when} ({failure}); reconcile manually with `monitor trades`",
+                named(order)
+            ))
+        })
+    }
+
+    /// Whether `order` is among the run's newest order events, by the
+    /// client order ID the venue reported, or else its own order ID.
+    fn holds_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<bool, StorageError> {
+        let events = self.store.list_order_events(run_id, NEWEST)?;
+        Ok(events.iter().any(|event| match &order.client_order_id {
+            Some(client) => event.client_order_id.as_ref() == Some(client),
+            None => order.order_id.is_some() && event.order_id == order.order_id,
+        }))
+    }
+
+    /// Whether `trade` is among the run's newest closed trades.
+    fn holds_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<bool, StorageError> {
+        let trades = self.store.list_closed_trades(run_id, NEWEST)?;
+        Ok(trades.contains(trade))
+    }
+}
+
+/// Makes `attempt` until it lands, again after a pause while the store
+/// cannot answer or its outcome is unknown, each pause longer than the
+/// last; the operator's Ctrl-C ends the wait, and any other failure ends
+/// it at once.
+async fn patiently(
+    what: &str,
+    mut attempt: impl FnMut() -> Result<(), StorageError>,
+) -> Result<(), Unrecorded> {
+    let mut pause = FIRST_PAUSE;
+    loop {
+        let failure = match attempt() {
+            Ok(()) => return Ok(()),
+            Err(failure) if worth_another_try(&failure) => failure,
+            Err(failure) => return Err(Unrecorded::Refused(failure)),
+        };
+        warn!(
+            kind = %failure.kind(),
+            error = %failure,
+            "the store could not take {what}, which a filled order left; trying again in {} s, \
+             without sending the order again",
+            pause.as_secs()
+        );
+        if sleep_or_shutdown(pause).await {
+            return Err(Unrecorded::Stopped(failure));
+        }
+        pause = (pause * 2).min(LONGEST_PAUSE);
+    }
+}
+
+/// Whether a write may land if it is made again: the store could not
+/// answer and changed nothing, or the outcome is unknown, which the next
+/// try finds out first.
+fn worth_another_try(failure: &StorageError) -> bool {
+    matches!(
+        failure.kind(),
+        StorageErrorKind::Unavailable
+            | StorageErrorKind::Contention
+            | StorageErrorKind::Conflict
+            | StorageErrorKind::OutcomeUnknown
+    )
+}
+
+fn is_unknown<T>(answer: &Result<T, StorageError>) -> bool {
+    matches!(answer, Err(failure) if failure.kind() == StorageErrorKind::OutcomeUnknown)
+}
+
+/// The order as an operator finds it at the venue: its side, its client
+/// order ID and the venue's own ID.
+fn named(order: &ExchangeOrder) -> String {
+    let client = order
+        .client_order_id
+        .as_deref()
+        .unwrap_or("without a client ID");
+    match &order.order_id {
+        Some(id) => format!("{} {client} (venue order {})", order.side, id.as_str()),
+        None => format!("{} {client}", order.side),
+    }
+}

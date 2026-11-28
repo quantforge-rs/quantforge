@@ -7,7 +7,8 @@
 //! A backend joins by implementing [`Backend`] and [`Raw`], then calling
 //! the group of each port it implements: [`candles`], [`journal`],
 //! [`segments`], [`control`], [`jobs`], [`policies`], [`execution`], and,
-//! with all of them, [`durability`]. Every
+//! with all of them, [`durability`] and [`recovery`], and on a server the
+//! tests may restart, [`restart`]. Every
 //! scenario and check runs on a fresh, empty store, and a group fails
 //! listing every one that failed.
 
@@ -20,6 +21,8 @@ pub mod execution_checks;
 pub mod jobs;
 pub mod journal;
 pub mod policies;
+pub mod recovery;
+pub mod restart;
 pub mod segments;
 
 use std::any::Any;
@@ -81,6 +84,23 @@ pub trait Raw {
     /// Ends every connection a store of this database holds. A store that
     /// holds none between calls has nothing to lose.
     fn end_connections(&self);
+    /// Keeps every new call of a store from reaching the database, its
+    /// connections ended first, until the guard drops: a SQLite file that
+    /// cannot be opened, a PostgreSQL database that takes no connection.
+    fn refuse_connections(&self) -> Box<dyn Any>;
+    /// Runs `sql` in a transaction of its own that is never committed, held
+    /// open until the guard drops: what a writer had in flight when its
+    /// process or its server died.
+    fn hold_uncommitted(&self, sql: &str) -> Box<dyn Any>;
+    /// Stops the database's server as an operator does and starts it
+    /// again, or with `crash` ends every process of it at once, so that it
+    /// recovers from its write-ahead log as it starts. SQLite has no
+    /// server: its file outlives any process, and a store opened again on
+    /// it is all a restart gives, so nothing happens.
+    fn restart_server(&self, crash: bool);
+    /// When the database's server last started, as it says, to show that a
+    /// restart happened; `None` for a backend with no server.
+    fn server_start(&self) -> Option<String>;
 }
 
 /// A store whose calls can be bounded.
@@ -218,6 +238,42 @@ where
         &[],
         durability::CHECKS,
         durability::check,
+        |_, _, _, _, _| false,
+    );
+}
+
+/// What a store does under failures it did not cause and writers racing it;
+/// its checks are all coded.
+pub fn recovery<B: Backend>()
+where
+    B::Store:
+        CandleStore + SegmentStore + RunJournalStore + JobStore + StoreControl + Bounded + Send,
+{
+    let cases = cases::load();
+    run_group::<B, _>(
+        "recovery",
+        &cases,
+        &[],
+        recovery::CHECKS,
+        recovery::check,
+        |_, _, _, _, _| false,
+    );
+}
+
+/// What a store's answers are worth once its database's server has gone
+/// down and come back: on PostgreSQL, a fixture on the server the tests may
+/// restart. Its checks are all coded.
+pub fn restart<B: Backend>()
+where
+    B::Store: CandleStore + SegmentStore + RunJournalStore + JobStore + StoreControl,
+{
+    let cases = cases::load();
+    run_group::<B, _>(
+        "restart",
+        &cases,
+        &[],
+        restart::CHECKS,
+        restart::check,
         |_, _, _, _, _| false,
     );
 }

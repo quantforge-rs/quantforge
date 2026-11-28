@@ -29,13 +29,24 @@ pub(super) const STOPPED: &str = "the server stopped while the job ran; submit i
 /// answering, before it looks again. A submission wakes it at once.
 const IDLE: Duration = Duration::from_secs(5);
 
-/// How long a job's store call waits before it is made again, when the
-/// store could not answer in time.
+/// How long a store call waits before it is made again, when the store
+/// could not answer in time.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// How many times a job's store call is made while the store cannot answer
-/// in time.
+/// How many times a request's store call is made while the store cannot
+/// answer in time.
 const ATTEMPTS: u32 = 10;
+
+/// How long a store call waits out a store that cannot answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Patience {
+    /// A job's call, which no client waits on: until the store answers or
+    /// the server stops.
+    UntilStopped,
+    /// A request's call, whose client waits for the answer: `ATTEMPTS`
+    /// times.
+    Attempts,
+}
 
 /// Claims jobs, the first submitted first, while a slot is free, until the
 /// server stops.
@@ -125,13 +136,15 @@ async fn run(jobs: Jobs, record: JobRecord, slot: OwnedSemaphorePermit) {
 }
 
 /// Stores what is kept of a job's log, when anything was written to it. A
-/// log that cannot be stored is lost with the server's memory of it.
+/// log that cannot be stored, because the store refused it or the server
+/// stopped while the store could not answer, is lost with the server's
+/// memory of it.
 async fn keep_log(jobs: &Jobs, job_id: &JobId, log: &JobLog) {
     let Some(log_json) = log.stored_json() else {
         return;
     };
     let (id, log_json) = (job_id.clone(), Arc::new(log_json));
-    let stored = patiently(jobs, move |store| {
+    let stored = patiently(jobs, Patience::UntilStopped, move |store| {
         store
             .store_job_log(&id, &log_json, now_utc_ms())
             .map_err(|failure| Refusal::storage("storing a job's log", failure))
@@ -210,12 +223,13 @@ fn succeeded(files: &[ResultFile]) -> std::io::Result<JobOutcome> {
 }
 
 /// Writes a job's end unless it has ended already. A job whose end is never
-/// written stays running until the next start fails it.
+/// written, because the server stopped while its store could not answer,
+/// stays running until the next start fails it.
 async fn finish(jobs: &Jobs, job_id: &JobId, outcome: JobOutcome) {
     let name = outcome_name(&outcome);
     // Shared with every attempt: an outcome holds the job's result files.
     let (id, end) = (job_id.clone(), Arc::new(outcome));
-    let written = patiently(jobs, move |store| {
+    let written = patiently(jobs, Patience::UntilStopped, move |store| {
         store
             .finish_job(&id, &end, now_utc_ms())
             .map_err(|failure| Refusal::storage("ending a job", failure))
@@ -223,7 +237,8 @@ async fn finish(jobs: &Jobs, job_id: &JobId, outcome: JobOutcome) {
     .await;
     match written {
         Ok(true) => info!(job = %job_id, outcome = name, "a job ended"),
-        Ok(false) => info!(job = %job_id, "a job ended after it was cancelled"),
+        // An attempt whose answer was lost may have written it too.
+        Ok(false) => info!(job = %job_id, "a job's end was written already"),
         Err(refusal) => error!(
             job = %job_id,
             error = %refusal.message,
@@ -232,23 +247,38 @@ async fn finish(jobs: &Jobs, job_id: &JobId, outcome: JobOutcome) {
     }
 }
 
-/// Makes `work`'s store call, and makes it again while the store cannot
-/// answer in time, up to `ATTEMPTS` times: a job waits out a busy store
-/// rather than fail.
-pub(super) async fn patiently<T, F>(jobs: &Jobs, work: F) -> Result<T, Refusal>
+/// Makes `work`'s store call, and makes it again, a second apart, while the
+/// store cannot answer in time or a write's outcome is unknown, for as long
+/// as `patience` says: a job waits out a store that cannot answer rather
+/// than fail. Every call made through it reads, or writes what lands once
+/// however often it is made: a job's end ends only a running job, and its
+/// provenance and its log are each recorded once. So asking again after an
+/// unknown outcome finds out what the call before did.
+pub(super) async fn patiently<T, F>(jobs: &Jobs, patience: Patience, work: F) -> Result<T, Refusal>
 where
     T: Send + 'static,
     F: Fn(&dyn ServedStore) -> Result<T, Refusal> + Clone + Send + 'static,
 {
-    for _ in 1..ATTEMPTS {
-        match jobs.inner.store.call(work.clone()).await {
-            Err(refusal) if refusal.code == ErrorCode::Unavailable => {
-                tokio::time::sleep(RETRY).await;
-            }
+    let mut stopping = jobs.inner.stopping.subscribe();
+    let mut attempts: u32 = 1;
+    loop {
+        let refusal = match jobs.inner.store.call(work.clone()).await {
+            Err(refusal) if refusal.worth_asking_again() => refusal,
             done => return done,
+        };
+        match patience {
+            // A server that stops gives up at once, so that its stop never
+            // waits on a store that cannot answer.
+            Patience::UntilStopped => tokio::select! {
+                biased;
+                _ = stopping.wait_for(|stopping| *stopping) => return Err(refusal),
+                () = tokio::time::sleep(RETRY) => {}
+            },
+            Patience::Attempts if attempts < ATTEMPTS => tokio::time::sleep(RETRY).await,
+            Patience::Attempts => return Err(refusal),
         }
+        attempts = attempts.saturating_add(1);
     }
-    jobs.inner.store.call(work).await
 }
 
 fn outcome_name(outcome: &JobOutcome) -> &'static str {

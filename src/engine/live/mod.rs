@@ -1,12 +1,17 @@
 //! Polling live/dry-run trading engine: public surface and the run
 //! lifecycle. The work is split across private sibling modules — `runner`
-//! owns the poll loop, `execution` places orders, `state` owns run-state
-//! identity and resume checks. Only [`LiveTradeConfig`], [`LiveTradeEngine`]
-//! and [`LiveTradeSummary`] leave this namespace.
+//! owns the poll loop, `execution` places orders, `record` writes what a
+//! filled order leaves in the journal until the store takes it, `state`
+//! owns run-state identity and resume checks. Only [`LiveTradeConfig`],
+//! [`LiveTradeEngine`], [`LiveTradeSummary`] and [`FillJournal`], which
+//! `trade close` writes through too, leave this namespace.
 
 mod execution;
+mod record;
 mod runner;
 mod state;
+
+pub use record::FillJournal;
 
 use crate::EngineError;
 use crate::{
@@ -112,7 +117,15 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.updated_at_ms = now_utc_ms();
                 run_state.last_error = Some(err.to_string());
                 run_state.stopped_at_ms = Some(run_state.updated_at_ms);
-                self.journal_store.save_run_state(&run_state)?;
+                // The run's own failure is what the operator must read: one
+                // that names an order the journal does not hold above all.
+                if let Err(failure) = self.journal_store.save_run_state(&run_state) {
+                    warn!(
+                        run_id = %run_state.run_id,
+                        error = %failure,
+                        "the store did not take the run's failure either"
+                    );
+                }
                 Err(err)
             }
         }

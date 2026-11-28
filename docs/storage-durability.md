@@ -191,7 +191,26 @@ It repeats only `conflict`, hands each attempt what the clock says is left of
 the budget once its pause is over, and stops when nothing is. `outcome_unknown`
 ends it at once, since a write that may have committed must never be made
 twice. The closure holds storage calls and nothing else: an exchange request
-inside it would be sent again.
+inside it would be sent again. No caller uses it yet: no race between writers
+has ever ended in `conflict` ([what was exercised](#what-was-exercised)).
+
+Two callers make writes again of their own, and only writes that land once
+however often they are made, as `recovery.asked_again_lands_once` holds:
+
+- **A server's job** waits for a store that cannot answer as it starts or
+  ends, asking again a second apart until the store answers or the server
+  stops. It asks again after an unknown outcome too: a job's end ends only a
+  running job, and its provenance and its log are each recorded once, so the
+  call made again finds out what the first one did. A rerun, whose client
+  waits for its answer, asks ten times.
+- **A live run whose order has filled** (`trade run`, `trade close`) writes
+  what the fill left, the run's position, its order event and a closed
+  trade, until the store takes each, pausing longer each time up to 8 s,
+  and only the operator's Ctrl-C ends the wait. An append whose outcome was
+  unknown is looked for among the run's newest before it is made again,
+  since an append made twice is two rows. The order itself is never part of
+  what is made again. A run stopped before the store took its position fails
+  naming the order, which its journal then does not hold.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other
@@ -225,9 +244,13 @@ performance threshold pretends otherwise.
 
 ## What was exercised
 
-On PostgreSQL 16.15 and SQLite 3.46 on macOS 26.4.1 (arm64), on 2026-11-04.
-CI runs the tests behind each row but the database crash on every pull
-request, PostgreSQL's on 16, 17 and 18 ([ci.md](ci.md#postgresql)).
+On PostgreSQL 16.15 and SQLite 3.46 on macOS 26.4.1 (arm64), on 2026-11-04,
+and since QUA-114 on 2026-11-28, on PostgreSQL 18.7 and SQLite 3.46 on macOS
+26.7.3 (arm64). CI runs the tests behind every row on every pull request,
+PostgreSQL's on 16, 17 and 18, and those that stop or crash a server on one
+of their own that no other test uses ([ci.md](ci.md#postgresql)). They try
+the first two rows of [the table](#what-a-commit-survives), an application
+crash and a database crash, and say nothing of the last two.
 
 | Case | How | Result |
 | --- | --- | --- |
@@ -242,11 +265,32 @@ request, PostgreSQL's on 16, 17 and 18 ([ci.md](ci.md#postgresql)).
 | Application crash in the execution store, both backends, on 2026-11-15 (PostgreSQL 16.15, SQLite 3.46, Linux x86-64) | A writer that takes signals through their whole life dies right after each step in turn, and is killed with `SIGKILL` at no step in particular (`tests/execution/crash.rs`) | Every answered step stored, every stored step whole with its event, and what was left resumed by asking the venue |
 | A unit of the execution store that fails partway, held up, or whose answer is lost, both backends | `execution.failed_unit_changes_nothing`, `execution.waits_are_bounded`, `execution.lost_answer_asked_again` ([storage-conformance.md](storage-conformance.md#the-execution-store)) | Nothing of the unit written; `contention` inside the budget; asked again, the writer learns what its first call left |
 | A unit whose connection ends while it is under way, PostgreSQL | `pg_terminate_backend` on a unit waiting for a table (`src/storage/postgres/tests/execution.rs`) | `outcome_unknown`, nothing half written, and the unit asked again is applied once |
+| Database crash under a writer, PostgreSQL, on every pull request since 2026-11-28 | The server crashed, every process at once (`docker kill --signal KILL` in CI, `pg_ctl stop -m immediate` here), and held down until the writer died of it (`tests/storage/crash.rs`) | Every acknowledged candle stored |
+| A clean restart, then a crash, after writes on every port, both backends | `restart.committed_rows_survive` ([storage-conformance.md](storage-conformance.md#restarts)) | Candles and their segment, a run with its events, trade and state, and jobs with their results, log and provenance, read back alike by the store that saw it and by one opened afterwards; the settings still met; nothing migrated again |
+| A transaction in flight at a crash, both backends | `restart.uncommitted_rows_are_gone`, and a writer killed with its transaction open, on SQLite with its pages already in the write-ahead log (`tests/storage/crash.rs`) | Nothing of it visible; the store writes the same rows afterwards; SQLite's `integrity_check` says `ok` |
+| A store's write waiting on a lock when its server crashes, PostgreSQL | `tests/storage/postgres/restart.rs` | `outcome_unknown`, nothing written; made again, it lands once |
+| No connection reaches the database, both backends; its server down, PostgreSQL | A SQLite file set aside with a directory in its place, a PostgreSQL database that takes no connection (`recovery.unreachable_changes_nothing`), and a stopped server (`tests/storage/postgres/restart.rs`) | Every read and write `unavailable` within its 2 s budget and nothing written; every call answers once it can, nothing written twice, with no store opened again |
+| Writers at once, both backends | Stores starting together on a new database (`tests/storage/sqlite.rs`, `tests/storage/postgres/schema.rs`), and `recovery.same_candles_at_once`, `recovery.journal_writers_at_once` and `recovery.end_racing_cancel` | One schema and one migration row; each candle stored and each window marked once; no event lost and each writer's order kept, a state saved whole; a job ended once, with all its results or none. No race ended in `conflict` |
+| A write made again after its answer was lost, both backends | `recovery.asked_again_lands_once`; a job's writes whose answers are lost, before or after they land (`src/server/tests/outages.rs`) | Candles, a run's state, a job's end, its log and its provenance land once; an append made again is a second row |
+| A live order filling as its store goes away, both backends | The venue stub filling the order as the store stops taking calls for 2.5 s (`tests/live_engine.rs`), and the binary stopped with Ctrl-C meanwhile (`tests/e2e/outages.rs`) | One order sent; once the store is back, the position and its event recorded once, and a run resumed from before the fill's bar sends nothing more; a run stopped first fails naming the order |
+| A server's store goes away while a job runs and another waits, both backends | A SQLite file that cannot be opened, and PostgreSQL crashed and held down (`tests/workers/outages.rs`); `serve run` through a crash (`tests/e2e/outages.rs`) | `503` while it is away; the finished job served as it was, the running one ended once the store is back, its log kept, and the queued one run once; within the pool's 8 connections, and none left, nor any worker, once the server stops |
+| A job's store away past ten tries, its answers lost, its server stopping meanwhile | `src/server/tests/outages.rs` | The job waits and succeeds once; a write asked again lands once; a server that stops gives up at once, leaving the job for the next start to fail |
+| Candles written while jobs start, both backends | A writer correcting a candle in every window and refreshing round after round (`tests/workers/ingestion.rs`) | Every segment a job's provenance names opens under its name, and every rerun is verified |
+
+The settings in force in the runs of 2026-11-28, as the stores read them
+back and `store status` prints them:
+
+| Backend | Read back | Beside it |
+| --- | --- | --- |
+| SQLite | `journal_mode=wal synchronous=full fullfsync=on` | SQLite 3.46, the build's own |
+| PostgreSQL | `fsync=on full_page_writes=on synchronous_commit=on` | `wal_sync_method` `open_datasync` on the macOS development cluster, which falls short of [what it assumes](#what-it-assumes); CI's Linux servers run the image's defaults |
 
 **Not exercised:** an operating system crash, a power loss, a flush that
 fails or lies, a disk filling up at a commit, a stalled synchronous standby,
 and a network partition. Nothing here shows the last two rows of [the
 table](#what-a-commit-survives) hold on any particular machine: they follow
 from the settings and [the assumptions](#what-it-assumes). The disk failures
-are classified by table tests over SQLite's error codes, never provoked.
-QUA-114 goes further on PostgreSQL's restart recovery.
+are classified by table tests over SQLite's error codes, never provoked. Nor is
+a live run killed, rather than stopped, while its store cannot take an
+order's fill: its journal then lacks the order, and a run resumed afterwards
+could send another; recording an order before it is sent is QUA-555's.

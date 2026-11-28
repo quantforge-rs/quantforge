@@ -26,7 +26,7 @@ use tracing::{error, info};
 use super::bars::{SegmentFault, read_segments};
 use super::compare::compare;
 use super::provenance::ledger;
-use super::queue::patiently;
+use super::queue::{Patience, patiently};
 use super::results::listed;
 use super::routes::job_named;
 use super::submission::beyond_span;
@@ -252,7 +252,7 @@ async fn read_bundle(
     slot: &Arc<OwnedSemaphorePermit>,
 ) -> Result<Result<Bundle, String>, Refusal> {
     let (limits, held) = (jobs.inner.limits, Arc::clone(slot));
-    patiently(jobs, move |store| {
+    patiently(jobs, Patience::Attempts, move |store| {
         let _held = &held;
         let hash = BundleHash::from_digest(*code_hash.digest());
         let tar = store

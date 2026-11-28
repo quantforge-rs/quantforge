@@ -101,7 +101,12 @@ macro_rules! test_exchange {
     )+};
 }
 
-test_exchange!(ScriptedMarketData, RefusingVenue, ScriptedVenue);
+test_exchange!(
+    ScriptedMarketData,
+    RefusingVenue,
+    ScriptedVenue,
+    FaultingVenue
+);
 
 /// The signed connectors a fake venue provides, both halves from one value.
 fn signed<V: TradingConnector + AccountConnector>(venue: &V) -> SignedConnectors<'_> {
@@ -992,6 +997,433 @@ async fn live_mode_refuses_to_resume_a_run_under_an_identity_without_an_account(
     assert_eq!(state, seeded, "the persisted run is untouched");
 }
 
+// ── A store that fails as an order fills ─────────────────────────────
+//
+// The venue fills the order and, as it does, the store stops taking calls,
+// as a database lost or out of reach would (QUA-114). The engine sends the
+// order once, waits out the store to record the position and the order
+// event, never sending the order again, and a run resumed from before the
+// fill's bar finds the position and sends nothing more.
+
+/// A venue that fills every order it is sent with `fill`, and as it fills
+/// one, puts `fault` on the store, lifting it `lifted_after` later.
+struct FaultingVenue {
+    submitted: Mutex<Vec<MarketOrderRequest>>,
+    fill: ExchangeOrder,
+    fault: Box<dyn Fn() -> Box<dyn std::any::Any + Send> + Send + Sync>,
+    lifted_after: Duration,
+}
+
+#[async_trait::async_trait]
+impl AccountConnector for FaultingVenue {
+    async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
+        unreachable!("live entries size by quote_order_qty and never read balances")
+    }
+
+    async fn recent_trades(
+        &self,
+        _symbol: &Symbol,
+        _limit: usize,
+    ) -> Result<Vec<AccountTrade>, ExchangeError> {
+        unreachable!("the trade engine submits market orders only")
+    }
+}
+
+#[async_trait::async_trait]
+impl TradingConnector for FaultingVenue {
+    async fn open_orders(
+        &self,
+        _symbol: Option<&Symbol>,
+    ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
+        unreachable!("the trade engine submits market orders only")
+    }
+
+    async fn submit_market_order(
+        &self,
+        request: &MarketOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        self.submitted.lock().expect("lock").push(request.clone());
+        let (fault, after) = ((self.fault)(), self.lifted_after);
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            drop(fault);
+        });
+        Ok(self.fill.clone())
+    }
+
+    async fn cancel_order(
+        &self,
+        _request: &CancelOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        unreachable!("the trade engine submits market orders only")
+    }
+
+    async fn query_order(
+        &self,
+        _request: &OrderQueryRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        unreachable!("the trade engine submits market orders only")
+    }
+}
+
+/// What the venue reports of a filled entry: 0.007 bought for 88.2.
+fn live_fill(poll_bar: &Candle) -> ExchangeOrder {
+    ExchangeOrder {
+        symbol: Symbol::new("BTCUSDT").expect("symbol"),
+        side: Side::Buy,
+        order_type: "MARKET".to_string(),
+        status: OrderStatus::Filled,
+        order_id: Some(VenueOrderId::new("42").expect("order id")),
+        client_order_id: Some("venue-echo".to_string()),
+        requested_qty: None,
+        requested_quote_qty: Some(Decimal::from(100)),
+        executed_qty: Some(Decimal::from_str("0.007").expect("decimal")),
+        cumulative_quote_qty: Some(Decimal::from_str("88.2").expect("decimal")),
+        avg_price: None,
+        transact_time_ms: Some(poll_bar.close_time_ms + 1),
+        fills: Some(Vec::new()),
+        raw: serde_json::json!({}),
+    }
+}
+
+/// A live entry whose fill finds the store unable to take any call for
+/// 2.5 s, through `fault`, on any store.
+async fn an_order_filled_as_the_store_fails<S: CandleStore + RunJournalStore>(
+    store: &S,
+    fault: impl Fn() -> Box<dyn std::any::Any + Send> + Send + Sync + 'static,
+) {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    let venue = FaultingVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&poll_bar),
+        fault: Box::new(fault),
+        lifted_after: Duration::from_millis(2_500),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let engine = LiveTradeEngine::new(&source, store, store, Some(signed(&venue)));
+    let summary = engine
+        .run(&engine_config(ExecutionMode::Live, "run-store-fails"))
+        .await
+        .expect("a run that waits out the store");
+    assert_eq!(summary.submitted_orders, 1);
+    assert_eq!(
+        venue.submitted.lock().expect("lock").len(),
+        1,
+        "one order sent"
+    );
+
+    let state = store
+        .load_run_state("run-store-fails")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    let events = store
+        .list_order_events("run-store-fails", 10)
+        .expect("events");
+    assert_eq!(events.len(), 1, "the order event, once");
+
+    // As the run would stand had its process died just after the fill's
+    // position was saved: its cursor before the fill's bar.
+    let rewound = BotRunState {
+        last_processed_open_time_ms: Some(warmup[1].open_time_ms),
+        status: RunStatus::Running,
+        stopped_at_ms: None,
+        ..state
+    };
+    store.save_run_state(&rewound).expect("the rewound run");
+    let replay = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let resumed = LiveTradeEngine::new(&replay, store, store, Some(signed(&venue)));
+    let summary = resumed
+        .run(&engine_config(ExecutionMode::Live, "run-store-fails"))
+        .await
+        .expect("the resumed run");
+    assert_eq!(
+        summary.submitted_orders, 0,
+        "the position held, not bought again"
+    );
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
+}
+
+#[tokio::test]
+async fn a_live_order_filled_as_the_store_becomes_unopenable_is_sent_once_and_recorded() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    let path = tempdir.path().join("live.sqlite");
+    an_order_filled_as_the_store_fails(&store, move || Box::new(faults::Unopenable::at(&path)))
+        .await;
+}
+
+/// The journal of a store that refuses, for good, the first save of a
+/// run's state that carries a position.
+struct RefusingPositions<'a> {
+    inner: &'a SqliteStore,
+}
+
+impl RunJournalStore for RefusingPositions<'_> {
+    fn init(&self) -> Result<(), StorageError> {
+        RunJournalStore::init(self.inner)
+    }
+
+    fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
+        self.inner.create_run(state, identity)
+    }
+
+    fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
+        if state.position.is_open() {
+            return Err(StorageError::InvalidArgument(
+                "refused for good".to_string(),
+            ));
+        }
+        self.inner.save_run_state(state)
+    }
+
+    fn run_identity(&self, run_id: &str) -> Result<Option<RunIdentity>, StorageError> {
+        self.inner.run_identity(run_id)
+    }
+
+    fn load_run_state(&self, run_id: &str) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.load_run_state(run_id)
+    }
+
+    fn latest_run_for_market(
+        &self,
+        market: &MarketId,
+        strategy_name: &str,
+    ) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.latest_run_for_market(market, strategy_name)
+    }
+
+    fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        self.inner.append_order_event(run_id, order)
+    }
+
+    fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
+        self.inner.append_closed_trade(run_id, trade)
+    }
+
+    fn list_order_events(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ExchangeOrder>, StorageError> {
+        self.inner.list_order_events(run_id, limit)
+    }
+
+    fn list_closed_trades(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ClosedTrade>, StorageError> {
+        self.inner.list_closed_trades(run_id, limit)
+    }
+}
+
+#[tokio::test]
+async fn a_live_order_whose_position_the_store_refuses_fails_the_run_naming_the_order() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let journal = RefusingPositions { inner: &store };
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&poll_bar),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let error = engine
+        .run(&engine_config(ExecutionMode::Live, "run-refused"))
+        .await
+        .expect_err("a position the store refuses");
+    assert_eq!(
+        error.to_string(),
+        "invalid state: order BUY venue-echo (venue order 42) executed, but the store did not \
+         take the run's new position (invalid argument: refused for good); run run-refused \
+         does not record it: reconcile manually with `monitor status` before resuming the run"
+    );
+    assert_eq!(
+        venue.submitted.lock().expect("lock").len(),
+        1,
+        "never sent again"
+    );
+    // The order event is journaled. The run stays as it stood before the
+    // fill, as the message says: the store refuses its failure too, which
+    // carries the position, and the run's own error is the one returned.
+    assert_eq!(
+        store
+            .list_order_events("run-refused", 10)
+            .expect("events")
+            .len(),
+        1
+    );
+    let state = store
+        .load_run_state("run-refused")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.position.qty, Decimal::ZERO);
+    assert_eq!(state.status, RunStatus::Running);
+}
+
+/// The journal of a store whose first append of the kind named lands and
+/// loses its answer, as a connection lost at the commit leaves it.
+struct LosingAnswers<'a> {
+    inner: &'a SqliteStore,
+    lose: Mutex<Option<&'static str>>,
+}
+
+impl LosingAnswers<'_> {
+    /// `landed`, or an unknown outcome in its place, once, for `call`.
+    fn answer(&self, call: &str, landed: Result<(), StorageError>) -> Result<(), StorageError> {
+        let mut lose = self.lose.lock().expect("lock");
+        if landed.is_ok() && *lose == Some(call) {
+            *lose = None;
+            return Err(StorageError::OutcomeUnknown(
+                "the answer was lost".to_string(),
+            ));
+        }
+        landed
+    }
+}
+
+impl RunJournalStore for LosingAnswers<'_> {
+    fn init(&self) -> Result<(), StorageError> {
+        RunJournalStore::init(self.inner)
+    }
+
+    fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
+        self.inner.create_run(state, identity)
+    }
+
+    fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
+        self.inner.save_run_state(state)
+    }
+
+    fn run_identity(&self, run_id: &str) -> Result<Option<RunIdentity>, StorageError> {
+        self.inner.run_identity(run_id)
+    }
+
+    fn load_run_state(&self, run_id: &str) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.load_run_state(run_id)
+    }
+
+    fn latest_run_for_market(
+        &self,
+        market: &MarketId,
+        strategy_name: &str,
+    ) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.latest_run_for_market(market, strategy_name)
+    }
+
+    fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        let landed = self.inner.append_order_event(run_id, order);
+        self.answer("append_order_event", landed)
+    }
+
+    fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
+        let landed = self.inner.append_closed_trade(run_id, trade);
+        self.answer("append_closed_trade", landed)
+    }
+
+    fn list_order_events(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ExchangeOrder>, StorageError> {
+        self.inner.list_order_events(run_id, limit)
+    }
+
+    fn list_closed_trades(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ClosedTrade>, StorageError> {
+        self.inner.list_closed_trades(run_id, limit)
+    }
+}
+
+#[tokio::test]
+async fn a_live_order_event_whose_answer_was_lost_is_looked_for_and_not_journaled_twice() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let journal = LosingAnswers {
+        inner: &store,
+        lose: Mutex::new(Some("append_order_event")),
+    };
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&poll_bar),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let summary = engine
+        .run(&engine_config(ExecutionMode::Live, "run-lost-event"))
+        .await
+        .expect("a run whose event landed");
+    assert_eq!(summary.submitted_orders, 1);
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
+    let events = store
+        .list_order_events("run-lost-event", 10)
+        .expect("events");
+    assert_eq!(
+        events.len(),
+        1,
+        "found where it landed, and not appended again"
+    );
+    let state = store
+        .load_run_state("run-lost-event")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+}
+
+#[tokio::test]
+async fn a_closed_trade_whose_answer_was_lost_is_looked_for_and_not_journaled_twice() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(9_000));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::DryRun, "run-lost-trade");
+    store
+        .create_run(
+            &seeded_open_run_state(&cfg, anchor),
+            &RunIdentity::recorded(None, None),
+        )
+        .expect("seed state");
+    let journal = LosingAnswers {
+        inner: &store,
+        lose: Mutex::new(Some("append_closed_trade")),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let venue = RefusingVenue;
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let summary = engine.run(&cfg).await.expect("a run whose trade landed");
+    assert_eq!(summary.closed_trades, 1);
+    let trades = store
+        .list_closed_trades("run-lost-trade", 10)
+        .expect("trades");
+    assert_eq!(
+        trades.len(),
+        1,
+        "found where it landed, and not appended again"
+    );
+}
+
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the storage tests use the rest of it"
+)]
+#[path = "storage/faults.rs"]
+mod faults;
+
 #[cfg(feature = "postgres")]
 #[allow(dead_code, reason = "the storage tests use the rest of it")]
 #[path = "storage/postgres/server.rs"]
@@ -1058,6 +1490,17 @@ mod postgres {
             let url = fresh.database.url.clone();
             resume_of_a_legacy_run(&fresh.store, |sql| {
                 query(&url, sql);
+            })
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_live_order_filled_as_the_database_becomes_unreachable_is_sent_once_and_recorded() {
+        if let Some(fresh) = fresh() {
+            let url = fresh.database.url.clone();
+            an_order_filled_as_the_store_fails(&fresh.store, move || {
+                Box::new(super::faults::Unreachable::on(&url))
             })
             .await;
         }

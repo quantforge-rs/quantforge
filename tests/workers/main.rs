@@ -29,15 +29,29 @@
 //! - `artifacts`: what a server answers once its store no longer holds a
 //!   segment, a bundle, a result, a provenance or a log as it was recorded,
 //!   the same on each backend.
+//! - `ingestion`: jobs that start while their candles are written, each
+//!   on what its provenance names, its rerun verified, on each backend.
+//! - `outages`: a server whose store goes away while one job runs and
+//!   another waits, each backend losing it its own way, and nothing left of
+//!   its workers or its connections once it stops.
 
 mod artifacts;
 mod backends;
 mod docs;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the storage tests use the rest of it"
+)]
+#[path = "../storage/faults.rs"]
+mod faults;
 mod frozen;
 mod hostile;
+mod ingestion;
 mod isolation;
 mod limits;
 mod logs;
+mod outages;
 mod provenance;
 mod results;
 mod support;

@@ -200,6 +200,60 @@ show is classified in that backend's own tests:
   commits rely on, and all of them are met
 <!-- end: durability -->
 
+### Failures and writers at once
+
+What a store does under failures it did not cause and writers it does not
+see ([storage-durability.md](storage-durability.md#what-was-exercised)). Its
+checks are all coded, since they refuse connections and race writers. Each
+backend refuses connections in its own way: a SQLite file set aside with a
+directory in its place, which SQLite cannot open, and a PostgreSQL database
+that takes no connection, its sessions ended (`Raw::refuse_connections`).
+
+<!-- begin: recovery -->
+- `recovery.unreachable_changes_nothing`: while no call reaches the database,
+  every read and write fails as unavailable within its budget and changes
+  nothing; once calls reach it again each answers, and nothing was written
+  twice
+- `recovery.same_candles_at_once`: writers storing the same candles at once
+  store each candle once and mark each window once, and a refresh packs them
+  as one writer's
+- `recovery.journal_writers_at_once`: writers appending to one run at once
+  lose no event and keep each writer's own order, and writers saving one run's
+  state at once leave one of their states whole
+- `recovery.end_racing_cancel`: a running job's end and its cancel made at
+  once end it once: succeeded with every result listed and held, or cancelled
+  with none
+- `recovery.asked_again_lands_once`: a write made again, as after an answer
+  lost on its way, lands once where the port says so, candles, a run's state,
+  a job's end, its log and its provenance, while an order event or a closed
+  trade made again is a second row
+<!-- end: recovery -->
+
+### Restarts
+
+What a store's answers are worth once its database's server has gone down
+and come back. On PostgreSQL the fixture lives on the server the tests may
+restart, which no other test uses (`QUANTFORGE_TEST_POSTGRES_RESTART_URL`,
+[ci.md](ci.md#postgresql)): it is stopped as an operator stops it, and
+crashed, every process at once, so that it recovers from its write-ahead
+log. SQLite has no server to restart: its file outlives any process, so these
+checks hold a store opened again on it to the same answers, and a SQLite
+writer killed with a transaction in flight is `tests/storage/crash.rs`'s.
+`tests/storage/postgres/restart.rs` holds what only a server that goes away
+can show: a write waiting on a lock when its server crashes has an unknown
+outcome, leaves nothing, and lands once made again; and a store whose server
+is down fails each call within its budget and answers again once it is back.
+
+<!-- begin: restart -->
+- `restart.committed_rows_survive`: every write the store answered before its
+  database's server restarted, cleanly or in a crash, is there once it is
+  back, for the store that saw it and for one opened afterwards, and the
+  store's settings still hold
+- `restart.uncommitted_rows_are_gone`: a transaction in flight when its
+  writer's server crashed leaves nothing once the server is back, and the
+  store writes the same rows afterwards
+<!-- end: restart -->
+
 ### The store's record
 
 `StoreControl`: the store's own record, its migration log, the environment
@@ -619,7 +673,10 @@ A backend joins the suite in its own file under `tests/storage/`, the way
    written per backend: `value_types` (SQLite's `typeof`, PostgreSQL's
    `pg_typeof`), `blob` (a literal of bytes), `write_refusal` (how a table is
    made to refuse new rows: a trigger, a constraint), `hold_writes` (how
-   another writer holds a table up) and `end_connections`.
+   another writer holds a table up), `end_connections`,
+   `refuse_connections` (how no call reaches the database), `hold_uncommitted`
+   (a transaction left in flight) and `restart_server` (how the database's
+   server is stopped and crashed, where it has one).
 3. Add one test per port the backend implements, calling its group:
    `conformance::candles::<B>()` once it implements `CandleStore`,
    `conformance::journal::<B>()` with `RunJournalStore`,
@@ -630,8 +687,10 @@ A backend joins the suite in its own file under `tests/storage/`, the way
    `conformance::execution::run::<B>()` with `ExecutionStore`, `StoreControl`
    and a bounded view of the store (`conformance::Bounded`), and
    `conformance::durability::<B>()` with the candle store, the journal, the
-   store's record and the bounded view. The groups are generic over the
-   ports, so a backend switches each on as its store lands.
+   store's record and the bounded view, and `conformance::recovery::<B>()`
+   and `conformance::restart::<B>()` with those and the segment and job
+   stores. The groups are generic over the ports, so a backend switches each
+   on as its store lands.
 4. Implement `DirtyWindows` (`src/storage/refresh.rs`) for the store, and
    step through the races in its own unit tests, as
    `src/storage/sqlite/segments/tests.rs` does; see [the races](#the-races).
@@ -656,7 +715,7 @@ The URL connects as a user allowed to create databases, over plain TCP; the
 store connects to each isolated database through the checks of
 [configuration.md](configuration.md#storage-backends), which allow plain
 text only to a loopback host. CI's service containers and a local cluster
-both serve that. `scripts/postgres-test-servers.sh start` runs CI's two
+both serve that. `scripts/postgres-test-servers.sh start` runs CI's three
 servers with Docker ([ci.md](ci.md#running-them-locally)); a local cluster,
 with Homebrew:
 
@@ -679,8 +738,10 @@ as well.
 Each fixture's store, and each one `reopen` opens, has run
 `PostgresStore::init`, so every scenario starts on a new store's schema
 (QUA-125). Every group runs on PostgreSQL: candles (QUA-124), the journal
-and the store's record (QUA-123), segments (QUA-112) and durable commits
-(QUA-111), then all five again behind `AnyStore`. The journal and
+and the store's record (QUA-123), segments (QUA-112), durable commits
+(QUA-111) and failures and writers at once (QUA-114), then all six again
+behind `AnyStore`; and `restart` (QUA-114) on the server the tests may
+restart. The journal and
 store-record groups run once more
 on a database whose collation is `en_US.UTF-8`, where only byte order keeps
 a tie on run IDs SQLite's, but only when the server can create one: a server
@@ -698,18 +759,26 @@ cannot show: a write-back that waits on a correction's lock finds its
 revision, a window and a plan stay one snapshot while a commit lands, and
 each failure the server reports falls in its category.
 
-Two checks need more than one server. `QUANTFORGE_TEST_POSTGRES_WEAK_URL`
+Two kinds of check need more than one server. `QUANTFORGE_TEST_POSTGRES_WEAK_URL`
 names a server with `fsync = off` in its configuration file, whose refusal
 `cargo test --lib postgres` and `cargo test --test e2e` then show; CI and
 `scripts/postgres-test-servers.sh` give one, and without it those tests
-skip. The other runs on demand: `QUANTFORGE_TEST_POSTGRES_DATA_DIR` names the
-data directory of the server
-`QUANTFORGE_TEST_POSTGRES_URL` reaches, for the test that crashes it, with
-`pg_ctl` on the `PATH`:
+skip. And the tests that stop or crash a server run on one no other test
+uses: `QUANTFORGE_TEST_POSTGRES_RESTART_URL` names it, and
+`QUANTFORGE_TEST_POSTGRES_RESTART` says how it is stopped and started,
+`docker:<container>` or `pg_ctl:<data directory>` for a cluster of the
+machine's own, with `pg_ctl` on the `PATH`. CI and
+`scripts/postgres-test-servers.sh` give one too, and without it those tests
+skip, or fail where PostgreSQL must be tested. One test of a binary at a
+time holds it. A second local cluster serves it:
 
 ```bash
-cargo test --test storage crash::postgres::acknowledged_writes_survive_the_server_crashing \
-  -- --ignored --exact
+initdb -D pg-restart -U quant --auth=scram-sha-256 --pwfile=<(printf 'local-pw\n')
+printf "port = 54331\nlisten_addresses = 'localhost'\nunix_socket_directories = ''\n" >> pg-restart/postgresql.conf
+pg_ctl -D pg-restart -l pg-restart.log -w start
+QUANTFORGE_TEST_POSTGRES_RESTART_URL='postgres://quant:local-pw@127.0.0.1:54331/postgres?sslmode=disable' \
+QUANTFORGE_TEST_POSTGRES_RESTART="pg_ctl:$PWD/pg-restart" \
+  cargo test --test storage restart
 ```
 
 Every group, race and check passed on PostgreSQL 16.15 on 2026-11-04, and
@@ -753,10 +822,11 @@ them with one stepper, `src/storage/races.rs`, called from
 - A segment's stored bytes: their length depends on the compression level,
   which is not part of the [segment format](segment-spec.md#compression).
   The suite checks only that a plan lists the length its bytes have.
-- Concurrency beyond the races above, `segments.refreshes_racing_writers`
-  and the `_racing` entries of the other groups, and how fast a backend
-  answers. Which of several writers at once is the one applied is never
-  held, only what holds whoever it is.
+- Concurrency beyond the races above, `segments.refreshes_racing_writers`,
+  the `_racing` entries of the other groups and the `_at_once` and
+  `end_racing_cancel` entries of `recovery`, and how fast a backend answers.
+  Which of several writers at once is the one applied is never held, only
+  what holds whoever it is.
 - What an execution record means: whether a signal may be admitted, an
   order sent or a cycle closed is the model's and the executor's to say
   ([execution-store.md](execution-store.md)), and the model's own tests

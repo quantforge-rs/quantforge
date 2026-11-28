@@ -104,14 +104,20 @@ the `os` its check is named after.
 
 ## PostgreSQL
 
-Each `postgres` leg starts two official `postgres:<major>` images as service
-containers. `scripts/postgres-test-servers.sh configure` then sets them up:
+Each `postgres` leg starts three official `postgres:<major>` images as
+service containers. `scripts/postgres-test-servers.sh configure` then sets
+them up:
 
 - **The server** serves TLS to `localhost`, with a certificate from a CA made
   for the run.
 - **The weak server** has `fsync = off` in its configuration file. The
   durability tests show its refusal, turn `fsync` on with `ALTER SYSTEM`, and
   reset it.
+- **The restart server** is the one the tests that need a server to go away
+  under them stop and crash, with `docker` on its container: `docker kill
+  --signal KILL`, so that it recovers from its write-ahead log as it starts
+  again, and `docker stop`. No other test uses it, and one test of a binary
+  at a time holds it, so a crash ends no test's session but its own.
 
 Then `cargo test --all-features --locked --no-fail-fast` runs every test,
 the SQLite ones included, with these variables:
@@ -121,6 +127,8 @@ the SQLite ones included, with these variables:
 | `QUANTFORGE_TEST_POSTGRES_URL` | The server over plain TCP (`sslmode=disable`), on which each test creates a database of its own |
 | `QUANTFORGE_TEST_POSTGRES_TLS_URL` | The same server over TLS: `sslmode=verify-full`, with the run's CA as `sslrootcert` |
 | `QUANTFORGE_TEST_POSTGRES_WEAK_URL` | The weak server |
+| `QUANTFORGE_TEST_POSTGRES_RESTART_URL` | The restart server, on which each test creates a database of its own |
+| `QUANTFORGE_TEST_POSTGRES_RESTART` | How the tests stop and start it: `docker:<container>` here, or `pg_ctl:<data directory>` for a cluster of the machine's own |
 | `QUANTFORGE_TEST_POSTGRES_REQUIRED` | `1` |
 
 **`QUANTFORGE_TEST_POSTGRES_REQUIRED=1` keeps a PostgreSQL failure from
@@ -406,10 +414,11 @@ the one a release publishes. `scripts/python-wheel-check.sh` runs on Windows
 too, in Git Bash, where each interpreter is named by its path, as
 `py -0p` lists them.
 
-`start` runs the two servers on `127.0.0.1:54329` and `127.0.0.1:54330`, set
-up as in CI, and prints the four variables to export. A server of your own
-works too, such as the Homebrew one in
-[storage-conformance.md](storage-conformance.md#postgresql).
+`start` runs the three servers on `127.0.0.1:54329`, `127.0.0.1:54330` and
+`127.0.0.1:54331`, set up as in CI, and prints the six variables to export.
+A server of your own works too, such as the Homebrew ones in
+[storage-conformance.md](storage-conformance.md#postgresql), where a second
+cluster, driven by `pg_ctl`, is the restart server.
 
 `./scripts/release-check.sh` runs the `checks` and `package` lines in one go,
 and the PostgreSQL tests too when the variables are exported. It gives the
@@ -450,7 +459,7 @@ release gate, ALG-769, turns runs into records in `evidence.jsonl`.
 | Capability | What runs it |
 | --- | --- |
 | `storage.conformance` | The conformance groups (`tests/storage/conformance/`) on SQLite, and on PostgreSQL in each `postgres` leg, directly and through `AnyStore`, the execution store's `execution` group among them |
-| `storage.durability` | The `durability` group, `src/storage/postgres/tests/durability.rs` and the weak server; the server-crash test runs on demand |
+| `storage.durability` | The `durability`, `recovery` and `restart` groups, `src/storage/postgres/tests/durability.rs`, the weak server, and on the restart server `tests/storage/crash.rs`'s server crash and `tests/storage/postgres/restart.rs` ([storage-durability.md](storage-durability.md#what-was-exercised)) |
 | `storage.migrations` | `tests/storage/migration.rs`, `migration_execution.rs` and `migration_provenance.rs`, which migrate every earlier schema, 1 to 10, on SQLite; the PostgreSQL chain's tests; and `data migrate`'s copy and verification (`tests/storage/transfer/`) |
 | `data.segments`, `data.backend_identity` | The segment groups and the segment spec's cases on both backends, and `both_backends_tell_the_same_story` (`tests/e2e/backends.rs`) |
 | `data.sync`, `data.validate` | The command scenarios of `tests/e2e/offline.rs` on both backends, against the mock exchange |
@@ -460,6 +469,7 @@ release gate, ALG-769, turns runs into records in `evidence.jsonl`.
 | `release.artifact` (`wheel`) | The `wheel` legs: each platform's wheel, built as a release would publish it, passes the package's suite on that platform, the candle reader's tests on SQLite, and on Linux on PostgreSQL too; a wheel without the `postgres` feature fails it ([The wheels](#the-wheels)) |
 | `release.wheel_surface` | `test_package.py` in the `wheel` legs: each wheel publishes the names `__all__` lists and no other, none of them a webhook or a Telegram API |
 | `jobs.isolation` | `tests/workers/` in every `checks` and `postgres` leg, on each store: workers within their limits, with nothing of the store, alone and through the queue of a server that keeps their jobs and results in it, and every way out refused where the sandbox holds, which on Linux it has to ([The workers' sandbox](#the-workers-sandbox)); and the hostile-bundle suite, `test_hostile_bundles.py`, in `python` and the `wheel` legs, each bundle through a real server on SQLite and on PostgreSQL |
+| `jobs.recovery` | `tests/workers/outages.rs`, in every `checks` leg on SQLite and in each `postgres` leg on the restart server: a server whose store goes away while a job runs and another waits, a SQLite file that cannot be opened and PostgreSQL crashed and held down, answers `503` meanwhile, serves the job that ended before as it was, ends the running one once the store is back and runs the queued one once, and leaves no worker and, on PostgreSQL, no session once it stops; `tests/e2e/outages.rs`, `serve run` through a crash of its PostgreSQL, within its pool; `src/server/tests/outages.rs`, a job waiting out its store past ten tries and asking again after a lost answer; and the restarts of a server itself in `test_server_stores.py`, `tests/backtest_jobs/` and `tests/e2e/jobs.rs` |
 
 `data.history`'s release evidence on both exchanges is ALG-703's.
 
@@ -497,8 +507,12 @@ pull request:
   there as well, and a client that holds no storage setting runs a job on a
   server whose store is PostgreSQL.
 
-What a server does while PostgreSQL itself fails or restarts under it, or
-while writers race, is ALG-730's.
+**What a server does while PostgreSQL itself fails or restarts under it, or
+while writers race, is ALG-730's**, and since QUA-114 its tests run on every
+pull request: the `jobs.recovery` row above, `tests/workers/ingestion.rs`
+for jobs that start while their candles are written, each run on what its
+provenance names and its rerun verified, and the `recovery` and `restart`
+groups beneath them ([storage-durability.md](storage-durability.md#what-was-exercised)).
 
 **The candle reader's own capability, `strategy.python_reader`, has ALG-530
 for its evidence,** the parity run that reads the goldens' candles out of

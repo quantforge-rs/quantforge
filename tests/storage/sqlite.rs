@@ -1,7 +1,8 @@
-//! The SQLite store under the shared conformance suite, and the raw view
-//! of its database the suite reads through `rusqlite`.
+//! The SQLite store under the shared conformance suite, the raw view of
+//! its database the suite reads through `rusqlite`, and stores starting
+//! together on a new file.
 
-use quantforge::{CandleStore, SqliteStore};
+use quantforge::{CandleStore, SqliteStore, StorageError};
 use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use std::any::Any;
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::conformance::{self, Backend, Bounded, Fixture, Raw};
+use crate::faults::Unopenable;
 
 /// A `SqliteStore` on a file of its own in a temporary directory.
 pub struct Sqlite;
@@ -118,6 +120,26 @@ impl Raw for SqliteRaw {
 
     /// A store opens a connection per call, so none outlives its call.
     fn end_connections(&self) {}
+
+    fn refuse_connections(&self) -> Box<dyn Any> {
+        Box::new(Unopenable::at(&self.0))
+    }
+
+    /// Dropped, the connection rolls the transaction back, as a writer's
+    /// dying process leaves it to recovery.
+    fn hold_uncommitted(&self, sql: &str) -> Box<dyn Any> {
+        let connection = self.connection();
+        connection
+            .execute_batch(&format!("BEGIN IMMEDIATE; {sql}"))
+            .expect("the uncommitted writes");
+        Box::new(connection)
+    }
+
+    fn restart_server(&self, _crash: bool) {}
+
+    fn server_start(&self) -> Option<String> {
+        None
+    }
 }
 
 impl Bounded for SqliteStore {
@@ -162,6 +184,50 @@ fn execution() {
 }
 
 #[test]
+fn recovery() {
+    conformance::recovery::<Sqlite>();
+}
+
+#[test]
+fn restart() {
+    conformance::restart::<Sqlite>();
+}
+
+#[test]
 fn durability() {
     conformance::durability::<Sqlite>();
+}
+
+/// Stores opening a new file at once, as processes started together do,
+/// create its schema once: every `init` answers, the chain runs once, and
+/// the store has one record.
+#[test]
+fn stores_starting_together_create_the_schema_once() {
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let path = tempdir.path().join("market.sqlite");
+    let stores: Vec<SqliteStore> = (0..8).map(|_| SqliteStore::new(&path)).collect();
+    let barrier = std::sync::Barrier::new(stores.len());
+    let outcomes: Vec<Result<(), StorageError>> = std::thread::scope(|scope| {
+        let started: Vec<_> = stores
+            .iter()
+            .map(|store| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    CandleStore::init(store)
+                })
+            })
+            .collect();
+        started
+            .into_iter()
+            .map(|thread| thread.join().expect("a store's thread"))
+            .collect()
+    });
+    for outcome in &outcomes {
+        assert!(outcome.is_ok(), "{outcome:?}");
+    }
+    let raw = SqliteRaw(path);
+    let count = |table: &str| raw.select(&format!("SELECT CAST(COUNT(*) AS TEXT) FROM {table}"));
+    assert_eq!(count("schema_migrations"), [[Some("1".to_string())]]);
+    assert_eq!(count("store_control"), [[Some("1".to_string())]]);
 }

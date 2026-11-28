@@ -12,7 +12,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use tracing::error;
 
 use super::Jobs;
-use super::queue::patiently;
+use super::queue::{Patience, patiently};
 use super::results::damaged;
 use crate::model::{JobId, ResultHash};
 use crate::protocol::jobs::{Divergence, ResultComparison, ResultRef};
@@ -44,7 +44,7 @@ pub(super) async fn compare(
         .cloned()
         .collect();
     let (id, differing, held) = (job_id.clone(), Arc::new(differing), Arc::clone(&slot));
-    let stored: Vec<(String, Vec<u8>)> = patiently(jobs, move |store| {
+    let stored: Vec<(String, Vec<u8>)> = patiently(jobs, Patience::Attempts, move |store| {
         let _held = &held;
         differing
             .iter()

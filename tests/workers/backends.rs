@@ -160,7 +160,7 @@ pub(crate) async fn upload(address: SocketAddr, bundle: &Bundle) -> ContentHash 
 
 /// Submits a job over the bars from `T` to `T + last` minutes, and answers
 /// its ID.
-async fn submit(address: SocketAddr, hash: &ContentHash, last: i64) -> String {
+pub(crate) async fn submit(address: SocketAddr, hash: &ContentHash, last: i64) -> String {
     let body = json!({
         "bundle": hash.to_string(),
         "data": {
@@ -660,7 +660,7 @@ on_each_backend!(
 #[cfg(feature = "postgres")]
 #[allow(dead_code, reason = "the storage tests use the rest of it")]
 #[path = "../storage/postgres/server.rs"]
-mod server_helpers;
+pub(crate) mod server_helpers;
 
 /// The store on a database of its own on the server
 /// `QUANTFORGE_TEST_POSTGRES_URL` names, with the server's pool.
