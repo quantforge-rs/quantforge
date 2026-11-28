@@ -164,9 +164,18 @@ async fn a_server_whose_store_goes_away_loses_and_repeats_no_job<B: Losable>(bac
     let (status, body) = get(address, "/v1/markets").await;
     assert_eq!(status, 503, "{body}");
     assert_eq!(body["error"]["code"], "unavailable");
-    // The running job's worker ends meanwhile; its end waits for the store.
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    assert!(pool.pool.running().is_empty(), "the worker is done");
+    // The running job's worker ends meanwhile, and its end waits for the
+    // store: the store stays away until the worker is done, and a while
+    // after, which no assertion depends on.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !pool.pool.running().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the running job's worker never ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
     drop(away);
 
     let state = ended(address, &running).await;

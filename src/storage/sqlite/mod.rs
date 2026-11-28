@@ -137,9 +137,7 @@ impl SqliteStore {
         }
         let connection = Connection::open(&self.path).map_err(failed)?;
         wait::at_most(&connection, self.lock_wait, self.waits).map_err(failed)?;
-        connection
-            .pragma_update(None, "journal_mode", "WAL")
-            .map_err(failed)?;
+        wait::into_wal(&connection).map_err(failed)?;
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(failed)?;

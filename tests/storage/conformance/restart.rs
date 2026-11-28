@@ -106,9 +106,21 @@ where
     let (first, second) = (job(1, hash), job(2, hash));
     store.submit_job(&first).expect("a job");
     store.submit_job(&second).expect("a job");
+    let job_ids = [&first.job_id, &second.job_id];
+    let before_restart = told(store, &run.run_id, &job_ids);
     let started = raw.server_start();
     raw.restart_server(false);
     restarted(raw, &started);
+    assert_eq!(
+        told(store, &run.run_id, &job_ids),
+        before_restart,
+        "the store that saw the clean restart"
+    );
+    assert_eq!(
+        told(&(fixture.reopen)(), &run.run_id, &job_ids),
+        before_restart,
+        "a store opened after the clean restart"
+    );
 
     // After it, before a crash: another event, a closed trade and a new
     // state, and the first job run to its end, provenance and log first.
@@ -151,7 +163,6 @@ where
             .expect("an end")
     );
 
-    let job_ids = [&first.job_id, &second.job_id];
     let before = told(store, &run.run_id, &job_ids);
     let migrations = rows(raw, "schema_migrations");
     let started = raw.server_start();

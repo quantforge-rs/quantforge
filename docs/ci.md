@@ -162,13 +162,14 @@ the same server. After the tests, `scripts/postgres-test-servers.sh
 leftovers` fails the leg if a server holds any database or role beyond the
 image's own.
 
-Two things stay off CI:
-- **The server-crash test** (`crash::postgres::acknowledged_writes_survive_the_server_crashing`)
-  stops the server with `pg_ctl` and needs its data directory, so it runs on
-  demand ([storage-conformance.md](storage-conformance.md#postgresql)).
-- **PostgreSQL on macOS and Windows:** GitHub runs service containers on
-  Linux only, so the `wheel` legs there test the candle reader on SQLite
-  alone.
+**A test that stops or crashes a server runs on the restart server alone**,
+as `crash::postgres::acknowledged_writes_survive_the_server_crashing` has
+since QUA-114; until then it stopped the shared server with `pg_ctl` and ran
+on demand.
+
+One thing stays off CI: **PostgreSQL on macOS and Windows.** GitHub runs
+service containers on Linux only, so the `wheel` legs there test the candle
+reader on SQLite alone.
 
 ## The workers' sandbox
 

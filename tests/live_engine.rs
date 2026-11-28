@@ -1386,6 +1386,52 @@ async fn a_live_order_event_whose_answer_was_lost_is_looked_for_and_not_journale
 }
 
 #[tokio::test]
+async fn a_live_order_event_with_no_id_whose_answer_was_lost_is_left_to_reconcile_not_appended_twice()
+ {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let journal = LosingAnswers {
+        inner: &store,
+        lose: Mutex::new(Some("append_order_event")),
+    };
+    // A fill the venue reported with neither ID: nothing to look it up by.
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: ExchangeOrder {
+            order_id: None,
+            client_order_id: None,
+            ..live_fill(&poll_bar)
+        },
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let error = engine
+        .run(&engine_config(ExecutionMode::Live, "run-lost-unnamed"))
+        .await
+        .expect_err("an event that cannot be found");
+    assert_eq!(
+        error.to_string(),
+        "invalid state: order executed but journaling the order event failed (invalid \
+         argument: its first append's outcome is unknown, and the order carries no ID to find \
+         its event by); reconcile manually with `monitor status`"
+    );
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
+    let events = store
+        .list_order_events("run-lost-unnamed", 10)
+        .expect("events");
+    assert_eq!(events.len(), 1, "the event that landed, and no second one");
+    let state = store
+        .load_run_state("run-lost-unnamed")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+}
+
+#[tokio::test]
 async fn a_closed_trade_whose_answer_was_lost_is_looked_for_and_not_journaled_twice() {
     let (anchor, warmup, poll_bar) = timeline(Decimal::from(9_000));
     let tempdir = tempdir().expect("tempdir");

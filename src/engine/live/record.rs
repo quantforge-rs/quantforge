@@ -102,8 +102,20 @@ impl<'a> FillJournal<'a> {
             let answer = match first.take() {
                 Some(answer) => answer,
                 None => {
-                    if unknown && self.holds_event(run_id, order)? {
-                        return Ok(());
+                    if unknown {
+                        // Without an ID the event cannot be told from
+                        // another, so it is never found: it is not appended
+                        // again but left to reconcile.
+                        if order.client_order_id.is_none() && order.order_id.is_none() {
+                            return Err(StorageError::InvalidArgument(
+                                "its first append's outcome is unknown, and the order carries \
+                                 no ID to find its event by"
+                                    .to_string(),
+                            ));
+                        }
+                        if self.holds_event(run_id, order)? {
+                            return Ok(());
+                        }
                     }
                     self.store.append_order_event(run_id, order)
                 }

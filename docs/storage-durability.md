@@ -208,9 +208,15 @@ however often they are made, as `recovery.asked_again_lands_once` holds:
   trade, until the store takes each, pausing longer each time up to 8 s,
   and only the operator's Ctrl-C ends the wait. An append whose outcome was
   unknown is looked for among the run's newest before it is made again,
-  since an append made twice is two rows. The order itself is never part of
-  what is made again. A run stopped before the store took its position fails
-  naming the order, which its journal then does not hold.
+  since an append made twice is two rows; an event with no ID to look for
+  is not appended again but left to reconcile. The order itself is never
+  part of what is made again. A run stopped before the store took its
+  position fails naming the order, which its journal then does not hold.
+  The look cannot close every window: a PostgreSQL client gives up on a
+  call at its deadline without waiting for the server, so a commit the
+  server finishes after the look is written twice. That is a duplicate row
+  in the journal, never a second order; appends that land once by their
+  order's ID are QUA-555's.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other

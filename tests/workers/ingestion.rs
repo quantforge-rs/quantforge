@@ -79,6 +79,19 @@ fn write_until_stopped<S: CandleStore + SegmentStore>(
     }
 }
 
+/// Once the writer has done `at_least` rounds, within a minute.
+async fn written(rounds: &AtomicUsize, at_least: usize) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while rounds.load(Ordering::SeqCst) < at_least {
+        assert!(
+            Instant::now() < deadline,
+            "the writer did {} rounds in a minute",
+            rounds.load(Ordering::SeqCst)
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// Submits a job of the bundle named `hash` over the stored range, and
 /// answers its ID.
 async fn submit_over_the_range(address: std::net::SocketAddr, hash: &ContentHash) -> String {
@@ -124,7 +137,9 @@ async fn jobs_started_while_candles_are_written_run_on_what_their_provenance_nam
         std::thread::spawn(move || write_until_stopped(&store, &stop, &rounds))
     };
     let mut jobs = Vec::new();
-    for _ in 0..JOBS {
+    for n in 0..JOBS {
+        // Each job starts after another round, so writes run among them.
+        written(&rounds, n + 1).await;
         let job = submit_over_the_range(address, &hash).await;
         let state = ended(address, &job).await;
         assert_eq!(state["kind"], "succeeded", "{state}");
