@@ -136,22 +136,21 @@ async fn jobs_started_while_candles_are_written_run_on_what_their_provenance_nam
         let (stop, rounds, store) = (Arc::clone(&stop), Arc::clone(&rounds), backend.store());
         std::thread::spawn(move || write_until_stopped(&store, &stop, &rounds))
     };
-    let mut jobs = Vec::new();
-    for n in 0..JOBS {
-        // Each job starts after another round, so writes run among them.
-        written(&rounds, n + 1).await;
+    // How many rounds the writer had done when the job before ended. The
+    // next round may have begun before that, so a job waits for the one
+    // after it: a whole round falls between any two jobs, and after the last.
+    let (mut jobs, mut done) = (Vec::new(), 0);
+    for _ in 0..JOBS {
+        written(&rounds, done + 2).await;
         let job = submit_over_the_range(address, &hash).await;
         let state = ended(address, &job).await;
         assert_eq!(state["kind"], "succeeded", "{state}");
         jobs.push(job);
+        done = rounds.load(Ordering::SeqCst);
     }
+    written(&rounds, done + 2).await;
     stop.store(true, Ordering::SeqCst);
     writer.join().expect("the writer");
-    let rounds = rounds.load(Ordering::SeqCst);
-    assert!(
-        rounds >= JOBS,
-        "the writer wrote {rounds} rounds while the jobs ran"
-    );
 
     for job in &jobs {
         let recorded = provenance(address, job).await;

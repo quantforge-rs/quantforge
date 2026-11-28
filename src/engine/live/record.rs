@@ -1,10 +1,11 @@
 //! What a filled order leaves in its run's journal: the run's state with
 //! the position the fill left, the order event, and for an exit the closed
 //! trade. Each is written until the store takes it. A store that cannot
-//! answer is waited out, and only the operator's Ctrl-C ends the wait; a
-//! write whose outcome is unknown is found out before it is made again, so
-//! nothing is journaled twice; and the order is never sent again, only its
-//! journal written again (`docs/storage-durability.md`, "Retrying").
+//! answer is waited out, and only the operator's Ctrl-C ends the wait; an
+//! append whose outcome is unknown is looked for before it is made again,
+//! though one that the PostgreSQL server commits after the look is then
+//! journaled twice; and the order is never sent again, only its journal
+//! written again (`docs/storage-durability.md`, "Retrying").
 
 use std::fmt;
 use std::time::Duration;

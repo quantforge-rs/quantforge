@@ -194,8 +194,9 @@ twice. The closure holds storage calls and nothing else: an exchange request
 inside it would be sent again. No caller uses it yet: no race between writers
 has ever ended in `conflict` ([what was exercised](#what-was-exercised)).
 
-Two callers make writes again of their own, and only writes that land once
-however often they are made, as `recovery.asked_again_lands_once` holds:
+Two callers make writes again of their own: writes that land once however
+often they are made, as `recovery.asked_again_lands_once` holds, and for a
+live run also appends, which are looked for first:
 
 - **A server's job** waits for a store that cannot answer as it starts or
   ends, asking again a second apart until the store answers or the server
