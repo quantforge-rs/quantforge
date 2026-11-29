@@ -69,7 +69,7 @@ pub(super) async fn read_bars(
 ) -> Result<Option<Bars>, Fault> {
     let (start, end) = (selection.start_open_ms, selection.end_open_ms);
     let planned = market.clone();
-    let plan = patiently(jobs, Patience::UntilStopped, move |store| {
+    let plan = patiently(jobs, Patience::UntilStopped(cancel), move |store| {
         store
             .resolve_segments(&planned, start, end)
             .map_err(|failure| Refusal::storage("planning a job's range", failure))
@@ -144,7 +144,8 @@ pub(super) async fn read_bars(
 /// was sent meanwhile. Each call holds `slot`, a rerun's, until it ends:
 /// a rerun's handler is dropped when its client hangs up, while a job's
 /// own task outlives its calls. A rerun, whose client waits for it, asks a
-/// store that cannot answer ten times; a job asks until it answers.
+/// store that cannot answer ten times; a job asks until it answers or its
+/// signal is sent.
 pub(super) async fn read_segments(
     jobs: &Jobs,
     hashes: &[SegmentHash],
@@ -153,7 +154,7 @@ pub(super) async fn read_segments(
 ) -> Result<Option<Vec<Result<Vec<Candle>, SegmentFault>>>, Refusal> {
     let patience = match slot {
         Some(_) => Patience::Attempts,
-        None => Patience::UntilStopped,
+        None => Patience::UntilStopped(cancel),
     };
     let mut opened = Vec::with_capacity(hashes.len());
     for chunk in hashes.chunks(SEGMENTS_PER_CALL) {
@@ -199,7 +200,7 @@ async fn read_candles(
             return Ok(None);
         }
         let market = market.clone();
-        let chunk = patiently(jobs, Patience::UntilStopped, move |store| {
+        let chunk = patiently(jobs, Patience::UntilStopped(cancel), move |store| {
             store
                 .load_candles(
                     &market,

@@ -199,11 +199,12 @@ often they are made, as `recovery.asked_again_lands_once` holds, and for a
 live run also appends, which are looked for first:
 
 - **A server's job** waits for a store that cannot answer as it starts or
-  ends, asking again a second apart until the store answers or the server
-  stops. It asks again after an unknown outcome too: a job's end ends only a
-  running job, and its provenance and its log are each recorded once, so the
-  call made again finds out what the first one did. A rerun, whose client
-  waits for its answer, asks ten times.
+  ends, asking again a second apart until the store answers, the server
+  stops or the job is cancelled; a cancelled job gives up then, and its
+  slot goes to the next job. It asks again after an unknown outcome too: a
+  job's end ends only a running job, and its provenance and its log are
+  each recorded once, so the call made again finds out what the first one
+  did. A rerun, whose client waits for its answer, asks ten times.
 - **A live run whose order has filled** (`trade run`, `trade close`) writes
   what the fill left, the run's position, its order event and a closed
   trade, until the store takes each, pausing longer each time up to 8 s,
@@ -281,7 +282,7 @@ crash and a database crash, and say nothing of the last two.
 | A write made again after its answer was lost, both backends | `recovery.asked_again_lands_once`; a job's writes whose answers are lost, before or after they land (`src/server/tests/outages.rs`) | Candles, a run's state, a job's end, its log and its provenance land once; an append made again is a second row |
 | A live order filling as its store goes away, both backends | The venue stub filling the order as the store stops taking calls for 2.5 s (`tests/live_engine.rs`), and the binary stopped with Ctrl-C meanwhile (`tests/e2e/outages.rs`) | One order sent; once the store is back, the position and its event recorded once, and a run resumed from before the fill's bar sends nothing more; a run stopped first fails naming the order |
 | A server's store goes away while a job runs and another waits, both backends | A SQLite file that cannot be opened, and PostgreSQL crashed and held down (`tests/workers/outages.rs`); `serve run` through a crash (`tests/e2e/outages.rs`) | `503` while it is away; the finished job served as it was, the running one ended once the store is back, its log kept, and the queued one run once; within the pool's 8 connections, and none left, nor any worker, once the server stops |
-| A job's store away past ten tries, its answers lost, its server stopping meanwhile | `src/server/tests/outages.rs` | The job waits and succeeds once; a write asked again lands once; a server that stops gives up at once, leaving the job for the next start to fail |
+| A job's store away past ten tries, its answers lost, the job cancelled or its server stopping meanwhile | `src/server/tests/outages.rs` | The job waits and succeeds once; a write asked again lands once; a job cancelled while its provenance, its log or its end cannot be written gives up, stays `cancelled`, and its slot goes to the next job; a server that stops gives up at once, leaving the job for the next start to fail |
 | Candles written while jobs start, both backends | A writer correcting a candle in every window and refreshing round after round (`tests/workers/ingestion.rs`) | Every segment a job's provenance names opens under its name, and every rerun is verified |
 
 The settings in force in the runs of 2026-11-28, as the stores read them

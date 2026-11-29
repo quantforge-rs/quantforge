@@ -1,14 +1,18 @@
 //! A job's store calls while its store cannot answer: a job waits out a
 //! store that is out of time for longer than ten tries took, as it starts
 //! and as it ends; a write whose answer was lost is asked again and lands
-//! once, whether or not the lost call had written it; and a server that
-//! stops while its store cannot answer gives up at once, leaving the job
-//! running in the store for the next start to fail.
+//! once, whether or not the lost call had written it; a job cancelled
+//! while its store cannot answer gives up at once and lets its slot go to
+//! the next job; and a server that stops while its store cannot answer
+//! gives up at once, leaving the job running in the store for the next
+//! start to fail.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
+
+use axum::extract::{Path, State};
 
 use super::jobs::runtime;
 use super::queue::queued;
@@ -160,6 +164,56 @@ async fn a_job_write_whose_answer_was_lost_is_asked_again_and_lands_once() {
             jobs.stop().await;
         }
     }
+}
+
+#[tokio::test]
+async fn a_job_cancelled_while_its_store_cannot_answer_lets_its_slot_go_to_the_next() {
+    for call in ["record_provenance", "store_job_log", "finish_job"] {
+        let bed = Bed::new();
+        let (first, next) = (queued(&bed), queued(&bed));
+        let worker = Counted::default();
+        // The store never takes the call, and answers every other one, the
+        // cancel among them.
+        let lapses = [(call, Lapse::OutOfTime); 1_000];
+        let store = Faulty::lapsing(bed.store.within(Duration::from_secs(2)), &lapses);
+        let jobs = one_at_a_time(store, worker.clone());
+        assert_eq!(jobs.start().await.expect("a started queue"), 0);
+        let reached = || match call {
+            "record_provenance" => phase(&bed, &first) == JobPhase::Running,
+            _ => worker.runs() == 1,
+        };
+        within("the call", async {
+            while !reached() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        // Past a try or two of the call.
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        let path = Ok(Path(first.as_str().to_string()));
+        let cancelled = crate::server::jobs::cancel(State(jobs.clone()), path).await;
+        assert_eq!(cancelled.expect("a cancel").status(), 200, "{call}");
+        within(
+            &format!("start of the next job, the first's {call} cancelled"),
+            async {
+                while phase(&bed, &next) == JobPhase::Queued {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            },
+        )
+        .await;
+        assert_eq!(phase(&bed, &first), JobPhase::Cancelled, "{call}");
+        jobs.stop().await;
+    }
+}
+
+/// The job's phase, as the bed's store holds it.
+fn phase(bed: &Bed, job_id: &JobId) -> JobPhase {
+    bed.store
+        .job(job_id)
+        .expect("a read")
+        .expect("the job")
+        .phase
 }
 
 #[tokio::test]
