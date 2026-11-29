@@ -278,15 +278,23 @@ where
         match patience {
             // A job whose signal was sent gives up, and lets its slot go:
             // a cancel is in the store already, and a stop sends the
-            // signal too.
+            // signal too. Its first try is made all the same, so that a
+            // stopping server's job still writes how it ended when the
+            // store can take it.
             Patience::UntilStopped(signal) if signal.is_cancelled() => return Err(refusal),
             // A server that stops gives up at once, so that its stop never
-            // waits on a store that cannot answer.
-            Patience::UntilStopped(_) => tokio::select! {
-                biased;
-                _ = stopping.wait_for(|stopping| *stopping) => return Err(refusal),
-                () = tokio::time::sleep(RETRY) => {}
-            },
+            // waits on a store that cannot answer; a signal sent while the
+            // job waited ends the wait without another try.
+            Patience::UntilStopped(signal) => {
+                tokio::select! {
+                    biased;
+                    _ = stopping.wait_for(|stopping| *stopping) => return Err(refusal),
+                    () = tokio::time::sleep(RETRY) => {}
+                }
+                if signal.is_cancelled() {
+                    return Err(refusal);
+                }
+            }
             Patience::Attempts if attempts < ATTEMPTS => tokio::time::sleep(RETRY).await,
             Patience::Attempts => return Err(refusal),
         }

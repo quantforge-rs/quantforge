@@ -2,10 +2,10 @@
 //! store that is out of time for longer than ten tries took, as it starts
 //! and as it ends; a write whose answer was lost is asked again and lands
 //! once, whether or not the lost call had written it; a job cancelled
-//! while its store cannot answer gives up at once and lets its slot go to
-//! the next job; and a server that stops while its store cannot answer
-//! gives up at once, leaving the job running in the store for the next
-//! start to fail.
+//! while its store cannot answer gives up without asking it again and lets
+//! its slot go to the next job; and a server that stops while its store
+//! cannot answer gives up at once, leaving the job running in the store for
+//! the next start to fail.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -34,17 +34,64 @@ pub(super) enum Lapse {
     LostBefore,
 }
 
-/// `write`'s answer, or what the first of `lapses` does instead when it
-/// names `call`.
+/// What some of a job's writes do instead of answering as the store's own:
+/// shared with the test that planned them, which can count those taken.
+#[derive(Clone, Default)]
+pub(super) struct Lapses(Arc<Mutex<Planned>>);
+
+#[derive(Default)]
+struct Planned {
+    /// The job whose writes lapse, or none for every job's.
+    job: Option<JobId>,
+    /// What the next writes do, in order, each with the call it names.
+    next: VecDeque<(&'static str, Lapse)>,
+    /// How many have been taken.
+    taken: usize,
+}
+
+impl Lapses {
+    /// `lapses`, taken one by one in order by any job's writes, each when
+    /// its call is the one named.
+    pub(super) fn of(lapses: &[(&'static str, Lapse)]) -> Self {
+        Self::planned(None, lapses)
+    }
+
+    /// `lapses`, taken by `job`'s writes alone.
+    pub(super) fn of_job(job: &JobId, lapses: &[(&'static str, Lapse)]) -> Self {
+        Self::planned(Some(job.clone()), lapses)
+    }
+
+    fn planned(job: Option<JobId>, lapses: &[(&'static str, Lapse)]) -> Self {
+        let next = lapses.iter().copied().collect();
+        Self(Arc::new(Mutex::new(Planned {
+            job,
+            next,
+            taken: 0,
+        })))
+    }
+
+    /// How many have been taken so far.
+    pub(super) fn taken(&self) -> usize {
+        self.0.lock().expect("the lapses").taken
+    }
+}
+
+/// `write`'s answer, or what the next of `lapses` does instead when it
+/// names `call` and `job` is one whose writes lapse.
 pub(super) fn lapsed<T>(
-    lapses: &Mutex<VecDeque<(&'static str, Lapse)>>,
+    lapses: &Lapses,
     call: &str,
+    job: &JobId,
     write: impl FnOnce() -> Result<T, StorageError>,
 ) -> Result<T, StorageError> {
     let lapse = {
-        let mut lapses = lapses.lock().expect("the lapses");
-        match lapses.front() {
-            Some((named, _)) if *named == call => lapses.pop_front().map(|(_, lapse)| lapse),
+        let mut planned = lapses.0.lock().expect("the lapses");
+        let lapsing = planned.job.as_ref().is_none_or(|only| only == job);
+        match planned.next.front() {
+            Some((named, _)) if lapsing && *named == call => {
+                planned.taken += 1;
+                planned.next.pop_front().map(|(_, lapse)| lapse)
+            }
             _ => None,
         }
     };
@@ -172,27 +219,24 @@ async fn a_job_cancelled_while_its_store_cannot_answer_lets_its_slot_go_to_the_n
         let bed = Bed::new();
         let (first, next) = (queued(&bed), queued(&bed));
         let worker = Counted::default();
-        // The store never takes the call, and answers every other one, the
-        // cancel among them.
-        let lapses = [(call, Lapse::OutOfTime); 1_000];
-        let store = Faulty::lapsing(bed.store.within(Duration::from_secs(2)), &lapses);
+        // The store never takes the first job's call, and answers every
+        // other one, the cancel and the next job's calls among them.
+        let lapses = Lapses::of_job(&first, &[(call, Lapse::OutOfTime); 1_000]);
+        let store = Faulty::lapsing_as(bed.store.within(Duration::from_secs(2)), lapses.clone());
         let jobs = one_at_a_time(store, worker.clone());
         assert_eq!(jobs.start().await.expect("a started queue"), 0);
-        let reached = || match call {
-            "record_provenance" => phase(&bed, &first) == JobPhase::Running,
-            _ => worker.runs() == 1,
-        };
-        within("the call", async {
-            while !reached() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+        // A refused try answers at once, and the job waits a second before
+        // the next: the cancel comes in that wait.
+        within("a try of the call", async {
+            while lapses.taken() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await;
-        // Past a try or two of the call.
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
         let path = Ok(Path(first.as_str().to_string()));
         let cancelled = crate::server::jobs::cancel(State(jobs.clone()), path).await;
         assert_eq!(cancelled.expect("a cancel").status(), 200, "{call}");
+        let tried = lapses.taken();
         within(
             &format!("start of the next job, the first's {call} cancelled"),
             async {
@@ -203,6 +247,8 @@ async fn a_job_cancelled_while_its_store_cannot_answer_lets_its_slot_go_to_the_n
         )
         .await;
         assert_eq!(phase(&bed, &first), JobPhase::Cancelled, "{call}");
+        // The wait ended with the cancel: the store was not asked again.
+        assert_eq!(lapses.taken(), tried, "{call}: a try after the cancel");
         jobs.stop().await;
     }
 }
