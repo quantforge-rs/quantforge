@@ -270,6 +270,12 @@ with REAL orders via https://testnet.binance.vision/
 re-run with --yes to confirm, or use --mode dry-run
 ```
 
+An order that fills is recorded before the run goes on. If the store cannot
+take what the fill left, the run waits for it, trying again with longer pauses,
+and never sends the order a second time. Stopped with Ctrl-C meanwhile, it
+fails naming the order, which its journal then does not hold: reconcile it with
+`monitor status` before resuming the run.
+
 ### 👀 Monitor and intervene
 
 Every `monitor` command signs its requests, so it needs

@@ -1,8 +1,9 @@
 //! A store that fails, or stalls until released, or lists its markets
 //! backwards, or finds itself out of time for its first candle reads or
 //! for some reads of a job, or holds back or loses the write of a job's
-//! log, or holds back one kind of read, on demand, and otherwise answers as
-//! the store it wraps: for what no real store does on cue.
+//! log, or holds back one kind of read, or lets a job's writes lapse, on
+//! demand, and otherwise answers as the store it wraps: for what no real
+//! store does on cue.
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender};
@@ -14,6 +15,8 @@ use crate::model::{
     TimestampMs,
 };
 use crate::ports::{CandleQuery, CandleStore, JobStore, SegmentStore, StorageError};
+
+use super::outages::{Lapse, Lapses, lapsed};
 
 /// A store that fails, stalls or lists backwards on demand; otherwise it
 /// answers as the store it wraps.
@@ -33,6 +36,9 @@ pub(super) struct Faulty<S> {
     loses_logs: bool,
     /// A stall for each call of the read named, and no other call.
     read_stall: Option<(&'static str, Stall)>,
+    /// What the next of a job's writes do instead of answering, in order,
+    /// each with the call it names.
+    lapses: Lapses,
 }
 
 /// A stall: a call says it began, then waits until released.
@@ -53,6 +59,22 @@ impl<S> Faulty<S> {
             busy_jobs: Mutex::new((0, 0)),
             loses_logs: false,
             read_stall: None,
+            lapses: Lapses::default(),
+        }
+    }
+
+    /// A store whose job writes lapse as `lapses` says, one by one in
+    /// order, each when its call is the one named.
+    pub(super) fn lapsing(inner: S, lapses: &[(&'static str, Lapse)]) -> Self {
+        Self::lapsing_as(inner, Lapses::of(lapses))
+    }
+
+    /// A store whose job writes lapse as `lapses` says, which it shares
+    /// with the test that planned them.
+    pub(super) fn lapsing_as(inner: S, lapses: Lapses) -> Self {
+        Self {
+            lapses,
+            ..Self::wrapping(inner)
         }
     }
 
@@ -298,7 +320,9 @@ impl<S: JobStore> JobStore for Faulty<S> {
         finished_at_ms: TimestampMs,
     ) -> Result<bool, StorageError> {
         self.fault()?;
-        self.inner.finish_job(job_id, outcome, finished_at_ms)
+        lapsed(&self.lapses, "finish_job", job_id, || {
+            self.inner.finish_job(job_id, outcome, finished_at_ms)
+        })
     }
 
     fn load_result(&self, hash: &ResultHash) -> Result<Option<Vec<u8>>, StorageError> {
@@ -320,7 +344,9 @@ impl<S: JobStore> JobStore for Faulty<S> {
         if self.loses_logs {
             return Err(StorageError::Other("no room for a log".into()));
         }
-        self.inner.store_job_log(job_id, log_json, stored_at_ms)
+        lapsed(&self.lapses, "store_job_log", job_id, || {
+            self.inner.store_job_log(job_id, log_json, stored_at_ms)
+        })
     }
 
     fn job_log(&self, job_id: &JobId) -> Result<Option<String>, StorageError> {
@@ -335,8 +361,10 @@ impl<S: JobStore> JobStore for Faulty<S> {
         recorded_at_ms: TimestampMs,
     ) -> Result<bool, StorageError> {
         self.fault()?;
-        self.inner
-            .record_provenance(job_id, provenance, recorded_at_ms)
+        lapsed(&self.lapses, "record_provenance", job_id, || {
+            self.inner
+                .record_provenance(job_id, provenance, recorded_at_ms)
+        })
     }
 
     fn provenance(&self, job_id: &JobId) -> Result<Option<ProvenanceRecord>, StorageError> {

@@ -417,6 +417,7 @@ src/
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills, rounding, notional and dust rules
+│       ├── record.rs           FillJournal: what a filled order leaves in the journal, written until the store takes it, never by sending the order again
 │       └── state.rs            run identity: create, resume, and resume checks
 ├── automation/                 automation on external signals: the policy service, the signal service and the ledger
 │   ├── mod.rs                  what the module is for, and the re-exports
@@ -503,6 +504,7 @@ src/
         ├── markets.rs          every stored market, in order, with its span
         ├── queries.rs          the queries refused before the store is asked anything
         ├── queue.rs            a job that waits out a busy store as it starts, and a log stored before its end is said
+        ├── outages.rs          a job that waits out its store however long, writes asked again after a lost answer, and a stop that gives up at once
         ├── backtesting.rs      three days of candles, two packed, and a worker that backtests what it is handed
         ├── provenance.rs       a job's bars from its segments and those packed for it, and the provenance route
         ├── reruns.rs           a rerun verified after corrections, three that diverge, one that fails, one stopped unasked, one waiting for a slot, and a stop

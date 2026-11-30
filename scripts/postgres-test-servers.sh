@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # The PostgreSQL servers the tests run against (docs/ci.md): one that also
-# serves TLS to `localhost`, under a CA made for the run, and a weak one,
-# with fsync off, whose refusal the durability tests show. CI starts both
-# as service containers and runs `configure`; `start` runs the same two
-# locally with docker and prints the variables the tests read.
+# serves TLS to `localhost`, under a CA made for the run; a weak one, with
+# fsync off, whose refusal the durability tests show; and one that the
+# tests which stop or crash a server stop and crash, and no other test uses.
+# CI starts all three as service containers and runs `configure`; `start`
+# runs the same three locally with docker and prints the variables the
+# tests read.
 #
 #   eval "$(scripts/postgres-test-servers.sh start 16)"
 #   cargo test --all-features --locked
 #   scripts/postgres-test-servers.sh leftovers
 #   scripts/postgres-test-servers.sh stop
 #
-#   scripts/postgres-test-servers.sh configure <server> <weak> <tls directory>
+#   scripts/postgres-test-servers.sh configure <server> <weak> <restart> <tls directory>
 #   scripts/postgres-test-servers.sh leftovers <container>...
 #
 # Keep it bash 3.2 safe (macOS /bin/bash), like file-size-check.sh.
@@ -20,8 +22,10 @@ user=quant
 password=test-pw
 server_name=quantforge-test-postgres
 weak_name=quantforge-test-postgres-weak
+restart_name=quantforge-test-postgres-restart
 server_port=54329
 weak_port=54330
+restart_port=54331
 
 die() {
   echo "postgres-test-servers: $*" >&2
@@ -29,7 +33,7 @@ die() {
 }
 
 usage() {
-  sed -n '9,15p' "$0" >&2
+  sed -n '11,17p' "$0" >&2
   exit 2
 }
 
@@ -121,14 +125,16 @@ weaken() {
 }
 
 configure() {
-  local server=$1 weak=$2 dir=$3
+  local server=$1 weak=$2 restart=$3 dir=$4
   wait_ready "$server"
   wait_ready "$weak"
+  wait_ready "$restart"
   make_certificates "$dir"
   serve_tls "$server" "$dir"
   weaken "$weak"
   echo "server: $(sql "$server" -c 'SHOW server_version'), TLS on" >&2
   echo "weak server: $(sql "$weak" -c 'SHOW server_version'), fsync off" >&2
+  echo "restart server: $(sql "$restart" -c 'SHOW server_version'), for the tests to crash" >&2
 }
 
 # fails, naming them, on any database or role a test left on the servers
@@ -154,18 +160,21 @@ leftovers() {
 
 start() {
   local major=$1 dir=$2 name port
-  docker rm -f "$server_name" "$weak_name" > /dev/null 2>&1 || true
-  for name in "$server_name" "$weak_name"; do
+  docker rm -f "$server_name" "$weak_name" "$restart_name" > /dev/null 2>&1 || true
+  for name in "$server_name" "$weak_name" "$restart_name"; do
     port=$server_port
     [ "$name" = "$weak_name" ] && port=$weak_port
+    [ "$name" = "$restart_name" ] && port=$restart_port
     docker run -d --name "$name" -e POSTGRES_USER="$user" -e POSTGRES_PASSWORD="$password" \
       -e POSTGRES_DB=postgres -p "127.0.0.1:$port:5432" "postgres:$major" > /dev/null
   done
-  configure "$server_name" "$weak_name" "$dir"
+  configure "$server_name" "$weak_name" "$restart_name" "$dir"
   echo "export QUANTFORGE_TEST_POSTGRES_REQUIRED=1"
   echo "export QUANTFORGE_TEST_POSTGRES_URL='postgres://$user:$password@127.0.0.1:$server_port/postgres?sslmode=disable'"
   echo "export QUANTFORGE_TEST_POSTGRES_TLS_URL='postgres://$user:$password@localhost:$server_port/postgres?sslmode=verify-full&sslrootcert=$dir/ca.crt'"
   echo "export QUANTFORGE_TEST_POSTGRES_WEAK_URL='postgres://$user:$password@127.0.0.1:$weak_port/postgres?sslmode=disable'"
+  echo "export QUANTFORGE_TEST_POSTGRES_RESTART_URL='postgres://$user:$password@127.0.0.1:$restart_port/postgres?sslmode=disable'"
+  echo "export QUANTFORGE_TEST_POSTGRES_RESTART='docker:$restart_name'"
 }
 
 command=${1:-}
@@ -176,19 +185,19 @@ case "$command" in
     start "$2" "${temporary%/}/quantforge-test-postgres"
     ;;
   configure)
-    [ $# -eq 4 ] || usage
-    configure "$2" "$3" "$4"
+    [ $# -eq 5 ] || usage
+    configure "$2" "$3" "$4" "$5"
     ;;
   leftovers)
     shift
     if [ $# -eq 0 ]; then
-      set -- "$server_name" "$weak_name"
+      set -- "$server_name" "$weak_name" "$restart_name"
     fi
     leftovers "$@"
     ;;
   stop)
     [ $# -eq 1 ] || usage
-    docker rm -f "$server_name" "$weak_name" > /dev/null 2>&1 || true
+    docker rm -f "$server_name" "$weak_name" "$restart_name" > /dev/null 2>&1 || true
     ;;
   *)
     usage

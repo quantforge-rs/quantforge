@@ -836,11 +836,11 @@ fn the_released_credential_variable_names_are_no_longer_read() {
 // another market is refused before any request. The interval alone may
 // differ: it does not change what is sold.
 
-const CLOSE_RUN_ID: &str = "e2e-close-guard";
+pub(crate) const CLOSE_RUN_ID: &str = "e2e-close-guard";
 
 /// A live run on BTCUSDT 1m holding 0.01 BTC bought at 10_000, journaled
 /// the way `trade run` leaves an open position.
-fn seed_open_live_run(bed: &TestBed) -> BotRunState {
+pub(crate) fn seed_open_live_run(bed: &TestBed) -> BotRunState {
     let store = bed.store();
     let state = BotRunState {
         run_id: CLOSE_RUN_ID.to_string(),

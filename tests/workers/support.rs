@@ -109,6 +109,11 @@ impl Pool {
         (execution, log)
     }
 
+    /// The directory the pool keeps its scratch directories under.
+    pub(crate) fn parent(&self) -> &std::path::Path {
+        self._parent.path()
+    }
+
     /// The job's worker, once it runs one, waiting up to ten seconds.
     pub(crate) fn worker_of(&self, job: &str) -> u32 {
         until(&format!("a worker running {job}"), || {

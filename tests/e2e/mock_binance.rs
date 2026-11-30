@@ -139,6 +139,18 @@ impl RecordedRequest {
 struct ScenarioState {
     queues: HashMap<(String, String), VecDeque<CannedResponse>>,
     requests: Vec<RecordedRequest>,
+    hooks: Hooks,
+}
+
+/// What runs as a request of a route is served, before its answer goes,
+/// by (method, path).
+#[derive(Default)]
+struct Hooks(HashMap<(String, String), Box<dyn FnMut() + Send>>);
+
+impl std::fmt::Debug for Hooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
 }
 
 /// Per-test script: FIFO response queues keyed by (method, path).
@@ -160,6 +172,16 @@ impl Scenario {
             .entry((method.to_string(), path.to_string()))
             .or_default()
             .push_back(response);
+    }
+
+    /// Runs `hook` each time a request of `method` on `path` is served,
+    /// before its answer goes: for what befalls the client's world at that
+    /// moment, such as its store.
+    pub fn on_request(&mut self, method: &str, path: &str, hook: impl FnMut() + Send + 'static) {
+        self.state
+            .hooks
+            .0
+            .insert((method.to_string(), path.to_string()), Box::new(hook));
     }
 
     /// Queue an `exchangeInfo` payload.
@@ -241,6 +263,9 @@ fn respond(
         query,
         api_key,
     });
+    if let Some(hook) = state.hooks.0.get_mut(&(method.clone(), path.clone())) {
+        hook();
+    }
 
     if let Some(canned) = state
         .queues

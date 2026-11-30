@@ -38,6 +38,12 @@ mod boundary;
 mod conformance;
 mod crash;
 mod docs;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the other test binaries use the rest of it"
+)]
+mod faults;
 mod measure;
 mod migration;
 mod migration_execution;

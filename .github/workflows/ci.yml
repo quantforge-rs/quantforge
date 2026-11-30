@@ -112,13 +112,29 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      # stopped and crashed with docker by the tests that need a server to
+      # go away under them, and used by no other test
+      restart:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_USER: quant
+          POSTGRES_PASSWORD: test-pw
+          POSTGRES_DB: postgres
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U quant"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - name: servers
-        run: ./scripts/postgres-test-servers.sh configure "$SERVER" "$WEAK" "$RUNNER_TEMP/postgres-tls"
+        run: ./scripts/postgres-test-servers.sh configure "$SERVER" "$WEAK" "$RESTART" "$RUNNER_TEMP/postgres-tls"
         env:
           SERVER: ${{ job.services.postgres.id }}
           WEAK: ${{ job.services.weak.id }}
+          RESTART: ${{ job.services.restart.id }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: test
@@ -128,13 +144,16 @@ jobs:
           QUANTFORGE_TEST_POSTGRES_URL: postgres://quant:test-pw@127.0.0.1:5432/postgres?sslmode=disable
           QUANTFORGE_TEST_POSTGRES_TLS_URL: postgres://quant:test-pw@localhost:5432/postgres?sslmode=verify-full&sslrootcert=${{ runner.temp }}/postgres-tls/ca.crt
           QUANTFORGE_TEST_POSTGRES_WEAK_URL: postgres://quant:test-pw@127.0.0.1:5433/postgres?sslmode=disable
+          QUANTFORGE_TEST_POSTGRES_RESTART_URL: postgres://quant:test-pw@127.0.0.1:5434/postgres?sslmode=disable
+          QUANTFORGE_TEST_POSTGRES_RESTART: docker:${{ job.services.restart.id }}
           # the job workers' sandbox has to hold, as in checks on linux
           QUANTFORGE_TEST_SANDBOX_REQUIRED: "1"
       - name: nothing left behind
-        run: ./scripts/postgres-test-servers.sh leftovers "$SERVER" "$WEAK"
+        run: ./scripts/postgres-test-servers.sh leftovers "$SERVER" "$WEAK" "$RESTART"
         env:
           SERVER: ${{ job.services.postgres.id }}
           WEAK: ${{ job.services.weak.id }}
+          RESTART: ${{ job.services.restart.id }}
 
   # the one required check for the postgres legs, so a major added to or
   # dropped from the matrix needs no branch protection change. it runs even

@@ -91,6 +91,16 @@ fn execution() {
 }
 
 #[test]
+fn recovery() {
+    conformance::recovery::<Factory>();
+}
+
+#[test]
+fn restart() {
+    conformance::restart::<Factory>();
+}
+
+#[test]
 fn durability() {
     conformance::durability::<Factory>();
 }

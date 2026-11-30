@@ -549,6 +549,8 @@ fn the_conformance_doc_lists_every_scenario_and_check_with_its_statement() {
         ),
         ("races", races),
         ("durability", pairs(&[], conformance::durability::CHECKS)),
+        ("recovery", pairs(&[], conformance::recovery::CHECKS)),
+        ("restart", pairs(&[], conformance::restart::CHECKS)),
         (
             "control",
             pairs(&cases.control, conformance::control::CHECKS),

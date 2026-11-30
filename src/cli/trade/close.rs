@@ -7,7 +7,9 @@ use crate::cli::common::{
 use crate::cli::context::AppContext;
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
-use quantforge::{ClosedTrade, ExecutionMode, PositionState, RunJournalStore, Side, now_utc_ms};
+use quantforge::{
+    ClosedTrade, ExecutionMode, FillJournal, PositionState, RunJournalStore, Side, now_utc_ms,
+};
 use rust_decimal::Decimal;
 use tracing::warn;
 
@@ -126,15 +128,10 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
 
     // Journal the order event, but defer any journaling failure until the
     // position mutation below is persisted: the executed sell must be
-    // reflected in run state even when the journal write fails.
-    let order_event_result = store
-        .append_order_event(&run_state.run_id, &order)
-        .map_err(|err| {
-            anyhow!(
-                "order executed but journaling the order event failed ({err}); \
-                 reconcile manually with `monitor status`"
-            )
-        });
+    // reflected in run state even when the journal write fails. Both are
+    // written until the store takes them; the sell is never sent again.
+    let fills = FillJournal::new(store);
+    let appended = store.append_order_event(&run_state.run_id, &order);
 
     let executed_qty = order.executed_qty.ok_or_else(|| {
         anyhow!(
@@ -177,8 +174,10 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             run_state.status = quantforge::RunStatus::Stopped;
             run_state.stopped_at_ms = Some(run_state.updated_at_ms);
         }
-        store.save_run_state(&run_state)?;
-        order_event_result?;
+        fills.save_state(&run_state, &order).await?;
+        fills
+            .append_order_event(&run_state.run_id, &order, appended)
+            .await?;
 
         let entry_price = position_before.entry_price.ok_or_else(|| {
             anyhow!(
@@ -209,9 +208,13 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             entry_order_id: position_before.entry_order_id.clone(),
             exit_order_id: order.order_id.clone(),
         };
-        store.append_closed_trade(&run_state.run_id, &trade)?;
+        fills
+            .append_closed_trade(&run_state.run_id, &order, &trade)
+            .await?;
     } else {
-        order_event_result?;
+        fills
+            .append_order_event(&run_state.run_id, &order, appended)
+            .await?;
     }
 
     print_order(&order);

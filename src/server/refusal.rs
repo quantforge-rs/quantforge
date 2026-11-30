@@ -24,6 +24,8 @@ pub(super) struct Refusal {
     pub(super) code: ErrorCode,
     pub(super) message: String,
     supported: Option<VersionRange>,
+    /// Whether a write's outcome is unknown: it may have landed.
+    outcome_unknown: bool,
 }
 
 impl Refusal {
@@ -32,7 +34,16 @@ impl Refusal {
             code,
             message: message.into(),
             supported: None,
+            outcome_unknown: false,
         }
+    }
+
+    /// Whether the same call made again can answer otherwise: the store
+    /// could not answer in time and changed nothing, or a write's outcome
+    /// is unknown, which asking again finds out wherever the write lands
+    /// once however often it is made.
+    pub(super) fn worth_asking_again(&self) -> bool {
+        self.code == ErrorCode::Unavailable || self.outcome_unknown
     }
 
     /// The request is malformed or names something invalid.
@@ -75,7 +86,10 @@ impl Refusal {
             }
             _ => {
                 error!(%kind, error = %causes, "the store failed while {doing}");
-                Self::internal("the server's store failed to answer")
+                Self {
+                    outcome_unknown: kind == StorageErrorKind::OutcomeUnknown,
+                    ..Self::internal("the server's store failed to answer")
+                }
             }
         }
     }

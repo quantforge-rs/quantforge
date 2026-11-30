@@ -87,6 +87,26 @@ fn time_left() -> Duration {
     LIMIT.get().saturating_sub(WAITING_SINCE.get().elapsed())
 }
 
+/// Asks `connection` for WAL, again while another connection holds the file
+/// to switch it itself. On a new file every connection that opens it at once
+/// wants the exclusive lock the switch takes, and SQLite answers all but one
+/// busy at once, without the busy handler, since waiting there could
+/// deadlock. So that wait is kept here, by the clock, within what is left of
+/// the connection's limit; on a file already in WAL the switch takes no lock.
+pub(super) fn into_wal(connection: &Connection) -> rusqlite::Result<()> {
+    loop {
+        match connection.pragma_update(None, "journal_mode", "WAL") {
+            Err(busy)
+                if busy.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && time_left() > LONGEST_PAUSE =>
+            {
+                thread::sleep(LONGEST_PAUSE);
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;

@@ -135,8 +135,21 @@ impl Served {
             .to_string()
     }
 
+    /// The process's ID.
+    #[cfg(all(unix, feature = "postgres"))]
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Its temporary directory, which holds its job workers' scratch
+    /// directories while it runs.
+    #[cfg(all(unix, feature = "postgres"))]
+    pub(crate) fn temp(&self) -> &Path {
+        self._temp.path()
+    }
+
     /// Waits for the process to exit.
-    fn wait(&mut self) -> ExitStatus {
+    pub(crate) fn wait(&mut self) -> ExitStatus {
         let deadline = Instant::now() + PATIENCE;
         loop {
             if let Some(status) = self.child.try_wait().expect("the process status") {

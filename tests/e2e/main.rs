@@ -23,6 +23,11 @@
 //! the store, and [`jobs`] submits jobs to it, each on each backend as
 //! [`backends`] does.
 //!
+//! [`outages`] runs the binary while its store goes away: a live run the
+//! operator stops while its store cannot take an order's fill, and `serve
+//! run` on PostgreSQL crashing under it, on the server the tests may
+//! restart.
+//!
 //! [`migrate`] copies a SQLite store into PostgreSQL with `data migrate`,
 //! held to the acceptance criteria and to the transfer fixture
 //! ([`transfer_fixture`], shared with the storage tests): its refusals
@@ -42,6 +47,13 @@
 //! `cargo test --test e2e testnet::`.
 
 mod backends;
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the storage tests use the rest of it"
+)]
+#[path = "../storage/faults.rs"]
+mod faults;
 mod harness;
 mod history;
 mod jobs;
@@ -49,6 +61,7 @@ mod layout;
 mod migrate;
 mod mock_binance;
 mod offline;
+mod outages;
 mod precedence;
 mod remote;
 mod serve;

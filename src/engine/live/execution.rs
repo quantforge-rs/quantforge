@@ -2,6 +2,7 @@
 //! exchange-rule gates, and the journal/position writes that follow a
 //! filled order.
 
+use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
@@ -124,15 +125,13 @@ impl<'a> LiveTradeEngine<'a> {
         // position mutation below is persisted: an executed order must be
         // reflected in local state even when the journal write fails,
         // otherwise a restart sees a flat position and doubles the exposure.
-        let order_event_result = self
-            .journal_store
-            .append_order_event(&run_state.run_id, &order)
-            .map_err(|err| {
-                EngineError::InvalidState(format!(
-                    "order executed but journaling the order event failed ({err}); \
-                     reconcile manually with `monitor status`"
-                ))
-            });
+        // Both are written until the store takes them; the order is never
+        // sent again.
+        let (fills, run_id) = (
+            FillJournal::new(self.journal_store),
+            run_state.run_id.clone(),
+        );
+        let appended = self.journal_store.append_order_event(&run_id, &order);
         summary.submitted_orders += 1;
 
         match target {
@@ -146,7 +145,7 @@ impl<'a> LiveTradeEngine<'a> {
                 })?;
                 if executed_qty <= Decimal::ZERO {
                     warn!("entry order had zero executed quantity");
-                    order_event_result?;
+                    fills.append_order_event(&run_id, &order, appended).await?;
                     return Ok(());
                 }
 
@@ -168,7 +167,7 @@ impl<'a> LiveTradeEngine<'a> {
                 };
                 if qty <= Decimal::ZERO {
                     warn!("entry order netted zero quantity after fees");
-                    order_event_result?;
+                    fills.append_order_event(&run_id, &order, appended).await?;
                     return Ok(());
                 }
                 if order.average_price().is_none() {
@@ -189,8 +188,8 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.updated_at_ms = now_utc_ms();
                 run_state.status = RunStatus::Running;
                 run_state.last_error = None;
-                self.journal_store.save_run_state(run_state)?;
-                order_event_result?;
+                fills.save_state(run_state, &order).await?;
+                fills.append_order_event(&run_id, &order, appended).await?;
                 Ok(())
             }
             TargetPosition::Flat => {
@@ -204,7 +203,7 @@ impl<'a> LiveTradeEngine<'a> {
                 let closed_qty = executed_qty.min(run_state.position.qty);
                 if closed_qty <= Decimal::ZERO {
                     warn!("exit order had zero executed quantity");
-                    order_event_result?;
+                    fills.append_order_event(&run_id, &order, appended).await?;
                     return Ok(());
                 }
 
@@ -229,8 +228,8 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.updated_at_ms = now_utc_ms();
                 run_state.status = RunStatus::Running;
                 run_state.last_error = None;
-                self.journal_store.save_run_state(run_state)?;
-                order_event_result?;
+                fills.save_state(run_state, &order).await?;
+                fills.append_order_event(&run_id, &order, appended).await?;
 
                 let entry_price = position_before.entry_price.ok_or_else(|| {
                     EngineError::InvalidState(
@@ -264,8 +263,9 @@ impl<'a> LiveTradeEngine<'a> {
                     entry_order_id: position_before.entry_order_id.clone(),
                     exit_order_id: order.order_id.clone(),
                 };
-                self.journal_store
-                    .append_closed_trade(&run_state.run_id, &closed_trade)?;
+                fills
+                    .append_closed_trade(&run_id, &order, &closed_trade)
+                    .await?;
                 summary.closed_trades += 1;
                 Ok(())
             }

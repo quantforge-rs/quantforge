@@ -5,7 +5,8 @@
 //! `queries`, the segment route in `segments`, uploads in `jobs`, the other
 //! job routes in `submissions`, a result the store holds damaged in
 //! `results`, the log route's refusals in `logs`, a busy store at a job's
-//! start and a stop racing the dispatcher in `queue`, what a job records as
+//! start and a stop racing the dispatcher in `queue`, a store that cannot
+//! answer a job for longer, or loses its answers, in `outages`, what a job records as
 //! it starts and the provenance route in `provenance`, the rerun route in
 //! `reruns` and its refusals in `rerun_refusals`, over the store and worker
 //! of `backtesting`, storage failures and the turns at the store in
@@ -21,6 +22,7 @@ mod hostile;
 mod jobs;
 mod logs;
 mod markets;
+mod outages;
 mod provenance;
 mod queries;
 mod queue;

@@ -10,7 +10,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use tracing::error;
 
 use super::Jobs;
-use super::queue::{Ended, failed, patiently};
+use super::queue::{Ended, Patience, failed, patiently};
 use super::worker::Cancel;
 use crate::model::{
     Candle, Interval, MarketId, PackedSegment, SegmentHash, TimestampMs, ms_to_rfc3339,
@@ -69,7 +69,7 @@ pub(super) async fn read_bars(
 ) -> Result<Option<Bars>, Fault> {
     let (start, end) = (selection.start_open_ms, selection.end_open_ms);
     let planned = market.clone();
-    let plan = patiently(jobs, move |store| {
+    let plan = patiently(jobs, Patience::UntilStopped(cancel), move |store| {
         store
             .resolve_segments(&planned, start, end)
             .map_err(|failure| Refusal::storage("planning a job's range", failure))
@@ -143,20 +143,26 @@ pub(super) async fn read_bars(
 /// opened against their names, in the order given. `None` when `cancel`
 /// was sent meanwhile. Each call holds `slot`, a rerun's, until it ends:
 /// a rerun's handler is dropped when its client hangs up, while a job's
-/// own task outlives its calls.
+/// own task outlives its calls. A rerun, whose client waits for it, asks a
+/// store that cannot answer ten times; a job asks until it answers or its
+/// signal is sent.
 pub(super) async fn read_segments(
     jobs: &Jobs,
     hashes: &[SegmentHash],
     cancel: &Cancel,
     slot: Option<&Arc<OwnedSemaphorePermit>>,
 ) -> Result<Option<Vec<Result<Vec<Candle>, SegmentFault>>>, Refusal> {
+    let patience = match slot {
+        Some(_) => Patience::Attempts,
+        None => Patience::UntilStopped(cancel),
+    };
     let mut opened = Vec::with_capacity(hashes.len());
     for chunk in hashes.chunks(SEGMENTS_PER_CALL) {
         if cancel.is_cancelled() {
             return Ok(None);
         }
         let (chunk, held) = (Arc::new(chunk.to_vec()), slot.cloned());
-        let read = patiently(jobs, move |store| {
+        let read = patiently(jobs, patience, move |store| {
             let _held = &held;
             chunk
                 .iter()
@@ -194,7 +200,7 @@ async fn read_candles(
             return Ok(None);
         }
         let market = market.clone();
-        let chunk = patiently(jobs, move |store| {
+        let chunk = patiently(jobs, Patience::UntilStopped(cancel), move |store| {
             store
                 .load_candles(
                     &market,

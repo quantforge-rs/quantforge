@@ -1,10 +1,12 @@
 //! Acknowledged writes outlive the process that made them: a writer reports
 //! each candle once the store answered, and is killed, or the server under
-//! it is; every candle it reported must be there. This exercises an
-//! application crash and a database crash, and says nothing about the
-//! operating system or the power: killing a process leaves the page cache
-//! standing, so these tests pass at any `synchronous` setting
-//! (`docs/storage-durability.md`, "What was exercised").
+//! it crashes; every candle it reported must be there. And a writer killed
+//! with a transaction in flight leaves nothing of it: on SQLite, its pages
+//! already spilled into the write-ahead log, which the next reader passes
+//! over. This exercises an application crash and a database crash, and says
+//! nothing about the operating system or the power: killing a process
+//! leaves the page cache standing, so these tests pass at any `synchronous`
+//! setting (`docs/storage-durability.md`, "What was exercised").
 
 use quantforge::{
     Candle, CandleQuery, CandleStore, ExchangeId, Interval, MarketId, SqliteStore, Symbol,
@@ -12,12 +14,24 @@ use quantforge::{
 use rust_decimal::Decimal;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::time::Duration;
 
 /// Set for the child: `sqlite:<path>` or `postgres:<url>`.
 const WRITER: &str = "QF_TEST_CRASH_WRITER";
 
+/// Set for the child that holds a transaction in flight: `sqlite:<path>`
+/// or `postgres:<url>`.
+const IN_FLIGHT: &str = "QF_TEST_CRASH_IN_FLIGHT";
+
 /// What the child prints once a write is answered.
 const ACKNOWLEDGED: &str = "acknowledged ";
+
+/// What the child in flight prints once its transaction has written.
+const HELD: &str = "in flight";
+
+/// How many candles the transaction in flight writes: more than a page of
+/// cache holds.
+const IN_FLIGHT_CANDLES: i64 = 500;
 
 /// How many acknowledgements a crash waits for.
 const ACKNOWLEDGEMENTS: usize = 200;
@@ -89,6 +103,112 @@ fn start_writer(target: &str) -> Child {
         .expect("the writer")
 }
 
+/// The statements of the transaction in flight: candles from `OPEN` on,
+/// and their window's mark, in SQL both backends take.
+fn in_flight_sql() -> String {
+    let values: Vec<String> = (0..IN_FLIGHT_CANDLES)
+        .map(|index| {
+            let open = OPEN + index * 60_000;
+            format!(
+                "('bybit_spot', 'BTCUSDT', '1m', {open}, {}, '100.10', '100.10', '100.10', \
+                 '100.10', '1', 3)",
+                open + 59_999
+            )
+        })
+        .collect();
+    format!(
+        "INSERT INTO candles (exchange, symbol, interval, open_time_ms, close_time_ms, open, \
+         high, low, close, volume, trades) VALUES {}; \
+         INSERT INTO segment_dirty (exchange, symbol, interval, window_start_ms) \
+         VALUES ('bybit_spot', 'BTCUSDT', '1m', {OPEN});",
+        values.join(", ")
+    )
+}
+
+/// Says that the transaction has written, and waits to be killed.
+fn held() -> ! {
+    println!("{HELD}");
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+/// Not a test: the child that begins a transaction, writes in it, says so,
+/// and waits to be killed; it returns at once everywhere else.
+#[test]
+fn in_flight_writer() {
+    let Ok(target) = std::env::var(IN_FLIGHT) else {
+        return;
+    };
+    if let Some(path) = target.strip_prefix("sqlite:") {
+        let connection = rusqlite::Connection::open(path).expect("the file");
+        // A cache of one page spills the transaction's pages into the
+        // write-ahead log before anything commits.
+        connection
+            .execute_batch(&format!(
+                "PRAGMA cache_size = 1; BEGIN IMMEDIATE; {}",
+                in_flight_sql()
+            ))
+            .expect("the writes");
+        held();
+    }
+    #[cfg(feature = "postgres")]
+    if let Some(url) = target.strip_prefix("postgres:") {
+        crate::postgres::block_on(async {
+            let client = crate::postgres::client(url).await;
+            client
+                .batch_execute(&format!("BEGIN; {}", in_flight_sql()))
+                .await
+                .expect("the writes");
+            held();
+        });
+    }
+}
+
+/// Starts the child in flight on `target`, and kills it once its
+/// transaction has written.
+fn kill_in_flight(target: &str) {
+    let mut child = Command::new(std::env::current_exe().expect("this test binary"))
+        .args(["crash::in_flight_writer", "--exact", "--nocapture"])
+        .env(IN_FLIGHT, target)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the writer in flight");
+    let stdout = child.stdout.take().expect("its stdout");
+    let said = BufReader::new(stdout)
+        .lines()
+        .map_while(Result::ok)
+        .any(|line| line == HELD);
+    child.kill().expect("killed");
+    child.wait().expect("its end");
+    assert!(said, "the writer never had its transaction in flight");
+}
+
+/// Nothing of the killed transaction is in `store`, which writes the same
+/// candles itself.
+fn nothing_was_left_in_flight(store: &impl CandleStore) {
+    let stored = store
+        .load_candles(&market(), CandleQuery::default())
+        .expect("the candles");
+    assert!(
+        stored.is_empty(),
+        "the killed transaction left {} candles",
+        stored.len()
+    );
+    let candles: Vec<Candle> = (0..IN_FLIGHT_CANDLES).map(candle).collect();
+    store
+        .upsert_candles(&market(), &candles)
+        .expect("the same candles");
+    assert_eq!(
+        store
+            .load_candles(&market(), CandleQuery::default())
+            .expect("the candles")
+            .len(),
+        candles.len()
+    );
+}
+
 /// Reads the writer's acknowledgements, crashes it with `crash` once there
 /// are enough, and returns all it reported.
 fn acknowledged_until_crash(mut child: Child, crash: impl FnOnce(&mut Child)) -> Vec<i64> {
@@ -143,14 +263,34 @@ fn acknowledged_writes_survive_killing_the_process_on_sqlite() {
     every_acknowledged_candle_is_stored(&store, &acknowledged);
 }
 
+#[test]
+fn a_transaction_in_flight_dies_with_its_writer_on_sqlite() {
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let path = tempdir.path().join("market.sqlite");
+    let store = SqliteStore::new(&path);
+    CandleStore::init(&store).expect("init");
+    kill_in_flight(&format!("sqlite:{}", path.display()));
+    // Its pages reached the log, uncommitted, for the next reader to pass.
+    let log = tempdir.path().join("market.sqlite-wal");
+    let spilled = std::fs::metadata(&log).map(|log| log.len()).unwrap_or(0);
+    assert!(
+        spilled > 32,
+        "no page of the transaction reached the log: {spilled} bytes"
+    );
+    nothing_was_left_in_flight(&store);
+    let connection = rusqlite::Connection::open(&path).expect("the file");
+    let check: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .expect("the check");
+    assert_eq!(check, "ok");
+}
+
 #[cfg(feature = "postgres")]
 mod postgres {
     use super::*;
     use crate::conformance::Backend;
-    use crate::postgres::{IsolatedDatabase, Postgres, VARIABLE, server_url};
-
-    /// The cluster's data directory, for the test that stops it.
-    const DATA_DIRECTORY: &str = "QUANTFORGE_TEST_POSTGRES_DATA_DIR";
+    use crate::faults::{RESTART_URL, RestartServer};
+    use crate::postgres::{IsolatedDatabase, Postgres, Restartable, VARIABLE, server_url};
 
     fn url_of(fixture: &crate::conformance::Fixture<impl Sized>) -> String {
         fixture
@@ -175,29 +315,35 @@ mod postgres {
         every_acknowledged_candle_is_stored(&fixture.store, &acknowledged);
     }
 
-    fn pg_ctl(directory: &str, arguments: &[&str]) {
-        let status = Command::new("pg_ctl")
-            .args(["-D", directory, "-w"])
-            .args(arguments)
-            .stdout(Stdio::null())
-            .status()
-            .expect("pg_ctl on the PATH");
-        assert!(status.success(), "pg_ctl {arguments:?}: {status}");
+    /// Every process of the server ends at once under the writer, as in a
+    /// crash, and the server stays down until the writer has died of it;
+    /// started again, it recovers from its write-ahead log. On the server
+    /// the tests may restart, which no other test uses.
+    #[test]
+    fn acknowledged_writes_survive_the_server_crashing() {
+        let Some(server) = RestartServer::from_env() else {
+            eprintln!("skipping: {RESTART_URL} is unset");
+            return;
+        };
+        let _one = server.exclusive();
+        let fixture = Restartable::fresh();
+        let child = start_writer(&format!("postgres:{}", url_of(&fixture)));
+        let mut down = None;
+        let acknowledged = acknowledged_until_crash(child, |_| {
+            down = Some(server.crashed());
+        });
+        drop(down);
+        every_acknowledged_candle_is_stored(&fixture.store, &acknowledged);
     }
 
-    /// An immediate shutdown ends every server process without a
-    /// checkpoint, as a crash does, and the restart recovers from the
-    /// write-ahead log. It stops the server, so it runs alone and on demand.
     #[test]
-    #[ignore = "stops the server: run it alone, with QUANTFORGE_TEST_POSTGRES_DATA_DIR"]
-    fn acknowledged_writes_survive_the_server_crashing() {
-        let directory = std::env::var(DATA_DIRECTORY).expect("the data directory");
+    fn a_transaction_in_flight_dies_with_its_writer_on_postgres() {
+        if server_url().is_none() {
+            eprintln!("skipping: {VARIABLE} is unset");
+            return;
+        }
         let fixture = Postgres::fresh();
-        let child = start_writer(&format!("postgres:{}", url_of(&fixture)));
-        let acknowledged = acknowledged_until_crash(child, |_| {
-            pg_ctl(&directory, &["stop", "-m", "immediate"]);
-        });
-        pg_ctl(&directory, &["start", "-l", &format!("{directory}.log")]);
-        every_acknowledged_candle_is_stored(&fixture.store, &acknowledged);
+        kill_in_flight(&format!("postgres:{}", url_of(&fixture)));
+        nothing_was_left_in_flight(&fixture.store);
     }
 }

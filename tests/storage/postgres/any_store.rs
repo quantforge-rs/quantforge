@@ -111,3 +111,12 @@ fn durability() {
     }
     conformance::durability::<ThroughAnyStore>();
 }
+
+#[test]
+fn recovery() {
+    if server_url().is_none() {
+        eprintln!("skipping: {VARIABLE} is unset");
+        return;
+    }
+    conformance::recovery::<ThroughAnyStore>();
+}

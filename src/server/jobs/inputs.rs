@@ -13,7 +13,7 @@ use tracing::error;
 use super::Jobs;
 use super::bars::{Bars, Fault, read_bars};
 use super::provenance::StoredProvenance;
-use super::queue::{Ended, failed, patiently};
+use super::queue::{Ended, Patience, failed, patiently};
 use super::worker::{Cancel, JobInput};
 use crate::model::{
     InputsIdentity, JobPhase, JobRecord, MarketId, NewProvenance, PackedSegment, SegmentHash,
@@ -27,11 +27,6 @@ use crate::protocol::jobs::{
 use crate::protocol::{ContentHash, ErrorCode, PROTO_VERSION};
 use crate::server::refusal::Refusal;
 use crate::server::selection::Selection;
-
-/// Why a job that could not be read as it started failed, when its store
-/// was out of time through every attempt.
-const BUSY: &str =
-    "the server's store could not answer in time as the job started; submit it again";
 
 /// The job's input: its submission, its bundle checked against its name
 /// and admitted again against the runtime, and its bars, with its
@@ -51,11 +46,15 @@ pub(super) async fn read_input(
             format!("the server cannot read the job's {what}"),
         ))
     };
-    // A store still out of time after every attempt is worth a new
-    // submission; any other refusal is not.
+    // A store that cannot answer is waited for until the job's signal is
+    // sent, by a cancel or by the server's stop, which stops the job as it
+    // stops any; any other refusal fails it.
+    let stopped = |refusal: &Refusal| {
+        refusal.worth_asking_again() && (cancel.is_cancelled() || *jobs.inner.stopping.borrow())
+    };
     let refused = |what: &str, refusal: Refusal| {
-        if refusal.code == ErrorCode::Unavailable {
-            Ended::Finished(failed(ErrorCode::Unavailable, BUSY))
+        if stopped(&refusal) {
+            Ended::Stopped
         } else {
             unreadable(what, refusal.message)
         }
@@ -71,7 +70,7 @@ pub(super) async fn read_input(
     };
     let market = selection.market(category);
     let (id, hash, limits) = (record.job_id.clone(), record.bundle, jobs.inner.limits);
-    let looked_up = patiently(jobs, move |store| {
+    let looked_up = patiently(jobs, Patience::UntilStopped(cancel), move |store| {
         let running = store
             .job(&id)
             .map_err(|failure| Refusal::storage("reading a job", failure))?
@@ -134,15 +133,20 @@ pub(super) async fn read_input(
         return Ok(None);
     }
     let (id, provenance) = (record.job_id.clone(), Arc::new(provenance));
-    patiently(jobs, move |store| {
+    // Recorded once: asked again after an unknown outcome, the store
+    // answers that the record is there, and the job goes on.
+    patiently(jobs, Patience::UntilStopped(cancel), move |store| {
         store
             .record_provenance(&id, &provenance, now_utc_ms())
             .map_err(|failure| Refusal::storage("recording a job's provenance", failure))
     })
     .await
-    .map_err(|refusal| match refusal.code {
-        ErrorCode::Unavailable => Ended::Finished(failed(ErrorCode::Unavailable, BUSY)),
-        _ => unrecorded(refusal.message),
+    .map_err(|refusal| {
+        if stopped(&refusal) {
+            Ended::Stopped
+        } else {
+            unrecorded(refusal.message)
+        }
     })?;
     Ok(Some(JobInput {
         job_id,

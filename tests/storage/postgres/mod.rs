@@ -28,11 +28,14 @@
 //!   engine's tests.
 //! - `plans`: representative data, and the index each query the ports run
 //!   is planned on; the evidence `docs/postgres-query-plans.md` records.
+//! - `restart`: on the server the tests may restart, a write caught by a
+//!   crash, and a store whose server is down for a while.
 
 mod any_store;
 mod candles;
 mod journal;
 mod plans;
+mod restart;
 mod schema;
 pub mod server;
 
@@ -45,6 +48,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 use crate::conformance::{self, Backend, Bounded, Fixture, Raw};
+use crate::faults::{END_SESSIONS, RESTART, RESTART_URL, RestartServer, Unreachable};
 pub use server::{
     IsolatedDatabase, REQUIRED, VARIABLE, block_on, client, query, selection, server_url, settings,
     skip, wait_for_a_lock,
@@ -60,6 +64,20 @@ impl Backend for Postgres {
     fn fresh() -> Fixture<PostgresStore> {
         let server = server_url().unwrap_or_else(|| panic!("{VARIABLE} is unset"));
         fixture_on(IsolatedDatabase::create(&server))
+    }
+}
+
+/// A `PostgresStore` on a database of its own on the server the tests may
+/// crash and restart, which no other test uses.
+pub struct Restartable;
+
+impl Backend for Restartable {
+    type Store = PostgresStore;
+    const NAME: &'static str = "postgres (restartable)";
+
+    fn fresh() -> Fixture<PostgresStore> {
+        let server = RestartServer::from_env().unwrap_or_else(|| panic!("{RESTART_URL} is unset"));
+        fixture_on(IsolatedDatabase::create(&server.url))
     }
 }
 
@@ -166,11 +184,59 @@ impl Raw for PostgresRaw {
     }
 
     fn end_connections(&self) {
-        query(
-            &self.0,
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-             WHERE datname = current_database() AND pid <> pg_backend_pid()",
+        query(&self.0, END_SESSIONS);
+    }
+
+    fn refuse_connections(&self) -> Box<dyn Any> {
+        Box::new(Unreachable::on(&self.0))
+    }
+
+    /// Rolled back as the guard drops, unless the server died with it.
+    fn hold_uncommitted(&self, sql: &str) -> Box<dyn Any> {
+        let (url, sql) = (self.0.clone(), sql.to_string());
+        let (begun, held) = mpsc::channel();
+        let (release, released) = oneshot::channel();
+        let thread = thread::spawn(move || {
+            block_on(async move {
+                let client = client(&url).await;
+                client
+                    .batch_execute(&format!("BEGIN; {sql}"))
+                    .await
+                    .expect("the uncommitted writes");
+                let _ = begun.send(());
+                let _ = released.await;
+                let _ = client.batch_execute("ROLLBACK").await;
+            });
+        });
+        held.recv().expect("the writes are in flight");
+        Box::new(HeldLock {
+            release: Some(release),
+            thread: Some(thread),
+        })
+    }
+
+    /// Only a database on the server the tests may restart: any other
+    /// server is shared with tests that would fail with it.
+    fn restart_server(&self, crash: bool) {
+        let server = RestartServer::from_env().unwrap_or_else(|| panic!("{RESTART_URL} is unset"));
+        let host = |url: &str| {
+            let url = url::Url::parse(url).expect("a URL");
+            (url.host_str().map(str::to_string), url.port())
+        };
+        assert_eq!(
+            host(&self.0),
+            host(&server.url),
+            "only a database on the server {RESTART_URL} names may see its server restarted"
         );
+        if crash {
+            server.crash();
+        } else {
+            server.restart();
+        }
+    }
+
+    fn server_start(&self) -> Option<String> {
+        query(&self.0, "SELECT CAST(pg_postmaster_start_time() AS TEXT)")[0][0].clone()
     }
 }
 
@@ -268,6 +334,43 @@ fn a_test_without_its_server_fails_only_where_postgresql_must_be_tested() {
     );
 }
 
+/// The same for the server the tests may restart: without it, the tests
+/// that crash a server skip, or fail where PostgreSQL must be tested.
+#[test]
+fn a_test_without_its_restart_server_fails_only_where_postgresql_must_be_tested() {
+    let run = |required: bool| {
+        let mut child = Command::new(std::env::current_exe().expect("the test binary"));
+        child
+            .args(["postgres::restart", "--exact", "--nocapture"])
+            .env_remove(RESTART_URL)
+            .env_remove(RESTART)
+            .env_remove(REQUIRED);
+        if required {
+            child.env(REQUIRED, "1");
+        }
+        let output = child.output().expect("the test binary runs");
+        let text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        (output.status.success(), text)
+    };
+
+    let (passed, text) = run(false);
+    assert!(passed && text.contains("1 passed"), "{text}");
+    assert!(
+        text.contains(&format!("skipping: {RESTART_URL} is unset")),
+        "{text}"
+    );
+
+    let (passed, text) = run(true);
+    assert!(!passed && text.contains("1 failed"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "{RESTART_URL} or {RESTART} is unset, and {REQUIRED} says PostgreSQL must be tested"
+        )),
+        "{text}"
+    );
+}
+
 #[test]
 fn candles() {
     if server_url().is_none() {
@@ -338,4 +441,24 @@ fn durability() {
         return;
     }
     conformance::durability::<Postgres>();
+}
+
+#[test]
+fn recovery() {
+    if server_url().is_none() {
+        eprintln!("skipping: {VARIABLE} is unset");
+        return;
+    }
+    conformance::recovery::<Postgres>();
+}
+
+/// On the server the tests may restart, one test of the binary at a time.
+#[test]
+fn restart() {
+    let Some(server) = RestartServer::from_env() else {
+        eprintln!("skipping: {RESTART_URL} is unset");
+        return;
+    };
+    let _one = server.exclusive();
+    conformance::restart::<Restartable>();
 }
