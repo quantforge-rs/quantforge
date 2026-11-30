@@ -415,7 +415,9 @@ fields, every closed trade and every point of the curve, each amount exact.
   by `run_backtest` over the same candles under the same settings, gives a
   `BacktestResult` equal to this one, and one whose amounts have the same
   digits. The package's tests hold a job to that on SQLite and on
-  PostgreSQL, with the candles read from the server's own store.
+  PostgreSQL, with the candles read from the server's own store, and both
+  runs to the goldens
+  ([the parity contract](golden-parity.md#the-parity-contract)).
 - **A trade's two order IDs are `None`,** as a local run's are: a backtest
   sends no order to a venue, and the result format has no column of one.
 - **The result is new each time,** built from the rows the `JobResult`
@@ -715,5 +717,4 @@ as `stream_logs` is called, though nothing is asked until the iterator is.
 | What | Story |
 | --- | --- |
 | Stubs for the package's types, which a type checker reads | QUA-471 |
-| The goldens held to a remote run and a local one in one required check | QUA-458 |
 | A server that checks the token it is sent | QUA-345 |

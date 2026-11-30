@@ -255,6 +255,24 @@ has no result, a `qf.Conflict` in the server's words, and one that has not
 ended within `wait`'s `timeout` is Python's own `TimeoutError`
 ([a job from Python](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-jobs.md)).
 
+**A run a server made is the run made here, digit for digit: that is the
+parity contract.** One test,
+[`test_parity.py`](https://github.com/quantforge-rs/quantforge/blob/main/quantforge-py/tests/test_parity.py),
+stores the goldens' frozen day of candles in SQLite and in PostgreSQL with
+the command line, and runs the SMA cross four ways: here, by `run_backtest`
+over the candles a `CandleReader` reads from each store, and on a
+`quantforge serve run` on each store, as the bundle `client.backtest.submit`
+makes of the strategy's file. Each of the four has to bring the goldens'
+trades, final equity and drawdown, compared as the text of each decimal:
+never as a float, and never within a tolerance. The two stores have to give
+the same candles and name the same segments; what a job ran on, written out
+by the test from the frozen files and the runtime of the run, has to have
+the identity its server gave, so that nothing of a store or of a connection
+is any part of it; and two submissions of the same file are one code hash.
+It runs on every pull request, in checks a merge requires: on Linux on both
+stores, on PostgreSQL 16 and on 18, and on macOS and Windows on SQLite
+([the parity contract](https://github.com/quantforge-rs/quantforge/blob/main/docs/golden-parity.md#the-parity-contract)).
+
 The package installs as `quantforge-py` and imports as `quantforge_py`.
 `quantforge` on PyPI is another project.
 

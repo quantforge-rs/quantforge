@@ -21,6 +21,11 @@ They are in [`tests/fixtures/golden/`](../tests/fixtures/golden/):
 strategy, and are never edited or written again:
 [the goldens are frozen](#the-goldens-are-frozen).
 
+**Where the strategy runs changes nothing.** Run where it was written or as
+a QuantForge server's job, over candles read out of SQLite or out of
+PostgreSQL, it brings these results, digit for digit:
+[the parity contract](#the-parity-contract).
+
 ## Contents
 
 - [The run](#the-run)
@@ -32,6 +37,7 @@ strategy, and are never edited or written again:
 - [The two files](#the-two-files)
 - [Where the results come from](#where-the-results-come-from)
 - [The goldens are frozen](#the-goldens-are-frozen)
+- [The parity contract](#the-parity-contract)
 - [What holds them](#what-holds-them)
 - [Running it yourself](#running-it-yourself)
 - [What comes next](#what-comes-next)
@@ -453,6 +459,120 @@ same commit, where a review sees it. Once the built-in strategy is gone no
 Rust strategy is left to write new results from, so the decision would
 also have to say what the new ones are held to.
 
+## The parity contract
+
+**The goldens, a run made in Python and a run a server made are one result,
+on SQLite and on PostgreSQL.** One test holds that,
+[`quantforge-py/tests/test_parity.py`](../quantforge-py/tests/test_parity.py),
+on every pull request, in checks a merge requires.
+
+The `quantforge` command line stores the frozen day twice, as a sync from
+an exchange leaves it: in a SQLite file, and in a PostgreSQL database. On
+each store the strategy above, `sma_cross.py` with its two windows, runs
+twice, which makes four legs:
+
+<!-- begin: parity legs -->
+| Leg | Its candles | Its run |
+| --- | --- | --- |
+| `sqlite local` | Read from the SQLite store by a `CandleReader` | `run_backtest`, in the test's own process |
+| `sqlite remote` | Read from the SQLite store by the server on it | A job of `quantforge serve run` on that store, in its worker: the bundle `client.backtest.submit` makes of the strategy's file, submitted twice |
+| `postgres local` | Read from the PostgreSQL store by a `CandleReader` | `run_backtest`, in the test's own process |
+| `postgres remote` | Read from the PostgreSQL store by the server on it | A job of `quantforge serve run` on that store, in its worker: the same bundle, submitted twice |
+<!-- end: parity legs -->
+
+**Every leg is held to the frozen files, and to nothing the build under
+test computes.** Each clause of the contract is a test of that file:
+
+<!-- begin: parity contract -->
+| Clause | Test |
+| --- | --- |
+| The files every leg is held to are the two this page pins, and the run is the one above | `test_the_frozen_files_are_the_ones_the_goldens_page_pins` |
+| The encoder that names a segment here is the [segment spec](segment-spec.md#in-python)'s own, run as the spec writes it, and it gives the spec's shared cases their names | `test_the_segment_specs_own_encoder_gives_the_specs_shared_cases_their_names` |
+| The day is two windows of candles, and so two segments | `test_the_frozen_day_is_two_windows_of_candles_and_so_two_segments` |
+| Each store holds the dataset's candles as the text the file has, on the one product line the goldens name | `test_a_store_holds_the_frozen_candles_as_the_text_the_exchange_wrote` |
+| A `CandleReader` gives those candles from each store, digit for digit | `test_a_reader_gives_the_frozen_candles_digit_for_digit_from_each_store` |
+| A run made here over each store's candles decides as the Rust strategy did on every bar, and brings the result above, each amount as the text of its decimal | `test_a_run_made_here_over_each_stores_candles_is_the_goldens_digit_for_digit` |
+| A job on each store brings the same result, in its files and in the summary a client reads before it downloads one | `test_a_job_on_each_store_is_the_goldens_digit_for_digit` |
+| On each store the run made here and the run a server made are one `BacktestResult` | `test_a_run_made_here_and_a_run_a_server_made_are_one_result` |
+| Two submissions of the same file are one bundle, under the code hash a builder on Python's own `tarfile` gives it | `test_two_submissions_of_the_same_file_are_one_bundle_under_one_code_hash` |
+| What a job ran on is the frozen files and the runtime that ran them, and its identity is the one taken here of those | `test_what_a_job_ran_on_is_the_frozen_files_and_its_runtime_under_one_identity` |
+| A server reads from its store the candles the reader does | `test_a_server_reads_from_its_store_the_candles_the_reader_does` |
+| A job runs again from what it recorded, to the same three files | `test_a_job_runs_again_from_what_it_recorded_to_the_same_result` |
+| Every leg runs one dataset, one strategy and one engine, on one Spot line | `test_every_leg_runs_one_dataset_one_strategy_and_one_engine_on_one_spot_line` |
+| The two stores tell the day alike, but for which backend recorded a job | `test_the_two_stores_tell_the_frozen_day_alike_but_for_which_recorded_a_job` |
+| Nothing a client reads says where a store lives or what opens it | `test_no_answer_says_where_a_store_lives_or_what_opens_it` |
+<!-- end: parity contract -->
+
+**A result is compared as text.** Every trade, the equity at each of the
+1,440 bars, the final equity, the return and the drawdown are written with
+`format(amount, "f")`, every digit and no exponent, and compared with the
+strings of `sma_cross.json`. Nothing is compared within a tolerance, and
+nothing as a float. A run made here is also held to the recorded decision
+on every bar; a job's strategy runs in the server's worker, where only its
+result shows.
+
+**The candles are compared as text too,** on every way they take from a
+store to a strategy:
+
+- in the store itself, where a price is the text the exchange wrote,
+  `82499.72000000` with its eight places;
+- as a `CandleReader` gives them, each decimal with the digits of the file;
+- as the server's history gives the half of the day it has not packed yet,
+  bar by bar;
+- and as the two segments a job ran on, each named by the hash of its
+  payload. The test packs the file's candles itself, with the encoder the
+  segment spec shows in Python, and the names are the ones every job's
+  provenance gives. A store or a reader that dropped a trailing zero would
+  change a name.
+
+**What a job ran on is written from the frozen files.** The test writes a
+job's inputs as the protocol writes them: the bundle's code hash, from a
+tar the standard library packs of the strategy's file and its manifest; the
+market, the range and the two segments; the settings above; and the
+runtime, which is the engine and the Python of the run itself. The SHA-256
+it takes of them is the identity each job's server gave, for both
+submissions and on both stores. So the identity covers the code and the
+data by their hashes, the settings and the runtime, and nothing else is in
+it: not the store's name, a connection, a job's ID or a clock.
+
+**The two stores differ in one word.** A job's provenance says which
+backend recorded it, `sqlite` or `postgres`, beside the job's own ID and
+the time. Everything else the two stores tell of the day is compared and
+found alike: the candles, the result and its three files by their hashes,
+the segments, the inputs and their identity, history's plan of the day,
+and the job run again.
+
+**Nothing a client reads says where a store lives or what opens it.** The
+PostgreSQL store is opened by a role made for the test, with a password
+drawn for the run, and the SQLite file lies in a directory whose name is
+drawn for the run as well. Neither of those names, nor the password, nor
+the database's name, nor a PostgreSQL URL is in the body or the headers of
+any route a client reads, or in what the client shows of a job.
+
+**Where it runs** ([ci.md](ci.md#the-parity-contract)):
+
+- in `python`, on Linux, on SQLite and on PostgreSQL 18, on the oldest
+  Python the package supports and the newest;
+- in `wheel (ubuntu-latest)`, on SQLite and on PostgreSQL 16, with the
+  wheel a release would carry;
+- in `wheel (macos-latest)` and `wheel (windows-latest)`, on SQLite, where
+  GitHub gives a job no PostgreSQL server.
+
+All of them are required of every pull request. Where a job has a server
+the PostgreSQL legs cannot skip: a leg that could not reach it fails. The
+SQLite-only build opens no PostgreSQL store, so `postgres local` is no leg
+of its run; `postgres remote` is, since a client opens no store.
+
+**The contract outlives the Rust strategy.** It names nothing of the
+engine's built-in strategies: the strategy is the Python file, and the
+oracle is the frozen files. When the built-in strategies are removed
+(QUA-459) the test stays as it is, and has to pass before that change and
+after it.
+
+**It is the goldens' own market, and Python's two ways to run.** The legs
+are on Binance's Spot line, the one the files name and the one a command
+stores candles of today. A strategy run from the command line is QUA-461's.
+
 ## What holds them
 
 <!-- begin: held by -->
@@ -464,6 +584,7 @@ also have to say what the new ones are held to.
 | `tests/golden/docs.rs` | `checks` | This page to the files |
 | `tests/workers/frozen.rs` | `checks`, and each `postgres` leg | A server's job over the day, in a real worker, on candles the server read from a SQLite store and from a PostgreSQL one: its summary, its trades and its equity curve, digit for digit, as the job's result files hold them, between the day read back over the history routes and a rerun that comes out the same; and every answer of the two stores alike. Its worker runs the built-in strategy, and takes another when that goes |
 | `quantforge-py/tests/test_golden_parity.py` | `python` | The strategy written in Python, through `run_backtest` and as a host that embeds Python runs one: every decision, and the result digit for digit. The strategies that differ, the decimal contexts, and this page's example |
+| `quantforge-py/tests/test_parity.py` | `python`, every `wheel` leg | [The parity contract](#the-parity-contract): the strategy run in Python over candles a `CandleReader` read from a SQLite store and from a PostgreSQL one, and as a server's job on each store, all four held to these results digit for digit, their candles to the dataset, and what a job ran on to the frozen files |
 | `quantforge-py/tests/test_worker_jobs.py` | `python`, every `wheel` leg | The strategy as a bundle, run by a server's worker on candles the server read from SQLite and from PostgreSQL: its trades, its equity curve and its summary, digit for digit, as the job's result files hold them |
 <!-- end: held by -->
 
@@ -472,7 +593,9 @@ also have to say what the new ones are held to.
 engine is held to the goldens on every platform the crate is tested on; the
 Python package's run on Linux, on the oldest Python it supports and the
 newest, and again on each `wheel` leg, on Linux, macOS and Windows, with the
-wheel a release would carry.
+wheel a release would carry. What needs a store runs on SQLite everywhere,
+and on PostgreSQL where the job has a server: 18 in `python`, and 16 in the
+Linux `wheel` leg.
 
 ## Running it yourself
 
@@ -537,11 +660,11 @@ The same files, held to more of QuantForge:
 
 | What | Story |
 | --- | --- |
-| The dataset loaded through SQLite and through PostgreSQL, and the strategy run locally and as a server's job, each held to these results | QUA-458 |
 | The strategy run from the command line | QUA-461 |
 | The Rust built-in strategies removed, and `tests/golden/oracle.rs` with them | QUA-459 |
 
 The [parity matrix](parity/README.md) names these files, as ALG-383, among
 the evidence for `strategy.backtest_local`: the frozen goldens reproduced
 from candles stored for each venue in each store, from the command line
-and from Python. This page's tests are the part of it that needs no store.
+and from Python. [The parity contract](#the-parity-contract) is the part of
+it that is Python's, on both stores: the matrix's ALG-530.

@@ -406,7 +406,7 @@ def test_what_the_page_leaves_to_later_stories_and_what_the_other_pages_no_longe
         return dict(rows[2:])
 
     here = left(PAGE)
-    assert sorted(here.values()) == ["QUA-345", "QUA-458", "QUA-471"]
+    assert sorted(here.values()) == ["QUA-345", "QUA-471"]
     # What this page is the contract of is left by no page any more.
     for other in (CLIENT_PAGE, BUNDLES_PAGE, PACKAGE_PAGE):
         assert "QUA-468" not in left(other).values(), other

@@ -7,6 +7,7 @@ import ast
 import os
 import re
 import subprocess
+import tomllib
 
 import pytest
 
@@ -16,6 +17,8 @@ from quantforge_py import _native
 
 PAGE = "docs/python-package.md"
 CI_PAGE = "docs/ci.md"
+GOLDENS_PAGE = "docs/golden-parity.md"
+PARITY = "quantforge-py/tests/test_parity.py"
 
 
 def documented_files(page) -> dict[str, str]:
@@ -269,7 +272,7 @@ def test_ci_tests_the_linux_wheel_on_postgresql_and_one_check_stands_for_the_leg
     # GitHub runs service containers on Linux alone: the Linux leg has a
     # server and has to test it, and the others have an empty image, which
     # starts none, and empty variables, which the tests take for unset.
-    assert "          - os: ubuntu-latest\n            postgres: postgres:18\n" in job
+    assert "          - os: ubuntu-latest\n            postgres: postgres:16\n" in job
     assert "        image: ${{ matrix.postgres }}\n" in job
     required = f"          {stores.POSTGRES_REQUIRED}: " + "${{ matrix.postgres && '1' || '' }}\n"
     assert required in job
@@ -284,6 +287,63 @@ def test_ci_tests_the_linux_wheel_on_postgresql_and_one_check_stands_for_the_leg
     assert "    needs: wheel\n" in wheels and "    if: always()\n" in wheels
     assert '        run: test "$RESULT" = success\n' in wheels
     assert "          RESULT: ${{ needs.wheel.result }}\n" in wheels
+
+
+def test_the_parity_contract_runs_whole_in_required_checks_on_both_stores_and_two_majors(
+    repository, page, quoted, pyproject
+):
+    # The contract is one module of the suite, and both scripts run the
+    # suite whole: neither names a test to run or one to leave out.
+    assert (repository / PARITY).is_file()
+    assert pyproject["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
+    for script in ("python-package-check.sh", "python-wheel-check.sh"):
+        written = (repository / "scripts" / script).read_text(encoding="utf-8")
+        runs = re.findall(r"^.*-m pytest.*$", written, re.M)
+        assert runs and all(run.rstrip().endswith(" -m pytest") for run in runs), script
+        assert not re.search(r"--deselect|--ignore|PYTEST_ADDOPTS", written), script
+    # Where it runs: every check that runs the suite, each with the
+    # PostgreSQL server its job has, or with none.
+    python, wheel = workflow_job(repository, "python"), workflow_job(repository, "wheel")
+    (newest,) = re.findall(r"^        image: postgres:(\d+)$", python, re.M)
+    (oldest,) = re.findall(r"^            postgres: postgres:(\d+)$", wheel, re.M)
+    (platforms,) = re.findall(r"^        os: \[(.+)\]$", wheel, re.M)
+    runs = {"python": newest}
+    for platform in platforms.split(", "):
+        runs[f"wheel ({platform})"] = oldest if platform == "ubuntu-latest" else None
+    listed = [
+        (quoted(check), on, None if major == "none" else quoted(major))
+        for check, on, major in page(CI_PAGE).rows("parity runs")
+    ]
+    assert listed == [
+        (check, "SQLite and PostgreSQL" if major else "SQLite", major)
+        for check, major in runs.items()
+    ]
+    # Where a job has a server its PostgreSQL legs fail sooner than skip.
+    assert f'          {stores.POSTGRES_REQUIRED}: "1"\n' in python
+    assert (
+        f"          {stores.POSTGRES_REQUIRED}: " + "${{ matrix.postgres && '1' || '' }}\n" in wheel
+    )
+    # Between them the two servers are the majors the parity matrix takes
+    # its real-store evidence on: the oldest PostgreSQL the `postgres` legs
+    # cover, and the newest.
+    matrix = tomllib.loads((repository / "docs" / "parity" / "matrix.toml").read_text("utf-8"))
+    assert [oldest, newest] == matrix["policy"]["evidence"]["postgres_versions"] == ["16", "18"]
+    (covered,) = re.findall(
+        r"^        version: \[(.+)\]$", workflow_job(repository, "postgres"), re.M
+    )
+    majors = [major.strip('"') for major in covered.split(", ")]
+    assert (majors[0], majors[-1]) == (oldest, newest)
+    # Each of those checks is one a merge requires.
+    required = page(CI_PAGE).text.split("\n## Required checks\n")[1].split("\n## ")[0]
+    assert all(f"`{check}`" in required for check in runs), runs
+    # And the pages that state the contract say where it runs as the
+    # workflow has it.
+    goldens = " ".join(page(GOLDENS_PAGE).text.split())
+    assert f"in `python`, on Linux, on SQLite and on PostgreSQL {newest}," in goldens
+    assert f"in `wheel (ubuntu-latest)`, on SQLite and on PostgreSQL {oldest}," in goldens
+    assert "in `wheel (macos-latest)` and `wheel (windows-latest)`, on SQLite," in goldens
+    readme = " ".join(page("quantforge-py/README.md").text.split())
+    assert f"on Linux on both stores, on PostgreSQL {oldest} and on {newest}," in readme
 
 
 def test_the_wheel_check_tests_the_wheel_as_the_package_is_published(repository, package_dir):
