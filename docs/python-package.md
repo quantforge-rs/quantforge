@@ -13,7 +13,10 @@ backtest's settings and result, and the strategy a class implements
 over candles in the engine, which drives it through
 [the strategy adapter](#the-strategy-adapter). An SMA cross written in
 Python is held to the frozen results of the engine's own, digit for digit
-([the goldens](golden-parity.md)). A batch of candles crosses to NumPy
+([the goldens](golden-parity.md)), wherever it runs: where it was written or
+as a server's job, over candles read out of SQLite or out of PostgreSQL
+([the parity contract](golden-parity.md#the-parity-contract)). A batch of
+candles crosses to NumPy
 arrays and back ([candles as NumPy arrays](python-numpy.md)), and candles
 and a backtest's result are given as pandas DataFrames
 ([candles and results as pandas DataFrames](python-pandas.md)). The candles
@@ -471,6 +474,7 @@ quantforge-py/
     ├── test_pandas_fixtures.py  the repository's Spot fixtures through frames: the frozen day of candles and its backtest, the frames of the frozen result, the shared strategy cases, a store's decimals, every product line
     ├── test_pandas_optional.py  pandas as an extra of the package: when it is imported, what the four functions say where Python finds none or one the extra does not take, and the NumPy asked for beside it
     ├── test_pandas_page.py  the page of the DataFrames, held to the package
+    ├── test_parity.py      the parity contract: the goldens' frozen day stored in SQLite and in PostgreSQL by the command line, and the goldens' strategy run on each store here and as a server's job, all four legs held to the goldens digit for digit, their candles to the dataset, what a job ran on to the frozen files, and the two stores to each other
     ├── test_provenance.py  a job's provenance, against servers of the test's own: each field in the package's own types, the identity taken again and held to the server's, and every answer that is refused
     ├── test_reader.py      the candle reader before it reads: the class it is, which store its settings select, an argument over its variable over the default, every refusal by where a value came from, and a reader closed, shared between threads or carried into another process
     ├── test_reader_page.py  the page of the candle reader, held to the package
@@ -862,6 +866,26 @@ They hold the installed package to the checkout they are in:
   PostgreSQL, which the SQLite-only build runs too: its package opens no
   such store, and needs none
   ([what a server keeps](storage-schema.md#what-a-server-keeps)).
+- **The parity contract** (`test_parity.py`): the goldens, a run made here
+  and a run a server made are one result, on SQLite and on PostgreSQL
+  ([golden-parity.md](golden-parity.md#the-parity-contract)). The command
+  line stores the goldens' frozen day in each store; the goldens' strategy
+  then runs on each store twice, by `run_backtest` over the candles a
+  `CandleReader` read from it, and as a job of a `serve run` on it, the
+  bundle `client.backtest.submit` makes of the strategy's file, submitted
+  twice. Each of the four legs has to bring the goldens' result, every
+  amount compared as the text of its decimal, and the run made here the
+  recorded decision on every bar. The candles are held to the dataset's
+  text on every way from a store to a strategy, the segments a job ran on
+  to the names the segment spec's own encoder gives the file's candles,
+  and what a job ran on to inputs the test writes from the frozen files
+  and the runtime of the run, whose identity is the one each job's server
+  gave. The two stores
+  are compared with each other, and differ in the backend that recorded a
+  job and in nothing else; and nothing a client reads names the role, the
+  password, the database or the directory of a store. Without a
+  PostgreSQL server its two PostgreSQL legs skip, and where one has to be
+  tested they fail.
 - **The page of the types** (`test_types_page.py`): every table of
   [python-types.md](python-types.md), every signature, every refusal it
   shows, and its examples, which run as they are written.
@@ -874,7 +898,10 @@ They hold the installed package to the checkout they are in:
   the tree above, the builds among them, the readme's example, and what
   [the workspace](#the-workspace) says; and CI as
   [ci.md](ci.md#the-wheels) says it builds and tests the package, the
-  wheel of each platform among it.
+  wheel of each platform among it, and where it runs
+  [the parity contract](ci.md#the-parity-contract): in checks a merge
+  requires, by scripts that run the suite whole, on the two PostgreSQL
+  majors the parity matrix takes its evidence on.
 
 A build's storage backends cannot be read from anywhere but the build
 itself, so the tests are told when it is the SQLite-only one:
@@ -1009,7 +1036,6 @@ The spikes under `spikes/` are workspaces of their own, as before.
 
 | What | Story |
 | --- | --- |
-| The goldens reproduced from candles read out of each store, and by a server's job | QUA-458 |
 | A Python strategy run by the command line | QUA-461 |
 | Type stubs and the `py.typed` marker | QUA-471 |
 | The release to PyPI, and whether it carries a source distribution | QUA-476 |

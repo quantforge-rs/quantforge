@@ -312,6 +312,13 @@ def name(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 ```
 
+The Python package's tests run this code as it is written here: it has to
+give the worked example above its name, and every shared case its payload
+and its name. It is also what names the segments in
+[the parity contract](golden-parity.md#the-parity-contract), from the
+goldens' file of candles, so the names a server gives are held to this
+page and not to the server's own encoder.
+
 ## The shared cases
 
 [`tests/fixtures/segment_cases.json`](../tests/fixtures/segment_cases.json)

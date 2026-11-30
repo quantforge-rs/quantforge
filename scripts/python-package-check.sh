@@ -14,6 +14,8 @@
 # server QUANTFORGE_TEST_POSTGRES_URL names, the variable the crate's tests
 # read; without it the PostgreSQL tests skip, unless
 # QUANTFORGE_TEST_POSTGRES_REQUIRED is 1, as in CI, where they fail instead.
+# The parity contract (docs/golden-parity.md) is one module of the suite, and
+# so runs in every run below: its PostgreSQL legs skip or fail the same way.
 #
 #   scripts/python-package-check.sh [<python>...]
 #

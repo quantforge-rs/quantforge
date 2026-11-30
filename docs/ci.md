@@ -14,6 +14,7 @@ conformance suite runs live against the exchanges on a schedule
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
 - [The wheels](#the-wheels)
+- [The parity contract](#the-parity-contract)
 - [Running them locally](#running-them-locally)
 - [How long they take](#how-long-they-take)
 - [What they are evidence for](#what-they-are-evidence-for)
@@ -26,8 +27,8 @@ conformance suite runs live against the exchanges on a schedule
 | `package` | Linux | `cargo check` with Rust 1.85, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
 | `storage` | Linux | Passes only when every `postgres` leg passed |
-| `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.85, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server, on SQLite and on the job's PostgreSQL server: see [The Python package](#the-python-package) |
-| `wheel (ubuntu-latest)`, `wheel (macos-latest)`, `wheel (windows-latest)` | Each platform | The Python package's wheel for the platform, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite, and on Linux on the job's PostgreSQL server too, the worker's on a `serve run` of the binary built there; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
+| `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.85, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
+| `wheel (ubuntu-latest)`, `wheel (macos-latest)`, `wheel (windows-latest)` | Each platform | The Python package's wheel for the platform, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite, and on Linux on the job's PostgreSQL server too, version 16, the worker's on a `serve run` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
 | `wheels` | Linux | Passes only when every `wheel` leg passed |
 
 Every check runs on every pull request; none has a path filter. A pull
@@ -82,6 +83,13 @@ the drawdown of the Rust one's frozen run, digit for digit
 ([golden-parity.md](golden-parity.md)). The crate's half of the goldens,
 the engine and the Rust strategy held to the same files, runs in the three
 `checks` legs.
+
+**`python` and the `wheel` legs are required for the parity contract too,**
+which runs in each of them: the goldens, a run made in Python and a run a
+server made are one result, on SQLite and on PostgreSQL
+([The parity contract](#the-parity-contract)). It brought no check of its
+own. It is one module of the package's suite, which these checks already
+ran whole, so nothing was added to branch protection for it.
 
 **`storage` stands for the `postgres` legs.** It passes only when every leg
 passed, and it runs even when a leg failed or was cancelled
@@ -280,6 +288,8 @@ held to the Rust one's frozen results on the oldest Python and on the
 newest, without the extras, and in the SQLite-only wheel as well. A run
 that is not what the tests were told, one with a NumPy or a pandas that was
 said to have none or one without that was not, stops before its first test.
+The [parity contract](#the-parity-contract) is among them as well, in each
+of the seven runs.
 
 **The job has a PostgreSQL server,** one service container of
 `postgres:18`, for the tests of the candle reader
@@ -294,9 +304,11 @@ read back from a server whose store is PostgreSQL
 (`test_server_stores.py`). A client opens no store and a worker is handed
 none, so the package that cannot open one runs that job as any other does:
 only the binary, which serves, holds the database. The server is the newest
-major of the three the `postgres` legs cover: the reader's statements are
-the store's own, which those legs run on every major, and this job holds
-the Python side of them.
+major of the three the `postgres` legs cover, and the Linux `wheel` leg's is
+the oldest. The reader's statements are the store's own, which those legs
+run on every major; the Python side of them, and a server's jobs run from
+Python, are held on the two majors the parity matrix takes its evidence on
+([The parity contract](#the-parity-contract)).
 
 maturin, pytest, NumPy and pandas come from PyPI, at the versions
 `pyproject.toml` asks for, and NumPy and pandas as wheels or not at all:
@@ -349,7 +361,8 @@ Each leg runs, in order:
   none.
 
 **The Linux leg has a PostgreSQL server,** one service container of
-`postgres:18`, as `python` has, and sets `QUANTFORGE_TEST_POSTGRES_URL` and
+`postgres:16`, the oldest major the project supports, where `python` has
+the newest, and sets `QUANTFORGE_TEST_POSTGRES_URL` and
 `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`: there the wheel's reader reads the
 stores the binary wrote on both backends, and a test that could not reach
 the server fails. The macOS and Windows legs have no server, since GitHub
@@ -368,10 +381,68 @@ The script ends by naming the wheel it tested and its SHA-256, by which a
 record in the parity matrix's [evidence ledger](parity/README.md#evidence)
 names a published file.
 
-**Nothing here waits for remote execution.** The goldens reproduced from
-candles read out of each store, run locally and as a server's job, are
-QUA-458's, which extends this workflow once remote execution is ready
-(ALG-530).
+**The parity contract runs in every leg,** with the wheel a release would
+carry: on the Linux leg on both stores, and on macOS and Windows on SQLite
+([The parity contract](#the-parity-contract)).
+
+## The parity contract
+
+**The goldens, a run made in Python and a run a server made are one result,
+on SQLite and on PostgreSQL.**
+[golden-parity.md](golden-parity.md#the-parity-contract) states the
+contract clause by clause, each with its test. This section says where it
+runs.
+
+It is one module of the Python package's suite,
+`quantforge-py/tests/test_parity.py`, so it runs wherever the suite does,
+and has no check of its own:
+
+<!-- begin: parity runs -->
+| Check | Stores | PostgreSQL |
+| --- | --- | --- |
+| `python` | SQLite and PostgreSQL | `18` |
+| `wheel (ubuntu-latest)` | SQLite and PostgreSQL | `16` |
+| `wheel (macos-latest)` | SQLite | none |
+| `wheel (windows-latest)` | SQLite | none |
+<!-- end: parity runs -->
+
+Every one of them is [required](#required-checks), so a leg that drifts
+from the goldens, or from the other legs, blocks the merge.
+
+- **Both scripts run the suite whole.** `scripts/python-package-check.sh`
+  and `scripts/python-wheel-check.sh` run `pytest` with no test named and
+  none left out, so the contract cannot be skipped by a script.
+- **On Linux the PostgreSQL legs cannot skip.** Both jobs set
+  `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`, with which a leg that finds no
+  server fails. On macOS and Windows, where a job has no server, the two
+  SQLite legs run and the two PostgreSQL ones skip.
+- **Two majors, the oldest and the newest.** The parity matrix takes
+  real-store evidence on PostgreSQL 16 and on 18
+  ([parity](parity/README.md#evidence)), so the Linux `wheel` leg's server
+  is 16 and `python`'s is 18. The store's own statements run on 17 as well,
+  in the `postgres 17` leg.
+- **`python` runs it seven times,** once in each run of the suite: on the
+  oldest Python and the newest, on the oldest NumPy and pandas, without
+  pandas, without either, in the SQLite-only wheel and in place. The
+  SQLite-only build opens no PostgreSQL store, so `postgres local` is no
+  leg of that run; its three other legs run, `postgres remote` among them,
+  since a client opens no store.
+- **It needs nothing the suite did not have:** the `quantforge` binary the
+  scripts build, which stores the candles and serves the jobs, and the
+  Python of the run as the server's worker.
+
+It takes about three seconds: one `data sync` of the day, one server and
+two jobs for each store. To run it alone, with the package installed
+([python-package.md](python-package.md#building-it)) and a server to hand:
+
+```bash
+cargo build
+cd quantforge-py
+QUANTFORGE_TEST_POSTGRES_URL='postgres://quant:test-pw@127.0.0.1:54329/postgres?sslmode=disable' \
+  QUANTFORGE_TEST_POSTGRES_REQUIRED=1 pytest tests/test_parity.py
+```
+
+Without the two variables it runs its SQLite legs and skips the others.
 
 ## Running them locally
 
@@ -453,9 +524,10 @@ At macOS's background priority, where timers run late, the suite took
 
 ## What they are evidence for
 
-The [parity matrix](parity/README.md) names this CI (as ALG-411, and the
-`wheel` legs as ALG-384) among the evidence for these capabilities. The
-release gate, ALG-769, turns runs into records in `evidence.jsonl`.
+The [parity matrix](parity/README.md) names this CI (as ALG-411, the
+`wheel` legs as ALG-384, and the parity contract as ALG-530) among the
+evidence for these capabilities. The release gate, ALG-769, turns runs into
+records in `evidence.jsonl`.
 
 | Capability | What runs it |
 | --- | --- |
@@ -465,7 +537,12 @@ release gate, ALG-769, turns runs into records in `evidence.jsonl`.
 | `data.segments`, `data.backend_identity` | The segment groups and the segment spec's cases on both backends, and `both_backends_tell_the_same_story` (`tests/e2e/backends.rs`) |
 | `data.sync`, `data.validate` | The command scenarios of `tests/e2e/offline.rs` on both backends, against the mock exchange |
 | `data.history` | `tests/e2e/history.rs`: `serve run`'s history routes read back against the store on both backends, and `both_backends_answer_byte_for_byte_alike`; `tests/workers/frozen.rs`: the goldens' frozen day read back over the routes on each, and the same bytes from both; the routes' own tests in `src/server/tests/` run on SQLite |
-| `config.storage`, `release.no_hidden_sqlite` | `tests/e2e/backends.rs`, and every command scenario on PostgreSQL; for the server, `tests/e2e/serve.rs`: `serve run` keeps the store its flags select, or its variables where no flag does, and never touches the other; for Python, `test_reader.py` and `test_reader_stores.py` in `python`: an argument over its variable over the default, and no SQLite file made, opened or read where PostgreSQL is selected |
+| `config.storage`, `release.no_hidden_sqlite` | `tests/e2e/backends.rs`, and every command scenario on PostgreSQL; for the server, `tests/e2e/serve.rs`: `serve run` keeps the store its flags select, or its variables where no flag does, and never touches the other; for Python, `test_reader.py` and `test_reader_stores.py` in `python`: an argument over its variable over the default, and no SQLite file made, opened or read where PostgreSQL is selected; and the parity contract, whose reader and server on PostgreSQL leave no file where they ran |
+| `strategy.backtest_local` | From Python, the [parity contract](#the-parity-contract)'s two local legs, in `python` and each `wheel` leg: the goldens' strategy run by `run_backtest` over the candles a `CandleReader` read from a SQLite store and from a PostgreSQL one, each result the goldens' digit for digit; `test_golden_parity.py` holds the strategy itself, from the dataset's file |
+| `strategy.backtest_remote` | From Python, the parity contract's two remote legs: the same strategy's file submitted with `client.backtest.submit` to a `serve run` on each store, each job's result the goldens' and the local run's, its provenance naming the code hash and the two segment hashes the test computes from the frozen files. From the command line, `test_worker_jobs.py` in the same jobs and `tests/e2e/remote.rs` in `checks` and the `postgres` legs: `backtest --remote` of the goldens' strategy file prints the goldens' report, on each store |
+| `strategy.python_reader` | The parity contract: what a `CandleReader` gives from each store is the dataset's text, the store's own rows, and what the server reads from the same store; with `test_reader_stores.py` in the same jobs and `tests/storage/reader.rs` on both backends in every leg |
+| `jobs.lifecycle` | From Python, `test_client_jobs.py`, `test_submit_jobs.py` and `test_handle_jobs.py` in `python` and each `wheel` leg, on SQLite and, where the job has a server, on PostgreSQL: a job submitted, queued, running, cancelled, succeeded and failed, listed, got and followed; the parity contract's jobs pass from submitted to succeeded on each store. From the command line, `tests/e2e/remote.rs` |
+| `jobs.results` | From Python, the parity contract and `test_handle_jobs.py`: a job's result, log and provenance read back on each store, each result file held to the hash its job lists and the provenance to the identity taken again of its inputs, and the job run again from its provenance to the same three files. From the command line, `backtest --remote` downloads a job's trades and holds them to their hash (`test_worker_jobs.py`, `tests/e2e/remote.rs`); it has no command for a provenance or a rerun, which the routes give |
 | `release.artifact` (`sqlite-build`) | The SQLite-only lines of `checks` and `package` |
 | `release.artifact` (`wheel`) | The `wheel` legs: each platform's wheel, built as a release would publish it, passes the package's suite on that platform, the candle reader's tests on SQLite, and on Linux on PostgreSQL too; a wheel without the `postgres` feature fails it ([The wheels](#the-wheels)) |
 | `release.wheel_surface` | `test_package.py` in the `wheel` legs: each wheel publishes the names `__all__` lists and no other, none of them a webhook or a Telegram API |
@@ -476,8 +553,10 @@ release gate, ALG-769, turns runs into records in `evidence.jsonl`.
 
 **The server on PostgreSQL has ALG-530, ALG-703 and ALG-730 for its
 evidence** in the matrix: `strategy.backtest_remote`, `jobs.lifecycle`,
-`jobs.results` and `jobs.recovery`. Until they land, what holds a server to
-doing on PostgreSQL what it does on SQLite
+`jobs.results` and `jobs.recovery`. ALG-530 is the parity contract and
+ALG-730 the `jobs.recovery` row, both above and both on every pull request;
+ALG-703 is the release's own run, on both exchanges. Beside them, what
+holds a server to doing on PostgreSQL what it does on SQLite
 ([what a server keeps](storage-schema.md#what-a-server-keeps)) is, on every
 pull request:
 
@@ -516,23 +595,25 @@ provenance names and its rerun verified, and the `recovery` and `restart`
 groups beneath them ([storage-durability.md](storage-durability.md#what-was-exercised)).
 
 **The candle reader's own capability, `strategy.python_reader`, has ALG-530
-for its evidence,** the parity run that reads the goldens' candles out of
-each store. Until it lands, what holds the reader is `tests/storage/reader.rs`
-on both backends in every leg, and `test_reader_stores.py` in `python`:
+for its evidence,** and the parity contract is that run: it reads the
+goldens' candles out of each store, and holds them to the dataset's text,
+to the store's own rows and to what the server reads from the same store.
+Beside it, `tests/storage/reader.rs` holds the reader on both backends in
+every leg, and `test_reader_stores.py` in `python` and the `wheel` legs:
 stores the command line wrote, read from Python on SQLite and on the job's
-PostgreSQL, the same batch from either. They are on Binance's Spot line,
-the one a command stores candles of today.
+PostgreSQL, the same batch from either.
 
 **The Python side of `jobs.lifecycle` has ALG-530 and ALG-703 for its
-evidence too.** Until they land, what holds the Python client to a job's
-states is `test_client_jobs.py` in `python` and in each `wheel` leg: a real
-`serve run` with a job that succeeded, one that failed, one that is running
-and one queued, listed, got and cancelled from Python, on SQLite and, where
-the job has a server, on PostgreSQL. Submitting a job from Python is held
-by `test_submit_jobs.py`, and following one to its end, its log, its result
+evidence too.** What holds the Python client to a job's states is
+`test_client_jobs.py` in `python` and in each `wheel` leg: a real `serve
+run` with a job that succeeded, one that failed, one that is running and
+one queued, listed, got and cancelled from Python, on SQLite and, where the
+job has a server, on PostgreSQL. Submitting a job from Python is held by
+`test_submit_jobs.py`, and following one to its end, its log, its result
 and its provenance by `test_handle_jobs.py`, in the same jobs and on the
-same stores: a job's result there is the result of the same strategy run
-in the test's own process over the candles read from the server's store.
+same stores. The parity contract then holds a job's result to the goldens
+and to the same strategy run in the test's own process, over the candles
+read from the server's store.
 
 **The goldens are evidence of their own.** The matrix names them, as
 ALG-383, for `strategy.backtest_local`: the frozen SMA-cross results
@@ -541,5 +622,13 @@ command line and from Python ([golden-parity.md](golden-parity.md)).
 `tests/golden/` holds the engine to them in every `checks` leg, and the
 Rust strategy for as long as it exists; `test_golden_parity.py` holds a
 strategy written in Python to them in `python`. Neither reads the candles
-from a store: the same results from candles stored for each venue in each
-store are QUA-458's.
+from a store: the parity contract does, from Python, out of each store.
+
+**What the parity contract leaves open.** It runs on Binance's Spot line,
+the one the goldens name and the one a command stores candles of today. The
+Bybit cells of these capabilities have nothing to run on until a command
+stores Bybit's candles; the same test then takes that venue's line as well.
+A Python strategy run by the command line itself, and so the command
+line's cells of `strategy.backtest_local`, are QUA-461's. And the contract
+writes no record: turning its runs into records in `evidence.jsonl` is the
+release gate's, as for every row above.

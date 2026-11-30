@@ -3,7 +3,8 @@
 # docs/python-package.md): the one wheel in the directory given, as
 # `maturin build --release` leaves it, installed with its extras, NumPy and
 # pandas, into a fresh virtualenv of every Python named, and the package's
-# whole suite run against it in each, the golden parity test among it.
+# whole suite run against it in each, the golden parity test and the parity
+# contract among it.
 #
 # The wheel is held to the package as it is published, with both stores: no
 # run is told that it is the SQLite-only build, so a wheel built without

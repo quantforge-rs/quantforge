@@ -178,7 +178,9 @@ jobs:
     timeout-minutes: 30
     services:
       # the candle reader's tests write a store here with the command line,
-      # beside the sqlite one, and read both from python
+      # beside the sqlite one, and read both from python; the parity contract
+      # runs its postgresql legs on it. the newest major adr 0001 supports,
+      # where the linux wheel leg has the oldest (docs/ci.md)
       postgres:
         image: postgres:18
         env:
@@ -232,11 +234,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # github runs service containers on linux alone: the linux leg has
-        # a postgresql server for the candle reader's tests, and on the
-        # other legs the service's image is empty, which starts none
+        # a postgresql server for the candle reader's tests and the parity
+        # contract's postgresql legs, and on the other legs the service's
+        # image is empty, which starts none. the oldest major adr 0001
+        # supports, where the python job has the newest: between them the
+        # package's suite runs on both majors the parity matrix takes its
+        # evidence on (docs/ci.md)
         include:
           - os: ubuntu-latest
-            postgres: postgres:18
+            postgres: postgres:16
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # git bash on windows: one script on every leg
