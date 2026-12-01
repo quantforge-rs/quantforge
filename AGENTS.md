@@ -475,7 +475,7 @@ where action is needed.
   change.
 - Keep it under 32 KiB and to what every session needs: rules, commands,
   boundaries, invariants. The history of a pull request belongs in its
-  description, a story's design in `docs/` beside the code, and notes about
-  one machine in a `CLAUDE.local.md`, which git ignores.
+  description and a story's design in `docs/` beside the code; notes about
+  one machine stay out of the repository.
 - `CLAUDE.md` holds the import of this file and what Claude Code alone
   needs, and nothing else.

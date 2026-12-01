@@ -9,8 +9,6 @@
 # IDE
 .idea
 .vscode
-# A machine's own notes for coding agents, beside the committed AGENTS.md.
-CLAUDE.local.md
 # The spikes are standalone Cargo projects with their own target directories.
 /spikes/*/target/
 # Python bytecode from running the spikes.
