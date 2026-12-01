@@ -212,6 +212,12 @@ boundary below is held by a test.
   crate root (`quantforge::X`), so a public type the CLI uses joins the
   `pub use` blocks at the bottom of `src/lib.rs`. The few standing
   exceptions are in the code.
+- **Python runs in a worker process, never in the binary**
+  (`tests/e2e/local.rs`): the crate has no PyO3 and no `python` feature.
+  `serve run --job-python` and `backtest --strategy --python` start the
+  interpreter of an environment that holds `quantforge-py` of the same
+  build, and hand it a bundle's files and candles: never a store, a URL or
+  a credential (`docs/python-worker.md`).
 - `#![forbid(unsafe_code)]` and `#![deny(missing_debug_implementations)]`:
   every public type has `Debug`, and a struct that holds `&dyn` ports
   implements it by hand with `finish_non_exhaustive()`.
@@ -331,8 +337,9 @@ the logic lives in both engines and in `trade close`.
   back.
 - `docs/configuration.md` is the tested matrix of every flag, variable,
   default and scope: a change to any of them updates it in the same change.
-  Only the global flags, `serve run`'s settings and `--remote-token` have
-  `QF_*` fallbacks. `src/` reads no environment variable itself: clap does.
+  Only the global flags, `serve run`'s settings, `--remote-token` and
+  `--python` have `QF_*` fallbacks. `src/` reads no environment variable
+  itself: clap does.
 - Help output is locked by `tests/snapshots/`. After an intended change, run
   `UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::` and review the diff.
 - Exit codes: an error is 1, a clap parse error 2, and "refused without
@@ -411,8 +418,8 @@ imports as `quantforge_py`; `docs/python-package.md` is its page.
   it reads the crate: the public fields of the structs it binds, the
   `Display` text of the errors it raises verbatim, the protocol's error
   codes and job states, a server's start lines and the wording of its
-  routes' refusals, the result, segment and bundle formats, and several
-  pages under `docs/`. After a change to any of those, run
+  routes' refusals, what `backtest --strategy` prints and refuses with, the
+  result, segment and bundle formats, and several pages under `docs/`. After a change to any of those, run
   `scripts/python-package-check.sh`.
 - Values cross exactly: amounts are `decimal.Decimal` both ways, a `float`
   is a `TypeError`, and nothing is rounded.

@@ -114,14 +114,7 @@ async fn page(jobs: &Jobs, job_id: &JobId, after: u64, limit: usize) -> Result<L
     };
     let job_id = jobs::JobId::new(job_id.as_str())
         .map_err(|_| Refusal::internal(format!("the server cannot read job {job_id}")))?;
-    Ok(LogPage {
-        job_id,
-        lines: read.lines,
-        dropped_lines: read.dropped_lines,
-        next_after: read.next_after,
-        progress: read.progress,
-        complete: read.complete,
-    })
+    Ok(read.page(job_id))
 }
 
 /// What the store holds of the job's log, empty when it holds none, and

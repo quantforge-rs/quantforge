@@ -233,11 +233,12 @@ scripts/python-package-check.sh
 ```
 
 The package's check also holds the parity contract: the same strategy, run
-in Python and as a server's job, over candles read out of a SQLite store
-and out of a PostgreSQL one, has to bring the goldens every time. So a
-change to a store, to the candle reader, to a server's jobs or to the
-Python client needs the check too, with `QUANTFORGE_TEST_POSTGRES_URL`
-naming a server, or its PostgreSQL legs skip
+in Python, by the command line's own `backtest --strategy` and as a
+server's job, over candles read out of a SQLite store and out of a
+PostgreSQL one, has to bring the goldens every time. So a change to a
+store, to the candle reader, to `backtest`, to a server's jobs, to their
+workers or to the Python client needs the check too, with
+`QUANTFORGE_TEST_POSTGRES_URL` naming a server, or its PostgreSQL legs skip
 ([docs/ci.md](docs/ci.md#the-parity-contract)).
 
 ## File size budget

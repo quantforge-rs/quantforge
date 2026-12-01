@@ -1,8 +1,9 @@
 """What the job tests share: a `quantforge serve run` whose workers are this
 interpreter, running bundles through the package under test, on a store of
-either backend; bundles as their canonical tar; the job routes spoken to
-with the standard library alone; and the two Arrow files of a result read
-back as text (docs/python-worker.md).
+either backend; the command line's own run of a strategy, `quantforge
+backtest --strategy --python` this interpreter; bundles as their canonical
+tar; the job routes spoken to with the standard library alone; and the two
+Arrow files of a result read back as text (docs/python-worker.md).
 
 - **The server** is the binary the reader's tests run (`stores.binary()`),
   started in the place's directory on the place's store, on a free port of
@@ -10,6 +11,9 @@ back as text (docs/python-worker.md).
   test's own, and `--job-python` this interpreter: the virtualenv the tests
   run in, which holds the package under test. It is stopped as the block
   that started it ends.
+- **A run by the command line itself** (`here`) is the same binary's
+  `backtest --strategy`, in the place's directory on the place's store,
+  its worker this interpreter, with a scratch directory of the test's own.
 - **A bundle** is its files' canonical tar, as the bundle spec gives it,
   named by its SHA-256.
 - **A result's files** are read by a reader of Arrow's published layout,
@@ -88,6 +92,55 @@ def golden() -> dict:
     """What the Rust SMA cross made of the frozen day: `sma_cross.json`."""
     with open(GOLDEN / "sma_cross.json", encoding="utf-8") as file:
         return json.load(file)
+
+
+def golden_report(strategy: str) -> list[str]:
+    """The report a backtest of the goldens' day prints, as the frozen
+    results give it: the strategy by the name its run gives it, the summary,
+    and the last five trades, every amount the text of its decimal."""
+    expected = golden()["result"]
+    trades = [
+        "trade: entry={entry_time_ms} @ {entry_price} exit={exit_time_ms} @ {exit_price} "
+        "qty={qty} gross_pnl={gross_quote_pnl}".format(**trade)
+        for trade in expected["trades"][-5:]
+    ]
+    return [
+        f"strategy: {strategy}",
+        f"final_equity: {expected['final_equity']}",
+        f"total_return_pct: {expected['total_return_pct']}",
+        f"max_drawdown_pct: {expected['max_drawdown_pct']}",
+        f"trade_count: {expected['trade_count']}",
+        *trades,
+    ]
+
+
+def here(
+    place, scratch: pathlib.Path, *arguments, python=None, variables=None
+) -> subprocess.CompletedProcess:
+    """`quantforge backtest --symbol BTCUSDT` with `arguments`, run in the
+    place's directory on the place's store: a strategy run by the command
+    line itself, in a worker that is this interpreter, or the one `python`
+    names, or none where `python` is `False`. The worker's scratch
+    directory is made in `scratch`, and `variables` are more of the
+    command's environment. It is not held to succeeding."""
+    environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+    environment.update(place.variables)
+    environment.update(variables or {})
+    for variable in ("TMPDIR", "TMP", "TEMP"):
+        environment[variable] = str(scratch)
+    command = [str(stores.binary()), "--log-level", "error", "backtest", "--symbol", "BTCUSDT"]
+    if python is not False:
+        command += ["--python", str(python or sys.executable)]
+    return subprocess.run(
+        [*command, *arguments],
+        cwd=place.directory,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=PATIENCE,
+    )
 
 
 def canonical_tar(files: dict[str, bytes]) -> bytes:

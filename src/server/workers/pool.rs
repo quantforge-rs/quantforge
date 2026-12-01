@@ -144,11 +144,35 @@ impl WorkerPool {
     /// soon after `cancel` is sent. What the job says while it runs goes
     /// into `log`.
     pub fn execute(&self, input: JobInput, cancel: &Cancel, log: &JobLog) -> Execution {
+        self.run_on_worker(input, cancel, log, false)
+    }
+
+    /// Runs the job as [`WorkerPool::execute`] does, and starts no worker
+    /// in the place of the one that ran it: the pool runs nothing after
+    /// it. A command that starts a pool for one job of its own, as a local
+    /// backtest of a Python strategy does, runs it this way, and no
+    /// interpreter is started for a job that never comes.
+    pub fn execute_last(&self, input: JobInput, cancel: &Cancel, log: &JobLog) -> Execution {
+        self.run_on_worker(input, cancel, log, true)
+    }
+
+    fn run_on_worker(
+        &self,
+        input: JobInput,
+        cancel: &Cancel,
+        log: &JobLog,
+        last: bool,
+    ) -> Execution {
         let job = input.job_id.to_string();
         let (running, mut worker) = match self.take(&job, cancel) {
             Ok(taken) => taken,
             Err(outcome) => return Execution { outcome, pid: None },
         };
+        if last {
+            // From here on no worker starts, in this one's place or for
+            // another job.
+            self.state().stopping = true;
+        }
         let pid = worker.process.pid;
         let outcome = job::run(&mut worker, input, cancel, &self.inner.config, log);
         worker.process.retire();
@@ -313,7 +337,10 @@ fn start_worker(config: &PoolConfig, root: &ScratchRoot) -> io::Result<Worker> {
         build: frames::build(),
         mode: config.mode.clone(),
         cpu_secs: config.limits.cpu_secs,
-        memory_bytes: config.limits.memory_mib.saturating_mul(1 << 20),
+        memory_bytes: config
+            .limits
+            .memory_mib
+            .map(|mib| mib.saturating_mul(1 << 20)),
     };
     process::start(&config.program, &setup, root.new_dir()?, READY_PATIENCE)
 }

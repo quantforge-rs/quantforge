@@ -11,6 +11,7 @@
 //! interpreter `--job-python` names, which runs each job's bundle; without
 //! it they have no runtime, and each job fails as it starts.
 
+use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
 use clap::Args;
@@ -143,9 +144,9 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
         },
     );
     let limits = WorkerLimits {
-        cpu_secs: args.job_cpu_secs,
-        memory_mib: args.job_memory_mib,
-        wall_secs: args.job_wall_secs,
+        cpu_secs: Some(args.job_cpu_secs),
+        memory_mib: Some(args.job_memory_mib),
+        wall_secs: Some(args.job_wall_secs),
     };
     // Before any worker starts: a worker of the same user must not read the
     // store's URL or credentials out of this process.
@@ -176,22 +177,10 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     .context("failed to start the job workers")?
     .context("failed to start the job workers")?;
     let posture = pool.posture().clone();
-    // What the workers run bundles on: `python 3.12, engine 0.3.0, numpy
-    // 2.1.3, pandas 2.2.3`, each package a bundle may import at every
-    // version offered, or `none`.
-    let runtime = match pool.runtime() {
-        Some(runtime) => {
-            let mut parts = vec![
-                format!("python {}", runtime.python),
-                format!("engine {}", runtime.engine),
-            ];
-            for (name, versions) in &runtime.packages {
-                parts.extend(versions.iter().map(|version| format!("{name} {version}")));
-            }
-            parts.join(", ")
-        }
-        None => "none".to_string(),
-    };
+    // What the workers run bundles on, or `none`.
+    let runtime = pool
+        .runtime()
+        .map_or_else(|| "none".to_string(), |runtime| describe_runtime(&runtime));
     for (guard, held) in [
         ("cpu", &posture.cpu),
         ("memory", &posture.memory),

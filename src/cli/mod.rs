@@ -35,16 +35,19 @@ use store::StoreCommand;
 use trade::TradeCommand;
 
 /// Parse the process arguments exactly like clap's `Parser::parse()`, then
-/// refuse a renamed setting and a run's flags before `backtest jobs`, and
-/// record whether a credential arrived on the command line rather than
-/// through its env fallback, and where each storage setting came from —
-/// facts the derived struct cannot carry.
+/// refuse a renamed setting, a run's flags before `backtest jobs` and a
+/// `--python` no run reads, and record whether a credential arrived on the
+/// command line rather than through its env fallback, and where each
+/// storage setting came from — facts the derived struct cannot carry.
 pub(crate) fn parse() -> Cli {
     let matches = command().get_matches();
     if let Some(message) = renamed_setting_error(&matches) {
         command().error(ErrorKind::UnknownArgument, message).exit();
     }
     if let Some(error) = backtest::refuse_run_flags(&mut command(), &matches) {
+        error.exit();
+    }
+    if let Some(error) = backtest::refuse_stray_python(&mut command(), &matches) {
         error.exit();
     }
     let mut cli =
@@ -116,7 +119,7 @@ pub(crate) async fn run(cli: Cli) -> Result<()> {
 
     match cli.command {
         Command::Data { command } => data::dispatch(&ctx, command).await?,
-        Command::Backtest(args) => handle_backtest(&ctx, *args)?,
+        Command::Backtest(args) => handle_backtest(&ctx, *args).await?,
         Command::Trade { command } => {
             ctx.verify_environment()?;
             trade::dispatch(&ctx, command).await?
@@ -252,7 +255,7 @@ pub(crate) enum Command {
         command: DataCommand,
     },
 
-    /// Deterministic backtest: the built-in strategy on locally stored candles, or a Python strategy bundle on a --remote server.
+    /// Deterministic backtest over stored candles: the built-in strategy, or a Python strategy, run here in the interpreter --python names or on a --remote server.
     Backtest(Box<BacktestArgs>),
 
     /// Run or manually close the strategy bot.

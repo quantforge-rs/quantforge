@@ -7,7 +7,12 @@
 //! temporary directory, which is removed once it stops, and an environment
 //! with nothing of the server's in it: no store, no database URL or
 //! credentials, and no descriptor but its three pipes. The server reads
-//! everything a job runs on and writes how it ended.
+//! everything a job runs on and writes how it ended. A command that runs
+//! one job of its own, as a local backtest of a Python strategy does,
+//! starts a pool of one worker in a server's place, with no limit on the
+//! job, runs the job as the pool's last ([`WorkerPool::execute_last`]), and
+//! follows what it says a page at a time
+//! ([`JobLog::page`](crate::server::JobLog::page)).
 //!
 //! The limits are per job: the CPU time and memory a worker puts on itself
 //! as it starts, and the wall-clock time the server allows before it kills

@@ -87,8 +87,42 @@ fn a_frame_cut_short_or_not_json_is_an_error() {
 fn the_build_names_this_release_and_the_frames_version() {
     assert_eq!(
         build(),
-        format!("quantforge {} frames 4", env!("CARGO_PKG_VERSION"))
+        format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION"))
     );
+}
+
+#[test]
+fn a_setup_names_each_limit_or_says_that_its_job_has_none() {
+    let limited = ToWorker::Setup {
+        build: "b".to_string(),
+        mode: WorkerMode::NoRuntime,
+        cpu_secs: Some(600),
+        memory_bytes: Some(1 << 32),
+    };
+    assert_eq!(
+        serde_json::to_string(&limited).expect("json"),
+        r#"{"type":"setup","build":"b","mode":{"kind":"no_runtime"},"cpu_secs":600,"memory_bytes":4294967296}"#
+    );
+    let unlimited = ToWorker::Setup {
+        build: "b".to_string(),
+        mode: WorkerMode::NoRuntime,
+        cpu_secs: None,
+        memory_bytes: None,
+    };
+    let written = serde_json::to_string(&unlimited).expect("json");
+    assert_eq!(
+        written,
+        r#"{"type":"setup","build":"b","mode":{"kind":"no_runtime"},"cpu_secs":null,"memory_bytes":null}"#
+    );
+    let ToWorker::Setup {
+        cpu_secs,
+        memory_bytes,
+        ..
+    } = serde_json::from_str(&written).expect("a setup")
+    else {
+        panic!("not a setup");
+    };
+    assert_eq!((cpu_secs, memory_bytes), (None, None));
 }
 
 #[test]

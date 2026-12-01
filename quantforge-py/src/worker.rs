@@ -1,9 +1,10 @@
-//! The worker a QuantForge server runs Python bundles in: `python -m
-//! quantforge_py._worker` (`python/quantforge_py/_worker.py`), which
-//! `quantforge serve run --job-python` starts for each job. Its frames,
-//! limits and sandbox are the server's own, compiled into this module from
-//! the `quantforge` crate, so a server speaks to it as to any worker of its
-//! build; its job runs in the shared runtime (`runtime.rs`).
+//! The worker a Python bundle runs in: `python -m quantforge_py._worker`
+//! (`python/quantforge_py/_worker.py`), which `quantforge serve run
+//! --job-python` starts for each job, and `quantforge backtest --strategy
+//! --python` for a run of its own. Its frames, limits and sandbox are the
+//! server's own, compiled into this module from the `quantforge` crate, so
+//! whichever starts it speaks to it as to any worker of its build; its job
+//! runs in the shared runtime (`runtime.rs`).
 //!
 //! - **It offers what its environment holds:** its Python, the engine it
 //!   was built with, and those of the packages the server allows that are

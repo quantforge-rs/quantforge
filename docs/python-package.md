@@ -13,8 +13,9 @@ backtest's settings and result, and the strategy a class implements
 over candles in the engine, which drives it through
 [the strategy adapter](#the-strategy-adapter). An SMA cross written in
 Python is held to the frozen results of the engine's own, digit for digit
-([the goldens](golden-parity.md)), wherever it runs: where it was written or
-as a server's job, over candles read out of SQLite or out of PostgreSQL
+([the goldens](golden-parity.md)), wherever it runs: where it was written,
+from the `quantforge` command line or as a server's job, over candles read
+out of SQLite or out of PostgreSQL
 ([the parity contract](golden-parity.md#the-parity-contract)). A batch of
 candles crosses to NumPy
 arrays and back ([candles as NumPy arrays](python-numpy.md)), and candles
@@ -23,8 +24,9 @@ and a backtest's result are given as pandas DataFrames
 themselves are read from the store the command line wrote, SQLite or
 PostgreSQL, by `CandleReader` ([the candle reader](python-reader.md)). A
 QuantForge server runs strategy bundles in workers that are a Python
-interpreter with the package installed, through the same bindings
-([the Python worker](python-worker.md)), and `Client` reaches such a
+interpreter with the package installed, through the same bindings, and
+the command line runs a strategy on its own machine in one such worker
+([the Python worker](python-worker.md)); and `Client` reaches such a
 server from Python: it lists the server's backtest jobs, gets one and
 cancels one ([the Python client](python-client.md)), submits one, of a
 strategy's files made into a bundle, or of a class by its source
@@ -346,8 +348,8 @@ adds nothing to a run.
 
 | Host | The engine's thread | A callback that fails |
 | --- | --- | --- |
-| Python: `run_backtest`, and a server's worker, which is a Python interpreter | The thread that called, attached throughout | Raises its own exception, in the caller; a worker fails its job with it, its traceback in the job's log |
-| One that embeds Python: the command line | A thread of the host's own, attached once around the run and detached while the engine computes | Is the engine's error, with the traceback in its text |
+| Python: `run_backtest`, and a worker, which is a Python interpreter: a server's, and the command line's own | The thread that called, attached throughout | Raises its own exception, in the caller; a worker fails its job with it, its traceback in the job's log |
+| One that embeds Python | A thread of the host's own, attached once around the run and detached while the engine computes | Is the engine's error, with the traceback in its text |
 
 **A host that embeds Python attaches its engine thread once, around the
 whole run,** and detaches inside it:
@@ -371,19 +373,22 @@ reads its arguments, runs the engine on the calling thread through the
 adapter, and raises what a callback raised, or what the engine refused in
 the engine's words ([running a backtest](python-types.md#running-a-backtest)).
 
-**A server's worker runs a bundle as `run_backtest` runs a strategy:** on
-the worker's main thread, which stays attached, through the same adapter.
-It is the interpreter the server was given, running the package's private
-worker, `quantforge_py._worker`, which imports the bundle's strategy and
-builds it in the runtime every host of a bundle shares
+**A worker runs a bundle as `run_backtest` runs a strategy:** on the
+worker's main thread, which stays attached, through the same adapter. It
+is the interpreter its host was given, a server's `--job-python` or the
+command line's `--python`, running the package's private worker,
+`quantforge_py._worker`, which imports the bundle's strategy and builds it
+in the runtime every host of a bundle shares
 ([the Python worker](python-worker.md)).
 
-**The other kind of host is not built yet:** the command line runs a Python
-strategy with the story that embeds Python ([what is left](#what-is-left)).
-Until then the extension module holds one private entry in its place,
+**No host embeds Python.** The command line was to be one, and runs a
+Python strategy in a worker instead, as a server does
+([a run by the command line](python-worker.md#a-run-by-the-command-line)):
+the `quantforge` binary links no Python. The extension module keeps the
+private entry that stands for such a host,
 `quantforge_py._native._embedded_backtest`, which takes what `run_backtest`
-takes and runs the engine as such a host does. The package's own tests
-reach that kind of host through it, and hold both to the same cases.
+takes and runs the engine as one would. The package's own tests reach that
+kind of host through it, and hold both to the same cases.
 
 ## Layout
 
@@ -446,13 +451,14 @@ quantforge-py/
 │   └── worker.rs           the worker a server runs Python bundles in: the server's own frames, limits and sandbox, the environment it offers, what its job writes taken into the job's log
 └── tests/
     ├── conftest.py         what the tests share: the checkout's manifests, the installed distribution, how a page and a refusal are read, how a strategy is run on either host, how a result is compared with a fixture's, where a store lives on each backend, and the protocol's codes and states as the crate has them
-    ├── jobs.py             what the job tests share: a `serve run` whose workers are this interpreter, on a store of either backend, bundles as their canonical tar, the job routes spoken to with the standard library alone, a result's Arrow files read back as text, and a job in each state for a client to list, get and cancel
+    ├── jobs.py             what the job tests share: a `serve run` whose workers are this interpreter, on a store of either backend, the command line's own run of a strategy in this interpreter, the report the goldens give, bundles as their canonical tar, the job routes spoken to with the standard library alone, a result's Arrow files read back as text, and a job in each state for a client to list, get and cancel
     ├── standin.py          what the client's tests share: a server of the test's own, which answers what a test tells it to and records what it was asked, as a WebSocket too, with the frames a test gives it, and one that stores an upload and queues a submission as a server does
     ├── stores.py           what the reader's tests share: stores the quantforge command line wrote from an exchange that answers on this machine, a SQLite file and a PostgreSQL database of its own, and the server spoken to with the standard library alone
     ├── test_backtest.py    a backtest's config, a closed trade, an equity point and a result
     ├── test_bundles.py     a bundle as the package builds one: the spec's shared cases through the package, a code hash against a builder on the standard library's tarfile, a directory as the spec collects it, the manifest written from the arguments, and every refusal of a strategy, an entry, a parameter and a package
     ├── test_bundles_page.py  the page of bundles and submission, held to the package, its examples run against a real server
     ├── test_candles.py     a candle, and a batch of candles by its candles and by its columns, with the market it names
+    ├── test_cli_backtest.py  a strategy run by the command line itself, `quantforge backtest --strategy --python` this interpreter, on either backend: the goldens' report digit for digit, a raising strategy's traceback printed, what a strategy writes, an import refused, a bundle's own manifest held to the runtime, a server's sandbox and no limit, a worker that holds nothing of the store or of a credential, an interpreter without the package, and Ctrl-C
     ├── test_client.py      the client against servers of the test's own: what it refuses before it asks, which token it sends and where it sends none, the version it agrees on, the exception each of the protocol's codes is raised as, a refused token, what is asked again, and every answer it refuses to read
     ├── test_client_jobs.py  the client against a real `serve run` on either backend: its jobs in every state listed and got as the server's own routes give them, a queued and a running one cancelled, and the server's refusals raised in its words
     ├── test_client_page.py  the page of the client, held to the package, its examples run against a real server
@@ -474,7 +480,7 @@ quantforge-py/
     ├── test_pandas_fixtures.py  the repository's Spot fixtures through frames: the frozen day of candles and its backtest, the frames of the frozen result, the shared strategy cases, a store's decimals, every product line
     ├── test_pandas_optional.py  pandas as an extra of the package: when it is imported, what the four functions say where Python finds none or one the extra does not take, and the NumPy asked for beside it
     ├── test_pandas_page.py  the page of the DataFrames, held to the package
-    ├── test_parity.py      the parity contract: the goldens' frozen day stored in SQLite and in PostgreSQL by the command line, and the goldens' strategy run on each store here and as a server's job, all four legs held to the goldens digit for digit, their candles to the dataset, what a job ran on to the frozen files, and the two stores to each other
+    ├── test_parity.py      the parity contract: the goldens' frozen day stored in SQLite and in PostgreSQL by the command line, and the goldens' strategy run on each store here, by the command line itself and as a server's job, all six legs held to the goldens digit for digit, their candles to the dataset, what a job ran on to the frozen files, and the two stores to each other
     ├── test_provenance.py  a job's provenance, against servers of the test's own: each field in the package's own types, the identity taken again and held to the server's, and every answer that is refused
     ├── test_reader.py      the candle reader before it reads: the class it is, which store its settings select, an argument over its variable over the default, every refusal by where a value came from, and a reader closed, shared between threads or carried into another process
     ├── test_reader_page.py  the page of the candle reader, held to the package
@@ -735,6 +741,26 @@ They hold the installed package to the checkout they are in:
   and printed. Then the runtime in the test's own process: every import
   rule and every refusal, word for word, and what a worker offers
   ([the Python worker](python-worker.md#testing-it)).
+- **A run by the command line** (`test_cli_backtest.py`): `quantforge
+  backtest --strategy --python` the interpreter the tests run on, the same
+  binary and the same worker with the command in a server's place, over
+  stores of both backends. The goldens' SMA cross prints their report digit
+  for digit, which is the built-in strategy's line for line, from the file
+  and from a directory that holds it beside its manifest, under the code
+  hash a builder on the standard library gives the two; a strategy that
+  raises ends the run with its traceback printed; what a strategy writes
+  is printed as it runs, a line that would redraw the terminal with its
+  control characters written out; an import a bundle may not make and a
+  manifest the runtime does not fit are refused in a server's words; a
+  strategy that reaches for a socket, a process or a file outside its
+  scratch directory is held to what the worker says it enforces, which on
+  CI's Linux legs it has to, with no limit on its CPU time or its memory;
+  the worker's environment, parameters, traceback and log name nothing of
+  the store, of the role that opens it, or of an exchange credential the
+  command was given, and its descriptors hold no socket; an interpreter
+  without the package is named with what to install; and Ctrl-C stops the
+  run and its worker
+  ([a run by the command line](python-worker.md#a-run-by-the-command-line)).
 - **The client** (`test_client.py`, `test_client_jobs.py`,
   `test_client_page.py`): first against servers of the test's own, which
   answer what a test tells them to and record what they were asked. What
@@ -866,24 +892,28 @@ They hold the installed package to the checkout they are in:
   PostgreSQL, which the SQLite-only build runs too: its package opens no
   such store, and needs none
   ([what a server keeps](storage-schema.md#what-a-server-keeps)).
-- **The parity contract** (`test_parity.py`): the goldens, a run made here
-  and a run a server made are one result, on SQLite and on PostgreSQL
+- **The parity contract** (`test_parity.py`): the goldens, a run made here,
+  a run the command line made and a run a server made are one result, on
+  SQLite and on PostgreSQL
   ([golden-parity.md](golden-parity.md#the-parity-contract)). The command
   line stores the goldens' frozen day in each store; the goldens' strategy
-  then runs on each store twice, by `run_backtest` over the candles a
-  `CandleReader` read from it, and as a job of a `serve run` on it, the
-  bundle `client.backtest.submit` makes of the strategy's file, submitted
-  twice. Each of the four legs has to bring the goldens' result, every
-  amount compared as the text of its decimal, and the run made here the
-  recorded decision on every bar. The candles are held to the dataset's
+  then runs on each store three ways, by `run_backtest` over the candles a
+  `CandleReader` read from it, by the command line's own `backtest
+  --strategy` of the strategy's file, and as a job of a `serve run` on it,
+  the bundle `client.backtest.submit` makes of the same file, submitted
+  twice. Each of the six legs has to bring the goldens' result, every
+  amount compared as the text of its decimal, the run made here the
+  recorded decision on every bar, and the command line the report of the
+  result, of the bundle the client submits. The candles are held to the dataset's
   text on every way from a store to a strategy, the segments a job ran on
   to the names the segment spec's own encoder gives the file's candles,
   and what a job ran on to inputs the test writes from the frozen files
   and the runtime of the run, whose identity is the one each job's server
   gave. The two stores
   are compared with each other, and differ in the backend that recorded a
-  job and in nothing else; and nothing a client reads names the role, the
-  password, the database or the directory of a store. Without a
+  job and in nothing else; and nothing a client reads, or the command line
+  prints, names the role, the password, the database or the directory of a
+  store. Without a
   PostgreSQL server its two PostgreSQL legs skip, and where one has to be
   tested they fail.
 - **The page of the types** (`test_types_page.py`): every table of
@@ -1036,6 +1066,5 @@ The spikes under `spikes/` are workspaces of their own, as before.
 
 | What | Story |
 | --- | --- |
-| A Python strategy run by the command line | QUA-461 |
 | Type stubs and the `py.typed` marker | QUA-471 |
 | The release to PyPI, and whether it carries a source distribution | QUA-476 |

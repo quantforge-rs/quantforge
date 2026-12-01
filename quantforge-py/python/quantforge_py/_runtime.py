@@ -1,6 +1,7 @@
 """The runtime a strategy bundle runs in (docs/python-worker.md): what a host
 does with a bundle's files before the engine drives its strategy, and what
-it says of a strategy that failed. A server's worker is its first host; the
+it says of a strategy that failed. Its host is the worker, which a server
+starts for each job and the command line for a run of its own; the
 extension module reaches it from there (`src/runtime.rs`). Private.
 
 - `prepare(packages)`: the environment as a worker offers it, with NumPy
@@ -246,7 +247,7 @@ class Guard:
     def __init__(self, own, declared, offered):
         """`own`: the bundle's top-level modules; `declared`: what its
         manifest's `deps` pins, by distribution name; `offered`: what the
-        server offers, by distribution name, at the version it holds."""
+        runtime offers, by distribution name, at the version it holds."""
         self.own = frozenset(own)
         self.offered = dict(offered)
         allowed = set(sys.stdlib_module_names) | self.own | {SDK}
@@ -304,9 +305,9 @@ class Guard:
             )
         offers = ", ".join(f"{each} {version}" for each, version in sorted(self.offered.items()))
         raise ImportError(
-            f"the bundle imports {top}, which this server does not offer: a bundle imports the "
+            f"the bundle imports {top}, which this runtime does not offer: a bundle imports the "
             "standard library, its own modules, quantforge_py and the packages its manifest "
-            f"declares, and this server offers {offers or 'no package beside those'}",
+            f"declares, and this runtime offers {offers or 'no package beside those'}",
             name=top,
         )
 
@@ -356,7 +357,7 @@ class Bundle:
     """One bundle's strategy, as a host builds it from the bundle's files
     in `root`: `module` imported, `cls` taken from it and built from the
     parameters, `params` as JSON, the imports of the bundle's own code held
-    to the packages its manifest's `deps` declares, of those the server
+    to the packages its manifest's `deps` declares, of those the runtime
     `offered`. The file `entry` names is the one messages name."""
 
     def __init__(self, root, entry, module, cls, params, deps, offered):
@@ -379,7 +380,7 @@ class Bundle:
         for name in sorted(own):
             if name == SDK or name in taken:
                 raise Refused(
-                    f"the bundle's module {name} has the name of a module this server's Python "
+                    f"the bundle's module {name} has the name of a module this runtime's Python "
                     "already has: rename it"
                 )
         self.guard = Guard(own, self.deps, self.offered)

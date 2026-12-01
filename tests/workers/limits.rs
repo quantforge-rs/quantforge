@@ -20,8 +20,8 @@ fn a_job_that_uses_up_its_cpu_time_is_stopped_and_named() {
     let pool = Pool::start(
         1,
         WorkerLimits {
-            cpu_secs: 1,
-            wall_secs: 30,
+            cpu_secs: Some(1),
+            wall_secs: Some(30),
             ..roomy()
         },
     );
@@ -46,7 +46,7 @@ fn a_job_that_takes_more_memory_than_it_may_is_stopped_and_named() {
     let pool = Pool::start(
         1,
         WorkerLimits {
-            memory_mib: 512,
+            memory_mib: Some(512),
             ..roomy()
         },
     );
@@ -74,7 +74,7 @@ fn a_job_past_its_wall_clock_time_is_killed_and_named() {
     let pool = Pool::start(
         1,
         WorkerLimits {
-            wall_secs: 1,
+            wall_secs: Some(1),
             ..roomy()
         },
     );
@@ -98,7 +98,7 @@ fn a_wall_clock_limit_longer_than_any_clock_counts_lets_a_job_finish() {
     let pool = Pool::start(
         1,
         WorkerLimits {
-            wall_secs: u64::MAX,
+            wall_secs: Some(u64::MAX),
             ..roomy()
         },
     );

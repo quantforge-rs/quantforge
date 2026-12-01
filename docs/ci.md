@@ -27,8 +27,8 @@ conformance suite runs live against the exchanges on a schedule
 | `package` | Linux | `cargo check` with Rust 1.85, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
 | `storage` | Linux | Passes only when every `postgres` leg passed |
-| `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.85, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
-| `wheel (ubuntu-latest)`, `wheel (macos-latest)`, `wheel (windows-latest)` | Each platform | The Python package's wheel for the platform, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite, and on Linux on the job's PostgreSQL server too, version 16, the worker's on a `serve run` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
+| `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.85, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
+| `wheel (ubuntu-latest)`, `wheel (macos-latest)`, `wheel (windows-latest)` | Each platform | The Python package's wheel for the platform, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite, and on Linux on the job's PostgreSQL server too, version 16, the worker's on a `serve run` and on a `backtest --strategy` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
 | `wheels` | Linux | Passes only when every `wheel` leg passed |
 
 Every check runs on every pull request; none has a path filter. A pull
@@ -237,7 +237,8 @@ python3.15`, which runs, in order:
 - **The `quantforge` binary**: `cargo build`, since the tests of the candle
   reader read stores the command line itself wrote, the worker's run
   strategy bundles on its `serve run`, whose workers are the Python of the
-  run ([the Python worker](python-worker.md#testing-it)), the client's
+  run, and from its own `backtest --strategy`, whose worker is
+  ([the Python worker](python-worker.md#testing-it)), the client's
   list, get and cancel the jobs of one
   ([the Python client](python-client.md)), those of a submission hold
   the bundle the client builds to the one the binary's own
@@ -387,8 +388,8 @@ carry: on the Linux leg on both stores, and on macOS and Windows on SQLite
 
 ## The parity contract
 
-**The goldens, a run made in Python and a run a server made are one result,
-on SQLite and on PostgreSQL.**
+**The goldens, a run made in Python, a run the command line made and a run
+a server made are one result, on SQLite and on PostgreSQL.**
 [golden-parity.md](golden-parity.md#the-parity-contract) states the
 contract clause by clause, each with its test. This section says where it
 runs.
@@ -425,14 +426,15 @@ from the goldens, or from the other legs, blocks the merge.
   oldest Python and the newest, on the oldest NumPy and pandas, without
   pandas, without either, in the SQLite-only wheel and in place. The
   SQLite-only build opens no PostgreSQL store, so `postgres local` is no
-  leg of that run; its three other legs run, `postgres remote` among them,
-  since a client opens no store.
+  leg of that run; its five other legs run, `postgres cli` and `postgres
+  remote` among them, since a worker and a client open no store.
 - **It needs nothing the suite did not have:** the `quantforge` binary the
-  scripts build, which stores the candles and serves the jobs, and the
-  Python of the run as the server's worker.
+  scripts build, which stores the candles, runs the strategy from the
+  command line and serves the jobs, and the Python of the run as the
+  worker of both.
 
-It takes about three seconds: one `data sync` of the day, one server and
-two jobs for each store. To run it alone, with the package installed
+It takes about three seconds: one `data sync` of the day, one run from the
+command line, one server and two jobs for each store. To run it alone, with the package installed
 ([python-package.md](python-package.md#building-it)) and a server to hand:
 
 ```bash
@@ -538,7 +540,7 @@ records in `evidence.jsonl`.
 | `data.sync`, `data.validate` | The command scenarios of `tests/e2e/offline.rs` on both backends, against the mock exchange |
 | `data.history` | `tests/e2e/history.rs`: `serve run`'s history routes read back against the store on both backends, and `both_backends_answer_byte_for_byte_alike`; `tests/workers/frozen.rs`: the goldens' frozen day read back over the routes on each, and the same bytes from both; the routes' own tests in `src/server/tests/` run on SQLite |
 | `config.storage`, `release.no_hidden_sqlite` | `tests/e2e/backends.rs`, and every command scenario on PostgreSQL; for the server, `tests/e2e/serve.rs`: `serve run` keeps the store its flags select, or its variables where no flag does, and never touches the other; for Python, `test_reader.py` and `test_reader_stores.py` in `python`: an argument over its variable over the default, and no SQLite file made, opened or read where PostgreSQL is selected; and the parity contract, whose reader and server on PostgreSQL leave no file where they ran |
-| `strategy.backtest_local` | From Python, the [parity contract](#the-parity-contract)'s two local legs, in `python` and each `wheel` leg: the goldens' strategy run by `run_backtest` over the candles a `CandleReader` read from a SQLite store and from a PostgreSQL one, each result the goldens' digit for digit; `test_golden_parity.py` holds the strategy itself, from the dataset's file |
+| `strategy.backtest_local` | From Python, the [parity contract](#the-parity-contract)'s two `local` legs, in `python` and each `wheel` leg: the goldens' strategy run by `run_backtest` over the candles a `CandleReader` read from a SQLite store and from a PostgreSQL one, each result the goldens' digit for digit; `test_golden_parity.py` holds the strategy itself, from the dataset's file. From the command line, the contract's two `cli` legs and `test_cli_backtest.py`, in the same jobs: `quantforge backtest --strategy --python` of the strategy's file prints the goldens' report over the candles the command read from each store, in a worker that is the Python of the run; what the command does before that worker starts, on each store, is `tests/e2e/local.rs`'s, in `checks` and the `postgres` legs, and the worker's part, with no limit and no worker after it, `tests/workers/own.rs`'s |
 | `strategy.backtest_remote` | From Python, the parity contract's two remote legs: the same strategy's file submitted with `client.backtest.submit` to a `serve run` on each store, each job's result the goldens' and the local run's, its provenance naming the code hash and the two segment hashes the test computes from the frozen files. From the command line, `test_worker_jobs.py` in the same jobs and `tests/e2e/remote.rs` in `checks` and the `postgres` legs: `backtest --remote` of the goldens' strategy file prints the goldens' report, on each store |
 | `strategy.python_reader` | The parity contract: what a `CandleReader` gives from each store is the dataset's text, the store's own rows, and what the server reads from the same store; with `test_reader_stores.py` in the same jobs and `tests/storage/reader.rs` on both backends in every leg |
 | `jobs.lifecycle` | From Python, `test_client_jobs.py`, `test_submit_jobs.py` and `test_handle_jobs.py` in `python` and each `wheel` leg, on SQLite and, where the job has a server, on PostgreSQL: a job submitted, queued, running, cancelled, succeeded and failed, listed, got and followed; the parity contract's jobs pass from submitted to succeeded on each store. From the command line, `tests/e2e/remote.rs` |
@@ -628,7 +630,13 @@ from a store: the parity contract does, from Python, out of each store.
 the one the goldens name and the one a command stores candles of today. The
 Bybit cells of these capabilities have nothing to run on until a command
 stores Bybit's candles; the same test then takes that venue's line as well.
-A Python strategy run by the command line itself, and so the command
-line's cells of `strategy.backtest_local`, are QUA-461's. And the contract
-writes no record: turning its runs into records in `evidence.jsonl` is the
-release gate's, as for every row above.
+And the contract writes no record: turning its runs into records in
+`evidence.jsonl` is the release gate's, as for every row above.
+
+**The command line's own run needs a Python that holds the package,** which
+only `python` and the `wheel` legs have. `checks` and the `postgres` legs
+build no wheel: there `tests/e2e/local.rs` holds the command up to its
+worker's start, and `tests/workers/own.rs` the worker's side with this
+build's binary in a worker's place, so a run from the command line is
+whole only in the jobs that test the package, each of them
+[required](#required-checks).

@@ -69,14 +69,16 @@
 //!   ([`protocol::signal`]); its documentation is the wire specification.
 //! - [`server`] — the HTTP server that `quantforge serve run` hosts: its
 //!   routes, the history they serve from the selected store, and how it
-//!   stops ([`server::serve`]); and [`server::read_signal`], which reads an
-//!   alert's body into the model's signal.
+//!   stops ([`server::serve`]); the worker processes that run a strategy
+//!   bundle ([`server::WorkerPool`]), one of which `quantforge backtest
+//!   --strategy` starts for a run of its own; and [`server::read_signal`],
+//!   which reads an alert's body into the model's signal.
 //! - [`net`] — the client of a server's routes ([`net::client::RemoteClient`]),
 //!   which `quantforge backtest --remote` runs a bundle through.
 //!
 //! # The command tree it answers to
 //!
-//! The mirror is real but partial. Six commands are a shell over one
+//! The mirror is real but partial. Seven commands are a shell over one
 //! library entry point each:
 //!
 //! | Command | Entry point |
@@ -84,6 +86,7 @@
 //! | `quantforge data sync` | [`DataSyncEngine`] |
 //! | `quantforge data validate` | [`validate_candles`] |
 //! | `quantforge backtest` | [`BacktestEngine`] |
+//! | `quantforge backtest --strategy` | [`server::WorkerPool`], whose worker runs the engine |
 //! | `quantforge trade run` | [`LiveTradeEngine`] |
 //! | `quantforge serve run` | [`server::serve`] |
 //! | `quantforge backtest --remote` | [`net::client::RemoteClient`] |

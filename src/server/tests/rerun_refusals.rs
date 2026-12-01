@@ -198,7 +198,7 @@ async fn a_rerun_is_refused_by_a_server_whose_runtime_no_longer_admits_the_bundl
         "{message}"
     );
     assert!(
-        message.contains("but this server runs Python 3.11"),
+        message.contains("but this runtime runs Python 3.11"),
         "{message}"
     );
     assert!(

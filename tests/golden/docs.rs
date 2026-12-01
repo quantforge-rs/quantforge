@@ -338,6 +338,7 @@ fn the_page_names_the_tests_that_hold_the_goldens() {
             "tests/workers/frozen.rs",
             "quantforge-py/tests/test_golden_parity.py",
             "quantforge-py/tests/test_parity.py",
+            "quantforge-py/tests/test_cli_backtest.py",
             "quantforge-py/tests/test_worker_jobs.py",
         ]
     );

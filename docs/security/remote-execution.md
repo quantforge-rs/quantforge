@@ -331,7 +331,7 @@ to what a worker started on each system says it enforces.
 | Frames | A worker sends no more rows than its job has bars | `src/server/workers/job/tests.rs::a_worker_cannot_send_more_rows_than_its_job_has_bars` |
 | Frames | A failure keeps the start of what its worker said | `src/server/workers/job/tests.rs::a_failure_keeps_the_start_of_what_its_worker_said_and_says_how_much_it_cut` |
 | Frames | A failure no job fails as is refused | `src/server/workers/job/tests.rs::a_failure_no_job_fails_as_is_refused` |
-| Client | A job's words are printed with their control characters written out | `src/cli/backtest/remote.rs::a_jobs_words_are_shown_with_their_control_characters_written_out` |
+| Client | A job's words are printed with their control characters written out | `src/cli/backtest/log.rs::a_jobs_words_are_shown_with_their_control_characters_written_out` |
 | Bundles | Every hostile bundle above, through a real server on both stores | `quantforge-py/tests/test_hostile_bundles.py::test_the_page_lists_the_suite_and_what_holds_each_bundle` |
 | Bundles | A worker holds nothing of its server's store, its URL and password included, and no socket among its descriptors | `quantforge-py/tests/test_worker_jobs.py::test_a_worker_holds_nothing_of_its_servers_store` |
 <!-- end: evidence -->

@@ -1,26 +1,31 @@
-"""The parity contract: the goldens, a run made here and a run a server made
-are one result, on SQLite and on PostgreSQL (docs/golden-parity.md, "The
-parity contract").
+"""The parity contract: the goldens, a run made here, a run the command line
+made and a run a server made are one result, on SQLite and on PostgreSQL
+(docs/golden-parity.md, "The parity contract").
 
 The command line stores the goldens' frozen day twice, as a sync from an
 exchange leaves it: in a SQLite file, and in a PostgreSQL database that a
 role of the test's own owns. On each store the goldens' SMA cross, the file
-`tests/fixtures/golden/sma_cross.py` with its two windows, is run twice:
+`tests/fixtures/golden/sma_cross.py` with its two windows, is run three
+ways:
 
 - **here,** by `run_backtest` in this process, over the candles a
   `CandleReader` read from the store;
+- **by the command line,** `quantforge backtest --strategy` of the file,
+  which reads the candles from the store itself and runs the strategy in a
+  worker of its own, this interpreter;
 - **by a server,** as a job of a `quantforge serve run` on that store, its
   worker this interpreter: the bundle `client.backtest.submit` makes of the
   strategy's file, submitted twice.
 
-That is four legs, `sqlite local`, `sqlite remote`, `postgres local` and
-`postgres remote`, each held to the frozen files and to nothing this build
-computes:
+That is six legs, `sqlite local`, `sqlite cli`, `sqlite remote`, `postgres
+local`, `postgres cli` and `postgres remote`, each held to the frozen files
+and to nothing this build computes:
 
 - **Its result is the goldens',** `sma_cross.json`: every trade, the equity
   at every bar, the final equity, the return and the drawdown, each amount
   compared as the text of its decimal. Nothing is compared within a
-  tolerance, and nothing as a float.
+  tolerance, and nothing as a float. The command line prints a report, the
+  summary and the last five trades, which is held to the same text.
 - **Its candles are the dataset's,** `candles.csv`, digit for digit: as the
   store holds them, as the reader gives them, as the server reads the bars
   it has not packed yet, and as the segments a job ran on, each named by
@@ -31,15 +36,17 @@ computes:
   the settings; and the engine and the Python that ran it. The identity
   taken here of those inputs is the one every job's server gave, for both
   submissions and on both stores. So no store's name, no connection, no
-  job's ID and no clock is any part of what a job ran on.
+  job's ID and no clock is any part of what a job ran on. The bundle the
+  command line runs is the same one, under the same code hash.
 - **The two stores tell the day alike,** but for which backend recorded a
-  job; and nothing a client reads says where a store lives or what opens
-  it.
+  job; and nothing a client reads, or the command line prints, says where a
+  store lives or what opens it.
 
 The PostgreSQL legs skip where the run has no server, and fail where it was
 told that PostgreSQL has to be tested, as in CI on Linux (`stores.server`).
 The SQLite-only build opens no PostgreSQL store, so `postgres local` is no
-leg of its run; `postgres remote` is, since a client opens no store.
+leg of its run; `postgres cli` and `postgres remote` are, since a worker and
+a client open no store: the binary does.
 
 Nothing here names the engine's built-in Rust strategies: the contract
 holds as long as the frozen files do.
@@ -91,10 +98,10 @@ FIRST, LAST = EXPECTED["dataset"]["first_open_ms"], EXPECTED["dataset"]["last_op
 
 PYTHON = "%d.%d" % sys.version_info[:2]
 
-# The four legs: each store, and on it the run made here and the one a
-# server made.
+# The six legs: each store, and on it the run made here, the one the command
+# line made and the one a server made.
 BACKENDS = ("sqlite", "postgres")
-LEGS = [f"{backend} {where}" for backend in BACKENDS for where in ("local", "remote")]
+LEGS = [f"{backend} {where}" for backend in BACKENDS for where in ("local", "cli", "remote")]
 
 # How long a job may take, in seconds: well within the minute after which a
 # test ends the whole run, so that a job that never ends fails here and
@@ -231,6 +238,10 @@ class Day:
     read: qf.CandleBatch = None
     local: qf.BacktestResult = None
     decisions: list = None
+    # The run the command line made: every line it printed, and what it
+    # wrote to its standard error.
+    printed: list = None
+    complained: str = None
     # The runs a server made, and what it answered beside them.
     said: dict = None
     server_version: str = None
@@ -278,6 +289,24 @@ def the_day_on(place, hidden, workers, *, local: bool) -> Day:
         # On the market the batch names.
         day.local = qf.run_backtest(day.read, strategy, SETTINGS)
         day.decisions = strategy.decisions
+    # The command line's own run of the file: it reads the candles from the
+    # store, and its worker is this interpreter.
+    ran = jobs.here(
+        place,
+        workers,
+        "--strategy",
+        str(STRATEGY),
+        "--entry",
+        ENTRY,
+        "--params",
+        ",".join(f"{name}={value}" for name, value in PARAMS.items()),
+        "--cash",
+        EXPECTED["config"]["initial_cash"],
+        "--fee-bps",
+        EXPECTED["config"]["fee_bps"],
+    )
+    assert ran.returncode == 0, ran.stderr
+    day.printed, day.complained = ran.stdout.splitlines(), ran.stderr
     with jobs.served(place, workers) as server:
         day.said = dict(server.said)
         client = qf.Client(f"http://127.0.0.1:{server.port}")
@@ -535,6 +564,41 @@ def test_a_run_made_here_over_each_stores_candles_is_the_goldens_digit_for_digit
     assert (len(local.local.trades), len(local.local.equity_curve)) == (15, 1440)
 
 
+# The run the command line made.
+
+
+def test_the_command_lines_own_run_over_each_stores_candles_prints_the_goldens_report(day):
+    # The report: the strategy by its entry, the summary and the last five
+    # trades, every amount the text of the frozen file's decimal.
+    lines = day.printed
+    report = lines[lines.index(f"strategy: {ENTRY}") :]
+    assert report == jobs.golden_report(ENTRY)
+    expected = EXPECTED["result"]
+    assert report[1] == f"final_equity: {expected['final_equity']}"
+    assert report[1] == "final_equity: 9921.202457428483046329087897"
+    assert report[3] == f"max_drawdown_pct: {expected['max_drawdown_pct']}"
+    assert len(report) == 5 + 5 and expected["trade_count"] == 15
+    # What it ran: the day's bars as its store holds them, and the bundle a
+    # client submits of the same file, under the code hash written here.
+    said = dict(line.split(": ", 1) for line in lines[: lines.index(report[0])])
+    assert said["range"] == f"{stores.rfc3339(FIRST)} to {stores.rfc3339(LAST)}"
+    assert said["bundle"] == f"{CODE_HASH} ({len(jobs.canonical_tar(BUNDLE))} bytes)"
+    assert said["progress"] == f"{len(ROWS)} of {len(ROWS)} bars"
+    # Its runtime is the one a server's worker offers: this interpreter,
+    # and the engine this package is.
+    assert said["runtime"] == day.said["job_runtime"]
+    assert said["runtime"].startswith(f"python {PYTHON}, engine {qf.ENGINE_VERSION}")
+    # The strategy wrote nothing, and the run complained of nothing.
+    assert not [line for line in lines if line.startswith("log: ")]
+    assert day.complained == ""
+    # A job's summary on the same store says what the report says.
+    metrics = day.jobs[0].result.metrics
+    assert report[1:5] == [
+        f"{name}: {metrics[name] if name == 'trade_count' else format(metrics[name], 'f')}"
+        for name in jobs.METRICS[1:]
+    ]
+
+
 # The run a server made.
 
 
@@ -749,6 +813,12 @@ def test_the_two_stores_tell_the_frozen_day_alike_but_for_which_recorded_a_job(
         assert ran.recorded["strategy"] == same.recorded["strategy"]
         assert (ran.provenance.backend, same.provenance.backend) == ("sqlite", "postgres")
         assert ran.provenance.job_id != same.provenance.job_id
+    # The command line's own run printed the same on each: what its worker
+    # offers and enforces, the range, the bundle and the report, line for
+    # line. How far a run had come when it was last looked at is the
+    # moment's, and no part of what it ran on or made.
+    said = [[line for line in day.printed if not line.startswith("progress: ")] for day in (one, other)]
+    assert said[0] == said[1] and len(said[0]) == 4 + 10
     # History's plan of the day, the stored size of its segment among it,
     # and a run made again, but for the job it names.
     assert one.plan == other.plan
@@ -789,6 +859,10 @@ def test_no_answer_says_where_a_store_lives_or_what_opens_it(day):
             ]
         )
         assert not [hidden for hidden in day.hidden if hidden in shown], shown[:300]
+    # Nor does what the command line printed of its own run, or wrote to
+    # its standard error.
+    shown = "\n".join(day.printed) + day.complained
+    assert not [hidden for hidden in day.hidden if hidden in shown], shown[:300]
     # All a server says of its store to a client is which backend recorded a
     # job. Where it lives is said to whoever started the server, and what
     # opens it to nobody.
@@ -820,9 +894,12 @@ def test_the_page_names_every_leg_and_the_test_of_every_clause(page, quoted):
     assert clauses == here
     said = " ".join(read.text.split())
     assert "`quantforge-py/tests/test_parity.py`" in said
-    # No page leaves the contract to a later story any more.
+    # No page leaves the contract, or the command line's own run, to a
+    # later story any more.
     for name in (PAGE, "docs/ci.md", "docs/python-package.md", "docs/python-jobs.md"):
         assert "QUA-458" not in page(name).text, name
+    for name in (PAGE, "docs/ci.md", "docs/python-package.md", "docs/python-worker.md"):
+        assert "QUA-461" not in page(name).text, name
 
 
 def test_the_readme_states_the_contract_and_points_to_its_test_and_its_page(page, repository):
@@ -844,6 +921,7 @@ def test_the_readme_states_the_contract_and_points_to_its_test_and_its_page(page
         "PostgreSQL",
         "`run_backtest`",
         "`CandleReader`",
+        "`quantforge backtest --strategy`",
         "`quantforge serve run`",
         "`client.backtest.submit`",
     ):

@@ -910,26 +910,26 @@ def test_a_package_the_server_does_not_offer_is_refused_in_the_admission_checks_
             ["scipy"],
             ["dependency_not_allowed"],
             f"the server at {SERVER} cannot run the bundle: the bundle imports scipy, which this "
-            "server does not offer; it offers numpy",
+            "runtime does not offer; it offers numpy",
         ),
         (
             {"scipy": "1.14.0"},
             ["dependency_not_allowed"],
             f"the server at {SERVER} cannot run the bundle: the bundle imports scipy, which this "
-            "server does not offer; it offers numpy",
+            "runtime does not offer; it offers numpy",
         ),
         (
             {"numpy": "2.1.3"},
             ["dependency_version_unavailable"],
             f"the server at {SERVER} cannot run the bundle: the bundle pins numpy 2.1.3, but this "
-            "server offers numpy 2.4.6 only",
+            "runtime offers numpy 2.4.6 only",
         ),
         (
             ["scipy", "numpy", "torch"],
             ["dependency_not_allowed", "dependency_not_allowed"],
             f"the server at {SERVER} cannot run the bundle for 2 reasons:\n"
-            "  - the bundle imports scipy, which this server does not offer; it offers numpy\n"
-            "  - the bundle imports torch, which this server does not offer; it offers numpy",
+            "  - the bundle imports scipy, which this runtime does not offer; it offers numpy\n"
+            "  - the bundle imports torch, which this runtime does not offer; it offers numpy",
         ),
     ]
     for deps, expected, said in cases:
@@ -940,7 +940,7 @@ def test_a_package_the_server_does_not_offer_is_refused_in_the_admission_checks_
     # A server that offers no package at all says so.
     with pytest.raises(qf.BundleError) as refused:
         written(deps=["numpy"]).built(*offered(), SERVER)
-    assert str(refused.value).endswith("which this server does not offer; it offers no packages")
+    assert str(refused.value).endswith("which this runtime does not offer; it offers no packages")
 
 
 def test_a_bundle_is_admitted_against_a_servers_engine_and_python_too(tmp_path):
@@ -953,8 +953,8 @@ def test_a_bundle_is_admitted_against_a_servers_engine_and_python_too(tmp_path):
     assert codes(refused) == ["engine_mismatch"]
     assert str(refused.value) == (
         f"the server at {SERVER} cannot run the bundle: the bundle needs engine "
-        f"=={qf.ENGINE_VERSION}, but this server runs 9.9.9; change engine in the manifest or use "
-        "a matching server"
+        f"=={qf.ENGINE_VERSION}, but this runtime runs 9.9.9; change engine in the manifest or use "
+        "a matching runtime"
     )
     # A directory's own manifest says which Python and which engine itself.
     tree(tmp_path, {"quantforge.toml": OWN, "strategy.py": HOLD})

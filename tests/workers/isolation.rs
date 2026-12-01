@@ -247,34 +247,69 @@ fn worker() -> Command {
 }
 
 #[test]
-fn a_worker_refuses_a_server_of_another_build() {
-    let mut child = worker().spawn().expect("a worker");
-    let mut stdin = child.stdin.take().expect("its input");
-    stdin
-        .write_all(&frame(&json!({
+fn a_worker_refuses_whatever_started_it_from_another_build() {
+    // A setup as this build writes one, and two as another build might:
+    // one whose limits this build reads as no number, and one of members
+    // this build has never heard of. Each is refused for its build, never
+    // for a frame the worker could not read.
+    for setup in [
+        json!({
             "type": "setup",
             "build": "quantforge 0.0.0 frames 0",
             "mode": {"kind": "no_runtime"},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,
+        }),
+        json!({
+            "type": "setup",
+            "build": "quantforge 0.0.0 frames 0",
+            "mode": {"kind": "no_runtime"},
+            "cpu_secs": "a minute",
+            "memory_bytes": {"gib": 2},
+        }),
+        json!({"type": "setup", "build": "quantforge 0.0.0 frames 0", "limits": []}),
+    ] {
+        let mut child = worker().spawn().expect("a worker");
+        let mut stdin = child.stdin.take().expect("its input");
+        stdin.write_all(&frame(&setup)).expect("the setup");
+        drop(stdin);
+        let output = child.wait_with_output().expect("its end");
+        assert!(!output.status.success(), "{setup}");
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            said.contains(&format!(
+                "this worker is quantforge {} frames 5, and was started by quantforge 0.0.0 \
+                 frames 0; a worker runs only for a QuantForge of its own build",
+                env!("CARGO_PKG_VERSION")
+            )),
+            "{setup}: {said}"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "a refusing worker said it was ready: {setup}"
+        );
+    }
+}
+
+#[test]
+fn a_setup_of_this_build_that_does_not_read_is_refused_as_a_frame() {
+    let mut child = worker().spawn().expect("a worker");
+    let mut stdin = child.stdin.take().expect("its input");
+    stdin
+        .write_all(&frame(&json!({
+            "type": "setup",
+            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
+            "mode": {"kind": "no_runtime"},
+            "cpu_secs": "a minute",
+            "memory_bytes": null,
         })))
         .expect("the setup");
     drop(stdin);
     let output = child.wait_with_output().expect("its end");
     assert!(!output.status.success());
     let said = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        said.contains(&format!(
-            "the server is quantforge 0.0.0 frames 0, and this worker quantforge {} frames 4; a \
-             worker runs only for a server of its own build",
-            env!("CARGO_PKG_VERSION")
-        )),
-        "{said}"
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "a refusing worker said it was ready"
-    );
+    assert!(said.contains("frames failed"), "{said}");
+    assert!(output.stdout.is_empty(), "it said it was ready");
 }
 
 /// The report of one job, `params` its workload's, on a worker started
@@ -288,7 +323,7 @@ fn alone(dir: &Path, params: Value) -> Value {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 4", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "synthetic", "runtime": {"engine": "0.3.0", "python": "3.12", "packages": {}}},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,
@@ -382,7 +417,7 @@ fn a_worker_whose_server_goes_away_mid_job_exits() {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 4", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "synthetic", "runtime": {"engine": "0.3.0", "python": "3.12", "packages": {}}},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,
@@ -443,7 +478,7 @@ fn a_worker_given_no_job_exits_once_its_input_ends() {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 4", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "no_runtime"},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,

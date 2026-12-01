@@ -66,9 +66,9 @@ pub(crate) fn toml_string(text: &str) -> String {
 /// Limits a job runs into only when it means to.
 pub(crate) fn roomy() -> WorkerLimits {
     WorkerLimits {
-        cpu_secs: 120,
-        memory_mib: 2048,
-        wall_secs: 120,
+        cpu_secs: Some(120),
+        memory_mib: Some(2048),
+        wall_secs: Some(120),
     }
 }
 

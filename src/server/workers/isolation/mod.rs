@@ -87,13 +87,20 @@ impl fmt::Display for Posture {
     }
 }
 
-/// The limits a worker puts on itself, where its operating system has them.
+/// The limits a worker puts on itself, where its operating system has them:
+/// each `None` where its job has no such limit.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
     #[cfg_attr(not(unix), allow(dead_code))]
-    pub(super) cpu_secs: u64,
+    pub(super) cpu_secs: Option<u64>,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(super) memory_bytes: u64,
+    pub(super) memory_bytes: Option<u64>,
+}
+
+/// The guard of a limit the worker's job does not have: nothing holds.
+#[cfg(unix)]
+fn unlimited(what: &str) -> Guard {
+    Guard::not(format!("the job has no {what} limit"))
 }
 
 /// Puts the limits and the sandbox on this process, and reports what held.
@@ -107,8 +114,12 @@ pub(super) fn isolate(limits: Limits, scratch: &Path, readable: &[PathBuf]) -> P
     // Failing, it leaves the worker's /proc open to its user's processes,
     // which Landlock closes anyway where the kernel has it.
     let _ = linux::close_to_others();
-    let cpu = unix::limit_cpu(limits.cpu_secs);
-    let memory = unix::limit_memory(limits.memory_bytes);
+    let cpu = limits
+        .cpu_secs
+        .map_or_else(|| unlimited("CPU-time"), unix::limit_cpu);
+    let memory = limits
+        .memory_bytes
+        .map_or_else(|| unlimited("memory"), unix::limit_memory);
     // Landlock before seccomp, which leaves its calls alone anyway.
     let files = linux::confine_files(scratch, readable);
     let network = linux::refuse_calls();
@@ -127,7 +138,9 @@ pub(super) fn isolate(limits: Limits, _scratch: &Path, _readable: &[PathBuf]) ->
     unix::no_core_dumps();
     let os = std::env::consts::OS;
     Posture {
-        cpu: unix::limit_cpu(limits.cpu_secs),
+        cpu: limits
+            .cpu_secs
+            .map_or_else(|| unlimited("CPU-time"), unix::limit_cpu),
         memory: Guard::not(format!("{os} enforces no address-space limit")),
         network: Guard::not(format!("the process profile has no network guard on {os}")),
         files: Guard::not(format!("the process profile has no file guard on {os}")),

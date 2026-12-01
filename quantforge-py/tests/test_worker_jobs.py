@@ -283,7 +283,7 @@ def test_a_package_the_server_does_not_offer_is_refused_as_the_bundle_is_uploade
         offered = server.said["job_runtime"].split(", ")[2:]
         packages = ", ".join(each.partition(" ")[0] for each in offered)
         offers = f"it offers {packages}" if packages else "it offers no packages"
-        refusal = f"the bundle imports requests, which this server does not offer; {offers}"
+        refusal = f"the bundle imports requests, which this runtime does not offer; {offers}"
         with pytest.raises(jobs.Refused) as refused:
             server.upload(files)
         assert (refused.value.status, refused.value.code) == (400, "invalid_request")
@@ -292,7 +292,7 @@ def test_a_package_the_server_does_not_offer_is_refused_as_the_bundle_is_uploade
         with pytest.raises(jobs.Refused) as refused:
             server.upload(bundle(HOLD, python="3.10"))
         assert (
-            f"the bundle was written for Python 3.10, but this server runs Python {PYTHON}"
+            f"the bundle was written for Python 3.10, but this runtime runs Python {PYTHON}"
             in refused.value.message
         )
     # A server that runs no bundle stores one it cannot check against a
@@ -317,9 +317,9 @@ def test_an_import_the_bundle_may_not_make_fails_its_job_saying_what_to_do(tmp_p
         cases = [
             (
                 "import pytest",
-                "the bundle imports pytest, which this server does not offer: a bundle imports "
+                "the bundle imports pytest, which this runtime does not offer: a bundle imports "
                 "the standard library, its own modules, quantforge_py and the packages its "
-                f"manifest declares, and this server offers {shown or 'no package beside those'}",
+                f"manifest declares, and this runtime offers {shown or 'no package beside those'}",
             )
         ]
         if "numpy" in offered:

@@ -18,6 +18,8 @@
 //! - `hostile`: what a job that means harm tries, and is refused: a way
 //!   out of its scratch directory, and the processes around it.
 //! - `results`: a backtest in a worker, and the files its rows become.
+//! - `own`: a job of a command's own: a pool started for one job without
+//!   limits, its last, its log read a page at a time while it runs.
 //! - `logs`: what a job writes to its log, a line too long, and a flood.
 //! - `docs`: the threat model, held to the tests it names and to what a
 //!   worker started here enforces.
@@ -52,6 +54,7 @@ mod isolation;
 mod limits;
 mod logs;
 mod outages;
+mod own;
 mod provenance;
 mod results;
 mod support;

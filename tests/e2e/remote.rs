@@ -39,7 +39,7 @@ const SAID: &str = "sma cross over the frozen day";
 /// over its own line and starts another, each in the command's own voice.
 const DRAWN: &str = "\u{1b}[2Jcleared\rstate: succeeded\nstate: succeeded";
 
-fn golden_path(name: &str) -> PathBuf {
+pub(crate) fn golden_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(GOLDEN)
         .join(name)
@@ -242,7 +242,7 @@ impl Drop for Remote {
     }
 }
 
-fn seed(bed: &TestBed) {
+pub(crate) fn seed(bed: &TestBed) {
     bed.store()
         .upsert_candles(&market(), &golden_candles())
         .expect("the candles");
@@ -267,7 +267,7 @@ fn remote_cmd(remote: &Remote, dir: &Path, extra: &[&str]) -> assert_cmd::Comman
     cmd
 }
 
-fn stdout_lines(output: &std::process::Output) -> Vec<String> {
+pub(crate) fn stdout_lines(output: &std::process::Output) -> Vec<String> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(str::to_string)
@@ -640,9 +640,11 @@ fn a_command_that_runs_on_a_server_reads_no_storage_setting_and_opens_no_store()
 #[test]
 fn the_built_in_strategy_and_a_python_one_do_not_mix() {
     for (args, said) in [
+        // The built-in strategy's periods beside a Python strategy, which
+        // takes its own from --params, wherever it runs.
         (
-            vec!["--strategy", "s.py"],
-            "the following required arguments were not provided",
+            vec!["--strategy", "s.py", "--fast", "5"],
+            "the argument '--strategy <STRATEGY>' cannot be used with '--fast <FAST>'",
         ),
         (
             vec![
@@ -650,10 +652,10 @@ fn the_built_in_strategy_and_a_python_one_do_not_mix() {
                 "http://127.0.0.1:9",
                 "--strategy",
                 "s.py",
-                "--fast",
+                "--slow",
                 "5",
             ],
-            "the argument '--remote <REMOTE>' cannot be used with '--fast <FAST>'",
+            "the argument '--strategy <STRATEGY>' cannot be used with '--slow <SLOW>'",
         ),
         (
             vec!["--remote", "http://127.0.0.1:9"],

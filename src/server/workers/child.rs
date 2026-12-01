@@ -36,15 +36,15 @@ pub enum WorkerError {
         /// The descriptors still open.
         open: Vec<u64>,
     },
-    /// The frames to or from the server failed.
-    #[error("the server's frames failed: {0}")]
+    /// The frames to or from what started it failed.
+    #[error("the worker's frames failed: {0}")]
     Frames(#[from] io::Error),
-    /// The server is of another build.
+    /// What started it, a server or a command, is of another build.
     #[error(
-        "the server is {server}, and this worker {worker}; a worker runs only for a server of its own build"
+        "this worker is {worker}, and was started by {server}; a worker runs only for a QuantForge of its own build"
     )]
     Build {
-        /// The server's build.
+        /// The build that started the worker.
         server: String,
         /// This worker's.
         worker: String,
@@ -52,8 +52,8 @@ pub enum WorkerError {
     /// Its runtime could not be readied.
     #[error("the worker's runtime could not be readied: {0}")]
     Runtime(String),
-    /// The server sent a frame out of turn.
-    #[error("the server sent a {got} frame where the worker expected {expected}")]
+    /// A frame came out of turn.
+    #[error("the worker was sent a {got} frame where it expected {expected}")]
     OutOfTurn {
         /// The frame that came.
         got: &'static str,
@@ -94,24 +94,32 @@ where
 {
     let mut input = BufReader::new(input);
     let mut output = BufWriter::new(output);
-    let Some(setup) = frames::read::<_, ToWorker>(&mut input, MOST_TO_WORKER)? else {
+    let Some(first) = frames::read::<_, serde_json::Value>(&mut input, MOST_TO_WORKER)? else {
         return Ok(());
     };
+    // The build is read before the rest of the frame, which another build
+    // may write in a form this one does not read: a worker of another
+    // build says that it is one, never that a frame failed.
+    let named = |member: &str| first.get(member).and_then(serde_json::Value::as_str);
+    if let (Some("setup"), Some(build)) = (named("type"), named("build")) {
+        if build != frames::build() {
+            return Err(WorkerError::Build {
+                server: build.to_string(),
+                worker: frames::build(),
+            });
+        }
+    }
+    let setup: ToWorker = serde_json::from_value(first)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     let ToWorker::Setup {
-        build,
         mode,
         cpu_secs,
         memory_bytes,
+        ..
     } = setup
     else {
         return Err(out_of_turn(&setup, "setup"));
     };
-    if build != frames::build() {
-        return Err(WorkerError::Build {
-            server: build,
-            worker: frames::build(),
-        });
-    }
     let scratch = std::env::current_dir()?;
     let Prepared {
         runtime: offered,

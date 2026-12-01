@@ -3,8 +3,9 @@
 //! `quantforge.toml` of its own as it is, or a `.py` file or a directory
 //! without one, beside the manifest written for it, in the one form every
 //! client writes one. Everything is read and checked before any server is
-//! asked, and the manifest takes its Python version from the server's
-//! runtime once it is known.
+//! asked or any worker started, and the manifest takes its Python version
+//! from the runtime that runs it once that is known: a server's, or the one
+//! of the worker a run on this machine starts.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -108,7 +109,7 @@ impl Draft {
     }
 
     /// The bundle, a written manifest naming `python`, which must be the
-    /// server's.
+    /// Python of the runtime that runs it.
     pub(super) fn bundle(&self, python: &str) -> Result<Bundle> {
         let limits = BundleLimits::default();
         let bundle = match self {
@@ -159,8 +160,8 @@ pub(super) fn parse_params(text: &str) -> Result<toml::Table> {
 
 /// The manifest written for `written`, in the one canonical form every
 /// client writes (`written_manifest`), so that the same flags make the same
-/// bundle. Its engine is this build's own version, so a server runs the
-/// engine a local run would, and it declares no package.
+/// bundle, here or on a server. Its engine is this build's own version, so
+/// a server runs the engine a local run would, and it declares no package.
 fn manifest(written: &Written, python: &str) -> String {
     written_manifest(
         &written.entry.to_string(),
