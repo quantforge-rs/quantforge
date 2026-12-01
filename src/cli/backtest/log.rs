@@ -39,46 +39,101 @@ pub(super) struct Shown {
 impl Shown {
     /// Prints what a followed log said next.
     pub(super) fn event(&mut self, event: LogEvent) {
+        if let Some(line) = self.line(event) {
+            println!("{line}");
+        }
+    }
+
+    /// The line that what a followed log said next is printed as, where it
+    /// is printed at all: a run that has to know that its output can no
+    /// longer be written writes the line itself.
+    pub(super) fn line(&mut self, event: LogEvent) -> Option<String> {
         match event {
             LogEvent::Line(line) => {
                 let level = match line.level {
-                    LogLevel::Info => String::new(),
-                    LogLevel::Debug => "debug: ".to_string(),
-                    LogLevel::Warning => "warning: ".to_string(),
-                    LogLevel::Error => "error: ".to_string(),
-                    _ => "unknown level: ".to_string(),
+                    LogLevel::Info => "",
+                    LogLevel::Debug => "debug: ",
+                    LogLevel::Warning => "warning: ",
+                    LogLevel::Error => "error: ",
+                    _ => "unknown level: ",
                 };
                 let cut = line
                     .dropped_bytes
                     .map(|bytes| format!(" [{bytes} more bytes left out]"))
                     .unwrap_or_default();
-                println!("log: {level}{}{cut}", plain(&line.message));
+                Some(format!("log: {level}{}{cut}", plain(&line.message)))
             }
-            LogEvent::Dropped(count) => {
-                println!("log: [{count} earlier lines no longer held by the server]");
-            }
+            LogEvent::Dropped(count) => Some(format!(
+                "log: [{count} earlier lines no longer held by the server]"
+            )),
             LogEvent::Progress(progress) => {
                 let tenths = progress
                     .bars_done
                     .saturating_mul(10)
                     .checked_div(progress.bars_total)
                     .unwrap_or(10);
-                if self.tenths.is_none_or(|shown| tenths > shown) {
-                    self.tenths = Some(tenths);
-                    println!(
-                        "progress: {} of {} bars",
-                        progress.bars_done, progress.bars_total
-                    );
+                if self.tenths.is_some_and(|shown| tenths <= shown) {
+                    return None;
                 }
+                self.tenths = Some(tenths);
+                Some(format!(
+                    "progress: {} of {} bars",
+                    progress.bars_done, progress.bars_total
+                ))
             }
-            _ => {}
+            _ => None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use quantforge::protocol::jobs::{JobProgress, LogLine};
+
     use super::*;
+
+    #[test]
+    fn a_followed_logs_events_are_worded_a_line_each_and_progress_once_a_tenth() {
+        let line = |level, message: &str, dropped_bytes| {
+            LogEvent::Line(LogLine {
+                seq: 1,
+                at_ms: 0,
+                level,
+                message: message.to_string(),
+                dropped_bytes,
+            })
+        };
+        let progress = |bars_done| {
+            LogEvent::Progress(JobProgress {
+                bars_done,
+                bars_total: 100,
+            })
+        };
+        let mut shown = Shown::default();
+        for (event, worded) in [
+            (line(LogLevel::Info, "bar 12", None), Some("log: bar 12")),
+            (
+                line(LogLevel::Warning, "careful\r", None),
+                Some("log: warning: careful\\r"),
+            ),
+            (
+                line(LogLevel::Error, "cut", Some(7)),
+                Some("log: error: cut [7 more bytes left out]"),
+            ),
+            (
+                LogEvent::Dropped(3),
+                Some("log: [3 earlier lines no longer held by the server]"),
+            ),
+            // Progress shows when it reaches another tenth of the bars.
+            (progress(0), Some("progress: 0 of 100 bars")),
+            (progress(9), None),
+            (progress(10), Some("progress: 10 of 100 bars")),
+            (progress(10), None),
+            (progress(100), Some("progress: 100 of 100 bars")),
+        ] {
+            assert_eq!(shown.line(event).as_deref(), worded);
+        }
+    }
 
     #[test]
     fn a_jobs_words_are_shown_with_their_control_characters_written_out() {

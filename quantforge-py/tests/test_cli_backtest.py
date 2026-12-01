@@ -14,9 +14,12 @@ refuses it with; a directory's own manifest is held to the runtime that
 runs it; the sandbox is a server's worker's, with no limit on the run; the
 worker holds nothing of the store, its URL or an exchange credential of
 the command's; an interpreter without the package is named with what to
-install; Ctrl-C stops the run and its worker; and the page says what
-differs between a server's job and a run here."""
+install; Ctrl-C stops the run and its worker, and so does an output that
+can no longer be written; a strategy that writes far ahead of what is read
+is told how many lines were left out; and the page says what differs
+between a server's job and a run here."""
 
+import contextlib
 import json
 import os
 import pathlib
@@ -25,6 +28,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import venv
@@ -105,6 +109,83 @@ def logged(ran, level=None) -> list[str]:
 def offered(ran) -> dict[str, str]:
     """The packages the run's runtime offers, each at its version."""
     return dict(each.split(" ", 1) for each in said(ran)["runtime"].split(", ")[2:])
+
+
+# How long a test waits for what a run it follows says or does next. Well
+# under the minute after which pytest ends the whole session.
+WITHIN = 20
+
+
+@contextlib.contextmanager
+def begun(place, tmp_path, source: str):
+    """A run of the strategy `source`, begun and followed by the test, which
+    reads its output as it comes. The run is killed when the block ends, if
+    it still runs."""
+    environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+    environment.update(place.variables)
+    for variable in ("TMPDIR", "TMP", "TEMP"):
+        environment[variable] = str(scratch(tmp_path))
+    command = [str(stores.binary()), "--log-level", "error", "backtest", "--symbol", "BTCUSDT"]
+    command += ["--python", sys.executable, *written(tmp_path, source)]
+    process = subprocess.Popen(
+        command,
+        cwd=place.directory,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(WITHIN)
+        for stream in (process.stdout, process.stderr):
+            stream.close()
+
+
+@contextlib.contextmanager
+def held_to(process, seconds=WITHIN):
+    """Kills the run where the block has not ended within `seconds`. A read
+    of a run's output waits for the run, which has no limit of its own: this
+    ends the run, and the read with it, and the test fails on what it read."""
+    gives_up = threading.Timer(seconds, process.kill)
+    gives_up.start()
+    try:
+        yield
+    finally:
+        gives_up.cancel()
+
+
+def worker_named(process) -> int:
+    """The process of the run's worker, which its strategy prints first as
+    `worker <pid>`."""
+    with held_to(process):
+        for line in process.stdout:
+            if line.startswith("log: worker "):
+                return int(line.split()[2])
+        raise AssertionError(f"the run named no worker: {process.stderr.read()}")
+
+
+def gone(pid: int) -> bool:
+    """Whether no process `pid` runs: asked by its number, as POSIX answers."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def wait_gone(worker: int, what: str) -> None:
+    """Waits for the worker's process to be gone, and fails where it is not
+    within `WITHIN` seconds."""
+    deadline = time.monotonic() + WITHIN
+    while not gone(worker):
+        assert time.monotonic() < deadline, f"worker {worker} {what}"
+        time.sleep(0.02)
 
 
 def test_the_command_line_runs_the_goldens_strategy_here_and_prints_their_report(place, tmp_path):
@@ -257,10 +338,11 @@ def test_what_a_strategy_writes_is_printed_as_the_run_goes(tmp_path):
     assert lines[-1] == "trade_count: 0"
 
 
-def test_every_line_a_strategy_writes_is_printed_however_fast_it_writes(tmp_path):
+def test_a_reader_that_keeps_up_is_printed_every_line_a_strategy_writes_at_once(tmp_path):
     place = with_minutes(stores.Place.sqlite(tmp_path), 3)
     # Three times what a server's log keeps of one job, written at once,
-    # and a line longer than a log keeps of one.
+    # and a line longer than a log keeps of one, to a reader that takes the
+    # output as it comes.
     source = """
         import quantforge_py as qf
 
@@ -281,6 +363,60 @@ def test_every_line_a_strategy_writes_is_printed_however_fast_it_writes(tmp_path
     # The long line is cut where a server's log cuts one, and says so.
     assert lines[30_000:] == ["x" * 8192 + " [1808 more bytes left out]"]
     assert "left out:" not in ran.stdout
+
+
+# The lines a run holds of what its strategy wrote until they are printed.
+HELD_LINES = 100_000
+
+
+@pytest.mark.skipif(os.name != "posix", reason="asks by its number whether the worker has gone")
+def test_a_strategy_that_writes_far_ahead_of_its_reader_is_told_how_many_lines_were_left_out(
+    tmp_path,
+):
+    place = with_minutes(stores.Place.sqlite(tmp_path), 2)
+    # Half as many lines again as a run holds, written at once, to a reader
+    # that reads nothing while they are written.
+    count = HELD_LINES + HELD_LINES // 2
+    source = f"""
+        import os
+
+        import quantforge_py as qf
+
+
+        class Hold(qf.Strategy):
+            def on_start(self, ctx):
+                print("worker", os.getpid(), flush=True)
+                for number in range({count}):
+                    print("line", number)
+
+            def on_bar(self, ctx, bar):
+                return None
+    """
+    with begun(place, tmp_path, source) as process:
+        worker = worker_named(process)
+        # The strategy is not held up by a reader that has stopped: it runs
+        # to its end, and its worker goes, with nothing more read.
+        wait_gone(worker, "still ran with its output unread")
+        with held_to(process):
+            rest, errors = process.stdout.read(), process.stderr.read()
+        assert process.wait(WITHIN) == 0, errors
+    lines = [line.removeprefix("log: ") for line in rest.splitlines() if line.startswith("log: ")]
+    (notice,) = [line for line in lines if "left out" in line]
+    left_out = int(notice.removeprefix("[").split()[0])
+    assert notice == (
+        f"[{left_out} earlier lines left out: the strategy wrote them faster than they could be "
+        "printed]"
+    )
+    # What was printed before the reader stopped, then the lines the run
+    # still held, to the last: every line but the ones counted, in order.
+    at = lines.index(notice)
+    before, after = lines[:at], lines[at + 1 :]
+    assert before == [f"line {number}" for number in range(len(before))]
+    assert after == [f"line {number}" for number in range(len(before) + left_out, count)]
+    # No more was left out than did not fit, and the run kept all it holds.
+    assert 0 < left_out <= count + 1 - HELD_LINES and len(after) == HELD_LINES
+    # The report is whole: it is read from the result, never from the log.
+    assert rest.splitlines()[-1] == "trade_count: 0"
 
 
 def test_an_import_the_bundle_may_not_make_ends_the_run_saying_what_to_do(tmp_path):
@@ -365,6 +501,12 @@ def test_a_bundles_own_manifest_is_held_to_the_runtime_that_runs_it(tmp_path):
 # A strategy that tries what a server's worker refuses where its sandbox
 # holds: a socket, a file outside its scratch directory read and written,
 # and a process of its own. It says how each went, and holds nothing.
+#
+# The process is started with no standard input, and waited for on POSIX
+# alone. A worker's own standard input is the pipe its job came over, which
+# its host holds open and the worker keeps reading: on Windows a strategy
+# that started a process with that input and waited for it did not come
+# back within a minute, the first time this ran there.
 REACHES = """
 import json
 import os
@@ -383,6 +525,12 @@ def tried(attempt):
         return "refused: " + type(error).__name__
 
 
+def start_a_process():
+    child = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL)
+    if os.name == "posix":
+        child.wait()
+
+
 class Hold(qf.Strategy):
     def __init__(self, outside):
         self.outside = outside
@@ -392,7 +540,7 @@ class Hold(qf.Strategy):
             "socket": tried(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()),
             "read": tried(lambda: open(os.path.join(self.outside, "held.txt")).close()),
             "write": tried(lambda: open(os.path.join(self.outside, "made.txt"), "w").close()),
-            "process": tried(lambda: subprocess.run([sys.executable, "-c", "pass"], check=True)),
+            "process": tried(start_a_process),
             "own": tried(lambda: open("made-here.txt", "w").close()),
         }
         print("tried " + json.dumps(answers, sort_keys=True))
@@ -464,6 +612,8 @@ def test_the_worker_of_a_run_here_holds_nothing_of_the_store_or_of_a_credential(
                     print("env", name, value)
                 print("argv", sys.argv)
                 print("cwd", os.getcwd(), sorted(os.listdir(".")))
+                if os.name != "posix":
+                    return
                 kinds = {}
                 for descriptor in range(256):
                     try:
@@ -490,7 +640,9 @@ def test_the_worker_of_a_run_here_holds_nothing_of_the_store_or_of_a_credential(
             with stores.Database(server) as database:
                 server.query(f"ALTER DATABASE {database.name} OWNER TO {role}")
                 parts = urllib.parse.urlsplit(database.url)
-                netloc = f"{role}:{password}@{parts.hostname}:{parts.port or 5432}"
+                # The server's host and port as its URL writes them, the
+                # brackets of an IPv6 address with them.
+                netloc = f"{role}:{password}@{parts.netloc.rpartition('@')[2]}"
                 url = parts._replace(netloc=netloc).geturl()
                 variables = {"QF_STORAGE": "postgres", "QF_POSTGRES_URL": url}
                 place = with_minutes(stores.Place("postgres", tmp_path, {}, variables, None), 2)
@@ -516,12 +668,15 @@ def test_the_worker_of_a_run_here_holds_nothing_of_the_store_or_of_a_credential(
     assert holds == "'quantforge.toml', 'strategy.py']"
     within = os.path.normcase(os.path.realpath(scratch(tmp_path)))
     assert os.path.normcase(os.path.realpath(where)).startswith(within), (where, within)
-    # What it holds open: its standard streams among it, and no socket, so
-    # no connection to a database or to anything else.
-    (line,) = [each for each in logged(ran) if each.startswith("descriptors ")]
-    descriptors = json.loads(line.removeprefix("descriptors "))
-    assert {"0", "1", "2"} <= set(descriptors), descriptors
-    assert "socket" not in descriptors.values(), descriptors
+    # What it holds open, on POSIX, where a worker closes every descriptor
+    # it was given but its pipes and a process's descriptors can be walked:
+    # its standard streams among it, and no socket, so no connection to a
+    # database or to anything else.
+    if os.name == "posix":
+        (line,) = [each for each in logged(ran) if each.startswith("descriptors ")]
+        descriptors = json.loads(line.removeprefix("descriptors "))
+        assert {"0", "1", "2"} <= set(descriptors), descriptors
+        assert "socket" not in descriptors.values(), descriptors
 
 
 def test_an_interpreter_without_the_package_is_named_with_what_to_install(tmp_path):
@@ -564,66 +719,68 @@ def test_an_interpreter_without_the_package_is_named_with_what_to_install(tmp_pa
     assert by_variable.stdout.splitlines()[-1] == "trade_count: 0"
 
 
+# A strategy that names its worker and then writes for an hour, a line a
+# hundredth of a second, were nothing to stop it.
+WRITES_ON = """
+import os
+import time
+
+import quantforge_py as qf
+
+
+class Hold(qf.Strategy):
+    def on_start(self, ctx):
+        print("worker", os.getpid(), flush=True)
+        for number in range(360_000):
+            print("still writing", number, flush=True)
+            time.sleep(0.01)
+
+    def on_bar(self, ctx, bar):
+        return None
+"""
+
+
 @pytest.mark.skipif(os.name != "posix", reason="no signal asks a process to stop on Windows")
 def test_ctrl_c_stops_the_run_and_its_worker(tmp_path):
     place = with_minutes(stores.Place.sqlite(tmp_path), 2)
-    source = """
-        import os
-        import time
-
-        import quantforge_py as qf
-
-
-        class Hold(qf.Strategy):
-            def on_start(self, ctx):
-                print("worker", os.getpid(), flush=True)
-                time.sleep(3600)
-
-            def on_bar(self, ctx, bar):
-                return None
-    """
-    environment = {name: os.environ[name] for name in ("PATH",) if name in os.environ}
-    environment.update(place.variables)
-    environment["TMPDIR"] = str(scratch(tmp_path))
-    command = [str(stores.binary()), "--log-level", "error", "backtest", "--symbol", "BTCUSDT"]
-    command += ["--python", sys.executable, *written(tmp_path, source)]
-    process = subprocess.Popen(
-        command,
-        cwd=place.directory,
-        env=environment,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        worker = None
-        for line in process.stdout:
-            if line.startswith("log: worker "):
-                worker = int(line.split()[2])
-                break
-        assert worker is not None, process.stderr.read()
+    with begun(place, tmp_path, WRITES_ON) as process:
+        worker = worker_named(process)
         sent = time.monotonic()
         process.send_signal(signal.SIGINT)
-        rest, errors = process.communicate(timeout=jobs.PATIENCE)
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.communicate()
-    assert process.returncode == 1, (rest, errors)
+        with held_to(process):
+            rest, errors = process.stdout.read(), process.stderr.read()
+        assert process.wait(WITHIN) == 1, (rest, errors)
     assert time.monotonic() - sent < 10
     assert "the backtest was interrupted before it finished" in errors
     assert not [line for line in rest.splitlines() if line.startswith("strategy: ")]
     # Its worker went with it, and the worker's scratch directory.
-    deadline = time.monotonic() + 10
-    while True:
-        try:
-            os.kill(worker, 0)
-        except ProcessLookupError:
-            break
-        assert time.monotonic() < deadline, f"worker {worker} outlived the run"
-        time.sleep(0.02)
+    wait_gone(worker, "outlived the run")
     assert list(scratch(tmp_path).iterdir()) == []
+
+
+def test_a_run_whose_output_can_no_longer_be_written_is_stopped_with_its_worker(tmp_path):
+    place = with_minutes(stores.Place.sqlite(tmp_path), 2)
+    with begun(place, tmp_path, WRITES_ON) as process:
+        worker = worker_named(process)
+        # The reader leaves, as `head` does once it has its lines: the next
+        # line the command writes has nowhere to go.
+        process.stdout.close()
+        left = time.monotonic()
+        assert process.wait(WITHIN) == 1
+        took = time.monotonic() - left
+        errors = process.stderr.read()
+    # The run was stopped, as Ctrl-C stops one, where a job without limits
+    # would have run on unread; and the command says why, in its own words.
+    assert took < 10, took
+    assert "the run's output could not be written, and the run was stopped" in errors
+    assert "panicked" not in errors, errors
+    # Its worker went with it, and the worker's scratch directory: looked
+    # for on POSIX, where a worker is asked for by its number and is killed
+    # with everything it started. Windows kills the worker's own process
+    # alone, and what that leaves is not this test's to say.
+    if os.name == "posix":
+        wait_gone(worker, "outlived the run")
+        assert list(scratch(tmp_path).iterdir()) == []
 
 
 def test_the_page_says_what_differs_between_a_servers_job_and_a_run_here(page, tmp_path):
@@ -632,7 +789,10 @@ def test_the_page_says_what_differs_between_a_servers_job_and_a_run_here(page, t
         "The interpreter",
         "CPU time, memory and wall-clock time",
         "The worker",
+        "What is held of the log",
     ]
+    # The lines a run holds are the ones the test above finds it to hold.
+    assert rows[3][2].startswith(f"{HELD_LINES:,} lines and ")
     # Every flag the table names is a flag of the command its column is of.
     helps = [
         stores.quantforge(*command, "--help", cwd=tmp_path).stdout

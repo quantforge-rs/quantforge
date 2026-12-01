@@ -288,7 +288,7 @@ declares no package, so a strategy that imports NumPy is refused saying
 what to add to `[deps]`: it belongs in a directory with a `quantforge.toml`
 of its own.
 
-**Three things differ from a server's job:**
+**Four things differ from a server's job:**
 
 <!-- begin: hosts -->
 | | A server's job | A run by the command line |
@@ -296,6 +296,7 @@ of its own.
 | The interpreter | `--job-python`, one for every job | `--python`, for the one run |
 | CPU time, memory and wall-clock time | Limited, by `--job-cpu-secs`, `--job-memory-mib` and `--job-wall-secs` | Not limited: the run ends when it is done, or on Ctrl-C |
 | The worker | Started ahead of its job, and another in its place | Started for the run, and none after it |
+| What is held of the log | The newest 10,000 lines and 1 MiB, for whoever reads it | 100,000 lines and 16 MiB, until they are printed |
 <!-- end: hosts -->
 
 The sandbox is the same: on Linux a strategy run from the command line
@@ -314,9 +315,32 @@ with the worker's own last words beneath: `No module named
 'quantforge_py'`, or `this worker is quantforge 0.3.0 frames 5, and was
 started by quantforge 0.4.0 frames 6`.
 
+**A strategy never waits for whoever reads the command's output.** What it
+wrote is held until it is printed, and where it writes further ahead than
+the command holds, of a terminal that scrolls slower than it writes or of
+a pipe that is read late, the oldest lines are left out and the command
+says how many: `log: [N earlier lines left out: the strategy wrote them
+faster than they could be printed]`. The report is read from the run's
+result, and is whole whatever the log left out.
+
 **Ctrl-C stops the run.** The worker is killed, its scratch directory
 removed, and the command exits with status 1, saying that the backtest was
-interrupted.
+interrupted. While the worker starts, ten seconds at the most, Ctrl-C
+waits for it to be ready and stops the run before any of the strategy has
+run; a worker that fails to start meanwhile is reported as that, and a run
+that ended as Ctrl-C came is reported as it ended.
+
+**So does an output that can no longer be written.** A run piped into
+`head` stops with its worker once `head` has its lines and has gone, where
+a run without limits would go on unread: the command says `the run's
+output could not be written, and the run was stopped`, and exits with
+status 1.
+
+**A command that is killed removes nothing.** `SIGTERM` and `SIGKILL` end
+the command where it stands: its worker exits as soon as it notices that
+its standard input has ended, as a server's does, and its scratch
+directory, `quantforge-jobs-<random>` in the system's temporary directory,
+with the copy of the bundle in it, stays until it is removed.
 
 ## Job start
 
@@ -367,7 +391,8 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   server's worker has, and no limit; a worker's environment, parameters,
   traceback and log, which hold nothing of the store's URL or of an
   exchange credential of the command's, and its descriptors, none of them
-  a socket; an interpreter without the package; and Ctrl-C.
+  a socket; an interpreter without the package; Ctrl-C; an output that can
+  no longer be written; and a strategy that writes far ahead of its reader.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
 every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).

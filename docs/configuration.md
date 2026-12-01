@@ -320,13 +320,21 @@ everything but a Python strategy.
 - **The output.** `runtime:` is what the worker offers, as `serve run`
   prints `job_runtime:`, and `worker_isolation:` what it enforces on
   itself. `range:` is the first and the last bar read, and `bundle:` the
-  bundle's code hash and size. Then what the strategy writes as it runs,
-  every line of it: `log:` lines, with the level before the text unless it
-  is `info`, each control character written out and a line longer than
-  8 KiB cut, saying by how much; and `progress:` at most once a tenth of
-  the bars. Then the report, whose first line names the strategy by its
-  entry, as in `strategy: sma_cross.py:SmaCross`; every other line is
-  written as the built-in strategy's report writes it.
+  bundle's code hash and size. Then what the strategy writes as it runs:
+  `log:` lines, with the level before the text unless it is `info`, each
+  control character written out and a line longer than 8 KiB cut, saying
+  by how much; and `progress:` at most once a tenth of the bars. Then the
+  report, whose first line names the strategy by its entry, as in
+  `strategy: sma_cross.py:SmaCross`; every other line is written as the
+  built-in strategy's report writes it.
+- **A strategy never waits for whoever reads the output.** The command
+  holds what the strategy wrote until it is printed, 100,000 lines and
+  16 MiB of it. A strategy that writes further ahead than that, of a
+  terminal that scrolls slower than it writes or of a pipe that is read
+  late, has the oldest lines left out, and the command says how many:
+  `log: [N earlier lines left out: the strategy wrote them faster than
+  they could be printed]`. The report is read from the run's result, and
+  is whole whatever the log left out.
 - **Limits and sandbox.** The run has no limit on its CPU time, its memory
   or how long it takes. Its sandbox is a server's worker's: on Linux the
   strategy opens no socket, starts no process and reads no file outside
@@ -339,7 +347,15 @@ everything but a Python strategy.
   and a class its parameters cannot build end the run with `the backtest
   failed:` and the message a server's job would fail with, the traceback
   printed before it as `log: error:` lines; the exit status is 1.
-- **Ctrl-C** stops the run and its worker, and exits with status 1.
+- **Ctrl-C** stops the run and its worker, and the command exits with
+  status 1. While the worker starts, ten seconds at the most, it waits for
+  the worker to be ready and stops the run before any of the strategy has
+  run. A run that ended as Ctrl-C came is reported as it ended.
+- **An output that can no longer be written**, a pipe whose reader has
+  gone, as `head` leaves one, stops the run and its worker as Ctrl-C does,
+  where a run without limits would go on unread: the command says `the
+  run's output could not be written, and the run was stopped`, and exits
+  with status 1.
 
 ## Remote backtests
 

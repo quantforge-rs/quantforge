@@ -256,11 +256,12 @@ ended within `wait`'s `timeout` is Python's own `TimeoutError`
 ([a job from Python](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-jobs.md)).
 
 The `quantforge` command line runs a strategy's file itself, with this
-package as its worker: `quantforge backtest --strategy sma_cross.py --entry
-sma_cross.py:SmaCross --python` the interpreter of an environment that
-holds the package. The command reads the candles from its store and prints
-the run's report; the strategy runs in the worker a server runs a job in,
-as the bundle `submit` makes of the same file
+package as its worker: `quantforge backtest --symbol BTCUSDT --python
+.venv/bin/python --strategy sma_cross.py --entry sma_cross.py:SmaCross
+--params fast=20,slow=50`, where `--python` names the interpreter of an
+environment that holds the package. The command reads the candles from its
+store and prints the run's report; the strategy runs in the worker a
+server runs a job in, as the bundle `submit` makes of the same file
 ([a run by the command line](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#a-run-by-the-command-line)).
 
 **A run the command line made and a run a server made are the run made
@@ -273,7 +274,10 @@ line, by `quantforge backtest --strategy` of the strategy's file over each
 store; and on a `quantforge serve run` on each store, as the bundle
 `client.backtest.submit` makes of the same file. Each of the six has to
 bring the goldens' final equity, drawdown and trades, compared as the text
-of each decimal: never as a float, and never within a tolerance. The two
+of each decimal: never as a float, and never within a tolerance. A run made
+here and a server's job are held to every trade and to the equity at every
+bar; the command line's is held to the report it prints, which is the
+summary, the count of the trades and the last five of them. The two
 stores have to give the same candles and name the same segments; what a job
 ran on, written out by the test from the frozen files and the runtime of
 the run, has to have the identity its server gave, so that nothing of a

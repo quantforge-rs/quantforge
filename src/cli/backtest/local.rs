@@ -11,10 +11,16 @@
 //! bundle's files; the worker is given nothing else, and sees no store, no
 //! URL and no credential of this process. It has no limit on its CPU time,
 //! its memory or how long it runs: Ctrl-C stops it. What the strategy
-//! writes is printed as it runs, as a remote run's log is, every line of
-//! it, and the report is read from the three result files a server would
-//! keep of the run.
+//! writes is printed as it runs, as a remote run's log is, and the report
+//! is read from the three result files a server would keep of the run.
+//!
+//! The strategy is never held up by whoever reads this command's output:
+//! what it wrote and the command has not printed yet waits in a log of
+//! [`HELD`] lines and bytes, and past that the oldest of it is left out, in
+//! a line that says how many. An output that can no longer be written, a
+//! pipe whose reader has gone, stops the run as Ctrl-C does.
 
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -44,10 +50,17 @@ use crate::cli::context::AppContext;
 /// How often the run's log is read for what it holds new.
 const POLL: Duration = Duration::from_millis(20);
 
-/// How much of what the strategy writes is held between two reads of the
-/// log: a hundred thousand lines and 16 MiB, far more than a worker's frames
-/// carry in that time, so that a strategy's lines are printed, every one,
-/// however fast it writes. A line is cut where a server's log cuts one.
+/// Why a run ended whose output could no longer be written.
+const UNWRITTEN: &str = "the run's output could not be written, and the run was stopped";
+
+/// How much of what the strategy wrote is held until it is printed: a
+/// hundred thousand lines and 16 MiB, ten times the lines a server keeps of
+/// a job. A reader that takes the output as it comes stays ahead of it,
+/// since a worker's frames bring lines slower than they are printed. A
+/// strategy that writes that far ahead of what is printed, of a terminal
+/// that scrolls slower than it writes or of a pipe nobody reads for a
+/// while, has the oldest of it left out, and the command says how many
+/// lines. A line is cut where a server's log cuts one.
 const HELD: LogLimits = LogLimits {
     max_lines: 100_000,
     max_bytes: 16 << 20,
@@ -183,17 +196,32 @@ async fn run_in_worker(
     });
     let mut printed = Printed::default();
     let mut tick = tokio::time::interval(POLL);
+    // A line that cannot be written, to a pipe whose reader has gone, stops
+    // the run as Ctrl-C does: nobody reads what it would go on to say, and
+    // a job without limits ends by nothing else.
+    let mut unwritten = None;
     let execution = loop {
         tokio::select! {
             ended = &mut running => break ended,
-            _ = tick.tick() => printed.more(&log, &job_id),
+            _ = tick.tick() => {
+                if let Err(failure) = printed.more(&log, &job_id) {
+                    unwritten = Some(failure);
+                    cancel.cancel();
+                    break (&mut running).await;
+                }
+            }
         }
     };
     // What the run said last, before anything is said of how it ended.
-    printed.more(&log, &job_id);
+    if unwritten.is_none() {
+        unwritten = printed.more(&log, &job_id).err();
+    }
     tokio::task::spawn_blocking(move || pool.stop())
         .await
         .context("failed to stop the strategy's worker")?;
+    if let Some(failure) = unwritten {
+        return Err(failure).context(UNWRITTEN);
+    }
 
     match execution
         .context("the strategy's run stopped unexpectedly")?
@@ -220,30 +248,39 @@ struct Printed {
 
 impl Printed {
     /// Prints what the log holds after the last line printed, as a remote
-    /// run's log is printed.
-    fn more(&mut self, log: &JobLog, job: &jobs::JobId) {
+    /// run's log is printed, or says why a line could not be written: the
+    /// run is the caller's to stop then, which a panic would leave running.
+    fn more(&mut self, log: &JobLog, job: &jobs::JobId) -> io::Result<()> {
         let limit = usize::try_from(LOG_PAGE_LINES).unwrap_or(usize::MAX);
+        let mut output = io::stdout().lock();
         loop {
             let page = log.page(job, self.after, limit);
             if page.dropped_lines > 0 {
-                println!(
-                    "log: [{} lines left out: the strategy wrote more at once than a log keeps]",
+                writeln!(
+                    output,
+                    "log: [{} earlier lines left out: the strategy wrote them faster than they \
+                     could be printed]",
                     page.dropped_lines
-                );
+                )?;
             }
             let read = page.lines.len();
             for line in page.lines {
-                self.shown.event(LogEvent::Line(line));
+                if let Some(line) = self.shown.line(LogEvent::Line(line)) {
+                    writeln!(output, "{line}")?;
+                }
             }
             self.after = page.next_after;
             if page.progress != self.progress {
                 self.progress = page.progress;
-                if let Some(progress) = page.progress {
-                    self.shown.event(LogEvent::Progress(progress));
+                let said = page
+                    .progress
+                    .and_then(|progress| self.shown.line(LogEvent::Progress(progress)));
+                if let Some(line) = said {
+                    writeln!(output, "{line}")?;
                 }
             }
             if read == 0 {
-                return;
+                return Ok(());
             }
         }
     }
