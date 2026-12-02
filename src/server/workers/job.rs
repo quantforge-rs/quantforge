@@ -78,8 +78,7 @@ pub(super) fn run(
             );
         }
     };
-    let wall = Duration::from_secs(limits.wall_secs);
-    let ran = match watch(process, cancel, wall, rows, log) {
+    let ran = match watch(process, cancel, limits.wall_secs, rows, log) {
         Watched::Finished(Finished::Backtest { metrics }, rows) => {
             backtest(metrics, rows).unwrap_or_else(|why| garbled(&job, &why))
         }
@@ -90,12 +89,9 @@ pub(super) fn run(
             said(error).unwrap_or_else(|why| garbled(&job, &why))
         }
         Watched::Cancelled => WorkerOutcome::Cancelled,
-        Watched::OutOfTime => failed(
+        Watched::OutOfTime { secs } => failed(
             ErrorCode::InvalidRequest,
-            format!(
-                "the job ran for the {} s of wall-clock time it may run, and was stopped",
-                limits.wall_secs
-            ),
+            format!("the job ran for the {secs} s of wall-clock time it may run, and was stopped"),
         ),
         Watched::Garbled(why) => garbled(&job, &why),
         Watched::Stopped => stopped(process, limits, &job),
@@ -196,27 +192,33 @@ impl Rows {
 enum Watched {
     Finished(Finished, Rows),
     Cancelled,
-    OutOfTime,
+    /// Its wall-clock time ran out: the `secs` it could run.
+    OutOfTime {
+        secs: u64,
+    },
     Stopped,
     Garbled(String),
 }
 
 /// Watches the worker until it says how the job ended, the job is
-/// cancelled, the worker stops, or `limit` has passed: measured from now,
-/// never as an instant that far ahead, which may not exist. A backtest's
-/// rows are kept in `rows` as they come, which holds them to the job, and
-/// what the job says goes into `log`, which bounds it: the worker's count
-/// of bars is held to the job's.
+/// cancelled, the worker stops, or the `wall_secs` it may run have passed,
+/// where it has such a limit: measured from now, never as an instant that
+/// far ahead, which may not exist. A backtest's rows are kept in `rows` as
+/// they come, which holds them to the job, and what the job says goes into
+/// `log`, which bounds it: the worker's count of bars is held to the job's.
 fn watch(
     process: &Process,
     cancel: &Cancel,
-    limit: Duration,
+    wall_secs: Option<u64>,
     mut rows: Rows,
     log: &JobLog,
 ) -> Watched {
     let started = Instant::now();
+    let limit = wall_secs.map(|secs| (secs, Duration::from_secs(secs)));
     loop {
-        let wait = limit.saturating_sub(started.elapsed()).min(POLL);
+        let wait = limit.map_or(POLL, |(_, limit)| {
+            limit.saturating_sub(started.elapsed()).min(POLL)
+        });
         match process.frames.recv_timeout(wait) {
             Ok(Ok(frame)) => match take(frame, &mut rows, log) {
                 Ok(Some(outcome)) => return Watched::Finished(outcome, rows),
@@ -230,8 +232,10 @@ fn watch(
         if cancel.is_cancelled() {
             return Watched::Cancelled;
         }
-        if started.elapsed() >= limit {
-            return Watched::OutOfTime;
+        if let Some((secs, limit)) = limit {
+            if started.elapsed() >= limit {
+                return Watched::OutOfTime { secs };
+            }
         }
     }
 }
@@ -273,20 +277,8 @@ fn stopped(process: &mut Process, limits: &WorkerLimits, job: &str) -> WorkerOut
     };
     let said = process.said(LAST_WORDS);
     match process::why(status, &said) {
-        Stop::Cpu => failed(
-            ErrorCode::InvalidRequest,
-            format!(
-                "the job used the {} s of CPU time it may use, and was stopped",
-                limits.cpu_secs
-            ),
-        ),
-        Stop::Memory => failed(
-            ErrorCode::InvalidRequest,
-            format!(
-                "the job needed more than the {} MiB of memory it may use, and was stopped",
-                limits.memory_mib
-            ),
-        ),
+        Stop::Cpu => failed(ErrorCode::InvalidRequest, limits.out_of_cpu()),
+        Stop::Memory => failed(ErrorCode::InvalidRequest, limits.out_of_memory()),
         Stop::Crash(how) => {
             warn!(job, %status, said = said.trim(), "a worker stopped before its job finished");
             failed(

@@ -23,6 +23,13 @@
 //! the store, and [`jobs`] submits jobs to it, each on each backend as
 //! [`backends`] does.
 //!
+//! [`local`] runs `backtest --strategy` without `--remote`, a Python
+//! strategy on this machine, as far as a leg with no Python that holds
+//! `quantforge-py` goes: the interpreter named, the flags checked, the
+//! candles read on each backend, and an interpreter that is no worker of
+//! this build named with what to install. The run itself is the Python
+//! package's suite's, with a real interpreter.
+//!
 //! [`outages`] runs the binary while its store goes away: a live run the
 //! operator stops while its store cannot take an order's fill, and `serve
 //! run` on PostgreSQL crashing under it, on the server the tests may
@@ -58,6 +65,7 @@ mod harness;
 mod history;
 mod jobs;
 mod layout;
+mod local;
 mod migrate;
 mod mock_binance;
 mod offline;

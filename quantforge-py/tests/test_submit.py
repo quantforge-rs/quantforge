@@ -398,12 +398,12 @@ def test_a_bundle_the_servers_runtime_cannot_run_is_refused_before_anything_is_u
         (
             {"deps": ["scipy"]},
             ["dependency_not_allowed"],
-            "the bundle imports scipy, which this server does not offer; it offers numpy",
+            "the bundle imports scipy, which this runtime does not offer; it offers numpy",
         ),
         (
             {"deps": {"numpy": "2.1.3"}},
             ["dependency_version_unavailable"],
-            "the bundle pins numpy 2.1.3, but this server offers numpy 2.4.6 only",
+            "the bundle pins numpy 2.1.3, but this runtime offers numpy 2.4.6 only",
         ),
     ]:
         error = raised(qf.BundleError, lambda: submit(server, strategy, **arguments))
@@ -418,7 +418,7 @@ def test_a_bundle_the_servers_runtime_cannot_run_is_refused_before_anything_is_u
     assert error.problems == (
         (
             "python_mismatch",
-            "the bundle was written for Python 3.9, but this server runs Python 3.12",
+            "the bundle was written for Python 3.9, but this runtime runs Python 3.12",
         ),
     )
     # The server was asked what it runs, and nothing was sent to it.

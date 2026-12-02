@@ -62,10 +62,12 @@ src/
 │   │   ├── validate.rs         quantforge data validate: check stored candles
 │   │   └── migrate.rs          quantforge data migrate: copy a SQLite store into PostgreSQL, and verify it
 │   ├── backtest/               a command that runs, and holds the jobs group
-│   │   ├── mod.rs              quantforge backtest: simulate the strategy on stored candles, or a bundle on a --remote server
+│   │   ├── mod.rs              quantforge backtest: simulate a strategy on stored candles, the built-in one or a Python one in a worker of the command's own, or a bundle on a --remote server
+│   │   ├── local.rs            a Python strategy's run on this machine: the candles read, the bundle run in a worker that is the interpreter --python names, its log printed, its report
 │   │   ├── remote.rs           a run on a server: the bundle uploaded, the job submitted, its log followed, its report
 │   │   ├── strategy.rs         --strategy, --entry and --params made into a bundle, beside the manifest written for them
-│   │   ├── report.rs           the report a local and a remote run both print
+│   │   ├── log.rs              a job's log as either run prints it: each line with its control characters written out, and its progress in tenths
+│   │   ├── report.rs           the report every kind of run prints
 │   │   └── jobs/               the jobs a server holds
 │   │       ├── mod.rs          quantforge backtest jobs: subcommand enum and dispatch
 │   │       └── status.rs       quantforge backtest jobs status: where a job stands, its log followed, its report
@@ -553,6 +555,11 @@ opens the store, binds the address, and hands it both, with the pool of
 worker processes that run jobs, each a process of this binary, or of the
 Python interpreter `--job-python` names, that sees
 nothing of the store, one per job ([worker-isolation.md](worker-isolation.md)).
+`backtest --strategy --python` starts one such worker for a run of its own,
+with the command in the server's place: it reads the candles from the store
+the settings select, hands them to the worker with the bundle's files, and
+reads the report from the result files the run produced; the binary links
+no Python ([python-worker.md](python-worker.md#a-run-by-the-command-line)).
 What a job writes while it runs reaches the server as frames from its
 worker, is kept in a log bounded per job, followed by clients over a
 WebSocket or a page at a time, and stored with the job at its end. The engines reach the exchange
@@ -589,7 +596,9 @@ routes: it uses `protocol` and nothing else of the crate, agrees on a
 protocol version before it asks anything, and checks every result file it
 downloads against the hash the server listed before it reads it.
 `backtest --remote` builds its bundle with `protocol::bundle`, the code a
-server checks an upload with, and prints the report a local run prints.
+server checks an upload with, and prints the report a local run prints; a
+Python strategy run on this machine is the same bundle, built by the same
+code.
 
 ## Tests
 
@@ -604,7 +613,10 @@ server checks an upload with, and prints the report a local run prints.
   a running process — its routes, and how it stops on a signal —
   `history.rs` and `jobs.rs` for its history and job routes on each
   backend, `remote.rs` for `backtest --remote` against a server hosted in
-  the test, its report held to the local one and to the goldens, `migrate.rs` for `data migrate` against its acceptance criteria, and
+  the test, its report held to the local one and to the goldens, `local.rs`
+  for a Python strategy's run on this machine up to its worker's start,
+  the interpreter named, the flags checked and the candles read on each
+  backend, `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
 - `tests/snapshots/`: the committed `--help` output of every command, plus
   `version.txt` for `--version`
@@ -634,7 +646,8 @@ server checks an upload with, and prints the report a local run prints.
   into and named, crashes, kills and cancels, scratch directories, the
   network and the environment a worker gets, recycling, what a job that
   means harm tries and is refused, a backtest run in a worker and the
-  result files its rows become, what a job writes to its log and a job
+  result files its rows become, a job of a command's own, run without
+  limits as its pool's last, what a job writes to its log and a job
   that floods it, jobs through the queue on each backend, and the
   [threat model](security/remote-execution.md) held to the tests it names
 - `tests/results/`: a job's result files against

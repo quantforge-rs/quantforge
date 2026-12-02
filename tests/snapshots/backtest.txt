@@ -1,4 +1,4 @@
-Deterministic backtest: the built-in strategy on locally stored candles, or a Python strategy bundle on a --remote server
+Deterministic backtest over stored candles: the built-in strategy, or a Python strategy, run here in the interpreter --python names or on a --remote server
 
 Usage: quantforge backtest [OPTIONS] --symbol <SYMBOL>
        quantforge backtest [OPTIONS] <COMMAND>
@@ -21,12 +21,15 @@ Options:
       --fee-bps <FEE_BPS>      [default: 10]
   -h, --help                   Print help
 
+Python strategy:
+      --strategy <STRATEGY>  Python strategy to run in place of the built-in one: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs here, in the interpreter --python names, or on --remote
+      --entry <ENTRY>        The strategy's file and class, as in sma_cross.py:SmaCross, for a --strategy without a quantforge.toml
+      --params <PARAMS>      The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml
+      --python <PATH>        Python interpreter that runs the --strategy here, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python; a run on --remote takes none [env: QF_PYTHON=]
+
 Remote:
       --remote <REMOTE>              QuantForge server to run the backtest on, such as http://127.0.0.1:9600: it runs the --strategy bundle on the candles it stores, and the report prints here
       --remote-token <REMOTE_TOKEN>  Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings [env: QF_REMOTE_TOKEN]
-      --strategy <STRATEGY>          Python strategy to run on --remote: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is
-      --entry <ENTRY>                The strategy's file and class, as in sma_cross.py:SmaCross, for a --strategy without a quantforge.toml
-      --params <PARAMS>              The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml
       --no-wait                      Print the job's ID once the server has queued it, and leave; `backtest jobs status` reports it later
 
 Storage:

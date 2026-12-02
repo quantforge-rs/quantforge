@@ -196,9 +196,9 @@ def test_a_package_the_server_does_not_offer_is_refused_however_it_is_imported(l
     shown = ", ".join(f"{name} {version}" for name, version in sorted(offers.items()))
     for name in ("pytest", "a_module_no_one_installed"):
         said = (
-            f"the bundle imports {name}, which this server does not offer: a bundle imports the "
+            f"the bundle imports {name}, which this runtime does not offer: a bundle imports the "
             "standard library, its own modules, quantforge_py and the packages its manifest "
-            f"declares, and this server offers {shown or 'no package beside those'}"
+            f"declares, and this runtime offers {shown or 'no package beside those'}"
         )
         refused = loaded.refused({"strategy.py": f"import {name}\n" + STRATEGY})
         assert refused.message.endswith(f"ImportError: {said}; its traceback is in the job's log")
@@ -208,7 +208,7 @@ def test_a_package_the_server_does_not_offer_is_refused_however_it_is_imported(l
         {"strategy.py": "import importlib\nimportlib.import_module('a_module_no_one_installed')\n"
          + STRATEGY}
     )
-    assert "the bundle imports a_module_no_one_installed, which this server does not" in (
+    assert "the bundle imports a_module_no_one_installed, which this runtime does not" in (
         refused.message
     )
     assert refused.traceback.splitlines()[1:3] == [
@@ -218,7 +218,7 @@ def test_a_package_the_server_does_not_offer_is_refused_however_it_is_imported(l
     # With nothing on offer, the refusal says so.
     refused = loaded.refused({"strategy.py": "import pytest\n" + STRATEGY}, offers={})
     assert refused.message.endswith(
-        "and this server offers no package beside those; its traceback is in the job's log"
+        "and this runtime offers no package beside those; its traceback is in the job's log"
     )
 
 
@@ -256,7 +256,7 @@ def test_a_bundle_module_named_like_one_the_server_has_is_refused(loaded):
     for name in names:
         refused = loaded.refused({"strategy.py": STRATEGY, f"{name}.py": ""})
         assert refused.message == (
-            f"the bundle's module {name} has the name of a module this server's Python already "
+            f"the bundle's module {name} has the name of a module this runtime's Python already "
             "has: rename it"
         )
         assert refused.traceback == ""

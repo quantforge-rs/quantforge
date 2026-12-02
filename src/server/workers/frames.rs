@@ -31,7 +31,7 @@ use crate::protocol::stream::Bar;
 use crate::protocol::{ErrorBody, ExactDecimal};
 
 /// The frames' own version, which any change to a frame raises.
-const FRAMES: u32 = 4;
+const FRAMES: u32 = 5;
 
 /// The build a server and its workers name in their first frames.
 pub(super) fn build() -> String {
@@ -61,12 +61,13 @@ pub(super) const LINE_BYTES_PER_FRAME: usize = 64 << 10;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum ToWorker {
     /// The first frame: the server's build, what the worker runs, and the
-    /// limits it puts on itself.
+    /// limits it puts on itself, each `null` where its job has no such
+    /// limit.
     Setup {
         build: String,
         mode: WorkerMode,
-        cpu_secs: u64,
-        memory_bytes: u64,
+        cpu_secs: Option<u64>,
+        memory_bytes: Option<u64>,
     },
     /// The job, once the worker is ready.
     Job(Box<JobFrame>),

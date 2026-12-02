@@ -17,8 +17,9 @@ library too.
 > recommends no trades and promises no profit.
 
 - 📥 **Sync** settled candles into SQLite or PostgreSQL, and validate them
-- 🧪 **Backtest** bar by bar in decimal arithmetic: the same inputs give the
-  same result on every run and every machine
+- 🧪 **Backtest** bar by bar in decimal arithmetic, the built-in strategy
+  or one written in Python: the same inputs give the same result on every
+  run and every machine
 - 🤖 **Trade** the same strategy on live bars: dry-run by default, real
   orders only after an explicit confirmation
 - 👀 **Monitor** balances, orders and trades, and cancel or close by hand
@@ -212,6 +213,57 @@ cargo run -- backtest --symbol ETHUSDT --interval 1h --fast 12 --slow 48
 The
 [backtest module](https://github.com/quantforge-rs/quantforge/blob/main/src/engine/backtest.rs)
 states the whole execution model.
+
+### 🐍 Python strategies
+
+`--strategy` runs a strategy written in Python in place of the built-in
+one, over the same stored candles, in the same engine:
+
+```bash
+# a file and its class, in the Python of an environment that holds quantforge-py
+cargo run -- backtest --symbol BTCUSDT --interval 1m \
+  --strategy tests/fixtures/golden/sma_cross.py \
+  --entry sma_cross.py:SmaCross --params fast=20,slow=50 \
+  --python quantforge-py/.venv/bin/python
+
+# the interpreter from its variable, and a directory with its own quantforge.toml
+export QF_PYTHON=quantforge-py/.venv/bin/python
+cargo run -- backtest --symbol BTCUSDT --interval 1m --strategy ./my-strategy
+```
+
+```text
+runtime: python 3.11, engine 0.2.0, numpy 2.4.6, pandas 3.1.1
+worker_isolation: cpu none, memory none, network seccomp, files landlock
+range: 2026-01-01T12:00:00Z to 2026-01-02T11:59:00Z
+bundle: sha256:f5fbfb3f673fa6a1c42f3614c7a5399c9a9f443891c6c00449dfc06beeb17d59 (5120 bytes)
+progress: 1440 of 1440 bars
+strategy: sma_cross.py:SmaCross
+final_equity: 9921.202457428483046329087897
+total_return_pct: -0.7879754257151695367091210300
+max_drawdown_pct: 1.8091109103945370264444945700
+trade_count: 15
+trade: entry=1767324360000 @ 81355.01000000 exit=1767326400000 @ 81092.88000000 qty=0.1213563908368800491954741441 gross_pnl=-51.525240359537865470510609
+…
+```
+
+- The strategy runs in a worker process: the interpreter `--python` names,
+  or `QF_PYTHON`, with `quantforge-py` of this release installed beside it
+  ([building it](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-package.md#building-it)).
+  The `quantforge` binary links no Python, and nothing is looked for on
+  `PATH`.
+- It is the bundle `--remote` uploads and the worker a server runs a job
+  in: the same rules for what a strategy imports, the same sandbox, and the
+  same trades. A run here has no limit on its CPU time, its memory or how
+  long it takes; Ctrl-C stops it.
+- What the strategy prints shows as `log:` lines as it runs. A strategy
+  that raises ends the run, its traceback printed.
+- The worker is handed the candles and the bundle, and nothing else of the
+  command's: no store, no database URL, no exchange credential.
+
+[configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#local-python-backtests)
+has the details, and
+[python-worker.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#a-run-by-the-command-line)
+what a strategy may import.
 
 ### 🤖 Trading bot
 
@@ -589,9 +641,9 @@ has the details.
 
 ### 🔧 Configuration
 
-Every setting is a flag. The global ones, and those of `serve run`, also
-read a `QF_*` variable; a flag wins over its variable, which wins over the
-default.
+Every setting is a flag. The global ones, those of `serve run`, and
+`--remote-token` and `--python` of `backtest` also read a `QF_*` variable;
+a flag wins over its variable, which wins over the default.
 
 | Flag | Variable | Default |
 | --- | --- | --- |

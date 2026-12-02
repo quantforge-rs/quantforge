@@ -425,7 +425,7 @@ def test_a_bundle_too_large_and_one_the_server_cannot_run_are_refused_before_any
         assert [code for code, _ in error.problems] == ["dependency_not_allowed"]
         assert str(error).startswith(
             f"the server at {url} cannot run the bundle: the bundle imports scipy, which this "
-            "server does not offer; it offers "
+            "runtime does not offer; it offers "
         )
         error = refused(deps={"scipy": "1.14.0", "torch": "2.5.0"})
         assert [code for code, _ in error.problems] == ["dependency_not_allowed"] * 2
@@ -435,7 +435,7 @@ def test_a_bundle_too_large_and_one_the_server_cannot_run_are_refused_before_any
             assert error.problems == (
                 (
                     "dependency_version_unavailable",
-                    f"the bundle pins {name} {version}.post99, but this server offers {name} "
+                    f"the bundle pins {name} {version}.post99, but this runtime offers {name} "
                     f"{version} only",
                 ),
             )

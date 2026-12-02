@@ -5,10 +5,14 @@
 at `<path>`. The worker runs the bundle's strategy in the same engine,
 through the same `quantforge_py` bindings, that `run_backtest` uses on a
 user's machine: a bundle that runs locally runs on the server, and makes
-the same trades. This page says what the server needs, how a job runs,
-what a bundle may import, what a job's log holds, how a job fails, and
-what a worker keeps from the server. [worker-isolation.md](worker-isolation.md)
-is the process every worker runs in, its limits and its sandbox.
+the same trades. `quantforge backtest --strategy <path> --python
+<interpreter>` runs a strategy in the same worker on the machine the
+command runs on, with the command in the server's place
+([a run by the command line](#a-run-by-the-command-line)). This page says
+what a worker's host needs, how a job runs, what a bundle may import, what
+a job's log holds, how a job fails, and what a worker keeps from its
+server. [worker-isolation.md](worker-isolation.md) is the process every
+worker runs in, its limits and its sandbox.
 
 ## The environment
 
@@ -131,12 +135,13 @@ A bundle's own code may import
   the bundle would not have been admitted.
 
 Any other import its code asks for fails with an `ImportError` that says
-what to do:
+what to do. It names the runtime, which is the server's workers' for a
+job and the worker's of `--python` for a run by the command line:
 
 | The import | Its refusal |
 | --- | --- |
-| A package the server offers, which the manifest does not declare | `the bundle imports pandas, which its manifest does not declare: add pandas = "2.3.3" to [deps] in quantforge.toml` |
-| Anything else, installed or not | `the bundle imports requests, which this server does not offer: a bundle imports the standard library, its own modules, quantforge_py and the packages its manifest declares, and this server offers numpy 2.3.5, pandas 2.3.3` |
+| A package the runtime offers, which the manifest does not declare | `the bundle imports pandas, which its manifest does not declare: add pandas = "2.3.3" to [deps] in quantforge.toml` |
+| Anything else, installed or not | `the bundle imports requests, which this runtime does not offer: a bundle imports the standard library, its own modules, quantforge_py and the packages its manifest declares, and this runtime offers numpy 2.3.5, pandas 2.3.3` |
 
 The rules hold for an `import` statement, for `importlib.import_module`,
 for a module NumPy's import already loaded ahead of the job, and for what
@@ -191,7 +196,7 @@ runtime's own.
 | No such class in the entry's module | `the bundle's strategy.py has no SmaCross` |
 | A class not derived from `quantforge_py.Strategy` | `SmaCross in the bundle's strategy.py is not a strategy: make it a class derived from quantforge_py.Strategy` |
 | The class refusing the bundle's `params` | `SmaCross could not be built from the bundle's params: TypeError: …; its traceback is in the job's log` |
-| A module of the bundle named like one the server has | `the bundle's module json has the name of a module this server's Python already has: rename it` |
+| A module of the bundle named like one the runtime's Python has | `the bundle's module json has the name of a module this runtime's Python already has: rename it` |
 | A callback raising | `the strategy "sma_cross" failed in on_bar, at the bar that opened at 1767269400000: ZeroDivisionError: division by zero; its traceback is in the job's log` |
 
 A run the engine refuses, a market that is not Spot or a range with no
@@ -231,9 +236,118 @@ The runtime is one path, which every host that runs a bundle takes: the
 bundle's strategy imported, held to the rules and built
 (`quantforge_py/_runtime.py`), then driven by the engine through the
 adapter, and a failure worded with its traceback (`quantforge-py/src/runtime.rs`).
-A server's worker is its first host (`quantforge-py/src/worker.rs`); a
-local backtest from the command line follows (QUA-461). It needs neither a
-store nor a credential: a host hands it a bundle's files and candles.
+It runs in the worker (`quantforge-py/src/worker.rs`), and the worker has
+two hosts: a server, which starts one for each job, and the command line,
+which starts one for a run of its own. It needs neither a store nor a
+credential: a host hands it a bundle's files and candles.
+
+## A run by the command line
+
+`quantforge backtest --strategy <path> --python <interpreter>` runs a
+Python strategy on the machine the command runs on, with no server: the
+command is the worker's host for the one run. The interpreter `--python`
+names (`QF_PYTHON`) is an environment's, as `--job-python`'s is: one that
+holds `quantforge-py` of the command's own release, and the packages the
+strategy imports.
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install quantforge_py-*.whl "numpy==2.3.5"
+quantforge backtest --symbol BTCUSDT --python .venv/bin/python \
+  --strategy sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50
+```
+
+The command does what a server does for a job, in the same order:
+
+1. It parses every flag and reads the strategy, which it makes into the
+   bundle `--remote` would upload of the same flags, before it asks the
+   store anything.
+2. It reads the candles from the store its settings select, SQLite or
+   PostgreSQL, and refuses a range that holds none.
+3. It starts the worker and prints what the worker says of itself:
+   `runtime:`, what it offers, as a server prints `job_runtime:`, and
+   `worker_isolation:`, what it enforces on itself.
+4. It admits the bundle against that runtime: a `.py` file run from the
+   flags is written a manifest for it, and a directory's own
+   `quantforge.toml` is held to it, each refusal said.
+5. It hands the worker the bundle's files and the candles, prints what the
+   strategy writes as it runs, and then the report, which it reads from
+   the three [result files](result-spec.md) a server would keep of the
+   run.
+
+**What holds for a server's job holds for a run here.** Every step of
+[how a job runs](#how-a-job-runs), with the command where the server is;
+[what a bundle may import](#what-a-bundle-may-import), refused in the same
+words; [what a job's log holds](#what-a-jobs-log-holds), printed
+as `log:` lines; [how a job fails](#how-a-job-fails), each message after
+`the backtest failed:`; and
+[what a worker keeps from its server](#what-a-worker-keeps-from-its-server),
+which is nothing of the command's: no store, no URL, no exchange
+credential, and no descriptor but its pipes. A file run from the flags
+declares no package, so a strategy that imports NumPy is refused saying
+what to add to `[deps]`: it belongs in a directory with a `quantforge.toml`
+of its own.
+
+**Four things differ from a server's job:**
+
+<!-- begin: hosts -->
+| | A server's job | A run by the command line |
+| --- | --- | --- |
+| The interpreter | `--job-python`, one for every job | `--python`, for the one run |
+| CPU time, memory and wall-clock time | Limited, by `--job-cpu-secs`, `--job-memory-mib` and `--job-wall-secs` | Not limited: the run ends when it is done, or on Ctrl-C |
+| The worker | Started ahead of its job, and another in its place | Started for the run, and none after it |
+| What is held of the log | The newest 10,000 lines and 1 MiB, for whoever reads it | 100,000 lines and 16 MiB, until they are printed |
+<!-- end: hosts -->
+
+The sandbox is the same: on Linux a strategy run from the command line
+opens no socket, starts no process, and reads no file outside its scratch
+directory but its interpreter's own, exactly as a server's job
+([worker-isolation.md](worker-isolation.md#what-each-operating-system-enforces)).
+So a strategy that runs here runs as a job.
+
+**An interpreter that is no worker of the command's build is named, with
+what to install.** A run that names none is refused before the store is
+opened, and so is a path that is no file. One that holds no
+`quantforge-py`, or one of another release, stops as it starts, and the
+command says `the Python interpreter … did not start as a worker of this
+build: install the quantforge-py of this release, …, in its environment`,
+with the worker's own last words beneath: `No module named
+'quantforge_py'`, or `this worker is quantforge 0.3.0 frames 5, and was
+started by quantforge 0.4.0 frames 6`.
+
+**A strategy never waits for whoever reads the command's output.** What it
+wrote is held until it is printed, and where it writes further ahead than
+the command holds, of a terminal that scrolls slower than it writes or of
+a pipe that is read late, the oldest lines are left out and the command
+says how many: `log: [N earlier lines left out: the strategy wrote them
+faster than they could be printed]`. The report is read from the run's
+result, and is whole whatever the log left out.
+
+**Ctrl-C stops the run.** The worker is killed, its scratch directory
+removed, and the command exits with status 1, saying that the backtest was
+interrupted. While the worker starts, ten seconds at the most, Ctrl-C
+waits for it to be ready and stops the run before any of the strategy has
+run; a worker that fails to start meanwhile is reported as that, and a run
+that ended as Ctrl-C came is reported as it ended. A worker that runs a
+strategy goes whoever reads the command's output. The command itself ends
+when what it was writing has been taken: an output that is full and that
+nobody reads, a pager left where it stands, holds the command, its worker
+gone, until the output is read on or closed. An output that was full
+before the run began holds the command in its first lines, and its worker
+with it, ready and handed nothing: Ctrl-C then stops both once those lines
+are taken, and nothing of the strategy runs.
+
+**So does an output that can no longer be written.** A run piped into
+`head` stops with its worker once `head` has its lines and has gone, where
+a run without limits would go on unread: the command says `the run's
+output could not be written, and the run was stopped`, and exits with
+status 1.
+
+**A command that is killed removes nothing.** `SIGTERM` and `SIGKILL` end
+the command where it stands: its worker exits as soon as it notices that
+its standard input has ended, as a server's does, and its scratch
+directory, `quantforge-jobs-<random>` in the system's temporary directory,
+with the copy of the bundle in it, stays until it is removed.
 
 ## Job start
 
@@ -273,7 +387,20 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   held to what the server's workers say they enforce
   ([the threat model](security/remote-execution.md#bundles-that-mean-harm));
 - `test_runtime.py` runs the runtime in the test's own process: every rule
-  and every refusal above, and what a worker offers.
+  and every refusal above, and what a worker offers;
+- `test_cli_backtest.py` runs `quantforge backtest --strategy --python` the
+  interpreter the tests run on, over stores of both backends: the goldens'
+  SMA cross, whose report is the [goldens'](golden-parity.md) digit for
+  digit and the built-in strategy's line for line, from the file and from
+  a directory that holds it beside its manifest; a strategy that raises,
+  whose traceback is printed; what a strategy writes; imports the rules
+  refuse; a manifest of the bundle's own held to the runtime; the sandbox a
+  server's worker has, and no limit; a worker's environment, parameters,
+  traceback and log, which hold nothing of the store's URL or of an
+  exchange credential of the command's, and its descriptors, none of them
+  a socket; an interpreter without the package; Ctrl-C, with the output
+  read and with it unread; an output that can no longer be written; and a
+  strategy that writes far ahead of its reader.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
 every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).

@@ -95,34 +95,77 @@ fn system_root() -> Option<(OsString, OsString)> {
 }
 
 /// The limits on each job: its CPU time, its memory, and its wall-clock
-/// time.
+/// time, each `None` where the job has no such limit. A server limits all
+/// three; a command that runs one job of its own limits none
+/// ([`WorkerLimits::NONE`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkerLimits {
     /// The CPU time a job may use, in seconds.
-    pub cpu_secs: u64,
+    pub cpu_secs: Option<u64>,
     /// The memory a job may use, in MiB of address space.
-    pub memory_mib: u64,
-    /// How long a job may run, in seconds, before the server stops it.
-    pub wall_secs: u64,
+    pub memory_mib: Option<u64>,
+    /// How long a job may run, in seconds, before it is stopped.
+    pub wall_secs: Option<u64>,
 }
 
-impl Default for WorkerLimits {
-    fn default() -> Self {
-        Self {
-            cpu_secs: DEFAULT_JOB_CPU_SECS,
-            memory_mib: DEFAULT_JOB_MEMORY_MIB,
-            wall_secs: DEFAULT_JOB_WALL_SECS,
+impl WorkerLimits {
+    /// No limit: a job runs until it ends or is cancelled, within whatever
+    /// its process was started under.
+    pub const NONE: Self = Self {
+        cpu_secs: None,
+        memory_mib: None,
+        wall_secs: None,
+    };
+
+    /// Why a job whose CPU time ran out failed: within its own limit, or,
+    /// for a job that has none, within one its process was started under,
+    /// such as its user's.
+    pub(super) fn out_of_cpu(&self) -> String {
+        match self.cpu_secs {
+            Some(secs) => {
+                format!("the job used the {secs} s of CPU time it may use, and was stopped")
+            }
+            None => "the job used all the CPU time its process may use, and was stopped".into(),
+        }
+    }
+
+    /// Why a job that could not have the memory it asked for failed, as
+    /// [`WorkerLimits::out_of_cpu`] words its CPU time.
+    pub(super) fn out_of_memory(&self) -> String {
+        match self.memory_mib {
+            Some(mib) => format!(
+                "the job needed more than the {mib} MiB of memory it may use, and was stopped"
+            ),
+            None => "the job needed more memory than its process may use, and was stopped".into(),
         }
     }
 }
 
-/// `cpu 600 s, memory 4096 MiB, wall clock 1800 s`.
+/// A server's limits, unless it is told otherwise.
+impl Default for WorkerLimits {
+    fn default() -> Self {
+        Self {
+            cpu_secs: Some(DEFAULT_JOB_CPU_SECS),
+            memory_mib: Some(DEFAULT_JOB_MEMORY_MIB),
+            wall_secs: Some(DEFAULT_JOB_WALL_SECS),
+        }
+    }
+}
+
+/// `cpu 600 s, memory 4096 MiB, wall clock 1800 s`, with `none` for a limit
+/// the job does not have.
 impl fmt::Display for WorkerLimits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let limit = |limit: Option<u64>, unit: &str| match limit {
+            Some(limit) => format!("{limit} {unit}"),
+            None => "none".to_string(),
+        };
         write!(
             f,
-            "cpu {} s, memory {} MiB, wall clock {} s",
-            self.cpu_secs, self.memory_mib, self.wall_secs
+            "cpu {}, memory {}, wall clock {}",
+            limit(self.cpu_secs, "s"),
+            limit(self.memory_mib, "MiB"),
+            limit(self.wall_secs, "s")
         )
     }
 }
@@ -264,6 +307,44 @@ mod tests {
                 .expect("a program")
                 .env
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn limits_are_shown_each_with_its_unit_and_one_a_job_does_not_have_as_none() {
+        assert_eq!(
+            WorkerLimits::default().to_string(),
+            "cpu 600 s, memory 4096 MiB, wall clock 1800 s"
+        );
+        assert_eq!(
+            WorkerLimits::NONE.to_string(),
+            "cpu none, memory none, wall clock none"
+        );
+        let cpu_only = WorkerLimits {
+            cpu_secs: Some(2),
+            ..WorkerLimits::NONE
+        };
+        assert_eq!(
+            cpu_only.to_string(),
+            "cpu 2 s, memory none, wall clock none"
+        );
+        // A job stopped at a limit is told its own, or that its process
+        // had one where the job has none.
+        assert_eq!(
+            cpu_only.out_of_cpu(),
+            "the job used the 2 s of CPU time it may use, and was stopped"
+        );
+        assert_eq!(
+            cpu_only.out_of_memory(),
+            "the job needed more memory than its process may use, and was stopped"
+        );
+        assert_eq!(
+            WorkerLimits::NONE.out_of_cpu(),
+            "the job used all the CPU time its process may use, and was stopped"
+        );
+        assert_eq!(
+            WorkerLimits::default().out_of_memory(),
+            "the job needed more than the 4096 MiB of memory it may use, and was stopped"
         );
     }
 

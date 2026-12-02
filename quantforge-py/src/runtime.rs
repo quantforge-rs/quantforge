@@ -3,8 +3,9 @@
 //! held to what a bundle may import and built from its parameters
 //! (`python/quantforge_py/_runtime.py`), then driven by the engine through
 //! the adapter (`adapter.rs`), and a strategy that failed worded as its job
-//! says it, with its traceback. A server's worker is its first host
-//! (`worker.rs`); `docs/python-worker.md` says what each step does.
+//! says it, with its traceback. Its host is the worker (`worker.rs`), a
+//! server's for a job or the command line's for a run of its own;
+//! `docs/python-worker.md` says what each step does.
 //!
 //! What a host hands over is what the bundle's manifest and the server
 //! say, and nothing else: the bundle's files, its entry, its parameters,

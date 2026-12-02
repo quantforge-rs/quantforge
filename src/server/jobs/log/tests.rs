@@ -55,6 +55,16 @@ fn lines_are_numbered_from_one_and_read_back_in_pages_after_a_cursor() {
 }
 
 #[test]
+fn a_page_is_a_read_of_the_log_under_its_jobs_id_with_what_was_dropped_before_it() {
+    let job = JobId::new("0123456789abcdef0123456789abcdef").expect("a job id");
+    let log = written(limits(3, 1 << 20, 1 << 10), 8);
+    log.progress(3, 10);
+    let page = log.page(&job, 4, 2);
+    assert_eq!((page.dropped_lines, page.next_after), (1, 7));
+    assert_eq!(page, log.read(4, 2).page(job));
+}
+
+#[test]
 fn a_log_is_complete_only_once_it_has_ended_and_its_last_line_is_read() {
     let log = written(LogLimits::default(), 3);
     assert!(!log.has_ended());

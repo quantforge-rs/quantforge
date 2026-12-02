@@ -7,10 +7,13 @@ beside it, which runs the job's strategy bundle
 ([python-worker.md](python-worker.md)); or, without one, a process of the
 same binary, started as `quantforge worker`, which runs no bundle and fails
 each job as it starts. Both are the same worker, compiled into the binary
-and into the package: the same frames, limits and sandbox. This page says
-what a worker gets, what limits it runs within, what each operating system
-enforces of them, and what nothing enforces yet. The code is
-`src/server/workers/`. Who a worker is defended against, layer by layer,
+and into the package: the same frames, limits and sandbox. `backtest
+--strategy --python` runs a strategy on its own machine in one such worker,
+with the command in the server's place and no limit on the run
+([a run by the command line](python-worker.md#a-run-by-the-command-line)).
+This page says what a worker gets, what limits it runs within, what each
+operating system enforces of them, and what nothing enforces yet. The code
+is `src/server/workers/`. Who a worker is defended against, layer by layer,
 and what the tests show of it, is the
 [threat model](security/remote-execution.md).
 
@@ -84,12 +87,24 @@ names the limit and its value, for example `the job used the 600 s of CPU
 time it may use, and was stopped`. `serve run` prints the limits it runs
 with as `job_limits: cpu 600 s, memory 4096 MiB, wall clock 1800 s`.
 
+**A run by the command line has none of the three.** `backtest --strategy
+--python` starts its worker with no limit: the worker sets neither
+`RLIMIT_CPU` nor `RLIMIT_AS` on itself and says so, `cpu none, memory
+none`, whatever the system could enforce, and the command kills it only
+when the run is interrupted. A limit the process was started under still
+holds, its user's `ulimit` for one, and a run that meets such a limit
+fails without a figure: `the job used all the CPU time its process may
+use, and was stopped`, or `the job needed more memory than its process may
+use, and was stopped`.
+
 ## What each operating system enforces
 
 A worker puts its limits and sandbox on itself as it starts, before it reads
 a job and before it has a second thread, and reports what held. `serve run`
 prints it as `worker_isolation:`, with `none` for a guard that does not
-hold, and logs why:
+hold, and logs why; `backtest --strategy --python` prints the same line of
+its own worker, whose CPU-time and memory guards are `none` everywhere,
+since its run has no such limit:
 
 | Guard | Linux | macOS | Windows |
 | --- | --- | --- | --- |
@@ -196,9 +211,12 @@ servers closes them.
 A server and its workers speak in frames of a four-byte big-endian length
 and that many bytes of JSON. They are no part of the protocol: a server only
 ever speaks to workers of its own build, and the first frame from each side
-names its build, so a worker refuses a server of another. A server sends
+names its build, so a worker refuses a server of another, whatever else
+the frame holds: a worker reads the build before the rest. A server sends
 `setup`, naming what its workers run: no runtime, the tests' synthetic
-workloads, or Python bundles with the packages a bundle may import. The
+workloads, or Python bundles with the packages a bundle may import; and the
+CPU time and the memory each may use, each `null` for a job that has no
+such limit, as a run by the command line has none. The
 worker answers `ready` with what it enforced and the runtime it offers; the
 job follows as `job`, with the bundle's entry, parameters and declared
 packages, and its `candles`, and the worker answers `finished` once.
@@ -246,8 +264,13 @@ strategy built into QuantForge, so that a job ends with a result as a real
 one will; and one writes to its log, a few lines or many times what a log
 keeps, as fast as its worker takes them; and two try what a job that means
 harm would, every way out of the scratch directory and every reach for the
-processes around it. `serve run` never starts its workers in that mode. The
-Python package's tests run the Python worker through a real `serve run`
+processes around it. `serve run` never starts its workers in that mode. A
+job of a command's own is held the same way (`own.rs`): a pool started for
+one job with no limit, whose worker reports `cpu none, memory none` and the
+sandbox every worker here has, which starts no worker after its job, and
+whose cancel stops it at once. The
+Python package's tests run the Python worker through a real `serve run`,
+and through `backtest --strategy --python`
 ([python-worker.md](python-worker.md#testing-it)), bundles that mean harm
 among them ([the threat model](security/remote-execution.md#what-the-tests-show)).
 

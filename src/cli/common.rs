@@ -116,6 +116,20 @@ pub(crate) fn round_quantity_for_rules(qty: Decimal, rules: &quantforge::SymbolR
     }
 }
 
+/// What workers run bundles on, as a `job_runtime:` or a `runtime:` line
+/// shows it: `python 3.12, engine 0.3.0, numpy 2.1.3, pandas 2.2.3`, each
+/// package a bundle may import at every version offered.
+pub(crate) fn describe_runtime(runtime: &quantforge::protocol::bundle::Runtime) -> String {
+    let mut parts = vec![
+        format!("python {}", runtime.python),
+        format!("engine {}", runtime.engine),
+    ];
+    for (name, versions) in &runtime.packages {
+        parts.extend(versions.iter().map(|version| format!("{name} {version}")));
+    }
+    parts.join(", ")
+}
+
 /// The venue's ID as text, or `n/a` where it reported none.
 pub(crate) fn venue_id(id: Option<&quantforge::VenueOrderId>) -> &str {
     id.map_or("n/a", |id| id.as_str())

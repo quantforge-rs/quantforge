@@ -43,8 +43,8 @@ pub(super) fn admission(manifest: &Manifest, runtime: &Runtime) -> Vec<BundlePro
         problems.push(BundleProblem::new(
             ProblemCode::EngineMismatch,
             format!(
-                "the bundle needs engine {}, but this server runs {}; change engine in the \
-                 manifest or use a matching server",
+                "the bundle needs engine {}, but this runtime runs {}; change engine in the \
+                 manifest or use a matching runtime",
                 manifest.engine(),
                 runtime.engine
             ),
@@ -54,7 +54,7 @@ pub(super) fn admission(manifest: &Manifest, runtime: &Runtime) -> Vec<BundlePro
         problems.push(BundleProblem::new(
             ProblemCode::PythonMismatch,
             format!(
-                "the bundle was written for Python {}, but this server runs Python {}",
+                "the bundle was written for Python {}, but this runtime runs Python {}",
                 manifest.python(),
                 runtime.python
             ),
@@ -65,14 +65,14 @@ pub(super) fn admission(manifest: &Manifest, runtime: &Runtime) -> Vec<BundlePro
             None => problems.push(BundleProblem::new(
                 ProblemCode::DependencyNotAllowed,
                 format!(
-                    "the bundle imports {name}, which this server does not offer; {}",
+                    "the bundle imports {name}, which this runtime does not offer; {}",
                     offered_packages(&runtime.packages)
                 ),
             )),
             Some(versions) if !versions.contains(version) => problems.push(BundleProblem::new(
                 ProblemCode::DependencyVersionUnavailable,
                 format!(
-                    "the bundle pins {name} {version}, but this server offers {name} {} only",
+                    "the bundle pins {name} {version}, but this runtime offers {name} {} only",
                     join(versions.iter().map(PackageVersion::as_str))
                 ),
             )),

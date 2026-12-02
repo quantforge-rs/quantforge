@@ -255,20 +255,34 @@ has no result, a `qf.Conflict` in the server's words, and one that has not
 ended within `wait`'s `timeout` is Python's own `TimeoutError`
 ([a job from Python](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-jobs.md)).
 
-**A run a server made is the run made here, digit for digit: that is the
-parity contract.** One test,
+The `quantforge` command line runs a strategy's file itself, with this
+package as its worker: `quantforge backtest --symbol BTCUSDT --python
+.venv/bin/python --strategy sma_cross.py --entry sma_cross.py:SmaCross
+--params fast=20,slow=50`, where `--python` names the interpreter of an
+environment that holds the package. The command reads the candles from its
+store and prints the run's report; the strategy runs in the worker a
+server runs a job in, as the bundle `submit` makes of the same file
+([a run by the command line](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#a-run-by-the-command-line)).
+
+**A run the command line made and a run a server made are the run made
+here, digit for digit: that is the parity contract.** One test,
 [`test_parity.py`](https://github.com/quantforge-rs/quantforge/blob/main/quantforge-py/tests/test_parity.py),
 stores the goldens' frozen day of candles in SQLite and in PostgreSQL with
-the command line, and runs the SMA cross four ways: here, by `run_backtest`
-over the candles a `CandleReader` reads from each store, and on a
-`quantforge serve run` on each store, as the bundle `client.backtest.submit`
-makes of the strategy's file. Each of the four has to bring the goldens'
-trades, final equity and drawdown, compared as the text of each decimal:
-never as a float, and never within a tolerance. The two stores have to give
-the same candles and name the same segments; what a job ran on, written out
-by the test from the frozen files and the runtime of the run, has to have
-the identity its server gave, so that nothing of a store or of a connection
-is any part of it; and two submissions of the same file are one code hash.
+the command line, and runs the SMA cross six ways: here, by `run_backtest`
+over the candles a `CandleReader` reads from each store; from the command
+line, by `quantforge backtest --strategy` of the strategy's file over each
+store; and on a `quantforge serve run` on each store, as the bundle
+`client.backtest.submit` makes of the same file. Each of the six has to
+bring the goldens' final equity, drawdown and trades, compared as the text
+of each decimal: never as a float, and never within a tolerance. A run made
+here and a server's job are held to every trade and to the equity at every
+bar; the command line's is held to the report it prints, which is the
+summary, the count of the trades and the last five of them. The two
+stores have to give the same candles and name the same segments; what a job
+ran on, written out by the test from the frozen files and the runtime of
+the run, has to have the identity its server gave, so that nothing of a
+store or of a connection is any part of it; and the command line's run and
+two submissions of the same file are one bundle, under one code hash.
 It runs on every pull request, in checks a merge requires: on Linux on both
 stores, on PostgreSQL 16 and on 18, and on macOS and Windows on SQLite
 ([the parity contract](https://github.com/quantforge-rs/quantforge/blob/main/docs/golden-parity.md#the-parity-contract)).

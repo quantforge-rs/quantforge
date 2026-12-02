@@ -81,11 +81,11 @@ fn a_dependency_the_server_does_not_offer_names_what_it_does() {
     assert_eq!(
         messages,
         [
-            "the bundle needs engine >=0.3.0, <0.4.0, but this server runs 0.4.1; change engine \
-             in the manifest or use a matching server",
-            "the bundle was written for Python 3.12, but this server runs Python 3.11",
-            "the bundle pins numpy 2.1.3, but this server offers numpy 2.0.2, 2.1.2 only",
-            "the bundle imports polars, which this server does not offer; it offers numpy, pandas",
+            "the bundle needs engine >=0.3.0, <0.4.0, but this runtime runs 0.4.1; change engine \
+             in the manifest or use a matching runtime",
+            "the bundle was written for Python 3.12, but this runtime runs Python 3.11",
+            "the bundle pins numpy 2.1.3, but this runtime offers numpy 2.0.2, 2.1.2 only",
+            "the bundle imports polars, which this runtime does not offer; it offers numpy, pandas",
         ]
     );
     let empty = Runtime {
@@ -96,7 +96,7 @@ fn a_dependency_the_server_does_not_offer_names_what_it_does() {
     assert!(
         error.problems()[2]
             .message()
-            .ends_with("which this server does not offer; it offers no packages"),
+            .ends_with("which this runtime does not offer; it offers no packages"),
         "{error}"
     );
 }

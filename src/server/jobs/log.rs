@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::model::now_utc_ms;
-use crate::protocol::jobs::{JobProgress, LogLevel, LogLine};
+use crate::protocol::jobs::{JobId, JobProgress, LogLevel, LogLine, LogPage};
 
 /// The lines of one job's log a server keeps unless told otherwise.
 pub const DEFAULT_LOG_LINES: usize = 10_000;
@@ -68,6 +68,21 @@ pub(super) struct LogRead {
     pub(super) progress: Option<JobProgress>,
     /// Whether the job has ended and nothing follows `next_after`.
     pub(super) complete: bool,
+}
+
+impl LogRead {
+    /// The read as a page of the log of the job `job_id`, as the log route
+    /// answers one.
+    pub(super) fn page(self, job_id: JobId) -> LogPage {
+        LogPage {
+            job_id,
+            lines: self.lines,
+            dropped_lines: self.dropped_lines,
+            next_after: self.next_after,
+            progress: self.progress,
+            complete: self.complete,
+        }
+    }
 }
 
 impl Kept {
@@ -272,6 +287,16 @@ impl JobLog {
     pub(super) fn read(&self, after: u64, limit: usize) -> LogRead {
         let state = self.state();
         state.kept.read(after, limit, state.ended)
+    }
+
+    /// One page of the log, as the log route answers one of the job
+    /// `job_id`: up to `limit` lines after the line numbered `after`, how
+    /// many lines before them the log no longer holds, how far the job has
+    /// come, and whether the log ends there. Whoever runs a job outside a
+    /// server follows its log this way: asked again from the page's
+    /// `next_after`, it gives every line once.
+    pub fn page(&self, job_id: &JobId, after: u64, limit: usize) -> LogPage {
+        self.read(after, limit).page(job_id.clone())
     }
 
     /// Changes whenever the log does: a line, the progress, or its end.

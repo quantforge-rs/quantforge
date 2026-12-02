@@ -1,7 +1,8 @@
 # Configuration
 
 Every QuantForge setting is a command-line flag. The ten global settings, the
-seven settings of `serve run` and the token of `backtest --remote` also read a
+seven settings of `serve run`, and two of `backtest`, the token of a `--remote`
+run and the Python interpreter of a local one, also read a
 `QF_*` environment variable as a fallback; every other per-command option is a
 flag only. A job's ID, the one argument that is no flag, is not a setting and
 is not listed below. QuantForge reads no
@@ -22,10 +23,10 @@ An exported variable is checked even when its flag is given: a value the
 setting rejects, such as `QF_EXCHANGE=nosuch`, fails the command until it is
 fixed or unset, whatever the flag says.
 
-`serve run`'s settings and `--remote-token` follow the same order, with two
-differences: their flags go after their command, and their variables are
-read, and checked, only when the flag is absent, so `QF_LISTEN=nonsense` is
-ignored beside `--listen 127.0.0.1:9600`.
+`serve run`'s settings, `--remote-token` and `--python` follow the same
+order, with two differences: their flags go after their command, and their
+variables are read, and checked, only when the flag is absent, so
+`QF_LISTEN=nonsense` is ignored beside `--listen 127.0.0.1:9600`.
 
 A variable that is exported but empty is still set, so it never falls back to
 the default:
@@ -51,7 +52,10 @@ the default:
 - an empty or whitespace-only API key or secret counts as missing, so commands
   that need credentials fail with the missing-credentials error;
 - an empty or whitespace-only `--remote-token` or `QF_REMOTE_TOKEN` counts as
-  no token, and an empty flag never falls back to the variable.
+  no token, and an empty flag never falls back to the variable;
+- without its flag, `QF_PYTHON=` is a usage error (exit status 2, reported
+  against `--python`) for every `backtest`, whichever strategy it runs and
+  `backtest jobs` among them: an empty path names no interpreter.
 
 ## Matrix
 
@@ -97,12 +101,13 @@ Explanations belong in the Setting cell.
 | Slow SMA period of the `sma_cross` strategy | `--slow <bars>` | — | `50` | `backtest`, `trade run` |
 | Starting quote cash; a positive decimal | `--cash <decimal>` | — | `10000` | `backtest` |
 | Fee per fill in basis points; a decimal of zero or more | `--fee-bps <decimal>` | — | `10` | `backtest` |
-| QuantForge server to run the backtest on, `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path: it runs the `--strategy` bundle on the candles it stores, within the same `--start` and `--end` a local run reads, and the report prints here. It needs `--strategy`, and refuses `--fast` and `--slow`; nothing local is opened. See [Remote backtests](#remote-backtests) | `--remote <url>` | — | none | `backtest` |
+| QuantForge server to run the backtest on, `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path: it runs the `--strategy` bundle on the candles it stores, within the same `--start` and `--end` a local run reads, and the report prints here. It needs `--strategy`, and refuses `--python`, since the server runs the strategy in a Python of its own; nothing local is opened. See [Remote backtests](#remote-backtests) | `--remote <url>` | — | none | `backtest` |
 | QuantForge server that holds the job | `--remote <url>` | — | `required` | `backtest jobs status` |
 | Token sent to the `--remote` server with every request, as `Authorization: Bearer`; no server checks one yet. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value; it goes only over `https`, or over `http` to this machine and never through a proxy then, and is refused before any request otherwise; with a token, no redirect is followed | `--remote-token <token>` | `QF_REMOTE_TOKEN` | none | `backtest`, `backtest jobs status` |
-| Python strategy to run on `--remote`: a `.py` file, bundled beside a `quantforge.toml` written from `--entry` and `--params`, or a directory, bundled as the [bundle spec](bundle-spec.md) collects one, with its own `quantforge.toml` if it holds one | `--strategy <path>` | — | none | `backtest` |
+| Python strategy to run in place of the built-in one, whose `--fast` and `--slow` are refused beside it: a `.py` file, bundled beside a `quantforge.toml` written from `--entry` and `--params`, or a directory, bundled as the [bundle spec](bundle-spec.md) collects one, with its own `quantforge.toml` if it holds one. It runs on this machine, in the interpreter `--python` names, or on the server `--remote` names. See [Local Python backtests](#local-python-backtests) | `--strategy <path>` | — | none | `backtest` |
 | The strategy's file and class, `path/to/file.py:ClassName`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--entry <file:class>` | — | none | `backtest` |
 | The strategy's parameters, as the body of a TOML inline table, such as `fast=20,slow=50` or `name="sma"`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--params <pairs>` | — | none | `backtest` |
+| Python interpreter that runs the `--strategy` on this machine: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run without `--remote` needs it, and a path that is no file is refused before anything is opened. The flag is refused beside `--remote` and without `--strategy`; the variable is left unread by a run that takes no interpreter. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `backtest` |
 | Print the job's ID once the server has queued it, and leave without following it | `--no-wait` | — | `false` | `backtest` |
 | Follow the job's log until the job ends, then print its report; Ctrl-C leaves the job running | `--follow` | — | `false` | `backtest jobs status` |
 | Quote amount spent per entry; a positive decimal | `--quote-order-qty <decimal>` | — | `100` | `trade run` |
@@ -273,10 +278,91 @@ command does to an account — `--mode live`, `--yes`, a larger
 `serve run`'s settings are the exception. A server is set up once for the
 place it runs, often by a service manager or container that configures it
 through its environment, and none of its settings can touch an account.
-`--remote-token` is the other: it is a secret, which belongs in the
+`--remote-token` is another: it is a secret, which belongs in the
 environment rather than on a command line, and it touches no account.
 `--remote` itself has no variable, so an exported one can never send a
-backtest elsewhere unasked.
+backtest elsewhere unasked. `--python` is the third: like `--job-python`
+for a server, it says where a Python environment lives on the machine,
+which is the same for every run made there, and it touches no account. A
+run that takes no interpreter, of the built-in strategy or on a server,
+leaves the variable unread.
+
+## Local Python backtests
+
+`backtest --strategy <path> --python <interpreter>` runs a Python strategy
+over the candles the selected store holds, SQLite or PostgreSQL, and prints
+the report every backtest prints. The strategy runs in a worker process of
+the command's own: the interpreter `--python` names, running the worker of
+the `quantforge-py` installed beside it, which is the worker `serve run
+--job-python` starts for each of its jobs
+([python-worker.md](python-worker.md#a-run-by-the-command-line)). The
+`quantforge` binary links no Python: every build runs a strategy this way,
+the SQLite-only build among them, and a machine with no Python runs
+everything but a Python strategy.
+
+- **The interpreter.** `--python`, or `QF_PYTHON` where the flag is left
+  out, names the interpreter of an environment that holds `quantforge-py`
+  built from this release, and the packages the strategy imports, NumPy and
+  pandas among the ones a bundle may. Nothing is looked for on `PATH`. A run
+  that names none, or a path that is no file, is refused before the store
+  is opened; an interpreter that holds no such package, or one of another
+  release, is named when its worker fails to start, with what to install.
+- **The bundle** is the one `--remote` uploads of the same flags, under
+  the same code hash: a directory with its own `quantforge.toml` as it is,
+  or a `.py` file, or a directory without one, beside a manifest written
+  from `--entry` and `--params`, whose `python` is the interpreter's and
+  whose `engine` is `==` this build's version. A manifest of the bundle's
+  own is held to the worker's runtime, each refusal said: another Python,
+  an engine this build is not, a package the runtime does not offer.
+- **The candles.** `--start` and `--end` are a window over the stored
+  candles, as for the built-in strategy. A window that holds none fails
+  with `no candles provided`, before any worker starts.
+- **The output.** `runtime:` is what the worker offers, as `serve run`
+  prints `job_runtime:`, and `worker_isolation:` what it enforces on
+  itself. `range:` is the first and the last bar read, and `bundle:` the
+  bundle's code hash and size. Then what the strategy writes as it runs:
+  `log:` lines, with the level before the text unless it is `info`, each
+  control character written out and a line longer than 8 KiB cut, saying
+  by how much; and `progress:` at most once a tenth of the bars. Then the
+  report, whose first line names the strategy by its entry, as in
+  `strategy: sma_cross.py:SmaCross`; every other line is written as the
+  built-in strategy's report writes it.
+- **A strategy never waits for whoever reads the output.** The command
+  holds what the strategy wrote until it is printed, 100,000 lines and
+  16 MiB of it. A strategy that writes further ahead than that, of a
+  terminal that scrolls slower than it writes or of a pipe that is read
+  late, has the oldest lines left out, and the command says how many:
+  `log: [N earlier lines left out: the strategy wrote them faster than
+  they could be printed]`. The report is read from the run's result, and
+  is whole whatever the log left out.
+- **Limits and sandbox.** The run has no limit on its CPU time, its memory
+  or how long it takes. Its sandbox is a server's worker's: on Linux the
+  strategy opens no socket, starts no process and reads no file outside
+  its scratch directory, where the copy of its bundle is, but its
+  interpreter's own; and the worker is handed the candles and nothing else
+  of this process, no store, no URL and no credential
+  ([worker-isolation.md](worker-isolation.md)). A strategy that runs here
+  runs as a server's job.
+- **Failures.** A strategy that raises, an import a bundle may not make,
+  and a class its parameters cannot build end the run with `the backtest
+  failed:` and the message a server's job would fail with, the traceback
+  printed before it as `log: error:` lines; the exit status is 1.
+- **Ctrl-C** stops the run and its worker, and the command exits with
+  status 1. While the worker starts, ten seconds at the most, it waits for
+  the worker to be ready and stops the run before any of the strategy has
+  run. A run that ended as Ctrl-C came is reported as it ended. A worker
+  that runs a strategy is stopped whoever reads the output; the command
+  itself ends when what it was writing has been taken, so an output that
+  is full and that nobody reads, a pager left where it stands, holds the
+  command, never a strategy that runs, until it is read on or closed. An
+  output that was full before the run began holds the worker too, ready
+  and handed nothing, until the command's first lines are taken
+  ([python-worker.md](python-worker.md#a-run-by-the-command-line)).
+- **An output that can no longer be written**, a pipe whose reader has
+  gone, as `head` leaves one, stops the run and its worker as Ctrl-C does,
+  where a run without limits would go on unread: the command says `the
+  run's output could not be written, and the run was stopped`, and exits
+  with status 1.
 
 ## Remote backtests
 
@@ -357,7 +443,7 @@ with no QuantForge-specific meaning, so they have no flags:
 | `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` | Rust standard library, anyhow | add backtraces to panics and error reports |
 | `TOKIO_WORKER_THREADS` | tokio | async runtime worker threads; a value that is not a positive integer makes QuantForge panic at startup |
 | `SQLITE_TMPDIR`, `TMPDIR` | SQLite | directory for SQLite's temporary files |
-| `TMPDIR`; `TMP`, `TEMP` on Windows | Rust standard library | where `serve run` makes the directory that holds its job workers' scratch directories |
+| `TMPDIR`; `TMP`, `TEMP` on Windows | Rust standard library | where `serve run` makes the directory that holds its job workers' scratch directories, and `backtest --strategy --python` its own worker's |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | rustls-native-certs | replace the system's trust store for PostgreSQL's TLS |
 
 `RUST_LOG` is not read: the log filter comes only from `--log-level` or
