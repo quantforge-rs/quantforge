@@ -289,19 +289,21 @@ pub(crate) fn given_env(seen: &Value) -> Vec<&str> {
 /// Kills the process `pid` from outside, as an operator or the system
 /// might.
 pub(crate) fn kill(pid: u32) {
+    assert!(try_kill(pid), "process {pid} was not killed");
+}
+
+/// Kills the process `pid` from outside, and says whether it did: a process
+/// that has just gone by itself is none to kill.
+pub(crate) fn try_kill(pid: u32) -> bool {
     let pid = pid.to_string();
     #[cfg(unix)]
-    let status = std::process::Command::new("kill")
-        .args(["-s", "KILL", &pid])
-        .status();
+    let (tool, arguments) = ("kill", ["-s", "KILL", pid.as_str()]);
     #[cfg(windows)]
-    let status = std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid])
-        .status();
-    assert!(
-        status.expect("a kill").success(),
-        "process {pid} was not killed"
-    );
+    let (tool, arguments) = ("taskkill", ["/F", "/PID", pid.as_str()]);
+    std::process::Command::new(tool)
+        .args(arguments)
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// Whether the process `pid` still runs.

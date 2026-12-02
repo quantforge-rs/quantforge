@@ -5,6 +5,7 @@
 //! page at a time while it runs; and its result read back from the files
 //! it produced.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use quantforge::protocol::ErrorCode;
@@ -15,38 +16,77 @@ use quantforge::server::{
 };
 
 use crate::results::local_files;
-use crate::support::{Pool, candles, failure, input, kill, roomy, unread, until};
+use crate::support::{Pool, candles, failure, input, roomy, try_kill, unread, until};
 
 /// How long a test waits for a job without limits, which nothing else ends.
 const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Cancels its job when dropped: a scope waits for its threads whatever its
-/// test says, so a test that fails while its job still runs ends the job on
-/// its way out.
-struct Ends<'a>(&'a Cancel);
+/// How long a job has to end by its cancel before its worker is killed.
+const UNHEARD: Duration = Duration::from_secs(5);
 
+/// What ends the job a pool without limits runs on a thread of a scope,
+/// which waits for that thread whatever its test says. `done` is set as
+/// the thread ends.
+struct Ends<'a> {
+    pool: &'a Pool,
+    cancel: &'a Cancel,
+    done: &'a AtomicBool,
+}
+
+impl Ends<'_> {
+    /// Ends the job by its cancel, and where it has not ended within
+    /// `UNHEARD` of it, by killing its worker from outside, at which a job
+    /// ends as one whose worker stopped: the cancel is among what these
+    /// tests hold, so no wait for a job leans on it alone.
+    fn end(&self) {
+        self.cancel.cancel();
+        let unheard = Instant::now() + UNHEARD;
+        while !self.done.load(Ordering::Acquire) {
+            if Instant::now() >= unheard {
+                for job in self.pool.pool.running() {
+                    try_kill(job.pid);
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// A test that fails while its job still runs ends the job on its way out.
 impl Drop for Ends<'_> {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.end();
     }
 }
 
 /// Runs a job of a pool without limits on a thread of its own, `meanwhile`
-/// called while it runs, and cancels it once `PATIENCE` has passed: the pool
+/// called while it runs, and ends it once `PATIENCE` has passed: the pool
 /// would let it run for ever, and a test's every wait is bounded. A job so
-/// ended is `Cancelled`, which no test here takes for the end it waits for.
+/// ended is `Cancelled` or failed, which no test here takes for the end it
+/// waits for.
 fn bounded(
+    pool: &Pool,
     run: impl FnOnce(&Cancel) -> Execution + Send,
     mut meanwhile: impl FnMut(),
 ) -> Execution {
-    let cancel = Cancel::new();
+    let (cancel, done) = (Cancel::new(), AtomicBool::new(false));
     std::thread::scope(|scope| {
-        let run = scope.spawn(|| run(&cancel));
-        let _ends = Ends(&cancel);
+        let run = scope.spawn(|| {
+            let ran = run(&cancel);
+            done.store(true, Ordering::Release);
+            ran
+        });
+        let ends = Ends {
+            pool,
+            cancel: &cancel,
+            done: &done,
+        };
         let deadline = Instant::now() + PATIENCE;
         while !run.is_finished() {
             if Instant::now() >= deadline {
-                cancel.cancel();
+                ends.end();
+                break;
             }
             meanwhile();
             std::thread::sleep(Duration::from_millis(5));
@@ -95,7 +135,11 @@ fn a_job_without_limits_runs_under_none_and_its_worker_says_so() {
 
     let stored = candles(300);
     let job = input(r#"workload = "backtest""#, stored.clone());
-    let ran = bounded(|cancel| pool.pool.execute(job, cancel, &unread()), || ());
+    let ran = bounded(
+        &pool,
+        |cancel| pool.pool.execute(job, cancel, &unread()),
+        || (),
+    );
     let WorkerOutcome::Succeeded(files) = ran.outcome else {
         panic!("a succeeded job, not {:?}", ran.outcome);
     };
@@ -109,7 +153,11 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     assert_eq!(workers(&kept), 1);
     let stored = candles(300);
     let job = input(r#"workload = "backtest""#, stored.clone());
-    let ran = bounded(|cancel| kept.pool.execute(job, cancel, &unread()), || ());
+    let ran = bounded(
+        &kept,
+        |cancel| kept.pool.execute(job, cancel, &unread()),
+        || (),
+    );
     assert!(matches!(ran.outcome, WorkerOutcome::Succeeded(_)));
     until("a worker in the place of the one that ran", || {
         (workers(&kept) == 1).then_some(())
@@ -120,7 +168,11 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     let log = JobLog::new(LogLimits::default());
     let job = input(r#"workload = "backtest""#, stored.clone());
     let job_id = job.job_id.clone();
-    let ran = bounded(|cancel| pool.pool.execute_last(job, cancel, &log), || ());
+    let ran = bounded(
+        &pool,
+        |cancel| pool.pool.execute_last(job, cancel, &log),
+        || (),
+    );
     assert_eq!(workers(&pool), 0);
     assert!(pool.pool.running().is_empty());
     let WorkerOutcome::Succeeded(files) = ran.outcome else {
@@ -142,7 +194,11 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
 
     // Nothing runs after it, and no worker has started meanwhile.
     let after = input(r#"workload = "report""#, candles(1));
-    let refused = bounded(|cancel| pool.pool.execute(after, cancel, &unread()), || ());
+    let refused = bounded(
+        &pool,
+        |cancel| pool.pool.execute(after, cancel, &unread()),
+        || (),
+    );
     assert_eq!(
         failure(&refused),
         (
@@ -159,30 +215,28 @@ fn a_job_without_limits_is_stopped_at_once_by_its_cancel() {
     let pool = Pool::start(1, WorkerLimits::NONE);
     let held = input(r#"workload = "sleep""#, candles(10));
     let job = held.job_id.to_string();
-    let cancel = Cancel::new();
+    let (cancel, done) = (Cancel::new(), AtomicBool::new(false));
     std::thread::scope(|scope| {
-        let run = scope.spawn(|| pool.pool.execute_last(held, &cancel, &unread()));
-        let _ends = Ends(&cancel);
+        let run = scope.spawn(|| {
+            let ran = pool.pool.execute_last(held, &cancel, &unread());
+            done.store(true, Ordering::Release);
+            ran
+        });
+        let ends = Ends {
+            pool: &pool,
+            cancel: &cancel,
+            done: &done,
+        };
         let pid = pool.worker_of(&job);
         let sent = Instant::now();
         cancel.cancel();
         // A cancel that is not heard leaves a job that sleeps for ever, and
-        // a scope waits for its thread: past five seconds the worker is
-        // killed from outside, and the job ends as one whose worker stopped.
-        while !run.is_finished() {
-            if sent.elapsed() >= Duration::from_secs(5) {
-                kill(pid);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        // a scope waits for its thread: past `UNHEARD` the worker is killed
+        // from outside, and the job ends as one whose worker stopped.
+        ends.end();
         let ran = run.join().expect("the run");
         assert_eq!(ran.outcome, WorkerOutcome::Cancelled);
-        assert!(
-            sent.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            sent.elapsed()
-        );
+        assert!(sent.elapsed() < UNHEARD, "{:?}", sent.elapsed());
         #[cfg(unix)]
         assert!(
             !crate::support::alive(pid),
@@ -219,6 +273,7 @@ fn a_log_is_followed_a_page_at_a_time_while_its_job_runs() {
         }
     };
     let ran = bounded(
+        &pool,
         |cancel| pool.pool.execute_last(job, cancel, &log),
         || read(&mut lines),
     );

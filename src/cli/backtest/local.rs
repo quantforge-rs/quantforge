@@ -18,7 +18,10 @@
 //! what it wrote and the command has not printed yet waits in a log of
 //! [`HELD`] lines and bytes, and past that the oldest of it is left out, in
 //! a line that says how many. An output that can no longer be written, a
-//! pipe whose reader has gone, stops the run as Ctrl-C does.
+//! pipe whose reader has gone, stops the run as Ctrl-C does. An output that
+//! is full and unread holds this command in its write, and nothing of the
+//! run: Ctrl-C stops the worker from the job's own thread, and the command
+//! ends when its write does.
 
 use std::io::{self, Write};
 use std::path::PathBuf;

@@ -328,7 +328,11 @@ removed, and the command exits with status 1, saying that the backtest was
 interrupted. While the worker starts, ten seconds at the most, Ctrl-C
 waits for it to be ready and stops the run before any of the strategy has
 run; a worker that fails to start meanwhile is reported as that, and a run
-that ended as Ctrl-C came is reported as it ended.
+that ended as Ctrl-C came is reported as it ended. The worker goes whoever
+reads the command's output. The command itself ends when what it was
+writing has been taken: an output that is full and that nobody reads, a
+pager left where it stands, holds the command, its worker gone, until the
+output is read on or closed.
 
 **So does an output that can no longer be written.** A run piped into
 `head` stops with its worker once `head` has its lines and has gone, where
@@ -391,8 +395,9 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   server's worker has, and no limit; a worker's environment, parameters,
   traceback and log, which hold nothing of the store's URL or of an
   exchange credential of the command's, and its descriptors, none of them
-  a socket; an interpreter without the package; Ctrl-C; an output that can
-  no longer be written; and a strategy that writes far ahead of its reader.
+  a socket; an interpreter without the package; Ctrl-C, with the output
+  read and with it unread; an output that can no longer be written; and a
+  strategy that writes far ahead of its reader.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
 every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).

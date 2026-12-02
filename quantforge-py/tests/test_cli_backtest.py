@@ -163,11 +163,15 @@ def held_to(process, seconds=WITHIN):
 def worker_named(process) -> int:
     """The process of the run's worker, which its strategy prints first as
     `worker <pid>`."""
+    read = []
     with held_to(process):
         for line in process.stdout:
             if line.startswith("log: worker "):
                 return int(line.split()[2])
-        raise AssertionError(f"the run named no worker: {process.stderr.read()}")
+            read.append(line)
+        raise AssertionError(
+            f"the run named no worker: it printed {read} and failed with {process.stderr.read()!r}"
+        )
 
 
 def gone(pid: int) -> bool:
@@ -755,6 +759,56 @@ def test_ctrl_c_stops_the_run_and_its_worker(tmp_path):
     assert not [line for line in rest.splitlines() if line.startswith("strategy: ")]
     # Its worker went with it, and the worker's scratch directory.
     wait_gone(worker, "outlived the run")
+    assert list(scratch(tmp_path).iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="no signal asks a process to stop on Windows")
+def test_ctrl_c_stops_the_worker_of_a_run_whose_output_nobody_reads(tmp_path):
+    place = with_minutes(stores.Place.sqlite(tmp_path), 2)
+    # More than a pipe holds, written at once, by a strategy that says when
+    # it has written it and would then go on for an hour; and a reader that
+    # reads nothing after the worker's own line, so that the command waits
+    # in a write when Ctrl-C comes.
+    source = """
+        import os
+        import time
+
+        import quantforge_py as qf
+
+
+        class Hold(qf.Strategy):
+            def on_start(self, ctx):
+                print("worker", os.getpid(), flush=True)
+                for number in range(20_000):
+                    print("line", number, "x" * 40)
+                with open("written", "w"):
+                    pass
+                time.sleep(3600)
+
+            def on_bar(self, ctx, bar):
+                return None
+    """
+    with begun(place, tmp_path, source) as process:
+        worker = worker_named(process)
+        deadline = time.monotonic() + WITHIN
+        while not list(scratch(tmp_path).rglob("written")):
+            assert time.monotonic() < deadline, "the strategy did not write its lines"
+            time.sleep(0.02)
+        process.send_signal(signal.SIGINT)
+        # The worker goes, and its scratch directory, with nothing read:
+        # stopping a run waits for nobody.
+        wait_gone(worker, "outlived a Ctrl-C while its command's output went unread")
+        deadline = time.monotonic() + WITHIN
+        while [path for path in scratch(tmp_path).rglob("*") if not path.is_dir()]:
+            assert time.monotonic() < deadline, "the worker's scratch directory was left"
+            time.sleep(0.02)
+        # The command was held by its own write and by nothing of the run:
+        # read on, it ends as interrupted, with nothing left behind.
+        with held_to(process):
+            rest, errors = process.stdout.read(), process.stderr.read()
+        assert process.wait(WITHIN) == 1, errors
+    assert "the backtest was interrupted before it finished" in errors
+    assert not [line for line in rest.splitlines() if line.startswith("strategy: ")]
     assert list(scratch(tmp_path).iterdir()) == []
 
 
