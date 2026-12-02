@@ -328,11 +328,14 @@ removed, and the command exits with status 1, saying that the backtest was
 interrupted. While the worker starts, ten seconds at the most, Ctrl-C
 waits for it to be ready and stops the run before any of the strategy has
 run; a worker that fails to start meanwhile is reported as that, and a run
-that ended as Ctrl-C came is reported as it ended. The worker goes whoever
-reads the command's output. The command itself ends when what it was
-writing has been taken: an output that is full and that nobody reads, a
-pager left where it stands, holds the command, its worker gone, until the
-output is read on or closed.
+that ended as Ctrl-C came is reported as it ended. A worker that runs a
+strategy goes whoever reads the command's output. The command itself ends
+when what it was writing has been taken: an output that is full and that
+nobody reads, a pager left where it stands, holds the command, its worker
+gone, until the output is read on or closed. An output that was full
+before the run began holds the command in its first lines, and its worker
+with it, ready and handed nothing: Ctrl-C then stops both once those lines
+are taken, and nothing of the strategy runs.
 
 **So does an output that can no longer be written.** A run piped into
 `head` stops with its worker once `head` has its lines and has gone, where

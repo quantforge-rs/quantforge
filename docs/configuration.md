@@ -350,11 +350,14 @@ everything but a Python strategy.
 - **Ctrl-C** stops the run and its worker, and the command exits with
   status 1. While the worker starts, ten seconds at the most, it waits for
   the worker to be ready and stops the run before any of the strategy has
-  run. A run that ended as Ctrl-C came is reported as it ended. The worker
-  is stopped whoever reads the output; the command itself ends when what
-  it was writing has been taken, so an output that is full and that nobody
-  reads, a pager left where it stands, holds the command, never the worker,
-  until it is read on or closed.
+  run. A run that ended as Ctrl-C came is reported as it ended. A worker
+  that runs a strategy is stopped whoever reads the output; the command
+  itself ends when what it was writing has been taken, so an output that
+  is full and that nobody reads, a pager left where it stands, holds the
+  command, never a strategy that runs, until it is read on or closed. An
+  output that was full before the run began holds the worker too, ready
+  and handed nothing, until the command's first lines are taken
+  ([python-worker.md](python-worker.md#a-run-by-the-command-line)).
 - **An output that can no longer be written**, a pipe whose reader has
   gone, as `head` leaves one, stops the run and its worker as Ctrl-C does,
   where a run without limits would go on unread: the command says `the
