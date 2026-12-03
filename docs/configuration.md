@@ -410,9 +410,10 @@ engine's position, and answers what the strategy decided
 - **The strategy's state** is the Python object's, kept in the worker for
   as long as the command runs. A command started again starts a new
   worker, and the warm-up builds the state anew: the last
-  `--bootstrap-bars` bars the run had decided on are replayed through the
-  strategy, and each bar that closed while the run was stopped is then
-  handed to it once, as the run decides on it.
+  `--bootstrap-bars` stored bars up to the last one the run had decided
+  on are replayed through the strategy, and each bar that closed while
+  the run was stopped is then handed to it once, as the run decides on
+  it.
 - **The output.** `runtime:`, `worker_isolation:` and `bundle:`, as a local
   backtest prints them, and `strategy:`, the entry the run is recorded
   under. Then what the strategy writes, as `log:` lines, with every control

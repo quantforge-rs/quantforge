@@ -186,11 +186,17 @@ impl<'a> LiveTradeEngine<'a> {
 impl<'a> LiveTradeEngine<'a> {
     /// The bars a run's strategy is warmed up on: the newest
     /// `bootstrap_bars` the store holds, or, for a run that is resumed, the
-    /// newest that many of the bars it was handed before it stopped. The
+    /// newest that many it holds up to the last bar the run decided on. The
     /// bars that came in while it was stopped are not among them: the loop
     /// hands the strategy each of those once, as it decides on it. Warmed
     /// up on them too, a strategy would be handed them twice, and decide on
     /// each from indicators that had already seen the bars after it.
+    ///
+    /// They are read from the store as it is when the run resumes: a run
+    /// keeps the open time of the last bar it decided on, and no list of
+    /// the bars. One that another writer stored meanwhile where the store
+    /// lacked it, before that time, is among them, though the run never
+    /// decided on it.
     fn warm_up_candles(
         &self,
         cfg: &LiveTradeConfig,
@@ -206,7 +212,11 @@ impl<'a> LiveTradeEngine<'a> {
         // run was stopped and whatever another writer stores meanwhile. A
         // store can lack bars, so a span as long as the warm-up can hold
         // fewer: it is then made twice as long, until one holds the whole
-        // warm-up or the store holds no bar before it.
+        // warm-up or the store holds no bar before it. A span is read whole
+        // and its newest bars kept, so one made longer over a stretch the
+        // store lacks costs a read of every bar it holds beyond the stretch:
+        // the port has no read of the newest bars up to a time, which would
+        // hold the warm-up and no more.
         let step = cfg.market.interval.step_ms();
         let mut bars = i64::try_from(cfg.bootstrap_bars).ok();
         loop {

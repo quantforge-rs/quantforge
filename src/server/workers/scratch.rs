@@ -7,6 +7,7 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tracing::warn;
 use uuid::Uuid;
@@ -16,6 +17,16 @@ use crate::protocol::bundle::Bundle;
 /// The directory the bundle's files go in, inside a worker's scratch
 /// directory.
 pub(super) const BUNDLE_DIR: &str = "bundle";
+
+/// How many times a directory that cannot be removed is tried: for two
+/// seconds in all, with the pause between two tries. What holds one is most
+/// often a process on its way out. On Windows that is the interpreter of a
+/// virtual environment, which its `python.exe` starts and waits for: it
+/// goes a moment after the `python.exe` the server killed, and nothing
+/// removes its working directory before it has.
+const REMOVAL_TRIES: u32 = 40;
+/// The pause between two tries.
+const REMOVAL_PAUSE: Duration = Duration::from_millis(50);
 
 /// The server's own directory, holding its workers' scratch directories.
 #[derive(Debug)]
@@ -61,7 +72,16 @@ fn private_dir(path: &Path) -> io::Result<()> {
 
 /// Removes `dir` and everything in it, without following a link a job left
 /// there, and even when a job took its owner's rights to a directory away.
+/// A directory that cannot be removed is tried again for a while, and left
+/// behind with a warning when it still cannot.
 pub(super) fn wipe(dir: &Path) {
+    if let Err(error) = until_done(REMOVAL_TRIES, REMOVAL_PAUSE, || remove(dir)) {
+        warn!(dir = %dir.display(), %error, "a scratch directory could not be removed")
+    }
+}
+
+/// One try at removing `dir`: one that is not there is removed.
+fn remove(dir: &Path) -> io::Result<()> {
     let removed = match fs::remove_dir_all(dir) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             open_up(dir);
@@ -70,10 +90,26 @@ pub(super) fn wipe(dir: &Path) {
         removed => removed,
     };
     match removed {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => {
-            warn!(dir = %dir.display(), %error, "a scratch directory could not be removed")
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Tries `step` until it succeeds, `tries` times at most with `pause`
+/// between two, and answers with its last try.
+fn until_done(
+    tries: u32,
+    pause: Duration,
+    mut step: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut left = tries;
+    loop {
+        match step() {
+            Err(_) if left > 1 => {
+                left -= 1;
+                std::thread::sleep(pause);
+            }
+            done => return done,
         }
     }
 }
@@ -222,6 +258,59 @@ mod tests {
         assert_eq!(mode & 0o777, 0o500);
         assert!(outside.join("kept").exists());
         set_mode(&outside, 0o700);
+    }
+
+    #[test]
+    fn a_removal_that_fails_is_tried_again_until_it_succeeds_or_its_tries_are_spent() {
+        let mut tried = 0;
+        let removed = until_done(5, Duration::ZERO, || {
+            tried += 1;
+            if tried < 3 {
+                Err(io::Error::other("held"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(removed.is_ok(), "{removed:?}");
+        assert_eq!(tried, 3);
+
+        let mut tried = 0;
+        let left = until_done(5, Duration::ZERO, || {
+            tried += 1;
+            Err(io::Error::other(format!("held at try {tried}")))
+        });
+        assert_eq!(
+            left.expect_err("a directory left").to_string(),
+            "held at try 5"
+        );
+        assert_eq!(tried, 5);
+    }
+
+    /// What holds a directory lets go a moment later, as a process on its
+    /// way out does: here the directory around it, out of which nothing can
+    /// be taken until its rights are given back.
+    #[cfg(unix)]
+    #[test]
+    fn a_scratch_directory_that_cannot_go_yet_is_tried_again_until_it_can() {
+        let parent = tempfile::tempdir().expect("a directory");
+        let around = parent.path().join("around");
+        let dir = around.join("scratch");
+        fs::create_dir_all(&dir).expect("directories");
+        fs::write(dir.join("file"), b"x").expect("a file");
+        set_mode(&around, 0o500);
+        let let_go = std::thread::scope(|scope| {
+            let let_go = scope.spawn(|| {
+                std::thread::sleep(3 * REMOVAL_PAUSE);
+                set_mode(&around, 0o700);
+            });
+            wipe(&dir);
+            let_go.join()
+        });
+        assert!(let_go.is_ok(), "the rights were not given back");
+        assert!(
+            !dir.exists(),
+            "a directory that could go a moment later was left"
+        );
     }
 
     #[test]

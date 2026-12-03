@@ -395,10 +395,13 @@ quantforge trade run --symbol BTCUSDT --python .venv/bin/python \
 is asked every callback of the run, so what it keeps, its indicators, a
 window of closes, a decimal context it set, is there from one bar to the
 next. It dies with the command: a run resumed with `--run-id` starts a new
-worker, and the warm-up builds the state anew, by replaying the bars the
-run had decided on. The bars that closed while the run was stopped are not
-among them: each is handed to the strategy once, when the run decides on
-it.
+worker, and the warm-up builds the state anew, by replaying the last
+`--bootstrap-bars` stored bars up to the last one the run had decided on.
+The bars that closed while the run was stopped are not among them: each is
+handed to the strategy once, when the run decides on it. The store is read
+as it is when the run resumes: a bar another writer stored meanwhile where
+the store lacked one, before the last bar the run decided on, is replayed
+too, though the run never decided on it.
 
 **Nothing but a decision comes back.** The worker answers each callback
 with the position the strategy asked for, or with none. It sends no order
@@ -411,7 +414,11 @@ opens no socket.
 entry, as `sma_cross.py:SmaCross`, and its configuration the entry, the
 parameters and the code hash. A run is resumed only by the bundle that
 started it; other parameters, or other code under the same entry, are
-refused, as other windows are for the built-in strategy.
+refused, as other windows are for the built-in strategy. It is the engine
+that refuses, and the engine starts once the worker has built the strategy
+(step 4): a bundle that is not the run's has been imported and built in
+its worker by then, where it holds no store and no credential, and is
+asked no callback.
 
 **What differs from a backtest by the command line:**
 

@@ -259,8 +259,8 @@ boundary below is held by a test.
   to these enums.
 - **Closed bars only, each once.** A strategy never sees a partial bar or
   the same bar twice, and `data sync` stores settled candles only. A
-  resumed run's warm-up replays bars it decided on before, never the ones
-  that closed since.
+  resumed run's warm-up replays the stored bars up to the last one it
+  decided on, never the ones that closed since.
 - **A backtest is a pure function** of its configuration, candles and
   strategy: no clock, no randomness, no I/O. A target produced on bar N
   fills at bar N+1's open. The `engine::backtest` module docs state the

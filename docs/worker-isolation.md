@@ -47,10 +47,15 @@ Only what its job needs:
   directory, `quantforge-jobs-<random>`, in the system's temporary directory
   (`TMPDIR`; `TMP` or `TEMP` on Windows) as it starts, a directory in it for
   each worker, and removes each once its worker has stopped, and its own
-  when the server stops. A server that is killed leaves its directory
-  behind. The bundle is written into `bundle/` as the job starts, every
-  directory and file of it made new: anything standing where it goes, a
-  link above all, fails the job, and nothing is written through it.
+  when the server stops. A directory that cannot be removed at once is
+  tried again for two seconds, then left behind with a warning: on Windows
+  the interpreter of a virtual environment goes a moment after the
+  `python.exe` that started it, which is the one the server killed, and
+  holds its working directory until it has. A server that is killed leaves
+  its directory behind. The bundle is written into `bundle/` as the job
+  starts, every directory and file of it made new: anything standing where
+  it goes, a link above all, fails the job, and nothing is written through
+  it.
 - **An environment with nothing of the server's in it**: only `TMPDIR`
   (`TMP` and `TEMP` on Windows), naming its scratch directory. On macOS,
   CoreFoundation, which a build with PostgreSQL support links, sets one

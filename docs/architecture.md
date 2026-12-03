@@ -416,7 +416,7 @@ src/
 │   │       └── verify.rs       what a verification reads and reports
 │   └── live/                   LiveTradeEngine: the polling live and dry-run trader
 │       ├── mod.rs              public surface and the run lifecycle, for whatever strategy its caller hands it
-│       ├── runner.rs           the poll loop: the warm-up on bars the run decided on before, each later bar handed over once, closed-bar detection
+│       ├── runner.rs           the poll loop: the warm-up on the stored bars up to the last one the run decided on, each later bar handed over once, closed-bar detection
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills, rounding, notional and dust rules
