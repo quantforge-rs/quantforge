@@ -457,7 +457,9 @@ strategy: the strategy is asked to finish, the run is recorded as
 it stops the worker, and the run fails: `the run was interrupted while its
 strategy ran on_bar, at the bar that opened at …, and the strategy's worker
 was stopped`. A strategy that never answers holds its run until then, and
-nothing but Ctrl-C ends the wait: a callback has no time limit.
+nothing but Ctrl-C ends the wait: a callback has no time limit. That holds
+for `on_finish` too: a strategy that does not answer it after a first
+Ctrl-C is ended by a second, and its run is recorded as `failed`.
 
 **A command that is killed removes nothing,** as for a backtest: its worker
 exits as soon as it notices that its standard input has ended, in the

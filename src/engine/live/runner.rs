@@ -203,7 +203,7 @@ impl<'a> LiveTradeEngine<'a> {
         };
         // The store's newest bars begin with the ones not processed yet:
         // that many more are read, and those are left out.
-        let unprocessed = self
+        let mut unprocessed = self
             .candle_store
             .load_candles(
                 &cfg.market,
@@ -214,11 +214,24 @@ impl<'a> LiveTradeEngine<'a> {
                 },
             )?
             .len();
-        let mut candles = self
-            .candle_store
-            .load_recent_candles(&cfg.market, cfg.bootstrap_bars.saturating_add(unprocessed))?;
-        candles.retain(|candle| candle.open_time_ms <= last_processed);
-        Ok(candles)
+        // Another writer may store a bar between two reads, and a read that
+        // was counted for without it would hold a bar less of the warm-up:
+        // each read says itself how many of its bars are not processed yet,
+        // and the next one is made for that many, until one holds the whole
+        // warm-up or every bar the store has.
+        loop {
+            let wanted = cfg.bootstrap_bars.saturating_add(unprocessed);
+            let mut candles = self.candle_store.load_recent_candles(&cfg.market, wanted)?;
+            let read = candles.len();
+            candles.retain(|candle| candle.open_time_ms <= last_processed);
+            if candles.len() >= cfg.bootstrap_bars || read < wanted {
+                // The newest of them, where a read held more.
+                let more = candles.len().saturating_sub(cfg.bootstrap_bars);
+                candles.drain(..more);
+                return Ok(candles);
+            }
+            unprocessed = read - candles.len();
+        }
     }
 }
 

@@ -128,6 +128,9 @@ impl StrategySession {
             position_qty: ExactDecimal::new(ctx.position_qty),
             callback,
         });
+        // Counted before the callback is asked: an interrupt that comes
+        // once its frame is on its way is this callback's to end on.
+        let interrupts = self.interrupts.count();
         let asked = match self.process.stdin.as_mut() {
             Some(stdin) => frames::write(stdin, &frame),
             None => Err(io::Error::other("the worker has no input open")),
@@ -135,7 +138,7 @@ impl StrategySession {
         // A worker that has stopped no longer takes a frame: how it
         // stopped says more than the write that found out.
         let answered = match asked {
-            Ok(()) => self.wait(Awaited::Answer(self.calls), during),
+            Ok(()) => self.wait(Awaited::Answer(self.calls), during, interrupts),
             Err(_) => Err(self.stopped(during)),
         };
         answered.map_err(StrategyError::msg)
@@ -143,13 +146,15 @@ impl StrategySession {
 
     /// Takes the worker's frames until the one awaited comes: the lines
     /// the strategy writes meanwhile go to the session's log, and anything
-    /// else ends the session, with why.
+    /// else ends the session, with why. `interrupts` is how many times the
+    /// operator had asked the run to stop before what is awaited was asked
+    /// of the worker: once more ends the wait.
     pub(super) fn wait(
         &mut self,
         awaited: Awaited,
         during: &str,
+        interrupts: u64,
     ) -> Result<Option<TargetPosition>, String> {
-        let asked = self.interrupts.count();
         loop {
             match self.process.frames.recv_timeout(POLL) {
                 Ok(Ok(frame)) => match frame {
@@ -189,7 +194,7 @@ impl StrategySession {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(self.stopped(during)),
             }
-            if self.interrupts.count() != asked {
+            if self.interrupts.count() != interrupts {
                 return Err(self.end(format!(
                     "the run was interrupted while its strategy {during}, and the strategy's \
                      worker was stopped"

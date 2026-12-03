@@ -255,7 +255,10 @@ fn the_strategy_flags_are_refused_where_a_trade_run_does_not_read_them() {
             .output()
             .expect("a run");
         assert_eq!(output.status.code(), Some(2), "{extra:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        // clap names the program as it was started: `quantforge.exe` on
+        // Windows, in the refusals that are its own.
+        let stderr =
+            String::from_utf8_lossy(&output.stderr).replace("quantforge.exe", "quantforge");
         assert!(stderr.contains(said), "{extra:?}: {stderr}");
         assert!(
             stderr.contains("Usage: quantforge trade run"),

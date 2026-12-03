@@ -1540,6 +1540,63 @@ def test_ctrl_c_between_two_polls_stops_a_dry_run_as_it_stops_any(tmp_path):
     assert list(scratch(tmp_path).iterdir()) == []
 
 
+# A strategy that says each bar, and never finishes.
+NEVER_FINISHES = """
+import time
+
+import quantforge_py as qf
+
+
+class Hold(qf.Strategy):
+    def on_bar(self, ctx, bar):
+        print("decided", bar.open_time_ms)
+        return None
+
+    def on_finish(self, ctx):
+        print("finishing")
+        time.sleep(3600)
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="no signal asks a process to stop on Windows")
+def test_a_strategy_that_does_not_finish_after_ctrl_c_is_ended_by_a_second(tmp_path):
+    place = stored(stores.Place.sqlite(tmp_path), 60)
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        arguments = ["--run-id", "unfinished", "--poll-secs", "30", "--max-loops", "120"]
+        with begun(place, tmp_path, exchange, NEVER_FINISHES, *arguments) as process:
+            read_until(process, f"log: decided {opened(61)}")
+            # The run records the bar and sleeps until its next poll. The
+            # first Ctrl-C stops its loop, as it stops any run, and the
+            # strategy is asked to finish, which this one never does.
+            deadline = time.monotonic() + WITHIN
+            recorded = "SELECT state_json FROM bot_runs WHERE run_id = 'unfinished'"
+            while json.loads(place.value(recorded))["last_processed_open_time_ms"] != opened(61):
+                assert time.monotonic() < deadline, "the run did not record its last bar"
+                time.sleep(0.02)
+            time.sleep(0.3)
+            process.send_signal(signal.SIGINT)
+            read_until(process, "log: finishing")
+            # `on_finish` is a callback like the others, with no time limit:
+            # the second Ctrl-C is its own, and stops its worker.
+            sent = time.monotonic()
+            process.send_signal(signal.SIGINT)
+            with held_to(process):
+                rest, errors = process.stdout.read(), process.stderr.read()
+            assert process.wait(WITHIN) == 1, (rest, errors)
+    assert time.monotonic() - sent < 10
+    interrupted = (
+        "the run was interrupted while its strategy ran on_finish, and the strategy's worker "
+        "was stopped"
+    )
+    assert errors == f"Error: {interrupted}\n"
+    assert "run_id: " not in rest
+    # The run had decided on every bar, and is recorded as it ended.
+    state = journal(place, "unfinished").run["state"]
+    assert (state["status"], state["last_error"]) == ("Failed", interrupted)
+    assert state["last_processed_open_time_ms"] == opened(61)
+    assert list(scratch(tmp_path).iterdir()) == []
+
+
 def test_a_dry_run_whose_output_can_no_longer_be_written_goes_on(tmp_path):
     place = stored(stores.Place.sqlite(tmp_path), 60)
     with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:

@@ -22,9 +22,17 @@
 //! one, since the worker is read while a callback waits. Ctrl-C while a
 //! callback has not answered stops the worker and fails the run; during a
 //! sleep it stops the run as it stops any.
+//!
+//! The engine hears Ctrl-C as it sleeps, and the strategy's session has to
+//! know of the same one by the time the engine asks the strategy to finish,
+//! or that callback would be ended by the Ctrl-C that stopped the loop. So
+//! no thread of its own counts them here: the session asks what was heard
+//! (`CtrlC`) as it asks each callback and while it waits for the answer.
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::task::{Context as Polled, Poll, Waker};
 
 use anyhow::{Context, Result, bail};
 use quantforge::server::{
@@ -62,18 +70,47 @@ pub(super) async fn run(
     );
     // From here on Ctrl-C reaches a callback that has not answered, in
     // place of ending this process with the worker's callback unanswered.
-    let interrupts = Interrupts::new();
-    let listening = tokio::spawn({
-        let interrupts = interrupts.clone();
-        async move {
-            while tokio::signal::ctrl_c().await.is_ok() {
-                interrupts.interrupt();
-            }
+    let ctrl_c = Arc::new(CtrlC::listen().context("failed to listen for Ctrl-C")?);
+    let interrupts = Interrupts::heard_by(move || ctrl_c.heard());
+    in_worker(&engine, market, draft, python, config, &interrupts).await
+}
+
+/// Ctrl-C as a strategy's session hears of it: listened for from the
+/// moment this is made, and counted when the session asks, never by a
+/// thread of its own. The engine hears the same Ctrl-C in its sleep: by
+/// the time it has stopped its loop and asks the strategy to finish, this
+/// has heard it too, and the session counts it before that callback is
+/// asked, so the callback is not ended by it.
+struct CtrlC(Mutex<Heard>);
+
+#[cfg(unix)]
+type Heard = tokio::signal::unix::Signal;
+#[cfg(windows)]
+type Heard = tokio::signal::windows::CtrlC;
+
+impl CtrlC {
+    fn listen() -> std::io::Result<Self> {
+        #[cfg(unix)]
+        let heard = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        #[cfg(windows)]
+        let heard = tokio::signal::windows::ctrl_c()?;
+        Ok(Self(Mutex::new(heard)))
+    }
+
+    /// How many more times Ctrl-C was heard since this was last asked: one
+    /// for any number that came together.
+    fn heard(&self) -> u64 {
+        let Ok(mut heard) = self.0.lock() else {
+            return 0;
+        };
+        // Asked, not waited for: nothing is woken when the next one comes.
+        let mut polled = Polled::from_waker(Waker::noop());
+        let mut count = 0;
+        while let Poll::Ready(Some(())) = heard.poll_recv(&mut polled) {
+            count += 1;
         }
-    });
-    let ran = in_worker(&engine, market, draft, python, config, &interrupts).await;
-    listening.abort();
-    ran
+        count
+    }
 }
 
 async fn in_worker(

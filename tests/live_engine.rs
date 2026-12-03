@@ -9,14 +9,14 @@ use quantforge::server::{
 };
 use quantforge::{
     AccountConnector, AccountTrade, AssetBalance, BotRunState, BuiltInStrategyConfig,
-    CancelOrderRequest, Candle, CandleStore, ClosedTrade, EngineError, Environment,
+    CancelOrderRequest, Candle, CandleQuery, CandleStore, ClosedTrade, EngineError, Environment,
     ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeId, ExchangeOrder,
     ExecutionMode, Interval, KeyFingerprint, KlineRequest, LiveTradeConfig, LiveTradeEngine,
-    LiveTradeSummary, MarketDataConnector, MarketId, MarketOrderRequest, OrderQueryRequest,
-    OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus, RunStrategy, Side,
-    SignedConnectors, SqliteStore, StorageError, Strategy, StrategyContext, StrategyError, Symbol,
-    SymbolRules, TargetPosition, TimestampMs, TradingConnector, VenueAccountId, VenueOrderId,
-    now_utc_ms,
+    LiveTradeSummary, MarketCoverage, MarketDataConnector, MarketId, MarketOrderRequest,
+    OrderQueryRequest, OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus,
+    RunStrategy, Side, SignedConnectors, SqliteStore, StorageError, Strategy, StrategyContext,
+    StrategyError, Symbol, SymbolRules, TargetPosition, TimestampMs, TradingConnector,
+    VenueAccountId, VenueOrderId, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -965,6 +965,101 @@ async fn a_resumed_run_warms_up_on_the_newest_bars_it_had_processed_however_many
             missed[1].open_time_ms,
             missed[2].open_time_ms
         ]
+    );
+}
+
+/// A candle store another process writes to as well: it stores `arrives`
+/// as soon as the bars after a run's cursor have been read, which is
+/// between two reads of a resumed run's warm-up.
+struct WrittenMeanwhile<'a, S> {
+    store: &'a S,
+    cursor: TimestampMs,
+    arrives: Mutex<Option<Candle>>,
+}
+
+impl<S: CandleStore> CandleStore for WrittenMeanwhile<'_, S> {
+    fn init(&self) -> Result<(), StorageError> {
+        self.store.init()
+    }
+
+    fn upsert_candles(&self, market: &MarketId, candles: &[Candle]) -> Result<usize, StorageError> {
+        self.store.upsert_candles(market, candles)
+    }
+
+    fn load_candles(
+        &self,
+        market: &MarketId,
+        query: CandleQuery,
+    ) -> Result<Vec<Candle>, StorageError> {
+        let after_the_cursor = query.start_time_ms == Some(self.cursor + 1);
+        let loaded = self.store.load_candles(market, query)?;
+        if after_the_cursor {
+            if let Some(candle) = self.arrives.lock().expect("the candle").take() {
+                self.store.upsert_candles(market, &[candle])?;
+            }
+        }
+        Ok(loaded)
+    }
+
+    fn load_recent_candles(
+        &self,
+        market: &MarketId,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        self.store.load_recent_candles(market, limit)
+    }
+
+    fn max_open_time_ms(&self, market: &MarketId) -> Result<Option<TimestampMs>, StorageError> {
+        self.store.max_open_time_ms(market)
+    }
+
+    fn market_coverage(&self) -> Result<Vec<MarketCoverage>, StorageError> {
+        self.store.market_coverage()
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_run_warms_up_on_as_many_bars_when_another_writer_stores_one_meanwhile() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // Three bars processed, one missed, and a warm-up of two bars. A bar
+    // more is stored by another writer once the engine has counted the
+    // bars after its cursor, before it reads the warm-up.
+    let cfg = LiveTradeConfig {
+        bootstrap_bars: 2,
+        ..engine_config(ExecutionMode::DryRun, "run-resumed-beside-a-writer")
+    };
+    let Stopped { anchor, missed } = stopped_run(&store, &cfg, 3, &[101]);
+    let arrives = engine_bar(missed[0].open_time_ms + 60_000, Decimal::from(102));
+    let beside_a_writer = WrittenMeanwhile {
+        store: &store,
+        cursor: anchor + 2 * 60_000,
+        arrives: Mutex::new(Some(arrives.clone())),
+    };
+    let source = ScriptedMarketData::new(vec![missed.clone()]);
+    let engine = LiveTradeEngine::new(&source, &beside_a_writer, &store, None);
+    let mut strategy = Scripted::default();
+    engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("dry run");
+    assert!(
+        beside_a_writer
+            .arrives
+            .lock()
+            .expect("the candle")
+            .is_none(),
+        "the other writer never stored its bar"
+    );
+    assert_eq!(
+        strategy.bars(),
+        [
+            anchor + 60_000,
+            anchor + 2 * 60_000,
+            missed[0].open_time_ms,
+            arrives.open_time_ms
+        ],
+        "the two newest bars the run had processed, then each later bar once"
     );
 }
 

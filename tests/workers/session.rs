@@ -7,7 +7,7 @@
 //! left once a session is dropped.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,7 +22,9 @@ use quantforge::{
 use rust_decimal::Decimal;
 use tempfile::TempDir;
 
-use crate::support::{MINUTE, Pool, T, bundle, program, roomy, runtime, try_kill, until};
+#[cfg(unix)]
+use crate::support::until;
+use crate::support::{MINUTE, Pool, T, bundle, program, roomy, runtime, try_kill};
 
 /// How long a test waits for a session, which has no limit of its own.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -125,6 +127,11 @@ fn sink() -> (Lines, SessionLines) {
 /// Starts a synthetic worker and opens a session with the strategy `params`
 /// describe, or says why it did not open.
 fn open(params: &str) -> Result<Opened, StrategyError> {
+    open_heeding(params, Interrupts::new())
+}
+
+/// The same, with the interrupts the session is to heed.
+fn open_heeding(params: &str, interrupts: Interrupts) -> Result<Opened, StrategyError> {
     let parent = tempfile::tempdir().expect("a directory");
     let worker = StrategyWorker::start(
         &program(),
@@ -133,7 +140,6 @@ fn open(params: &str) -> Result<Opened, StrategyError> {
     )
     .expect("a started worker");
     let (lines, sink) = sink();
-    let interrupts = Interrupts::new();
     let pid = worker.pid();
     let session = bounded(pid, || {
         worker.open(&bundle(params), &market(), sink, &interrupts)
@@ -386,11 +392,19 @@ fn a_worker_that_stops_in_a_callback_ends_the_session_saying_how() {
 
 /// Waits until the strategy of a session has written `count` lines. It
 /// writes one as each callback begins, so the callback of that number is
-/// in the worker by then, and its host waits for the answer.
-fn in_the_worker(lines: &Lines, count: usize) {
-    until("a callback in the worker", || {
-        (lines.lock().expect("the lines").len() >= count).then_some(())
-    });
+/// in the worker by then, and its host waits for the answer. A worker
+/// that has not got there within ten seconds is killed before the test
+/// fails: the callback it holds ends with it, and with the callback the
+/// thread that asked, which a scope would otherwise wait for without end.
+fn in_the_worker(lines: &Lines, count: usize, pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while lines.lock().expect("the lines").len() < count {
+        if Instant::now() >= deadline {
+            try_kill(pid);
+            panic!("no callback in the worker within ten seconds");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(unix)]
@@ -401,7 +415,7 @@ fn a_worker_killed_from_outside_ends_the_callback_it_was_in() {
     let stopped = std::thread::scope(|scope| {
         let asked = scope.spawn(|| opened.session.on_bar(&ctx(1, "0"), &bar(0, "100")));
         // The callback is in the worker, which never answers it.
-        in_the_worker(&lines, 1);
+        in_the_worker(&lines, 1, pid);
         assert!(!asked.is_finished(), "a callback that holds answered");
         crate::support::kill(pid);
         asked.join().expect("the callback")
@@ -428,7 +442,7 @@ fn an_interrupt_ends_a_callback_that_has_not_answered_and_stops_its_worker() {
             (answered, session.on_bar(&ctx(2, "0"), &bar(1, "101")))
         });
         // The second callback is in the worker, which never answers it.
-        in_the_worker(&lines, 2);
+        in_the_worker(&lines, 2, pid);
         assert!(!asked.is_finished(), "a callback that holds answered");
         let asked_at = Instant::now();
         interrupts.interrupt();
@@ -471,6 +485,50 @@ fn an_interrupt_that_comes_between_two_callbacks_is_not_the_sessions_to_act_on()
             .expect("a finish after an interrupt");
     });
     assert_eq!(opened.said().len(), 2);
+}
+
+#[test]
+fn an_interrupt_heard_as_a_callback_is_asked_is_counted_before_it_and_a_later_one_ends_it() {
+    // Interrupts the session asks for itself, as a host makes them whose
+    // engine hears the operator too: `heard` is what has come since.
+    let heard = Arc::new(AtomicU64::new(0));
+    let interrupts = Interrupts::heard_by({
+        let heard = Arc::clone(&heard);
+        move || heard.swap(0, Ordering::SeqCst)
+    });
+    let mut opened = open_heeding("say = true\nhold_at = 2", interrupts).expect("a session");
+    let (pid, lines) = (opened.session.pid(), Arc::clone(&opened.lines));
+
+    // One came while no callback was waiting, and the engine has acted on
+    // it. Nothing has counted it yet, as a thread of its own might not
+    // have: the session counts it as it asks the next callback, which is
+    // asked and answers.
+    heard.store(1, Ordering::SeqCst);
+    bounded(pid, || opened.session.on_bar(&ctx(1, "0"), &bar(0, "100")))
+        .expect("a bar after an interrupt");
+    assert_eq!(
+        heard.load(Ordering::SeqCst),
+        0,
+        "the session did not ask what was heard"
+    );
+
+    // One that comes while a callback has not answered ends that callback.
+    let interrupted = std::thread::scope(|scope| {
+        let asked = scope.spawn(|| opened.session.on_bar(&ctx(2, "0"), &bar(1, "101")));
+        in_the_worker(&lines, 2, pid);
+        heard.store(1, Ordering::SeqCst);
+        bounded(pid, || asked.join().expect("the callback"))
+    })
+    .expect_err("an interrupted callback");
+    assert_eq!(
+        interrupted.to_string(),
+        format!(
+            "the run was interrupted while its strategy ran on_bar, at the bar that opened at \
+             {}, and the strategy's worker was stopped",
+            T + MINUTE
+        )
+    );
+    gone(pid);
 }
 
 #[test]

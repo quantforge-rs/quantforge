@@ -49,15 +49,34 @@ pub use self::callbacks::StrategySession;
 /// that comes while a callback has not answered ends that callback, and its
 /// worker is stopped; one that comes while no callback is waiting is the
 /// engine's to act on, and the callbacks after it are still asked.
-#[derive(Clone, Debug, Default)]
+///
+/// A session asks for the count as it asks a callback, and again while it
+/// waits for the answer. Whoever counts an interrupt on a thread of its
+/// own may count it late: an engine that heard the same interrupt, stopped
+/// its loop and went on to ask its strategy to finish would then have that
+/// callback ended by the interrupt that was the engine's. A host whose
+/// engine hears interrupts too makes its count with
+/// [`Interrupts::heard_by`], which the session asks itself, where it
+/// looks: what was heard before a callback was asked is counted before it.
+#[derive(Clone, Default)]
 pub struct Interrupts {
     asked: Arc<AtomicU64>,
+    heard: Option<Arc<dyn Fn() -> u64 + Send + Sync>>,
 }
 
 impl Interrupts {
-    /// No interrupt yet.
+    /// No interrupt yet, and each one said with [`Interrupts::interrupt`].
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Interrupts counted where a session looks for them: `heard` says how
+    /// many more times the operator has asked since it was last called.
+    pub fn heard_by(heard: impl Fn() -> u64 + Send + Sync + 'static) -> Self {
+        Self {
+            asked: Arc::default(),
+            heard: Some(Arc::new(heard)),
+        }
     }
 
     /// Says that the operator has asked the run to stop, once more.
@@ -65,9 +84,21 @@ impl Interrupts {
         self.asked.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// How many times the operator has asked so far.
+    /// How many times the operator has asked so far, with what was heard
+    /// since the count was last asked for.
     pub fn count(&self) -> u64 {
+        if let Some(heard) = &self.heard {
+            self.asked.fetch_add(heard(), Ordering::SeqCst);
+        }
         self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl fmt::Debug for Interrupts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Interrupts")
+            .field("asked", &self.asked.load(Ordering::SeqCst))
+            .finish_non_exhaustive()
     }
 }
 
@@ -167,6 +198,9 @@ impl StrategyWorker {
                 "the strategy's worker offers no runtime to run a bundle on",
             ));
         }
+        // Counted before the bundle is handed over: an interrupt that comes
+        // from here on ends the wait for the strategy to be built.
+        let asked = interrupts.count();
         let manifest = bundle.manifest();
         let entry = manifest.entry();
         let handed = scratch::write_bundle(&self.process.scratch, bundle).and_then(|()| {
@@ -200,7 +234,7 @@ impl StrategyWorker {
                 "the strategy's bundle could not be handed to its worker: {failure}"
             ))));
         }
-        match session.wait(Awaited::Opened, "was built") {
+        match session.wait(Awaited::Opened, "was built", asked) {
             Ok(_) => Ok(session),
             Err(why) => Err(StrategyError::msg(why)),
         }

@@ -110,8 +110,8 @@ Explanations belong in the Setting cell.
 | Python strategy for the bot to run in place of the built-in one, whose `--fast` and `--slow` are refused beside it, in dry-run only: `--mode live` beside it is refused before anything is opened. A `.py` file or a directory, bundled as `backtest --strategy` bundles one. It runs in the interpreter `--python` names, and the run is recorded under the bundle's entry and code hash. See [Python strategies in dry-run](#python-strategies-in-dry-run) | `--strategy <path>` | — | none | `trade run` |
 | The strategy's file and class, `path/to/file.py:ClassName`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--entry <file:class>` | — | none | `backtest`, `trade run` |
 | The strategy's parameters, as the body of a TOML inline table, such as `fast=20,slow=50` or `name="sma"`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--params <pairs>` | — | none | `backtest`, `trade run` |
-| Python interpreter that runs the `--strategy` on this machine: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run without `--remote` needs it, and a path that is no file is refused before anything is opened. The flag is refused beside `--remote` and without `--strategy`; the variable is left unread by a run that takes no interpreter. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `backtest` |
-| Python interpreter that runs the bot's `--strategy`: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run needs it, and a path that is no file is refused before anything is opened. The flag is refused without `--strategy`; the variable is left unread by a run of the built-in strategy. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-dry-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `trade run` |
+| Python interpreter that runs the `--strategy` on this machine: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run without `--remote` needs it, and a path that is no file is refused before anything is opened. The flag is refused beside `--remote` and without `--strategy`; the variable, unless it is empty, is left unread by a run that takes no interpreter. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `backtest` |
+| Python interpreter that runs the bot's `--strategy`: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run needs it, and a path that is no file is refused before anything is opened. The flag is refused without `--strategy`; the variable, unless it is empty, is left unread by a run of the built-in strategy. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-dry-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `trade run` |
 | Print the job's ID once the server has queued it, and leave without following it | `--no-wait` | — | `false` | `backtest` |
 | Follow the job's log until the job ends, then print its report; Ctrl-C leaves the job running | `--follow` | — | `false` | `backtest jobs status` |
 | Quote amount spent per entry; a positive decimal | `--quote-order-qty <decimal>` | — | `100` | `trade run` |
@@ -289,7 +289,8 @@ backtest elsewhere unasked. `--python` is the third: like `--job-python`
 for a server, it says where a Python environment lives on the machine,
 which is the same for every run made there, a backtest's or a dry run's,
 and it touches no account. A run that takes no interpreter, of the built-in
-strategy or on a server, leaves the variable unread.
+strategy or on a server, leaves the variable unread, unless it is empty: an
+empty one is a usage error for every `backtest` and every `trade run`.
 
 ## Local Python backtests
 
@@ -422,9 +423,12 @@ engine's position, and answers what the strategy decided
 - **Limits and sandbox.** No limit on the worker's CPU time, its memory or
   how long it runs, and a server's worker's sandbox: on Linux the strategy
   opens no socket, starts no process and reads no file outside its scratch
-  directory but its interpreter's own. The worker is handed each bar and
-  nothing else of the command's: no store, no URL, and no credential, of a
-  database or of an exchange.
+  directory but its interpreter's own. Where a guard does not hold, as on
+  macOS and Windows, `worker_isolation:` says so and the run goes on, as a
+  local backtest does: the strategy then reaches what its user reaches
+  ([worker-isolation.md](worker-isolation.md#what-each-operating-system-enforces)).
+  The worker is handed each bar and nothing else of the command's: no
+  store, no URL, and no credential, of a database or of an exchange.
 - **Failures.** A strategy that raises fails its run: the traceback is
   printed as `log: error:` lines, the command exits with status 1 and the
   message a job would fail with, the run is recorded as `failed` with that
@@ -435,7 +439,9 @@ engine's position, and answers what the strategy decided
   asked to finish, the run is recorded as `stopped`, and the summary is
   printed. While a callback has not answered, it stops the worker, and the
   run fails as interrupted, with exit status 1, the bar left for a restart.
-  Between a poll's requests it is not seen, as for the built-in strategy.
+  That holds for `on_finish` too: a strategy that does not answer it after
+  a first Ctrl-C is ended by a second. Between a poll's requests Ctrl-C is
+  not seen, as for the built-in strategy.
 
 ## Remote backtests
 
