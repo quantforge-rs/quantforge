@@ -201,36 +201,51 @@ impl<'a> LiveTradeEngine<'a> {
                 .candle_store
                 .load_recent_candles(&cfg.market, cfg.bootstrap_bars)?);
         };
-        // The store's newest bars begin with the ones not processed yet:
-        // that many more are read, and those are left out.
-        let mut unprocessed = self
-            .candle_store
-            .load_candles(
+        // Read from a span of the market's time that ends at the cursor: no
+        // read holds a bar from after it, however many came in while the
+        // run was stopped and whatever another writer stores meanwhile. A
+        // store can lack bars, so a span as long as the warm-up can hold
+        // fewer: it is then made twice as long, until one holds the whole
+        // warm-up or the store holds no bar before it.
+        let step = cfg.market.interval.step_ms();
+        let mut bars = i64::try_from(cfg.bootstrap_bars).ok();
+        loop {
+            // The open time of the first of that many bars, or none where
+            // it is before any time there is: every bar up to the cursor.
+            let start = bars
+                .and_then(|bars| bars.checked_sub(1))
+                .and_then(|before| before.checked_mul(step))
+                .and_then(|back| last_processed.checked_sub(back));
+            let mut candles = self.candle_store.load_candles(
                 &cfg.market,
                 CandleQuery {
-                    start_time_ms: Some(last_processed.saturating_add(1)),
-                    end_time_ms: None,
+                    start_time_ms: start,
+                    end_time_ms: Some(last_processed),
                     limit: None,
                 },
-            )?
-            .len();
-        // Another writer may store a bar between two reads, and a read that
-        // was counted for without it would hold a bar less of the warm-up:
-        // each read says itself how many of its bars are not processed yet,
-        // and the next one is made for that many, until one holds the whole
-        // warm-up or every bar the store has.
-        loop {
-            let wanted = cfg.bootstrap_bars.saturating_add(unprocessed);
-            let mut candles = self.candle_store.load_recent_candles(&cfg.market, wanted)?;
-            let read = candles.len();
-            candles.retain(|candle| candle.open_time_ms <= last_processed);
-            if candles.len() >= cfg.bootstrap_bars || read < wanted {
-                // The newest of them, where a read held more.
+            )?;
+            let whole = candles.len() >= cfg.bootstrap_bars
+                || match start.map(|start| start.checked_sub(1)) {
+                    Some(Some(before)) => self
+                        .candle_store
+                        .load_candles(
+                            &cfg.market,
+                            CandleQuery {
+                                start_time_ms: None,
+                                end_time_ms: Some(before),
+                                limit: Some(1),
+                            },
+                        )?
+                        .is_empty(),
+                    _ => true,
+                };
+            if whole {
+                // The newest of them, where a span held more.
                 let more = candles.len().saturating_sub(cfg.bootstrap_bars);
                 candles.drain(..more);
                 return Ok(candles);
             }
-            unprocessed = read - candles.len();
+            bars = bars.and_then(|bars| bars.checked_mul(2));
         }
     }
 }

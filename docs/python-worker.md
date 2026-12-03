@@ -425,6 +425,7 @@ refused, as other windows are for the built-in strategy.
 | A line without its end | Waits for its end, or for the job's | Waits for its end, or for the end of the callback that wrote it |
 | What is held of the log | 100,000 lines and 16 MiB, until they are printed | Nothing: each line is printed as the command takes it |
 | An output that can no longer be written | Stops the run | Leaves the run running, its lines unwritten, as a run of the built-in strategy |
+| An output that is full and unread | Holds the command, never a strategy that runs: Ctrl-C stops the worker whoever reads | Holds the command and its strategy with it, and Ctrl-C until the output is read on or closed |
 <!-- end: sessions -->
 
 [What a bundle may import](#what-a-bundle-may-import), the sandbox, and
@@ -440,6 +441,17 @@ callback's own lines, and none of it is left out: a thread that writes more
 meanwhile than its pipe holds waits in its write until then. What is
 written once `on_finish` has answered is not printed: the worker is killed
 as the run ends.
+
+**An output that nobody reads holds a dry run.** The command prints each
+line where its engine runs, so an output that is full and that nobody
+reads, a pager left where it stands, holds the command in its write: no bar
+is asked for and no callback taken meanwhile, and a strategy that writes on
+waits in a write of its own. Ctrl-C waits with it, since the command looks
+for one as it sleeps and while a callback waits, never while it writes.
+Once the output is read on, or closed, the command goes on, and a Ctrl-C
+that came while a callback's line was being written ends that callback, as
+it ends one that has not answered: the worker is stopped and the run fails
+as interrupted.
 
 **A strategy that fails fails its run.** A callback that raises ends the
 run: its traceback is printed as `log: error:` lines, the command exits
@@ -459,7 +471,10 @@ strategy ran on_bar, at the bar that opened at …, and the strategy's worker
 was stopped`. A strategy that never answers holds its run until then, and
 nothing but Ctrl-C ends the wait: a callback has no time limit. That holds
 for `on_finish` too: a strategy that does not answer it after a first
-Ctrl-C is ended by a second, and its run is recorded as `failed`.
+Ctrl-C is ended by a second, and its run is recorded as `failed`. Between a
+poll's requests Ctrl-C is not seen, as it is not for the built-in strategy,
+and it is not kept for the sleep that follows: the engine looks for one as
+it sleeps, and the strategy's session while a callback waits.
 
 **A command that is killed removes nothing,** as for a backtest: its worker
 exits as soon as it notices that its standard input has ended, in the
@@ -536,8 +551,9 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   the sandbox a server's worker has, and no limit; a worker's environment,
   parameters, traceback and log, which hold nothing of the store's URL or
   of an exchange credential of the command's, and its descriptors, none of
-  them a socket; an interpreter without the package; and Ctrl-C, while a
-  callback has not answered and between two polls.
+  them a socket; an interpreter without the package; Ctrl-C, while a
+  callback has not answered and between two polls; and an output that
+  nobody reads.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
 every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).

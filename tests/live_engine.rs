@@ -854,10 +854,24 @@ fn stopped_run<S: CandleStore + RunJournalStore>(
     stored: usize,
     missed_closes: &[i64],
 ) -> Stopped {
+    let minutes: Vec<i64> = (0..stored as i64).collect();
+    stopped_run_over(store, cfg, &minutes, missed_closes)
+}
+
+/// The same run over the bars that opened `minutes` after the anchor, the
+/// last of them the one it stopped after: the store lacks the bar of every
+/// minute left out.
+fn stopped_run_over<S: CandleStore + RunJournalStore>(
+    store: &S,
+    cfg: &LiveTradeConfig,
+    minutes: &[i64],
+    missed_closes: &[i64],
+) -> Stopped {
     let anchor = anchor_ms() - 10 * 60_000;
     let step = 60_000;
-    let processed: Vec<Candle> = (0..stored)
-        .map(|index| engine_bar(anchor + index as i64 * step, Decimal::from(100)))
+    let processed: Vec<Candle> = minutes
+        .iter()
+        .map(|minute| engine_bar(anchor + minute * step, Decimal::from(100)))
         .collect();
     store
         .upsert_candles(&market(), &processed)
@@ -968,13 +982,53 @@ async fn a_resumed_run_warms_up_on_the_newest_bars_it_had_processed_however_many
     );
 }
 
-/// A candle store another process writes to as well: it stores `arrives`
-/// as soon as the bars after a run's cursor have been read, which is
-/// between two reads of a resumed run's warm-up.
+#[tokio::test]
+async fn a_resumed_run_warms_up_on_the_newest_bars_before_its_cursor_where_the_store_lacks_some() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // Four bars processed, the last of them three minutes after the one
+    // before it, and a warm-up of three bars: the three newest the store
+    // holds up to the cursor, which three bars' time back from it does not
+    // hold, and not the four that twice that time holds.
+    let cfg = LiveTradeConfig {
+        bootstrap_bars: 3,
+        ..engine_config(ExecutionMode::DryRun, "run-resumed-over-a-gap")
+    };
+    let Stopped { anchor, missed } = stopped_run_over(&store, &cfg, &[0, 1, 2, 5], &[101]);
+    let source = ScriptedMarketData::new(vec![missed.clone()]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None);
+    let mut strategy = Scripted::default();
+    engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("dry run");
+    assert_eq!(
+        strategy.bars(),
+        [
+            anchor + 60_000,
+            anchor + 2 * 60_000,
+            anchor + 5 * 60_000,
+            missed[0].open_time_ms
+        ]
+    );
+}
+
+/// A candle store another process writes to as well, and never stops
+/// writing to: before every read of a market's candles it stores the next
+/// of `arrive`, bars from after a run's cursor, for as long as it has one.
 struct WrittenMeanwhile<'a, S> {
     store: &'a S,
-    cursor: TimestampMs,
-    arrives: Mutex<Option<Candle>>,
+    arrive: Mutex<VecDeque<Candle>>,
+}
+
+impl<S: CandleStore> WrittenMeanwhile<'_, S> {
+    fn store_the_next(&self, market: &MarketId) -> Result<(), StorageError> {
+        let next = self.arrive.lock().expect("the candles").pop_front();
+        if let Some(candle) = next {
+            self.store.upsert_candles(market, &[candle])?;
+        }
+        Ok(())
+    }
 }
 
 impl<S: CandleStore> CandleStore for WrittenMeanwhile<'_, S> {
@@ -991,14 +1045,8 @@ impl<S: CandleStore> CandleStore for WrittenMeanwhile<'_, S> {
         market: &MarketId,
         query: CandleQuery,
     ) -> Result<Vec<Candle>, StorageError> {
-        let after_the_cursor = query.start_time_ms == Some(self.cursor + 1);
-        let loaded = self.store.load_candles(market, query)?;
-        if after_the_cursor {
-            if let Some(candle) = self.arrives.lock().expect("the candle").take() {
-                self.store.upsert_candles(market, &[candle])?;
-            }
-        }
-        Ok(loaded)
+        self.store_the_next(market)?;
+        self.store.load_candles(market, query)
     }
 
     fn load_recent_candles(
@@ -1006,6 +1054,7 @@ impl<S: CandleStore> CandleStore for WrittenMeanwhile<'_, S> {
         market: &MarketId,
         limit: usize,
     ) -> Result<Vec<Candle>, StorageError> {
+        self.store_the_next(market)?;
         self.store.load_recent_candles(market, limit)
     }
 
@@ -1019,22 +1068,32 @@ impl<S: CandleStore> CandleStore for WrittenMeanwhile<'_, S> {
 }
 
 #[tokio::test]
-async fn a_resumed_run_warms_up_on_as_many_bars_when_another_writer_stores_one_meanwhile() {
+async fn a_resumed_run_warms_up_on_as_many_bars_beside_a_writer_that_stores_one_before_every_read()
+{
     let tempdir = tempdir().expect("tempdir");
     let store = sqlite_store(&tempdir);
-    // Three bars processed, one missed, and a warm-up of two bars. A bar
-    // more is stored by another writer once the engine has counted the
-    // bars after its cursor, before it reads the warm-up.
+    // Three bars processed, one missed, and a warm-up of two bars, beside
+    // a writer that stores one more bar from after the cursor before every
+    // read. A warm-up read for the bars counted after the cursor holds a
+    // bar less than it was counted for, and one that reads again until no
+    // bar has come reads for as long as the writer writes.
     let cfg = LiveTradeConfig {
         bootstrap_bars: 2,
         ..engine_config(ExecutionMode::DryRun, "run-resumed-beside-a-writer")
     };
     let Stopped { anchor, missed } = stopped_run(&store, &cfg, 3, &[101]);
-    let arrives = engine_bar(missed[0].open_time_ms + 60_000, Decimal::from(102));
+    let cursor = anchor + 2 * 60_000;
+    let arrive: VecDeque<Candle> = (1..=6)
+        .map(|minute| {
+            engine_bar(
+                missed[0].open_time_ms + minute * 60_000,
+                Decimal::from(101 + minute),
+            )
+        })
+        .collect();
     let beside_a_writer = WrittenMeanwhile {
         store: &store,
-        cursor: anchor + 2 * 60_000,
-        arrives: Mutex::new(Some(arrives.clone())),
+        arrive: Mutex::new(arrive),
     };
     let source = ScriptedMarketData::new(vec![missed.clone()]);
     let engine = LiveTradeEngine::new(&source, &beside_a_writer, &store, None);
@@ -1043,22 +1102,30 @@ async fn a_resumed_run_warms_up_on_as_many_bars_when_another_writer_stores_one_m
         .run_with_strategy(&cfg, &mut strategy)
         .await
         .expect("dry run");
+    let left = beside_a_writer.arrive.lock().expect("the candles").len();
     assert!(
-        beside_a_writer
-            .arrives
-            .lock()
-            .expect("the candle")
-            .is_none(),
-        "the other writer never stored its bar"
+        (1..6).contains(&left),
+        "{left} of the writer's 6 bars are left: with none, the run read on for as long as \
+         it wrote, and with all, it never wrote"
     );
+    // Every bar from after the cursor that the store held by the run's last
+    // read, the writer's among them.
+    let later = store
+        .load_candles(
+            &market(),
+            CandleQuery {
+                start_time_ms: Some(cursor + 1),
+                end_time_ms: None,
+                limit: None,
+            },
+        )
+        .expect("the bars after the cursor");
+    assert!(later.len() > 1, "{later:?}");
+    let mut handed = vec![anchor + 60_000, cursor];
+    handed.extend(later.iter().map(|candle| candle.open_time_ms));
     assert_eq!(
         strategy.bars(),
-        [
-            anchor + 60_000,
-            anchor + 2 * 60_000,
-            missed[0].open_time_ms,
-            arrives.open_time_ms
-        ],
+        handed,
         "the two newest bars the run had processed, then each later bar once"
     );
 }

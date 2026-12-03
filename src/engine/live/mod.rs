@@ -94,6 +94,13 @@ impl<'a> LiveTradeEngine<'a> {
     /// and what it answers carried out in `cfg.execution_mode`. The
     /// strategy is the caller's, built before the run is recorded: the
     /// engine never learns how.
+    ///
+    /// That `cfg.strategy` describes `strategy` is the caller's to see to
+    /// as well. A resumed run is compared with what `cfg` records of its
+    /// strategy, never with the strategy handed over: a caller that pairs
+    /// one strategy with another's record resumes that run, and the
+    /// position it holds, under other logic. Build both from one source,
+    /// as `trade run` does.
     pub async fn run_with_strategy(
         &self,
         cfg: &LiveTradeConfig,

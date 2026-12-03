@@ -1597,6 +1597,90 @@ def test_a_strategy_that_does_not_finish_after_ctrl_c_is_ended_by_a_second(tmp_p
     assert list(scratch(tmp_path).iterdir()) == []
 
 
+# A strategy that names its worker and then, on the first bar its run
+# decides on, writes far more than a pipe holds.
+WRITES_MUCH = f"""
+import os
+
+import quantforge_py as qf
+
+
+class Hold(qf.Strategy):
+    def on_start(self, ctx):
+        print("worker", os.getpid())
+
+    def on_bar(self, ctx, bar):
+        if bar.open_time_ms == {opened(60)}:
+            for number in range(20_000):
+                print("line", number, "x" * 40)
+        return None
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="no signal asks a process to stop on Windows")
+@pytest.mark.parametrize("reader", ["reads on", "leaves"])
+def test_an_output_nobody_reads_holds_a_dry_run_and_its_ctrl_c_until_it_is_read_on_or_closed(
+    tmp_path, reader
+):
+    # POSIX alone has them, as it alone runs this test.
+    import array
+    import fcntl
+    import termios
+
+    place = stored(stores.Place.sqlite(tmp_path), 60)
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        with begun(place, tmp_path, exchange, WRITES_MUCH, "--run-id", "held") as process:
+            worker = int(read_until(process, "log: worker ")[-1].split()[2])
+
+            def unread() -> int:
+                waiting = array.array("i", [0])
+                fcntl.ioctl(process.stdout.fileno(), termios.FIONREAD, waiting)
+                return waiting[0]
+
+            # Nothing is read from here on, as by a pager left where it
+            # stands. The command prints each line as it takes it, so once
+            # the pipe is full it waits in a write: what waits to be read
+            # has stopped growing.
+            deadline = time.monotonic() + WITHIN
+            full, was = 0, -1
+            while full < 5:
+                assert time.monotonic() < deadline, "the run's output did not fill"
+                time.sleep(0.2)
+                waits = unread()
+                full = full + 1 if waits > 0 and waits == was else 0
+                was = waits
+            process.send_signal(signal.SIGINT)
+            # The command acts on Ctrl-C where it looks for one, and it
+            # looks for none while it writes: it waits on, and its worker
+            # with it, in the middle of the callback.
+            time.sleep(2)
+            assert process.poll() is None, process.stderr.read()
+            assert not gone(worker)
+            # Read on, the write is taken, and closed, it fails, as a line's
+            # write may: either way the command goes on, and the Ctrl-C that
+            # waited ends the callback as one that comes while a callback
+            # has not answered does. Nothing of it was lost.
+            freed = time.monotonic()
+            if reader == "leaves":
+                process.stdout.close()
+            with held_to(process):
+                rest = "" if reader == "leaves" else process.stdout.read()
+                errors = process.stderr.read()
+            assert process.wait(WITHIN) == 1, (rest[-400:], errors)
+    assert time.monotonic() - freed < 10
+    interrupted = (
+        f"the run was interrupted while its strategy ran on_bar, at the bar that opened at "
+        f"{opened(60)}, and the strategy's worker was stopped"
+    )
+    assert errors == f"Error: {interrupted}\n"
+    assert "run_id: " not in rest
+    wait_gone(worker, "outlived the run")
+    assert list(scratch(tmp_path).iterdir()) == []
+    state = journal(place, "held").run["state"]
+    assert (state["status"], state["last_error"]) == ("Failed", interrupted)
+    assert state["last_processed_open_time_ms"] == opened(59)
+
+
 def test_a_dry_run_whose_output_can_no_longer_be_written_goes_on(tmp_path):
     place = stored(stores.Place.sqlite(tmp_path), 60)
     with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
@@ -1632,6 +1716,7 @@ def test_the_page_says_what_differs_between_a_backtest_and_a_dry_run(page, tmp_p
         "A line without its end",
         "What is held of the log",
         "An output that can no longer be written",
+        "An output that is full and unread",
     ]
     # The refusal the page quotes is the one the command gives.
     said = " ".join(page(PAGE).text.split())

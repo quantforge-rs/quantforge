@@ -473,7 +473,7 @@ quantforge-py/
     ├── test_bundles_page.py  the page of bundles and submission, held to the package, its examples run against a real server
     ├── test_candles.py     a candle, and a batch of candles by its candles and by its columns, with the market it names
     ├── test_cli_backtest.py  a strategy run by the command line itself, `quantforge backtest --strategy --python` this interpreter, on either backend: the goldens' report digit for digit, a raising strategy's traceback printed, what a strategy writes, an import refused, a bundle's own manifest held to the runtime, a server's sandbox and no limit, a worker that holds nothing of the store or of a credential, an interpreter without the package, and Ctrl-C
-    ├── test_cli_trade.py   a strategy's dry run by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: the journal the goldens' decisions make, which is the built-in strategy's own and the same on both stores, each bar handed over once, a run polled and resumed, live mode refused, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, and Ctrl-C
+    ├── test_cli_trade.py   a strategy's dry run by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: the journal the goldens' decisions make, which is the built-in strategy's own and the same on both stores, each bar handed over once, a run polled and resumed, live mode refused, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, Ctrl-C, and an output that nobody reads
     ├── test_client.py      the client against servers of the test's own: what it refuses before it asks, which token it sends and where it sends none, the version it agrees on, the exception each of the protocol's codes is raised as, a refused token, what is asked again, and every answer it refuses to read
     ├── test_client_jobs.py  the client against a real `serve run` on either backend: its jobs in every state listed and got as the server's own routes give them, a queued and a running one cancelled, and the server's refusals raised in its words
     ├── test_client_page.py  the page of the client, held to the package, its examples run against a real server
@@ -804,8 +804,10 @@ They hold the installed package to the checkout they are in:
   traceback and log name nothing of the store, of the role that opens it,
   or of an exchange credential the command was given, and its descriptors
   hold no socket; an interpreter without the package is named before any
-  run is recorded; and Ctrl-C ends a callback that has not answered, with
-  its worker, and between two polls stops the run as it stops any
+  run is recorded; Ctrl-C ends a callback that has not answered, with its
+  worker, and between two polls stops the run as it stops any; and an
+  output that is full and that nobody reads holds the command, and Ctrl-C
+  with it, until it is read on or closed
   ([a dry run by the command line](python-worker.md#a-dry-run-by-the-command-line)).
 - **The client** (`test_client.py`, `test_client_jobs.py`,
   `test_client_page.py`): first against servers of the test's own, which

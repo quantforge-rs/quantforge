@@ -441,7 +441,11 @@ engine's position, and answers what the strategy decided
   run fails as interrupted, with exit status 1, the bar left for a restart.
   That holds for `on_finish` too: a strategy that does not answer it after
   a first Ctrl-C is ended by a second. Between a poll's requests Ctrl-C is
-  not seen, as for the built-in strategy.
+  not seen, as for the built-in strategy, and it is not kept for the sleep
+  that follows. An output that is full and that nobody reads, a pager left
+  where it stands, holds the command where it writes, and Ctrl-C with it,
+  until it is read on or closed
+  ([python-worker.md](python-worker.md#a-dry-run-by-the-command-line)).
 
 ## Remote backtests
 

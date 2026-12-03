@@ -21,7 +21,10 @@
 //! thread of the strategy's own writes between two callbacks with the next
 //! one, since the worker is read while a callback waits. Ctrl-C while a
 //! callback has not answered stops the worker and fails the run; during a
-//! sleep it stops the run as it stops any.
+//! sleep it stops the run as it stops any. A line is printed where the
+//! engine runs: an output that is full and that nobody reads holds the
+//! command in that write, and Ctrl-C with it, until it is read on or
+//! closed.
 //!
 //! The engine hears Ctrl-C as it sleeps, and the strategy's session has to
 //! know of the same one by the time the engine asks the strategy to finish,
