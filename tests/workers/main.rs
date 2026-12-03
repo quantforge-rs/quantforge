@@ -20,6 +20,8 @@
 //! - `results`: a backtest in a worker, and the files its rows become.
 //! - `own`: a job of a command's own: a pool started for one job without
 //!   limits, its last, its log read a page at a time while it runs.
+//! - `session`: a strategy session, one worker asked one callback at a
+//!   time: what it is handed and answers, and each way it ends.
 //! - `logs`: what a job writes to its log, a line too long, and a flood.
 //! - `docs`: the threat model, held to the tests it names and to what a
 //!   worker started here enforces.
@@ -57,4 +59,5 @@ mod outages;
 mod own;
 mod provenance;
 mod results;
+mod session;
 mod support;

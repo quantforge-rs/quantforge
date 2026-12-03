@@ -336,6 +336,17 @@ resume checks on both.
   legacy run is never resumed. Run IDs that tie compare byte by byte, as
   SQLite compares text; PostgreSQL sorts them `COLLATE "C"` whatever the
   database's collation.
+- **A run records its strategy as the process that started it names it.**
+  `strategy_name`, a column and a member of `state_json`, and
+  `strategy_config`, a member of `state_json`, are the engine's caller's
+  to say, and a resumed run has to match both, value for value. The
+  built-in strategy is `sma_cross` with
+  `{"kind":"sma_cross","fast":20,"slow":50}`; a Python strategy is its
+  bundle's entry, such as `sma_cross.py:SmaCross`, with
+  `{"kind":"python","entry":…,"params":{…},"code_hash":"sha256:…"}`, so
+  that a run is resumed only by the bundle that started it. No schema step
+  came with the second form: the column and the member hold what they
+  held, text and JSON.
 - **Raw, not semantic.** The journal records what it is given: the same
   order event twice is two rows, and nothing here deduplicates signals or
   orders. The [execution store](#keeping-the-execution-store)'s signal

@@ -264,6 +264,16 @@ store and prints the run's report; the strategy runs in the worker a
 server runs a job in, as the bundle `submit` makes of the same file
 ([a run by the command line](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#a-run-by-the-command-line)).
 
+The command line's bot runs a strategy's file too, in dry-run: `quantforge
+trade run --symbol BTCUSDT --python .venv/bin/python --strategy
+sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50`. The
+engine stays in the command, which syncs the bars as they close and
+journals what it does; this package is the worker that answers for the
+strategy, one callback at a time: handed each closed bar, it says what the
+strategy decided, and nothing else. Live mode is refused for a Python
+strategy
+([a dry run by the command line](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#a-dry-run-by-the-command-line)).
+
 **A run the command line made and a run a server made are the run made
 here, digit for digit: that is the parity contract.** One test,
 [`test_parity.py`](https://github.com/quantforge-rs/quantforge/blob/main/quantforge-py/tests/test_parity.py),

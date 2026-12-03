@@ -6,9 +6,12 @@ use clap::Subcommand;
 
 mod close;
 mod run;
+mod session;
 
 use close::{TradeCloseArgs, handle_trade_close};
 use run::{TradeRunArgs, handle_trade_run};
+
+pub(crate) use run::refuse_stray_python;
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum TradeCommand {
@@ -25,6 +28,15 @@ impl TradeCommand {
         match self {
             Self::Run(args) => args.is_live(),
             Self::Close(_) => true,
+        }
+    }
+
+    /// Refuses, before anything is opened, a run it cannot start: a Python
+    /// strategy in live mode, or one with no interpreter to run in.
+    pub(crate) fn check(&self) -> Result<()> {
+        match self {
+            Self::Run(args) => args.check(),
+            Self::Close(_) => Ok(()),
         }
     }
 }

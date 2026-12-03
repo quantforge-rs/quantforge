@@ -30,6 +30,13 @@
 //! this build named with what to install. The run itself is the Python
 //! package's suite's, with a real interpreter.
 //!
+//! [`dry_run`] runs `trade run --strategy`, a Python strategy's dry run, as
+//! far as a leg with no Python goes: live mode refused for one before
+//! anything is opened, the interpreter named, the flags checked before the
+//! exchange is asked, and an interpreter that is no worker of this build
+//! named before any run is recorded, on each backend. The run itself is the
+//! Python package's suite's too.
+//!
 //! [`outages`] runs the binary while its store goes away: a live run the
 //! operator stops while its store cannot take an order's fill, and `serve
 //! run` on PostgreSQL crashing under it, on the server the tests may
@@ -54,6 +61,7 @@
 //! `cargo test --test e2e testnet::`.
 
 mod backends;
+mod dry_run;
 #[allow(
     dead_code,
     unused_imports,

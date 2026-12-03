@@ -1,5 +1,7 @@
 //! The poll loop: bootstrap replay, bar fetching, closed-bar detection,
-//! and the per-bar strategy evaluation cadence.
+//! and the per-bar strategy evaluation cadence. A strategy is handed each
+//! closed bar once, in order: the warm-up replays bars the run decided on
+//! before, or would have, and the loop every bar after them.
 
 use super::state::current_target;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
@@ -71,10 +73,7 @@ impl<'a> LiveTradeEngine<'a> {
         };
         strategy.on_start(&ctx)?;
 
-        let bootstrap_candles = self
-            .candle_store
-            .load_recent_candles(&cfg.market, cfg.bootstrap_bars)?;
-        let closed_bootstrap = filter_closed_candles(bootstrap_candles);
+        let closed_bootstrap = filter_closed_candles(self.warm_up_candles(cfg, run_state)?);
 
         let mut last_bootstrap_target = current_target(&run_state.position);
         for candle in &closed_bootstrap {
@@ -176,8 +175,50 @@ impl<'a> LiveTradeEngine<'a> {
             }
         }
 
+        // The position as the run leaves it: the last bar's order came
+        // after the context that bar was decided in.
+        ctx.position_qty = run_state.position.qty;
         strategy.on_finish(&ctx)?;
         Ok(())
+    }
+}
+
+impl<'a> LiveTradeEngine<'a> {
+    /// The bars a run's strategy is warmed up on: the newest
+    /// `bootstrap_bars` the store holds, or, for a run that is resumed, the
+    /// newest that many of the bars it was handed before it stopped. The
+    /// bars that came in while it was stopped are not among them: the loop
+    /// hands the strategy each of those once, as it decides on it. Warmed
+    /// up on them too, a strategy would be handed them twice, and decide on
+    /// each from indicators that had already seen the bars after it.
+    fn warm_up_candles(
+        &self,
+        cfg: &LiveTradeConfig,
+        run_state: &BotRunState,
+    ) -> Result<Vec<Candle>, EngineError> {
+        let Some(last_processed) = run_state.last_processed_open_time_ms else {
+            return Ok(self
+                .candle_store
+                .load_recent_candles(&cfg.market, cfg.bootstrap_bars)?);
+        };
+        // The store's newest bars begin with the ones not processed yet:
+        // that many more are read, and those are left out.
+        let unprocessed = self
+            .candle_store
+            .load_candles(
+                &cfg.market,
+                CandleQuery {
+                    start_time_ms: Some(last_processed.saturating_add(1)),
+                    end_time_ms: None,
+                    limit: None,
+                },
+            )?
+            .len();
+        let mut candles = self
+            .candle_store
+            .load_recent_candles(&cfg.market, cfg.bootstrap_bars.saturating_add(unprocessed))?;
+        candles.retain(|candle| candle.open_time_ms <= last_processed);
+        Ok(candles)
     }
 }
 

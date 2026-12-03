@@ -5,20 +5,27 @@
 //! ready, runs the one job it is handed, says how it ended, a backtest's
 //! rows first, and exits. Once it holds its job, the end of its input means
 //! that the server has gone or given up on the job, and it exits at once.
+//!
+//! Handed a session in a job's place, it builds the session's strategy and
+//! answers one callback after another for as long as its host asks: the
+//! host stops it when the run is over, and the end of its input ends it at
+//! once, in the middle of a callback too.
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
 
 use super::backtest::Ended;
 use super::config::WorkerMode;
-use super::frames::{self, Finished, FromWorker, MOST_TO_WORKER, ROWS_PER_FRAME, ToWorker};
+use super::frames::{
+    self, CallFrame, Finished, FromWorker, MOST_TO_WORKER, ROWS_PER_FRAME, ToWorker,
+};
 use super::isolation::{self, Limits};
 use super::report::Reporter;
-use super::runtime::{JobEnd, Prepared, WorkerJob, WorkerRuntime};
+use super::runtime::{JobEnd, Prepared, WorkerJob, WorkerRuntime, WorkerSession, candle};
 use super::synthetic::{self, Seen};
 use crate::model::Candle;
 use crate::protocol::ErrorCode;
-use crate::protocol::stream::Bar;
 use crate::server::jobs::NO_RUNTIME;
 
 /// The first argument a worker runs itself again under, once it has marked
@@ -145,11 +152,23 @@ where
         },
     )?;
 
-    let Some(job) = frames::read::<_, ToWorker>(&mut input, MOST_TO_WORKER)? else {
+    let Some(handed) = frames::read::<_, ToWorker>(&mut input, MOST_TO_WORKER)? else {
         return Ok(());
     };
-    let ToWorker::Job(job) = job else {
-        return Err(out_of_turn(&job, "job"));
+    let job = match handed {
+        ToWorker::Job(job) => job,
+        ToWorker::Session(session) => {
+            let mut held = WorkerSession {
+                frame: &session,
+                scratch: &scratch,
+                calls: calls(input)?,
+            };
+            let mut reporter = Reporter::new(&mut output);
+            let ended = runtime.session(&mut held, &mut reporter);
+            say(&mut output, ended.0)?;
+            return Ok(());
+        }
+        other => return Err(out_of_turn(&other, "job or session")),
     };
     let candles = read_candles(&mut input, job.bars)?;
     watch(input)?;
@@ -194,6 +213,13 @@ impl WorkerRuntime for BuiltIn {
                 job.posture,
                 reporter,
             )),
+            None => JobEnd::failed(ErrorCode::Unavailable, NO_RUNTIME),
+        }
+    }
+
+    fn session(&mut self, session: &mut WorkerSession<'_>, reporter: &mut Reporter<'_>) -> JobEnd {
+        match &self.seen {
+            Some(_) => synthetic::session(session, reporter),
             None => JobEnd::failed(ErrorCode::Unavailable, NO_RUNTIME),
         }
     }
@@ -272,17 +298,37 @@ fn read_candles<R: Read>(input: &mut R, bars: u64) -> Result<Vec<Candle>, Worker
     Ok(candles)
 }
 
-fn candle(bar: Bar) -> Candle {
-    Candle {
-        open_time_ms: bar.open_time_ms,
-        close_time_ms: bar.close_time_ms,
-        open: bar.open.get(),
-        high: bar.high.get(),
-        low: bar.low.get(),
-        close: bar.close.get(),
-        volume: bar.volume.get(),
-        trades: bar.trades,
-    }
+/// Reads the session's `call` frames as they come, each handed on once the
+/// one before it was taken, and ends the process once `input` ends: the
+/// host closes it only when it has gone, or has given up on the session,
+/// and a strategy in the middle of a callback is not waited for.
+fn calls<R: Read + Send + 'static>(mut input: R) -> io::Result<Receiver<io::Result<CallFrame>>> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("host-calls".to_string())
+        .spawn(move || {
+            loop {
+                let call = match frames::read::<_, ToWorker>(&mut input, MOST_TO_WORKER) {
+                    Ok(Some(ToWorker::Call(call))) => Ok(call),
+                    Ok(Some(other)) => Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("a {} frame where a call was expected", name(&other)),
+                    )),
+                    // The host has gone, between two frames or inside one.
+                    Ok(None) => break,
+                    Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => break,
+                    Err(error) => Err(error),
+                };
+                // What cannot be read is the session's to say, and its
+                // last: the session ends the worker.
+                let unread = call.is_err();
+                if sender.send(call).is_err() || unread {
+                    return;
+                }
+            }
+            std::process::exit(0);
+        })?;
+    Ok(receiver)
 }
 
 /// Ends the process once `input` ends: the server closes it only when it
@@ -307,11 +353,18 @@ fn watch<R: Read + Send + 'static>(mut input: R) -> io::Result<()> {
 
 fn out_of_turn(frame: &ToWorker, expected: &'static str) -> WorkerError {
     WorkerError::OutOfTurn {
-        got: match frame {
-            ToWorker::Setup { .. } => "setup",
-            ToWorker::Job(_) => "job",
-            ToWorker::Candles { .. } => "candles",
-        },
+        got: name(frame),
         expected,
+    }
+}
+
+/// The frame's name, as its `type` writes it.
+fn name(frame: &ToWorker) -> &'static str {
+    match frame {
+        ToWorker::Setup { .. } => "setup",
+        ToWorker::Job(_) => "job",
+        ToWorker::Candles { .. } => "candles",
+        ToWorker::Session(_) => "session",
+        ToWorker::Call(_) => "call",
     }
 }

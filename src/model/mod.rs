@@ -54,7 +54,9 @@ pub use provenance::{InputsIdentity, NewProvenance, PackedSegment, ProvenanceRec
 pub use refusal::Refusal;
 pub use request::{CancelOrderRequest, KlineRequest, MarketOrderRequest, OrderQueryRequest};
 pub use rules::{AssetBalance, SymbolRules};
-pub use run::{BotRunState, ClosedTrade, ExecutionMode, PositionState, RunStatus, TargetPosition};
+pub use run::{
+    BotRunState, ClosedTrade, ExecutionMode, PositionState, RunStatus, RunStrategy, TargetPosition,
+};
 pub use segment::{SegmentHash, SegmentPlan, SegmentRef, SegmentRefresh, SegmentTip};
 pub use store::{
     ControlEvent, IdentitySource, LegacyRun, RunIdentity, SchemaMigration, StoreActivation,

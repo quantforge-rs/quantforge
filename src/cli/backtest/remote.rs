@@ -4,7 +4,7 @@
 //! runs, and its result downloaded and printed as a local run prints its
 //! own. Ctrl-C while the log is followed leaves the job running and says
 //! how to pick it up again. What a job says, its log's lines and why it
-//! failed, is its bundle's to word, and is printed as `log` prints it.
+//! failed, is its bundle's to word, and is printed as `worker_log` prints it.
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
@@ -16,9 +16,9 @@ use quantforge::{MarketId, TimestampMs, ms_to_rfc3339};
 use rust_decimal::Decimal;
 use url::Url;
 
-use super::log::{Shown, plain};
 use super::report;
-use super::strategy::Draft;
+use crate::cli::strategy::Draft;
+use crate::cli::worker_log::{Shown, plain};
 
 /// Help section for the flags that reach a server.
 pub(super) const REMOTE_HEADING: &str = "Remote";

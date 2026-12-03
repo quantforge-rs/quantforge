@@ -1,11 +1,18 @@
 //! The worker a Python bundle runs in: `python -m quantforge_py._worker`
 //! (`python/quantforge_py/_worker.py`), which `quantforge serve run
-//! --job-python` starts for each job, and `quantforge backtest --strategy
-//! --python` for a run of its own. Its frames, limits and sandbox are the
-//! server's own, compiled into this module from the `quantforge` crate, so
-//! whichever starts it speaks to it as to any worker of its build; its job
-//! runs in the shared runtime (`runtime.rs`).
+//! --job-python` starts for each job, `quantforge backtest --strategy
+//! --python` for a run of its own, and `quantforge trade run --strategy
+//! --python` for the strategy of a dry run. Its frames, limits and sandbox
+//! are the server's own, compiled into this module from the `quantforge`
+//! crate, so whichever starts it speaks to it as to any worker of its
+//! build; its job runs in the shared runtime (`runtime.rs`).
 //!
+//! - **A job is a backtest, run here; a session is a strategy alone.** For
+//!   a job the engine runs in the worker, over the candles the job came
+//!   with. For a session the engine is the host's: the worker builds the
+//!   bundle's strategy, keeps it, and answers one callback at a time, each
+//!   with what the strategy decided, through the same adapter
+//!   (`session.rs`).
 //! - **It offers what its environment holds:** its Python, the engine it
 //!   was built with, and those of the packages the server allows that are
 //!   installed, each at its version. NumPy among them is imported as the
@@ -36,7 +43,8 @@ use quantforge::protocol::ErrorCode;
 use quantforge::protocol::bundle::{PackageName, PackageVersion, Runtime};
 use quantforge::protocol::jobs::LogLevel;
 use quantforge::server::{
-    JobEnd, Prepared, Reporter, WorkerJob, WorkerMode, WorkerRuntime, run_backtest, run_worker_with,
+    JobEnd, Prepared, Reporter, WorkerJob, WorkerMode, WorkerRuntime, WorkerSession, run_backtest,
+    run_worker_with,
 };
 
 use crate::runtime::{self, BundleSpec, Failure};
@@ -84,6 +92,12 @@ impl WorkerRuntime for PythonRuntime {
 
     fn run(&mut self, job: &WorkerJob<'_>, reporter: &mut Reporter<'_>) -> JobEnd {
         Python::attach(|py| self.job(py, job, reporter))
+    }
+
+    fn session(&mut self, session: &mut WorkerSession<'_>, reporter: &mut Reporter<'_>) -> JobEnd {
+        Python::attach(|py| {
+            crate::session::answer(py, self.frames, &self.offered, session, reporter)
+        })
     }
 }
 
@@ -184,7 +198,10 @@ fn unreadable(error: impl std::fmt::Display) -> PyErr {
 /// Takes what the job writes to standard output and standard error into
 /// its log, a line at a time: the two streams, to be finished as the job
 /// ends.
-fn capture(py: Python<'_>, frames: i32) -> PyResult<(Bound<'_, PyAny>, Bound<'_, PyAny>)> {
+pub(crate) fn capture(
+    py: Python<'_>,
+    frames: i32,
+) -> PyResult<(Bound<'_, PyAny>, Bound<'_, PyAny>)> {
     let out = Bound::new(
         py,
         JobLines {

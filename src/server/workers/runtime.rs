@@ -1,33 +1,38 @@
 //! What a worker runs its job in: a [`WorkerRuntime`], which readies
 //! itself before the worker puts its limits and sandbox on itself, says
-//! what it offers, and runs the one job the worker is handed. This binary's
-//! own runs the tests' synthetic workloads, or nothing (`child`); the one
-//! `quantforge_py` compiles runs Python bundles, in a worker that is a
-//! Python interpreter, through [`run_backtest`].
+//! what it offers, and runs the one job the worker is handed, or the one
+//! session. This binary's own runs the tests' synthetic workloads, or
+//! nothing (`child`); the one `quantforge_py` compiles runs Python bundles,
+//! in a worker that is a Python interpreter, through [`run_backtest`] for a
+//! job and [`run_session`] for a session.
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 
 use serde_json::{Map, Value};
 
 use super::backtest::{self, Ended};
 use super::config::WorkerMode;
-use super::frames::{Finished, JobFrame};
+use super::frames::{CallFrame, Callback, Finished, FromWorker, JobFrame, SessionFrame};
 use super::isolation::Posture;
 use super::report::Reporter;
 use super::scratch::BUNDLE_DIR;
-use crate::model::Candle;
+use crate::model::{Candle, MarketId};
 use crate::protocol::bundle::Runtime;
 use crate::protocol::jobs::JobSubmission;
 use crate::protocol::{ErrorBody, ErrorCode};
-use crate::sdk::Strategy;
+use crate::sdk::{Strategy, StrategyContext};
 
 /// What runs a worker's job. A worker asks it twice: [`prepare`] once its
-/// server has said what it runs, and [`run`] with the job.
+/// server has said what it runs, and then [`run`] with the job, or
+/// [`session`] with the session it was handed in a job's place.
 ///
 /// [`prepare`]: WorkerRuntime::prepare
 /// [`run`]: WorkerRuntime::run
+/// [`session`]: WorkerRuntime::session
 pub trait WorkerRuntime {
     /// Readies what runs a job for a worker of `mode` whose working
     /// directory is `scratch`, and says what it offers and which
@@ -41,6 +46,12 @@ pub trait WorkerRuntime {
     /// Runs the job to its end, and says what it says while it runs
     /// through `reporter`.
     fn run(&mut self, job: &WorkerJob<'_>, reporter: &mut Reporter<'_>) -> JobEnd;
+
+    /// Builds the session's strategy and hands it each callback its host
+    /// asks for, through [`run_session`], until the host stops the worker.
+    /// It returns only where the session ends by itself, with why: the
+    /// strategy could not be built, or a callback failed.
+    fn session(&mut self, session: &mut WorkerSession<'_>, reporter: &mut Reporter<'_>) -> JobEnd;
 }
 
 /// What a runtime offers once it is ready.
@@ -130,6 +141,70 @@ impl fmt::Debug for WorkerJob<'_> {
     }
 }
 
+/// A session as its worker holds it: the strategy its host named, the
+/// bundle's files in the scratch directory, and the callbacks as they come.
+pub struct WorkerSession<'a> {
+    pub(super) frame: &'a SessionFrame,
+    pub(super) scratch: &'a Path,
+    /// The host's `call` frames, read on a thread of their own, which ends
+    /// the worker when its input ends.
+    pub(super) calls: Receiver<io::Result<CallFrame>>,
+}
+
+impl WorkerSession<'_> {
+    /// The market every callback is asked about.
+    pub fn market(&self) -> &MarketId {
+        &self.frame.market
+    }
+
+    /// The bundle's entry, as its manifest writes it:
+    /// `path/to/module.py:Class`.
+    pub fn entry(&self) -> &str {
+        &self.frame.entry
+    }
+
+    /// The module the entry names, as Python imports it: `path.to.module`.
+    pub fn module(&self) -> &str {
+        &self.frame.module
+    }
+
+    /// The class the entry names.
+    pub fn class(&self) -> &str {
+        &self.frame.class
+    }
+
+    /// The bundle's parameters, as its manifest gives them.
+    pub fn params(&self) -> &Map<String, Value> {
+        &self.frame.params
+    }
+
+    /// The bundle's parameters as JSON text, for a runtime that reads them
+    /// in its own language.
+    pub fn params_json(&self) -> String {
+        Value::Object(self.frame.params.clone()).to_string()
+    }
+
+    /// The packages the bundle imports, each with the version its manifest
+    /// pins, which the host admitted against the worker's runtime.
+    pub fn deps(&self) -> &BTreeMap<String, String> {
+        &self.frame.deps
+    }
+
+    /// Where the bundle's files are: `bundle/` in the scratch directory.
+    pub fn bundle_dir(&self) -> PathBuf {
+        self.scratch.join(BUNDLE_DIR)
+    }
+}
+
+impl fmt::Debug for WorkerSession<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorkerSession")
+            .field("market", &self.frame.market)
+            .field("entry", &self.frame.entry)
+            .finish_non_exhaustive()
+    }
+}
+
 /// How a job ended, before its worker says so.
 pub struct JobEnd(pub(super) Ended);
 
@@ -182,4 +257,75 @@ pub fn run_backtest(
     reporter: &mut Reporter<'_>,
 ) -> JobEnd {
     JobEnd(backtest::run(job.frame, job.candles, strategy, reporter))
+}
+
+/// Hands `strategy` each callback the session's host asks for, in the
+/// order asked, and answers each before it takes the next: what `on_bar`
+/// decided, or nothing. The strategy is the session's own, built before
+/// this is called, and it keeps its state from one callback to the next
+/// for as long as the worker lives: the engine that drives it is its
+/// host's, and nothing of the engine is here.
+///
+/// It says first that the session is open. It returns only when a
+/// callback fails, with the failure in the strategy's words: the host
+/// stops the worker when the run is over, and a host that goes away ends
+/// the worker's process where it stands.
+pub fn run_session(
+    session: &mut WorkerSession<'_>,
+    strategy: &mut dyn Strategy,
+    reporter: &mut Reporter<'_>,
+) -> JobEnd {
+    reporter.say(&FromWorker::Opened);
+    loop {
+        let call = match session.calls.recv() {
+            Ok(Ok(call)) => call,
+            Ok(Err(error)) => {
+                return JobEnd::failed(
+                    ErrorCode::Internal,
+                    format!("the worker could not read its host's next callback: {error}"),
+                );
+            }
+            // Whoever read the calls is gone, and the host with it.
+            Err(_) => {
+                return JobEnd::failed(ErrorCode::Internal, "the session's host went away");
+            }
+        };
+        let ctx = StrategyContext {
+            market: session.frame.market.clone(),
+            now_ms: call.now_ms,
+            cash: call.cash.get(),
+            position_qty: call.position_qty.get(),
+        };
+        let answered = match call.callback {
+            Callback::Start => strategy.on_start(&ctx).map(|()| None),
+            Callback::Bar { bar } => strategy.on_bar(&ctx, &candle(bar)),
+            Callback::Finish => strategy.on_finish(&ctx).map(|()| None),
+        };
+        match answered {
+            Ok(target) => reporter.say(&FromWorker::Answer {
+                seq: call.seq,
+                target,
+            }),
+            Err(error) => {
+                return JobEnd::failed(
+                    ErrorCode::InvalidRequest,
+                    format!("the strategy failed: {error}"),
+                );
+            }
+        }
+    }
+}
+
+/// A bar as the engine's candle, every decimal with its scale.
+pub(super) fn candle(bar: crate::protocol::stream::Bar) -> Candle {
+    Candle {
+        open_time_ms: bar.open_time_ms,
+        close_time_ms: bar.close_time_ms,
+        open: bar.open.get(),
+        high: bar.high.get(),
+        low: bar.low.get(),
+        close: bar.close.get(),
+        volume: bar.volume.get(),
+        trades: bar.trades,
+    }
 }

@@ -55,6 +55,8 @@ src/
 │   ├── common.rs               shared flattened args, execution-mode enum, parse and print helpers
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
 │   ├── storage_args.rs         the global storage flags, where each value came from, their redaction, and tests
+│   ├── strategy.rs             --strategy, --entry and --params made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
+│   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch
@@ -65,15 +67,14 @@ src/
 │   │   ├── mod.rs              quantforge backtest: simulate a strategy on stored candles, the built-in one or a Python one in a worker of the command's own, or a bundle on a --remote server
 │   │   ├── local.rs            a Python strategy's run on this machine: the candles read, the bundle run in a worker that is the interpreter --python names, its log printed, its report
 │   │   ├── remote.rs           a run on a server: the bundle uploaded, the job submitted, its log followed, its report
-│   │   ├── strategy.rs         --strategy, --entry and --params made into a bundle, beside the manifest written for them
-│   │   ├── log.rs              a job's log as either run prints it: each line with its control characters written out, and its progress in tenths
 │   │   ├── report.rs           the report every kind of run prints
 │   │   └── jobs/               the jobs a server holds
 │   │       ├── mod.rs          quantforge backtest jobs: subcommand enum and dispatch
 │   │       └── status.rs       quantforge backtest jobs status: where a job stands, its log followed, its report
 │   ├── trade/                  strategy-bot commands
 │   │   ├── mod.rs              quantforge trade: subcommand enum and dispatch
-│   │   ├── run.rs              quantforge trade run: the polling bot, dry-run by default
+│   │   ├── run.rs              quantforge trade run: the polling bot, dry-run by default, on the built-in strategy or, in dry-run only, a Python one
+│   │   ├── session.rs          a Python strategy's dry run: the strategy in a worker that is the interpreter --python names, asked one callback at a time by the engine here, its lines printed, its run recorded under its bundle
 │   │   └── close.rs            quantforge trade close: market-sell the bot's position
 │   ├── monitor/                account commands; every one needs credentials
 │   │   ├── mod.rs              quantforge monitor: subcommand enum and dispatch
@@ -173,7 +174,7 @@ src/
 │   ├── refusal.rs              Refusal: why a request stops short of a venue
 │   ├── request.rs              the exchange-agnostic requests a connector serves
 │   ├── rules.rs                SymbolRules and AssetBalance
-│   ├── run.rs                  BotRunState, PositionState, ClosedTrade, TargetPosition
+│   ├── run.rs                  BotRunState, PositionState, ClosedTrade, TargetPosition, and RunStrategy: what a run records of its strategy
 │   ├── segment.rs              SegmentHash, SegmentRef, SegmentPlan: what the segment store hands out
 │   ├── store.rs                StoreId, StoreActivation, StoreIdentity, RunIdentity, the migration log
 │   ├── timestamp.rs            TimestampMs, now_utc_ms, RFC 3339 conversions
@@ -414,8 +415,8 @@ src/
 │   │       ├── copy.rs         what a copy writes and refuses, cut off and run again
 │   │       └── verify.rs       what a verification reads and reports
 │   └── live/                   LiveTradeEngine: the polling live and dry-run trader
-│       ├── mod.rs              public surface and the run lifecycle
-│       ├── runner.rs           the poll loop: bootstrap, bars, closed-bar detection
+│       ├── mod.rs              public surface and the run lifecycle, for whatever strategy its caller hands it
+│       ├── runner.rs           the poll loop: the warm-up on bars the run decided on before, each later bar handed over once, closed-bar detection
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills, rounding, notional and dust rules
@@ -480,16 +481,20 @@ src/
     │   ├── process.rs          a worker's process: started bare, killed with its group, why it stopped
     │   ├── process/            its unit tests, beside it for the line budget
     │   │   └── tests.rs        how a worker's stop is read, and frames read only a few ahead of the server
-    │   ├── frames.rs           what a server and its workers say: length-prefixed JSON frames
+    │   ├── frames.rs           what a server and its workers say: length-prefixed JSON frames, a job's and a session's
     │   ├── frames/             its unit tests, beside it for the line budget
     │   │   └── tests.rs        a frame as bytes, read back as written or refused, and the JSON of what a worker says
     │   ├── scratch.rs          the scratch directories: owner-only, removed with their worker, a bundle written into one through no link
-    │   ├── child.rs            the worker's side: setup, its runtime readied, its limits and sandbox, the job, its end
-    │   ├── runtime.rs          WorkerRuntime: what a worker runs its job in, readied before the sandbox, and the job as it holds it; the runtime quantforge_py compiles runs Python bundles
+    │   ├── child.rs            the worker's side: setup, its runtime readied, its limits and sandbox, the job and its end, or a session's callbacks as they come
+    │   ├── runtime.rs          WorkerRuntime: what a worker runs its job in, or its session, readied before the sandbox, and each as the worker holds it; the runtime quantforge_py compiles runs Python bundles
+    │   ├── session.rs          StrategyWorker: one worker started for one strategy, with no limit, and the session opened on it; Interrupts, and a session's lines
+    │   ├── session/            the session as an engine drives it
+    │   │   └── callbacks.rs    StrategySession: an engine's Strategy whose every callback is asked of the worker and waited for, and each way a session ends
     │   ├── report.rs           Reporter: a job's lines and progress, said as frames while it runs
     │   ├── backtest.rs         the engine's run over a job's candles in the worker, its progress, and its result as rows
     │   ├── synthetic.rs        the tests' workloads, which run into each limit in place of a strategy
     │   ├── synthetic/          the workloads with a file of their own
+    │   │   ├── session.rs      the strategies the tests open a session with: what one decides, and where it stops answering
     │   │   ├── given.rs        a digest of the candles a job was given, and the workload that expects one
     │   │   ├── hostile.rs      the workloads that try what a job that means harm would: a way out of the scratch directory, and the processes around it
     │   │   └── talk.rs         the workload that writes to its log as much and as fast as it is asked
@@ -560,6 +565,12 @@ with the command in the server's place: it reads the candles from the store
 the settings select, hands them to the worker with the bundle's files, and
 reads the report from the result files the run produced; the binary links
 no Python ([python-worker.md](python-worker.md#a-run-by-the-command-line)).
+`trade run --strategy --python` starts one for a dry run's strategy alone:
+the live engine stays in the command, with the store and the exchange, and
+asks the worker one callback at a time, each bar's state out and the
+strategy's decision back, through `server::StrategySession`, which is the
+engine's `Strategy` like any other
+([python-worker.md](python-worker.md#a-dry-run-by-the-command-line)).
 What a job writes while it runs reaches the server as frames from its
 worker, is kept in a log bounded per job, followed by clients over a
 WebSocket or a page at a time, and stored with the job at its end. The engines reach the exchange
@@ -616,14 +627,20 @@ code.
   the test, its report held to the local one and to the goldens, `local.rs`
   for a Python strategy's run on this machine up to its worker's start,
   the interpreter named, the flags checked and the candles read on each
-  backend, `migrate.rs` for `data migrate` against its acceptance criteria, and
+  backend, `dry_run.rs` for `trade run --strategy` up to its worker's start,
+  live mode refused for a Python strategy before anything is opened and no
+  run recorded for a worker that does not start,
+  `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
 - `tests/snapshots/`: the committed `--help` output of every command, plus
   `version.txt` for `--version`
 - `tests/backtest_engine.rs`, `tests/candle_validation.rs`,
   `tests/candle_batch.rs`, `tests/decimal_float.rs`,
   `tests/live_engine.rs`, and `tests/backtest_jobs/`: library
-  integration tests; the live engine's dry runs and resume checks, and the
+  integration tests; the live engine's dry runs and resume checks, a
+  strategy of a test's own handed to it, one that answers from a worker
+  held to the journal of the same strategy run in process, and a resumed
+  run that hands its strategy each bar that closed meanwhile once, and the
   job queue's lifecycle with a scripted worker, a job's log followed,
   replayed and flooded among it (`logs.rs`), run on SQLite and, with
   `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL
@@ -647,7 +664,9 @@ code.
   network and the environment a worker gets, recycling, what a job that
   means harm tries and is refused, a backtest run in a worker and the
   result files its rows become, a job of a command's own, run without
-  limits as its pool's last, what a job writes to its log and a job
+  limits as its pool's last, a strategy session, one worker asked one
+  callback at a time, with what it is handed and each way it ends
+  (`session.rs`), what a job writes to its log and a job
   that floods it, jobs through the queue on each backend, and the
   [threat model](security/remote-execution.md) held to the tests it names
 - `tests/results/`: a job's result files against

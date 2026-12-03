@@ -87,7 +87,7 @@ fn a_frame_cut_short_or_not_json_is_an_error() {
 fn the_build_names_this_release_and_the_frames_version() {
     assert_eq!(
         build(),
-        format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION"))
+        format!("quantforge {} frames 6", env!("CARGO_PKG_VERSION"))
     );
 }
 
@@ -227,4 +227,93 @@ fn a_line_and_progress_have_their_exact_json() {
         .expect("a read")
         .expect("a frame");
     assert!(matches!(frame, FromWorker::Progress { bars_done: 720 }));
+}
+
+#[test]
+fn a_session_and_its_calls_have_their_exact_json_and_keep_every_digit() {
+    let market = MarketId::new(
+        crate::model::ExchangeId::BinanceSpot,
+        crate::model::Symbol::new("BTCUSDT").expect("a symbol"),
+        crate::model::Interval::M1,
+    );
+    let session = ToWorker::Session(Box::new(SessionFrame {
+        market,
+        entry: "sma_cross.py:SmaCross".to_string(),
+        module: "sma_cross".to_string(),
+        class: "SmaCross".to_string(),
+        params: serde_json::from_str(r#"{"fast":20}"#).expect("params"),
+        deps: BTreeMap::new(),
+    }));
+    assert_eq!(
+        serde_json::to_string(&session).expect("json"),
+        r#"{"type":"session","market":{"exchange":"BinanceSpot","symbol":"BTCUSDT","interval":"M1"},"entry":"sma_cross.py:SmaCross","module":"sma_cross","class":"SmaCross","params":{"fast":20},"deps":{}}"#
+    );
+
+    let state = |seq, callback| {
+        ToWorker::Call(CallFrame {
+            seq,
+            now_ms: 59_999,
+            cash: "0".parse().expect("an amount"),
+            position_qty: "0.00122000".parse().expect("a quantity"),
+            callback,
+        })
+    };
+    assert_eq!(
+        serde_json::to_string(&state(1, Callback::Start)).expect("json"),
+        r#"{"type":"call","seq":1,"now_ms":59999,"cash":"0","position_qty":"0.00122000","callback":{"name":"start"}}"#
+    );
+    let bar: Bar = serde_json::from_str(
+        r#"{"open_time_ms":0,"close_time_ms":59999,"open":"82499.72000000","high":"82522.43000000","low":"82499.35000000","close":"82516.20000000","volume":"8.61711596","trades":1076}"#,
+    )
+    .expect("a bar");
+    let written = serde_json::to_string(&state(2, Callback::Bar { bar })).expect("json");
+    assert_eq!(
+        written,
+        r#"{"type":"call","seq":2,"now_ms":59999,"cash":"0","position_qty":"0.00122000","callback":{"name":"bar","bar":{"open_time_ms":0,"close_time_ms":59999,"open":"82499.72000000","high":"82522.43000000","low":"82499.35000000","close":"82516.20000000","volume":"8.61711596","trades":1076}}}"#
+    );
+    // Read back as written: every decimal with the digits it was sent with.
+    let ToWorker::Call(call) = serde_json::from_str(&written).expect("a call") else {
+        panic!("not a call");
+    };
+    assert_eq!(call.seq, 2);
+    assert_eq!(call.position_qty.to_string(), "0.00122000");
+    let Callback::Bar { bar } = call.callback else {
+        panic!("not a bar's callback");
+    };
+    assert_eq!(bar.close.to_string(), "82516.20000000");
+    assert_eq!(
+        serde_json::to_string(&state(3, Callback::Finish)).expect("json"),
+        r#"{"type":"call","seq":3,"now_ms":59999,"cash":"0","position_qty":"0.00122000","callback":{"name":"finish"}}"#
+    );
+    // An amount as a JSON number is no call.
+    let number = written.replace(r#""cash":"0""#, r#""cash":0"#);
+    assert!(serde_json::from_str::<ToWorker>(&number).is_err());
+}
+
+#[test]
+fn a_sessions_answers_have_their_exact_json() {
+    assert_eq!(
+        serde_json::to_string(&FromWorker::Opened).expect("json"),
+        r#"{"type":"opened"}"#
+    );
+    for (target, written) in [
+        (None, "null"),
+        (Some(TargetPosition::LongAllIn), r#""LongAllIn""#),
+        (Some(TargetPosition::Flat), r#""Flat""#),
+    ] {
+        let answer = FromWorker::Answer { seq: 7, target };
+        let json = serde_json::to_string(&answer).expect("json");
+        assert_eq!(
+            json,
+            format!(r#"{{"type":"answer","seq":7,"target":{written}}}"#)
+        );
+        let back: FromWorker = serde_json::from_str(&json).expect("an answer");
+        assert!(matches!(back, FromWorker::Answer { seq: 7, target: read } if read == target));
+    }
+    // A target this build does not know is no answer: nothing is read into
+    // a decision.
+    assert!(
+        serde_json::from_str::<FromWorker>(r#"{"type":"answer","seq":7,"target":"Short"}"#)
+            .is_err()
+    );
 }

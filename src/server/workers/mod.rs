@@ -12,7 +12,12 @@
 //! starts a pool of one worker in a server's place, with no limit on the
 //! job, runs the job as the pool's last ([`WorkerPool::execute_last`]), and
 //! follows what it says a page at a time
-//! ([`JobLog::page`](crate::server::JobLog::page)).
+//! ([`JobLog::page`](crate::server::JobLog::page)). A command whose own
+//! engine drives a strategy, as a dry run of a Python strategy does, starts
+//! one worker for the strategy alone ([`StrategyWorker`]) and asks it one
+//! callback at a time ([`StrategySession`]): the engine, the store and the
+//! exchange stay with the command, and the worker is handed each bar and
+//! says what the strategy decided.
 //!
 //! The limits are per job: the CPU time and memory a worker puts on itself
 //! as it starts, and the wall-clock time the server allows before it kills
@@ -58,7 +63,9 @@
 //! - `frames`: what a server and a worker say to each other.
 //! - `scratch`: the scratch directories.
 //! - `child`: the worker's side.
-//! - `runtime`: what a worker runs its job in.
+//! - `runtime`: what a worker runs its job in, or its session.
+//! - `session`: a strategy that answers from a worker, one callback at a
+//!   time, as its host drives it.
 //! - `backtest`: the engine's run over a job's candles, in the worker.
 //! - `report`: what a job says to its server while it runs.
 //! - `isolation`: the limits and sandbox a worker puts on itself.
@@ -75,6 +82,7 @@ mod process;
 mod report;
 mod runtime;
 mod scratch;
+mod session;
 mod synthetic;
 
 pub use child::{WorkerError, run_worker, run_worker_with};
@@ -82,7 +90,10 @@ pub use config::{Execution, PoolConfig, RunningWorker, WorkerLimits, WorkerMode,
 pub use isolation::{Guard, Posture, protect_server};
 pub use pool::WorkerPool;
 pub use report::Reporter;
-pub use runtime::{JobEnd, Prepared, WorkerJob, WorkerRuntime, run_backtest};
+pub use runtime::{
+    JobEnd, Prepared, WorkerJob, WorkerRuntime, WorkerSession, run_backtest, run_session,
+};
+pub use session::{Interrupts, SessionLine, SessionLines, StrategySession, StrategyWorker};
 
 /// The command that makes this binary a worker: `quantforge worker`.
 pub const WORKER_COMMAND: &str = "worker";

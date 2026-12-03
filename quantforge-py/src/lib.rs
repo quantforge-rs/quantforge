@@ -46,6 +46,7 @@ mod reader;
 mod result;
 mod run;
 mod runtime;
+mod session;
 mod strategy;
 mod trade;
 mod worker;

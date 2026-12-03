@@ -3,15 +3,20 @@
 //! module there carries a test block larger than the code it covers; every
 //! symbol used here is part of the crate's public surface.
 
+use quantforge::protocol::bundle::{Bundle, BundleLimits, Runtime};
+use quantforge::server::{
+    Interrupts, StrategySession, StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram,
+};
 use quantforge::{
     AccountConnector, AccountTrade, AssetBalance, BotRunState, BuiltInStrategyConfig,
     CancelOrderRequest, Candle, CandleStore, ClosedTrade, EngineError, Environment,
     ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeId, ExchangeOrder,
     ExecutionMode, Interval, KeyFingerprint, KlineRequest, LiveTradeConfig, LiveTradeEngine,
     LiveTradeSummary, MarketDataConnector, MarketId, MarketOrderRequest, OrderQueryRequest,
-    OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus, Side, SignedConnectors,
-    SqliteStore, StorageError, Symbol, SymbolRules, TimestampMs, TradingConnector, VenueAccountId,
-    VenueOrderId, now_utc_ms,
+    OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus, RunStrategy, Side,
+    SignedConnectors, SqliteStore, StorageError, Strategy, StrategyContext, StrategyError, Symbol,
+    SymbolRules, TargetPosition, TimestampMs, TradingConnector, VenueAccountId, VenueOrderId,
+    now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -377,12 +382,26 @@ fn seeded_store(dir: &tempfile::TempDir, warmup: &[Candle]) -> SqliteStore {
     store
 }
 
+/// The strategy every run here is driven by unless a test brings its own.
+/// fast=1/slow=2 keeps the script tiny: a bar's signal is its close vs the
+/// previous close, and equal closes emit nothing.
+const SMA: BuiltInStrategyConfig = BuiltInStrategyConfig::SmaCross { fast: 1, slow: 2 };
+
+/// Runs `cfg` on `engine` with the strategy it records, built anew as a
+/// command builds one for each run: whatever a strategy held dies with its
+/// process, and a resumed run warms a new one up.
+async fn run(
+    engine: &LiveTradeEngine<'_>,
+    cfg: &LiveTradeConfig,
+) -> Result<LiveTradeSummary, EngineError> {
+    let mut strategy = SMA.build().expect("the strategy");
+    engine.run_with_strategy(cfg, strategy.as_mut()).await
+}
+
 fn engine_config(execution_mode: ExecutionMode, run_id: &str) -> LiveTradeConfig {
     LiveTradeConfig {
         market: market(),
-        // fast=1/slow=2 keeps the script tiny: a bar's signal is its
-        // close vs the previous close, and equal closes emit nothing.
-        strategy: BuiltInStrategyConfig::SmaCross { fast: 1, slow: 2 },
+        strategy: SMA.run_strategy().expect("the strategy's record"),
         execution_mode,
         // A live run carries the account behind its credentials; a dry run
         // has none.
@@ -412,8 +431,8 @@ fn seeded_open_run_state(cfg: &LiveTradeConfig, anchor: TimestampMs) -> BotRunSt
     BotRunState {
         run_id: cfg.run_id.clone().expect("run id"),
         market: cfg.market.clone(),
-        strategy_name: cfg.strategy.strategy_name().to_string(),
-        strategy_config: serde_json::to_value(&cfg.strategy).expect("strategy config"),
+        strategy_name: cfg.strategy.name.clone(),
+        strategy_config: cfg.strategy.config.clone(),
         execution_mode: cfg.execution_mode,
         status: RunStatus::Running,
         last_processed_open_time_ms: Some(anchor + 60_000),
@@ -459,10 +478,12 @@ async fn dry_run_entry<S: CandleStore + RunJournalStore>(store: &S) {
     let venue = RefusingVenue;
 
     let engine = LiveTradeEngine::new(&source, store, store, Some(signed(&venue)));
-    let summary = engine
-        .run(&engine_config(ExecutionMode::DryRun, "run-dry-entry"))
-        .await
-        .expect("dry run");
+    let summary = run(
+        &engine,
+        &engine_config(ExecutionMode::DryRun, "run-dry-entry"),
+    )
+    .await
+    .expect("dry run");
 
     assert_eq!(
         summary,
@@ -535,7 +556,7 @@ async fn dry_run_exit_on_resume<S: CandleStore + RunJournalStore>(store: &S) {
     let venue = RefusingVenue;
 
     let engine = LiveTradeEngine::new(&source, store, store, Some(signed(&venue)));
-    let summary = engine.run(&cfg).await.expect("dry run");
+    let summary = run(&engine, &cfg).await.expect("dry run");
 
     assert_eq!(
         summary,
@@ -590,6 +611,582 @@ async fn dry_run_exit_on_resume<S: CandleStore + RunJournalStore>(store: &S) {
     );
 }
 
+// ── A strategy the engine is handed ──────────────────────────────────
+//
+// `run_with_strategy` drives whatever strategy its caller built: the
+// built-in one above, or one that answers from another process, as a
+// Python strategy does. What reaches the strategy and what the engine does
+// with its answers is the same for all of them, so the strategy below, a
+// test's own, stands for any: it notes every callback it is handed, and
+// answers each bar as the test scripted.
+
+/// What a scripted strategy answers a bar with.
+type Answer = Result<Option<TargetPosition>, &'static str>;
+
+/// A strategy of a test's own: every callback noted with what it was
+/// handed, and each bar answered by its open time, with nothing where the
+/// test scripted nothing.
+#[derive(Default)]
+struct Scripted {
+    answers: Vec<(TimestampMs, Answer)>,
+    calls: Vec<String>,
+}
+
+impl Scripted {
+    fn answering(answers: Vec<(TimestampMs, Answer)>) -> Self {
+        Self {
+            answers,
+            calls: Vec::new(),
+        }
+    }
+
+    /// The open times of the bars it was handed, in the order handed.
+    fn bars(&self) -> Vec<TimestampMs> {
+        self.calls
+            .iter()
+            .filter_map(|call| call.strip_prefix("bar "))
+            .filter_map(|rest| rest.split(' ').next())
+            .map(|open| open.parse().expect("an open time"))
+            .collect()
+    }
+}
+
+impl Strategy for Scripted {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn on_start(&mut self, ctx: &StrategyContext) -> Result<(), StrategyError> {
+        self.calls
+            .push(format!("start qty={} cash={}", ctx.position_qty, ctx.cash));
+        Ok(())
+    }
+
+    fn on_bar(
+        &mut self,
+        ctx: &StrategyContext,
+        bar: &Candle,
+    ) -> Result<Option<TargetPosition>, StrategyError> {
+        self.calls.push(format!(
+            "bar {} now={} qty={} close={}",
+            bar.open_time_ms, ctx.now_ms, ctx.position_qty, bar.close
+        ));
+        match self
+            .answers
+            .iter()
+            .find(|(open, _)| *open == bar.open_time_ms)
+        {
+            Some((_, Ok(target))) => Ok(*target),
+            Some((_, Err(said))) => Err(StrategyError::msg(*said)),
+            None => Ok(None),
+        }
+    }
+
+    fn on_finish(&mut self, ctx: &StrategyContext) -> Result<(), StrategyError> {
+        self.calls.push(format!("finish qty={}", ctx.position_qty));
+        Ok(())
+    }
+}
+
+/// A run recorded as a Python bundle's, as the command records one.
+fn bundle_config(run_id: &str) -> LiveTradeConfig {
+    let mut params = serde_json::Map::new();
+    params.insert("fast".to_string(), 1.into());
+    LiveTradeConfig {
+        strategy: RunStrategy::python_bundle(
+            "strategy.py:Strategy",
+            &format!("sha256:{}", "ab".repeat(32)),
+            params,
+        ),
+        ..engine_config(ExecutionMode::DryRun, run_id)
+    }
+}
+
+#[tokio::test]
+async fn a_strategy_the_engine_is_handed_is_asked_once_a_bar_and_its_answers_are_carried_out() {
+    let tempdir = tempdir().expect("tempdir");
+    a_handed_strategy_is_driven(&sqlite_store(&tempdir)).await;
+}
+
+async fn a_handed_strategy_is_driven<S: CandleStore + RunJournalStore>(store: &S) {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let venue = RefusingVenue;
+    let engine = LiveTradeEngine::new(&source, store, store, Some(signed(&venue)));
+    // It asks for the position on a warm-up bar, which is replayed and not
+    // acted on, and again on the bar the loop hands it, which is.
+    let mut strategy = Scripted::answering(vec![
+        (anchor, Ok(Some(TargetPosition::LongAllIn))),
+        (poll_bar.open_time_ms, Ok(Some(TargetPosition::LongAllIn))),
+    ]);
+    let cfg = bundle_config("run-handed");
+    let summary = engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("dry run");
+
+    assert_eq!(
+        (
+            summary.processed_bars,
+            summary.submitted_orders,
+            summary.closed_trades
+        ),
+        (1, 1, 0)
+    );
+    // Every callback once, in order: the start, each warm-up bar, the bar
+    // the loop decided on, the finish; a bar's context is its close, and
+    // the position is the engine's own.
+    assert_eq!(
+        strategy.calls,
+        [
+            "start qty=0 cash=0".to_string(),
+            format!("bar {anchor} now={} qty=0 close=10000", anchor + 59_999),
+            format!(
+                "bar {} now={} qty=0 close=10000",
+                anchor + 60_000,
+                anchor + 119_999
+            ),
+            format!(
+                "bar {} now={} qty=0 close=12500",
+                poll_bar.open_time_ms, poll_bar.close_time_ms
+            ),
+            "finish qty=0.008".to_string(),
+        ]
+    );
+
+    // The run is recorded under what the caller said of the strategy,
+    // whatever the strategy calls itself.
+    let state = store
+        .load_run_state("run-handed")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Stopped);
+    assert_eq!(state.strategy_name, "strategy.py:Strategy");
+    assert_eq!(state.strategy_config, cfg.strategy.config);
+    assert_eq!(state.strategy_config["kind"], "python");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.008").expect("decimal")
+    );
+    let events = store.list_order_events("run-handed", 10).expect("events");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].side, Side::Buy);
+    assert_eq!(events[0].avg_price, Some(Decimal::from(12_500)));
+    assert_eq!(events[0].raw["execution_mode"], "dry_run");
+    // Found by the name it was recorded under.
+    let found = store
+        .latest_run_for_market(&market(), "strategy.py:Strategy")
+        .expect("lookup")
+        .expect("the run");
+    assert_eq!(found.run_id, "run-handed");
+}
+
+#[tokio::test]
+async fn a_strategy_that_fails_fails_its_run_in_its_own_words_and_its_bar_stays_unprocessed() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None);
+    let mut strategy = Scripted::answering(vec![(
+        poll_bar.open_time_ms,
+        Err("ZeroDivisionError: division by zero"),
+    )]);
+    let error = engine
+        .run_with_strategy(&bundle_config("run-raises"), &mut strategy)
+        .await
+        .expect_err("the strategy's failure");
+    assert!(matches!(error, EngineError::Strategy(_)), "{error}");
+    assert_eq!(error.to_string(), "ZeroDivisionError: division by zero");
+
+    let state = store
+        .load_run_state("run-raises")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(
+        state.last_error.as_deref(),
+        Some("ZeroDivisionError: division by zero")
+    );
+    assert_eq!(state.position, PositionState::flat());
+    // The bar it failed on was never watermarked: a restart hands it to the
+    // strategy again.
+    assert_eq!(state.last_processed_open_time_ms, Some(anchor + 60_000));
+    assert!(
+        store
+            .list_order_events("run-raises", 10)
+            .expect("events")
+            .is_empty()
+    );
+    // Nothing is asked of a strategy after it failed, its finish least of
+    // all.
+    assert_eq!(
+        strategy
+            .calls
+            .last()
+            .map(String::as_str)
+            .map(|call| &call[..4]),
+        Some("bar ")
+    );
+}
+
+// ── A run resumed after bars closed while it was stopped ─────────────
+//
+// A strategy keeps its state in memory, so a resumed run warms a new one
+// up. The warm-up replays bars the run had processed; the bars that came
+// in while it was stopped are the loop's, which decides on each. Replayed
+// in the warm-up as well, they reached the strategy twice, and it decided
+// on each from indicators that had already seen the bars after it.
+
+/// A flat run recorded as stopped after `processed`, the second of two
+/// warm-up bars, with the bars `missed` since then at the exchange.
+struct Stopped {
+    anchor: TimestampMs,
+    missed: Vec<Candle>,
+}
+
+fn stopped_run<S: CandleStore + RunJournalStore>(
+    store: &S,
+    cfg: &LiveTradeConfig,
+    stored: usize,
+    missed_closes: &[i64],
+) -> Stopped {
+    let anchor = anchor_ms() - 10 * 60_000;
+    let step = 60_000;
+    let processed: Vec<Candle> = (0..stored)
+        .map(|index| engine_bar(anchor + index as i64 * step, Decimal::from(100)))
+        .collect();
+    store
+        .upsert_candles(&market(), &processed)
+        .expect("seed the bars the run processed");
+    let last = processed.last().expect("a processed bar").open_time_ms;
+    let mut recorded = seeded_open_run_state(cfg, anchor);
+    recorded.position = PositionState::flat();
+    recorded.last_processed_open_time_ms = Some(last);
+    recorded.status = RunStatus::Stopped;
+    store
+        .create_run(&recorded, &RunIdentity::recorded(None, None))
+        .expect("seed the stopped run");
+    let missed = missed_closes
+        .iter()
+        .enumerate()
+        .map(|(index, close)| engine_bar(last + (index as i64 + 1) * step, Decimal::from(*close)))
+        .collect();
+    Stopped { anchor, missed }
+}
+
+#[tokio::test]
+async fn a_resumed_run_hands_its_strategy_each_bar_that_closed_while_it_was_stopped_once() {
+    let tempdir = tempdir().expect("tempdir");
+    a_resumed_run_sees_each_missed_bar_once(&sqlite_store(&tempdir)).await;
+}
+
+async fn a_resumed_run_sees_each_missed_bar_once<S: CandleStore + RunJournalStore>(store: &S) {
+    let cfg = engine_config(ExecutionMode::DryRun, "run-resumed");
+    // Two bars closed while the run was stopped: a rise, then another.
+    let Stopped { anchor, missed } = stopped_run(store, &cfg, 2, &[110, 120]);
+    // The sync a resumed run starts with brings both in before the warm-up.
+    let source = ScriptedMarketData::new(vec![missed.clone()]);
+    let engine = LiveTradeEngine::new(&source, store, store, None);
+    let mut strategy = Scripted::default();
+    let summary = engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("dry run");
+    assert_eq!(summary.processed_bars, 2);
+    assert_eq!(
+        strategy.bars(),
+        [
+            anchor,
+            anchor + 60_000,
+            missed[0].open_time_ms,
+            missed[1].open_time_ms
+        ],
+        "the two bars the run had processed, replayed, then each missed bar once"
+    );
+}
+
+#[tokio::test]
+async fn a_resumed_run_decides_on_a_missed_bar_from_the_bars_before_it_alone() {
+    let tempdir = tempdir().expect("tempdir");
+    a_resumed_run_decides_from_the_bars_before(&sqlite_store(&tempdir)).await;
+}
+
+/// The built-in strategy over the same run: the first missed bar closed
+/// above the bar before it, so it is where the run enters. Warmed up on
+/// both missed bars, the strategy would hold the second one's close as it
+/// decided on the first, see a fall, and enter a bar late at 120.
+async fn a_resumed_run_decides_from_the_bars_before<S: CandleStore + RunJournalStore>(store: &S) {
+    let cfg = engine_config(ExecutionMode::DryRun, "run-resumed-sma");
+    let Stopped { missed, .. } = stopped_run(store, &cfg, 2, &[110, 120]);
+    let source = ScriptedMarketData::new(vec![missed.clone()]);
+    let engine = LiveTradeEngine::new(&source, store, store, None);
+    let summary = run(&engine, &cfg).await.expect("dry run");
+    assert_eq!(
+        (summary.processed_bars, summary.submitted_orders),
+        (2, 1),
+        "one entry, at the first missed bar"
+    );
+    let state = store
+        .load_run_state("run-resumed-sma")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.position.entry_price, Some(Decimal::from(110)));
+    assert_eq!(state.position.entry_time_ms, Some(missed[0].close_time_ms));
+}
+
+#[tokio::test]
+async fn a_resumed_run_warms_up_on_the_newest_bars_it_had_processed_however_many_came_since() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // Five bars processed, three missed, and a warm-up of two bars: the two
+    // newest of the five, not the two newest the store holds.
+    let cfg = LiveTradeConfig {
+        bootstrap_bars: 2,
+        ..engine_config(ExecutionMode::DryRun, "run-resumed-short")
+    };
+    let Stopped { anchor, missed } = stopped_run(&store, &cfg, 5, &[101, 102, 103]);
+    let source = ScriptedMarketData::new(vec![missed.clone()]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None);
+    let mut strategy = Scripted::default();
+    engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("dry run");
+    assert_eq!(
+        strategy.bars(),
+        [
+            anchor + 3 * 60_000,
+            anchor + 4 * 60_000,
+            missed[0].open_time_ms,
+            missed[1].open_time_ms,
+            missed[2].open_time_ms
+        ]
+    );
+}
+
+// ── A strategy in a worker ───────────────────────────────────────────
+//
+// A strategy that answers from a worker process, as a Python strategy
+// does, is one more strategy the engine is handed: each callback crosses
+// to the worker and its answer comes back, and what the engine journals is
+// what it journals of the same strategy run in its own process. The worker
+// here is this build's binary in the synthetic mode, whose session
+// strategy decides as the built-in SMA cross does.
+
+/// How long the run of a strategy in a worker may take before its worker
+/// is killed from outside, at which the run fails: a session has no limit,
+/// and a test's every wait is bounded.
+const SESSION_PATIENCE: Duration = Duration::from_secs(60);
+
+/// Kills the worker `pid` once `SESSION_PATIENCE` has passed, unless it is
+/// dropped first.
+struct Watchdog {
+    done: Option<std::sync::mpsc::Sender<()>>,
+    watching: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn over(pid: u32) -> Self {
+        let (done, waits) = std::sync::mpsc::channel::<()>();
+        let watching = std::thread::spawn(move || {
+            // Hung up on is done; only the time running out kills.
+            if waits.recv_timeout(SESSION_PATIENCE)
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                let pid = pid.to_string();
+                #[cfg(unix)]
+                let (tool, arguments) = ("kill", ["-s", "KILL", pid.as_str()]);
+                #[cfg(windows)]
+                let (tool, arguments) = ("taskkill", ["/F", "/PID", pid.as_str()]);
+                let _ = std::process::Command::new(tool).args(arguments).status();
+            }
+        });
+        Self {
+            done: Some(done),
+            watching: Some(watching),
+        }
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        // Hung up on, the watch ends at once.
+        drop(self.done.take());
+        if let Some(watching) = self.watching.take() {
+            let _ = watching.join();
+        }
+    }
+}
+
+/// A session on a worker of this build's own, in the synthetic mode, whose
+/// strategy is the SMA cross every run here is driven by.
+fn sma_in_a_worker(scratch: &std::path::Path) -> StrategySession {
+    let program = WorkerProgram {
+        path: env!("CARGO_BIN_EXE_quantforge").into(),
+        args: vec![WORKER_COMMAND.into()],
+        env: Vec::new(),
+    };
+    let runtime: Runtime =
+        serde_json::from_str(r#"{"engine":"0.3.0","python":"3.12","packages":{}}"#)
+            .expect("a runtime");
+    let manifest = "format = 1\nentry = \"strategy.py:Hold\"\nengine = \">=0.3.0, <0.4.0\"\n\
+                    python = \"3.12\"\n\n[params]\nfast = 1\nslow = 2\n";
+    let bundle = Bundle::from_files(
+        [
+            ("quantforge.toml", manifest),
+            ("strategy.py", "class Hold:\n    pass\n"),
+        ],
+        &BundleLimits::default(),
+    )
+    .expect("a bundle");
+    let worker = StrategyWorker::start(&program, &WorkerMode::Synthetic { runtime }, scratch)
+        .expect("a started worker");
+    let _watched = Watchdog::over(worker.pid());
+    worker
+        .open(&bundle, &market(), Box::new(|_| {}), &Interrupts::new())
+        .expect("a session")
+}
+
+/// What a run left in its store, every decimal as its text: the client
+/// order IDs alone are left out, which hold a random part and the clock.
+#[derive(Debug, PartialEq)]
+struct Journal {
+    summary: (usize, usize, usize),
+    orders: Vec<String>,
+    trades: Vec<String>,
+    position: String,
+    last_processed_open_time_ms: Option<TimestampMs>,
+    status: RunStatus,
+    execution_mode: ExecutionMode,
+}
+
+/// Six bars after two warm-up bars at 100, handed over three polls, two
+/// bars each: an entry, a hold, an exit, a bar that decides nothing, an
+/// entry and an exit.
+const CLOSES: [i64; 6] = [110, 120, 115, 115, 130, 125];
+
+/// Runs `run_id` on `store`, a new one, over the six bars, which begin at
+/// `anchor`, with the strategy in this process or in a worker, and answers
+/// what it left.
+async fn journal_of<S: CandleStore + RunJournalStore>(
+    store: &S,
+    run_id: &str,
+    anchor: TimestampMs,
+    in_a_worker: bool,
+) -> Journal {
+    let warmup = [
+        engine_bar(anchor, Decimal::from(100)),
+        engine_bar(anchor + 60_000, Decimal::from(100)),
+    ];
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    let bars: Vec<Candle> = CLOSES
+        .iter()
+        .enumerate()
+        .map(|(index, close)| {
+            engine_bar(anchor + (index as i64 + 2) * 60_000, Decimal::from(*close))
+        })
+        .collect();
+    // The sync before the warm-up finds nothing; each poll then finds two
+    // bars, and nothing after them.
+    let source = ScriptedMarketData::new(vec![
+        Vec::new(),
+        bars[0..2].to_vec(),
+        Vec::new(),
+        bars[2..4].to_vec(),
+        Vec::new(),
+        bars[4..6].to_vec(),
+    ]);
+    let engine = LiveTradeEngine::new(&source, store, store, None);
+    let cfg = LiveTradeConfig {
+        max_loops: Some(3),
+        ..engine_config(ExecutionMode::DryRun, run_id)
+    };
+    let summary = if in_a_worker {
+        let scratch = tempdir().expect("a scratch directory");
+        let mut session = sma_in_a_worker(scratch.path());
+        let _watched = Watchdog::over(session.pid());
+        engine
+            .run_with_strategy(&cfg, &mut session)
+            .await
+            .expect("a dry run of a strategy in a worker")
+    } else {
+        run(&engine, &cfg).await.expect("a dry run")
+    };
+
+    let state = store
+        .load_run_state(run_id)
+        .expect("load state")
+        .expect("state");
+    let orders = store
+        .list_order_events(run_id, 100)
+        .expect("events")
+        .into_iter()
+        .map(|mut order| {
+            let client_id = order.client_order_id.take().expect("a client id");
+            assert!(client_id.starts_with("qf-dry-"), "got {client_id}");
+            format!("{order:?}")
+        })
+        .collect();
+    let trades = store
+        .list_closed_trades(run_id, 100)
+        .expect("trades")
+        .iter()
+        .map(|trade| format!("{trade:?}"))
+        .collect();
+    Journal {
+        summary: (
+            summary.processed_bars,
+            summary.submitted_orders,
+            summary.closed_trades,
+        ),
+        orders,
+        trades,
+        position: format!("{:?}", state.position),
+        last_processed_open_time_ms: state.last_processed_open_time_ms,
+        status: state.status,
+        execution_mode: state.execution_mode,
+    }
+}
+
+/// Holds the journal of the strategy run in a worker to the one of the
+/// same strategy run here, each on a store of its own.
+async fn a_worker_strategy_journals_as_the_same_strategy_here<S: CandleStore + RunJournalStore>(
+    here: &S,
+    in_a_worker: &S,
+) {
+    // One stream for both runs: a journal holds its bars' times, and a
+    // clock read for each run would now and then give two streams a minute
+    // apart.
+    let anchor = anchor_ms();
+    let reference = journal_of(here, "run-here", anchor, false).await;
+    // The reference is a run worth comparing with: both entries and both
+    // exits, each a closed trade.
+    assert_eq!(reference.summary, (6, 4, 2));
+    assert_eq!(reference.orders.len(), 4);
+    assert_eq!(reference.trades.len(), 2);
+    assert_eq!(reference.status, RunStatus::Stopped);
+    assert_eq!(reference.position, format!("{:?}", PositionState::flat()));
+
+    let worker = journal_of(in_a_worker, "run-worker", anchor, true).await;
+    assert_eq!(worker, reference);
+}
+
+#[tokio::test]
+async fn a_strategy_in_a_worker_leaves_the_journal_the_same_strategy_leaves_in_process() {
+    let (here, there) = (tempdir().expect("tempdir"), tempdir().expect("tempdir"));
+    a_worker_strategy_journals_as_the_same_strategy_here(
+        &sqlite_store(&here),
+        &sqlite_store(&there),
+    )
+    .await;
+}
+
 /// Runs a dry run of `cfg` that must be refused before it changes the run
 /// `recorded`, and returns the refusal.
 async fn refused_resume<S: CandleStore + RunJournalStore>(
@@ -604,7 +1201,7 @@ async fn refused_resume<S: CandleStore + RunJournalStore>(
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
     let venue = RefusingVenue;
     let engine = LiveTradeEngine::new(&source, store, store, Some(signed(&venue)));
-    let error = engine.run(cfg).await.expect_err("refused to resume");
+    let error = run(&engine, cfg).await.expect_err("refused to resume");
     assert!(matches!(error, EngineError::InvalidConfig(_)), "{error}");
     let run_id = &recorded.run_id;
     assert_eq!(
@@ -726,10 +1323,12 @@ async fn live_mode_without_a_venue_fails_the_run_when_an_order_is_due() {
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
 
     let engine = LiveTradeEngine::new(&source, &store, &store, None);
-    let error = engine
-        .run(&engine_config(ExecutionMode::Live, "run-live-none"))
-        .await
-        .expect_err("missing venue");
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-live-none"),
+    )
+    .await
+    .expect_err("missing venue");
 
     assert!(matches!(error, EngineError::InvalidConfig(_)));
     assert!(
@@ -793,8 +1392,7 @@ async fn live_entry_submits_one_market_order_and_records_venue_reported_quantity
     };
 
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
-    let summary = engine
-        .run(&engine_config(ExecutionMode::Live, "run-live-1"))
+    let summary = run(&engine, &engine_config(ExecutionMode::Live, "run-live-1"))
         .await
         .expect("live run");
     assert_eq!(summary.submitted_orders, 1);
@@ -847,10 +1445,12 @@ async fn live_mode_with_no_target_change_never_touches_the_venue() {
     let venue = RefusingVenue;
 
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
-    let summary = engine
-        .run(&engine_config(ExecutionMode::Live, "run-live-idle"))
-        .await
-        .expect("live run");
+    let summary = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-live-idle"),
+    )
+    .await
+    .expect("live run");
 
     assert_eq!(
         summary,
@@ -890,10 +1490,12 @@ async fn dry_run_entry_persists_the_position_before_surfacing_a_journal_failure(
     let venue = RefusingVenue;
 
     let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
-    let error = engine
-        .run(&engine_config(ExecutionMode::DryRun, "run-journal-fail"))
-        .await
-        .expect_err("journal failure");
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::DryRun, "run-journal-fail"),
+    )
+    .await
+    .expect_err("journal failure");
 
     assert!(matches!(error, EngineError::InvalidState(_)));
     assert!(
@@ -944,7 +1546,7 @@ async fn live_mode_refuses_an_identity_without_an_account_before_any_venue_call(
         identity: RunIdentity::recorded(None, None),
         ..engine_config(ExecutionMode::Live, "run-live-no-account")
     };
-    let error = engine.run(&cfg).await.expect_err("no account");
+    let error = run(&engine, &cfg).await.expect_err("no account");
     assert!(matches!(error, EngineError::InvalidConfig(_)), "{error}");
     assert!(
         error
@@ -982,7 +1584,7 @@ async fn live_mode_refuses_to_resume_a_run_under_an_identity_without_an_account(
     let venue = RefusingVenue;
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
 
-    let error = engine.run(&cfg).await.expect_err("no account");
+    let error = run(&engine, &cfg).await.expect_err("no account");
     assert!(matches!(error, EngineError::InvalidConfig(_)), "{error}");
     assert!(
         error
@@ -1104,10 +1706,12 @@ async fn an_order_filled_as_the_store_fails<S: CandleStore + RunJournalStore>(
     };
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
     let engine = LiveTradeEngine::new(&source, store, store, Some(signed(&venue)));
-    let summary = engine
-        .run(&engine_config(ExecutionMode::Live, "run-store-fails"))
-        .await
-        .expect("a run that waits out the store");
+    let summary = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-store-fails"),
+    )
+    .await
+    .expect("a run that waits out the store");
     assert_eq!(summary.submitted_orders, 1);
     assert_eq!(
         venue.submitted.lock().expect("lock").len(),
@@ -1139,10 +1743,12 @@ async fn an_order_filled_as_the_store_fails<S: CandleStore + RunJournalStore>(
     store.save_run_state(&rewound).expect("the rewound run");
     let replay = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
     let resumed = LiveTradeEngine::new(&replay, store, store, Some(signed(&venue)));
-    let summary = resumed
-        .run(&engine_config(ExecutionMode::Live, "run-store-fails"))
-        .await
-        .expect("the resumed run");
+    let summary = run(
+        &resumed,
+        &engine_config(ExecutionMode::Live, "run-store-fails"),
+    )
+    .await
+    .expect("the resumed run");
     assert_eq!(
         summary.submitted_orders, 0,
         "the position held, not bought again"
@@ -1236,8 +1842,7 @@ async fn a_live_order_whose_position_the_store_refuses_fails_the_run_naming_the_
     };
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
     let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
-    let error = engine
-        .run(&engine_config(ExecutionMode::Live, "run-refused"))
+    let error = run(&engine, &engine_config(ExecutionMode::Live, "run-refused"))
         .await
         .expect_err("a position the store refuses");
     assert_eq!(
@@ -1361,10 +1966,12 @@ async fn a_live_order_event_whose_answer_was_lost_is_looked_for_and_not_journale
     };
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
     let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
-    let summary = engine
-        .run(&engine_config(ExecutionMode::Live, "run-lost-event"))
-        .await
-        .expect("a run whose event landed");
+    let summary = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-event"),
+    )
+    .await
+    .expect("a run whose event landed");
     assert_eq!(summary.submitted_orders, 1);
     assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
     let events = store
@@ -1406,10 +2013,12 @@ async fn a_live_order_event_with_no_id_whose_answer_was_lost_is_left_to_reconcil
     };
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
     let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
-    let error = engine
-        .run(&engine_config(ExecutionMode::Live, "run-lost-unnamed"))
-        .await
-        .expect_err("an event that cannot be found");
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-unnamed"),
+    )
+    .await
+    .expect_err("an event that cannot be found");
     assert_eq!(
         error.to_string(),
         "invalid state: order executed but journaling the order event failed (invalid \
@@ -1450,7 +2059,7 @@ async fn a_closed_trade_whose_answer_was_lost_is_looked_for_and_not_journaled_tw
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
     let venue = RefusingVenue;
     let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
-    let summary = engine.run(&cfg).await.expect("a run whose trade landed");
+    let summary = run(&engine, &cfg).await.expect("a run whose trade landed");
     assert_eq!(summary.closed_trades, 1);
     let trades = store
         .list_closed_trades("run-lost-trade", 10)
@@ -1513,6 +2122,34 @@ mod postgres {
     async fn dry_run_exit_on_resume_sells_journaled_qty_and_writes_closed_trade() {
         if let Some(fresh) = fresh() {
             dry_run_exit_on_resume(&fresh.store).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_strategy_the_engine_is_handed_is_asked_once_a_bar_and_its_answers_are_carried_out() {
+        if let Some(fresh) = fresh() {
+            a_handed_strategy_is_driven(&fresh.store).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_strategy_in_a_worker_leaves_the_journal_the_same_strategy_leaves_in_process() {
+        if let (Some(here), Some(there)) = (fresh(), fresh()) {
+            a_worker_strategy_journals_as_the_same_strategy_here(&here.store, &there.store).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resumed_run_hands_its_strategy_each_bar_that_closed_while_it_was_stopped_once() {
+        if let Some(fresh) = fresh() {
+            a_resumed_run_sees_each_missed_bar_once(&fresh.store).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resumed_run_decides_on_a_missed_bar_from_the_bars_before_it_alone() {
+        if let Some(fresh) = fresh() {
+            a_resumed_run_decides_from_the_bars_before(&fresh.store).await;
         }
     }
 

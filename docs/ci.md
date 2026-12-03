@@ -237,7 +237,8 @@ python3.15`, which runs, in order:
 - **The `quantforge` binary**: `cargo build`, since the tests of the candle
   reader read stores the command line itself wrote, the worker's run
   strategy bundles on its `serve run`, whose workers are the Python of the
-  run, and from its own `backtest --strategy`, whose worker is
+  run, and from its own `backtest --strategy` and `trade run --strategy`,
+  whose worker is
   ([the Python worker](python-worker.md#testing-it)), the client's
   list, get and cancel the jobs of one
   ([the Python client](python-client.md)), those of a submission hold

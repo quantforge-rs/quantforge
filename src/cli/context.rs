@@ -88,6 +88,9 @@ impl AppContext {
         if let Command::Backtest(args) = &cli.command {
             args.check()?;
         }
+        if let Command::Trade { command } = &cli.command {
+            command.check()?;
+        }
 
         // Without a flag or variable, the exchange's own production
         // endpoint, as its registry entry names it.

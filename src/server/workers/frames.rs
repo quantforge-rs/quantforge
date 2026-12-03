@@ -14,6 +14,16 @@
 //! A backtest that ran to its end sends its closed trades in `trades`
 //! frames and its equity curve in `equity` frames, each in order. The
 //! worker then answers `finished` once, and the server kills it.
+//!
+//! A session comes in a job's place, for a strategy an engine outside the
+//! worker drives: `session` names the strategy to build, from the bundle in
+//! `bundle/`, and the worker answers `opened` once it is built. Each `call`
+//! after that is one callback of the strategy, numbered, which the worker
+//! answers with an `answer` of the same number before the next comes: the
+//! position `on_bar` asked for, or nothing. What the strategy writes
+//! meanwhile comes as `log` frames. The session has no last frame: its
+//! host stops the worker when the run is over. A strategy that cannot be
+//! built, or a callback that fails, ends it with `finished`, and why.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -24,6 +34,7 @@ use serde_json::{Map, Value};
 
 use super::config::WorkerMode;
 use super::isolation::Posture;
+use crate::model::{MarketId, TargetPosition, TimestampMs};
 use crate::protocol::bundle::Runtime;
 use crate::protocol::jobs::{JobSubmission, LogLevel};
 use crate::protocol::results::{EquityRow, Metrics, TradeRow};
@@ -31,7 +42,7 @@ use crate::protocol::stream::Bar;
 use crate::protocol::{ErrorBody, ExactDecimal};
 
 /// The frames' own version, which any change to a frame raises.
-const FRAMES: u32 = 5;
+const FRAMES: u32 = 6;
 
 /// The build a server and its workers name in their first frames.
 pub(super) fn build() -> String {
@@ -73,6 +84,56 @@ pub(super) enum ToWorker {
     Job(Box<JobFrame>),
     /// The next run of the job's candles.
     Candles { bars: Vec<Bar> },
+    /// A session, once the worker is ready, in a job's place: a strategy to
+    /// build and to keep, which is then asked one callback at a time.
+    Session(Box<SessionFrame>),
+    /// The next callback of the session's strategy, sent once the one
+    /// before it is answered.
+    Call(CallFrame),
+}
+
+/// What a session's strategy is built from, and the market it is asked
+/// about.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct SessionFrame {
+    /// The market every callback's context names.
+    pub(super) market: MarketId,
+    /// The bundle's entry, `path.py:Class`, as its manifest names it.
+    pub(super) entry: String,
+    /// The module the entry names, as Python imports it: `path`.
+    pub(super) module: String,
+    /// The class the entry names.
+    pub(super) class: String,
+    /// The bundle's parameters, as its manifest gives them.
+    pub(super) params: Map<String, Value>,
+    /// The packages the bundle imports, each with the version its manifest
+    /// pins.
+    pub(super) deps: BTreeMap<String, String>,
+}
+
+/// One callback of a session's strategy.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct CallFrame {
+    /// The callback's number in its session, which its answer repeats.
+    pub(super) seq: u64,
+    /// The engine's state as the callback is handed it.
+    pub(super) now_ms: TimestampMs,
+    pub(super) cash: ExactDecimal,
+    pub(super) position_qty: ExactDecimal,
+    /// Which callback, a bar's with its bar.
+    pub(super) callback: Callback,
+}
+
+/// The callback a `call` frame asks for.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "name", rename_all = "snake_case")]
+pub(super) enum Callback {
+    /// `on_start`.
+    Start,
+    /// `on_bar`, with its bar.
+    Bar { bar: Bar },
+    /// `on_finish`.
+    Finish,
 }
 
 /// What a job runs, but its candles.
@@ -121,8 +182,17 @@ pub(super) enum FromWorker {
     Trades { rows: Vec<TradeFrame> },
     /// The next run of a backtest's equity curve, before `finished`.
     Equity { rows: Vec<EquityFrame> },
-    /// How the job ended.
+    /// How the job ended, or why a session did before its host ended it.
     Finished { outcome: Finished },
+    /// The answer to `session`: its strategy is built, and waits for its
+    /// callbacks.
+    Opened,
+    /// The answer to the `call` numbered `seq`: the position `on_bar` asked
+    /// for, `null` where it asked for none and for the other callbacks.
+    Answer {
+        seq: u64,
+        target: Option<TargetPosition>,
+    },
 }
 
 fn is_zero(count: &u64) -> bool {

@@ -1,9 +1,11 @@
-//! A job's log as a backtest prints it while the job runs, on a server or
-//! in a worker of the command's own: each line as `log:`, with its level
-//! before the text unless it is `info`, and the job's progress at most once
-//! a tenth of its bars. What a job says, its log's lines and why it failed,
-//! is its bundle's to word, and is printed with every control character
-//! written out, so that no job redraws the lines around its own.
+//! What a strategy's worker says, as a command prints it while the worker
+//! runs: a backtest's job, on a server or in a worker of the command's own,
+//! and the session a dry run drives. Each line is printed as `log:`, with
+//! its level before the text unless it is `info`, and a job's progress at
+//! most once a tenth of its bars. What a strategy says, its lines and why
+//! it failed, is its bundle's to word, and is printed with every control
+//! character written out, so that no strategy redraws the lines around its
+//! own.
 
 use quantforge::net::client::LogEvent;
 use quantforge::protocol::jobs::LogLevel;
@@ -13,7 +15,7 @@ use quantforge::protocol::jobs::LogLevel;
 /// starts an escape sequence, `\r` and `\n` for the ones that end a line. A
 /// job that says them would otherwise clear the screen, or write a line of
 /// its own in this command's voice.
-pub(super) fn plain(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn plain(text: &str) -> std::borrow::Cow<'_, str> {
     let drawn = |character: char| character.is_control() && character != '\t';
     if !text.contains(drawn) {
         return text.into();
@@ -29,16 +31,33 @@ pub(super) fn plain(text: &str) -> std::borrow::Cow<'_, str> {
     written.into()
 }
 
+/// One line a strategy wrote, as it is printed: `log:`, its level unless
+/// it is `info`, its text with the control characters written out, and how
+/// much of it its worker cut away, where it cut any.
+pub(crate) fn worded(level: LogLevel, message: &str, dropped_bytes: Option<u64>) -> String {
+    let level = match level {
+        LogLevel::Info => "",
+        LogLevel::Debug => "debug: ",
+        LogLevel::Warning => "warning: ",
+        LogLevel::Error => "error: ",
+        _ => "unknown level: ",
+    };
+    let cut = dropped_bytes
+        .map(|bytes| format!(" [{bytes} more bytes left out]"))
+        .unwrap_or_default();
+    format!("log: {level}{}{cut}", plain(message))
+}
+
 /// How much of a followed log has been printed: progress in tenths, so a
 /// job of any length prints at most eleven progress lines.
 #[derive(Default)]
-pub(super) struct Shown {
+pub(crate) struct Shown {
     tenths: Option<u64>,
 }
 
 impl Shown {
     /// Prints what a followed log said next.
-    pub(super) fn event(&mut self, event: LogEvent) {
+    pub(crate) fn event(&mut self, event: LogEvent) {
         if let Some(line) = self.line(event) {
             println!("{line}");
         }
@@ -47,22 +66,9 @@ impl Shown {
     /// The line that what a followed log said next is printed as, where it
     /// is printed at all: a run that has to know that its output can no
     /// longer be written writes the line itself.
-    pub(super) fn line(&mut self, event: LogEvent) -> Option<String> {
+    pub(crate) fn line(&mut self, event: LogEvent) -> Option<String> {
         match event {
-            LogEvent::Line(line) => {
-                let level = match line.level {
-                    LogLevel::Info => "",
-                    LogLevel::Debug => "debug: ",
-                    LogLevel::Warning => "warning: ",
-                    LogLevel::Error => "error: ",
-                    _ => "unknown level: ",
-                };
-                let cut = line
-                    .dropped_bytes
-                    .map(|bytes| format!(" [{bytes} more bytes left out]"))
-                    .unwrap_or_default();
-                Some(format!("log: {level}{}{cut}", plain(&line.message)))
-            }
+            LogEvent::Line(line) => Some(worded(line.level, &line.message, line.dropped_bytes)),
             LogEvent::Dropped(count) => Some(format!(
                 "log: [{count} earlier lines no longer held by the server]"
             )),

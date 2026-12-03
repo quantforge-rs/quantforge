@@ -22,7 +22,7 @@ use crate::protocol::{ErrorBody, ErrorCode};
 use crate::server::jobs::{Cancel, JobInput, JobLog, JobWorker, WorkerOutcome};
 
 /// How long a worker may take to start and say it is ready.
-const READY_PATIENCE: Duration = Duration::from_secs(10);
+pub(super) const READY_PATIENCE: Duration = Duration::from_secs(10);
 
 /// Why a job failed that found no worker to run on.
 const NO_WORKER: &str = "the server could not start a worker for the job; submit it again";

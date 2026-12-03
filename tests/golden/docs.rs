@@ -340,6 +340,7 @@ fn the_page_names_the_tests_that_hold_the_goldens() {
             "quantforge-py/tests/test_parity.py",
             "quantforge-py/tests/test_cli_backtest.py",
             "quantforge-py/tests/test_worker_jobs.py",
+            "quantforge-py/tests/test_cli_trade.py",
         ]
     );
     for row in &held_by {

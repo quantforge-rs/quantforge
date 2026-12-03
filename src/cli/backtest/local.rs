@@ -41,16 +41,15 @@ use quantforge::server::{
     WorkerMode, WorkerOutcome, WorkerPool, WorkerProgram,
 };
 use quantforge::{
-    Candle, CandleQuery, CandleStore, ENGINE_VERSION, EngineError, JobId, MarketId, TimestampMs,
-    ms_to_rfc3339,
+    Candle, CandleQuery, CandleStore, EngineError, JobId, MarketId, TimestampMs, ms_to_rfc3339,
 };
 use rust_decimal::Decimal;
 
-use super::log::{Shown, plain};
 use super::report;
-use super::strategy::Draft;
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
+use crate::cli::strategy::{Draft, not_a_worker};
+use crate::cli::worker_log::{Shown, plain};
 
 /// How often the run's log is read for what it holds new.
 const POLL: Duration = Duration::from_millis(20);
@@ -144,13 +143,7 @@ async fn run_in_worker(
     })
     .await
     .context("failed to start the strategy's worker")?
-    .with_context(|| {
-        format!(
-            "the Python interpreter {named} did not start as a worker of this build: install \
-             the quantforge-py of this release, {ENGINE_VERSION}, in its environment, or name \
-             the interpreter of an environment that holds it with --python or QF_PYTHON"
-        )
-    })?;
+    .with_context(|| not_a_worker(&named))?;
     let runtime = pool.runtime().with_context(|| {
         format!("the Python interpreter {named} offers no runtime to run a bundle on")
     })?;
