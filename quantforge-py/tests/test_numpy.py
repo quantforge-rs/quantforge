@@ -1077,6 +1077,14 @@ def test_a_mask_a_thread_changes_as_the_view_of_it_is_made_is_refused_and_the_pr
                 {changed}
 
 
+            # A thread asks for the interpreter only once it has waited for
+            # it as long as the switch interval. On a fast machine the call
+            # turns the floats into decimals and comes to the view in less
+            # than the 5 ms that interval is by default, and the thread would
+            # get in only once the call is over. A tenth of a millisecond is
+            # far less than that, and far more than the steps of Python's
+            # code left when the thread is let go.
+            sys.setswitchinterval(0.0001)
             thread = threading.Thread(target=other, daemon=True)
             thread.start()
             np.ma.getmask = says_so
