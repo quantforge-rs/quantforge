@@ -7,6 +7,8 @@
 //! on a strategy built into QuantForge, so that the tests have a job that
 //! ends as a real one will, one, `log`, writes to the job's log, and two,
 //! `escape` and `others`, try what a job that means harm would (`hostile`).
+//! A session is opened with a strategy its bundle's parameters describe
+//! (`session`).
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -18,7 +20,10 @@ use serde_json::{Value, json};
 
 mod given;
 mod hostile;
+mod session;
 mod talk;
+
+pub(super) use self::session::session;
 
 use self::given::{digest, expect};
 use super::backtest::{self, Ended};

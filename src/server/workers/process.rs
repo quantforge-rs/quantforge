@@ -109,7 +109,18 @@ pub(super) fn start(
     let Some(stdin) = process.stdin.as_mut() else {
         return Err(io::Error::other("the worker's input was not opened"));
     };
-    frames::write(stdin, setup)?;
+    if let Err(error) = frames::write(stdin, setup) {
+        // A program that is no worker can be gone before it is written
+        // to: that it stopped, and what it said, is what to report then,
+        // never what its pipe says of a reader that is no longer there.
+        let gone = (error.kind() == io::ErrorKind::BrokenPipe)
+            .then(|| process.stopped(Duration::from_secs(1)))
+            .flatten();
+        return Err(match gone {
+            Some(status) => process.stopped_as_it_started(Some(status)),
+            None => error,
+        });
+    }
     match process.frames.recv_timeout(patience) {
         Ok(Ok(FromWorker::Ready {
             build,
@@ -139,12 +150,7 @@ pub(super) fn start(
         )),
         Err(RecvTimeoutError::Disconnected) => {
             let status = process.stopped(Duration::from_secs(1));
-            let said = process.said(Duration::from_millis(500));
-            Err(io::Error::other(format!(
-                "the worker stopped as it started ({}): {}",
-                status.map_or_else(|| "still running".to_string(), |status| status.to_string()),
-                said.trim()
-            )))
+            Err(process.stopped_as_it_started(status))
         }
     }
 }
@@ -265,6 +271,18 @@ impl Process {
     pub(super) fn said(&self, patience: Duration) -> String {
         let _ = self.stderr_done.recv_timeout(patience);
         self.stderr_tail()
+    }
+
+    /// What is said of a worker that was gone before it was ready: how it
+    /// stopped, where it has, and the end of what it wrote to its standard
+    /// error.
+    fn stopped_as_it_started(&self, status: Option<ExitStatus>) -> io::Error {
+        let said = self.said(Duration::from_millis(500));
+        io::Error::other(format!(
+            "the worker stopped as it started ({}): {}",
+            status.map_or_else(|| "still running".to_string(), |status| status.to_string()),
+            said.trim()
+        ))
     }
 
     fn stderr_tail(&self) -> String {

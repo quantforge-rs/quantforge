@@ -1,8 +1,10 @@
 """The worker a Python bundle runs in, one job each: `python -m
 quantforge_py._worker`, which `quantforge serve run --job-python` starts
-for each of a server's jobs, and `quantforge backtest --strategy --python`
-for a run of its own, with an environment of its own, and hands one job
-over standard input (docs/python-worker.md). Never run by hand. Private."""
+for each of a server's jobs, `quantforge backtest --strategy --python` for
+a run of its own, and `quantforge trade run --strategy --python` for the
+strategy of a dry run, with an environment of its own, and hands one job,
+or one strategy to answer for, over standard input (docs/python-worker.md).
+Never run by hand. Private."""
 
 import os
 import sys

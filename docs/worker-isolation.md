@@ -47,10 +47,15 @@ Only what its job needs:
   directory, `quantforge-jobs-<random>`, in the system's temporary directory
   (`TMPDIR`; `TMP` or `TEMP` on Windows) as it starts, a directory in it for
   each worker, and removes each once its worker has stopped, and its own
-  when the server stops. A server that is killed leaves its directory
-  behind. The bundle is written into `bundle/` as the job starts, every
-  directory and file of it made new: anything standing where it goes, a
-  link above all, fails the job, and nothing is written through it.
+  when the server stops. A directory that cannot be removed at once is
+  tried again for two seconds, then left behind with a warning: on Windows
+  the interpreter of a virtual environment goes a moment after the
+  `python.exe` that started it, which is the one the server killed, and
+  holds its working directory until it has. A server that is killed leaves
+  its directory behind. The bundle is written into `bundle/` as the job
+  starts, every directory and file of it made new: anything standing where
+  it goes, a link above all, fails the job, and nothing is written through
+  it.
 - **An environment with nothing of the server's in it**: only `TMPDIR`
   (`TMP` and `TEMP` on Windows), naming its scratch directory. On macOS,
   CoreFoundation, which a build with PostgreSQL support links, sets one
@@ -88,7 +93,9 @@ time it may use, and was stopped`. `serve run` prints the limits it runs
 with as `job_limits: cpu 600 s, memory 4096 MiB, wall clock 1800 s`.
 
 **A run by the command line has none of the three.** `backtest --strategy
---python` starts its worker with no limit: the worker sets neither
+--python` starts its worker with no limit, and so does `trade run
+--strategy --python`, whose worker answers for a dry run's strategy for as
+long as the bot runs: the worker sets neither
 `RLIMIT_CPU` nor `RLIMIT_AS` on itself and says so, `cpu none, memory
 none`, whatever the system could enforce, and the command kills it only
 when the run is interrupted. A limit the process was started under still
@@ -102,9 +109,10 @@ use, and was stopped`.
 A worker puts its limits and sandbox on itself as it starts, before it reads
 a job and before it has a second thread, and reports what held. `serve run`
 prints it as `worker_isolation:`, with `none` for a guard that does not
-hold, and logs why; `backtest --strategy --python` prints the same line of
-its own worker, whose CPU-time and memory guards are `none` everywhere,
-since its run has no such limit:
+hold, and logs why; `backtest --strategy --python` and `trade run
+--strategy --python` print the same line of their own worker, whose
+CPU-time and memory guards are `none` everywhere, since its run has no
+such limit:
 
 | Guard | Linux | macOS | Windows |
 | --- | --- | --- | --- |
@@ -268,9 +276,14 @@ processes around it. `serve run` never starts its workers in that mode. A
 job of a command's own is held the same way (`own.rs`): a pool started for
 one job with no limit, whose worker reports `cpu none, memory none` and the
 sandbox every worker here has, which starts no worker after its job, and
-whose cancel stops it at once. The
+whose cancel stops it at once. So is a strategy session, one worker asked
+one callback at a time by an engine outside it (`session.rs`): started
+with no limit and the same sandbox, ended by a callback that fails, a
+worker that stops and an operator's interrupt, and gone with its scratch
+directory once its session is. The
 Python package's tests run the Python worker through a real `serve run`,
-and through `backtest --strategy --python`
+through `backtest --strategy --python` and through `trade run --strategy
+--python`
 ([python-worker.md](python-worker.md#testing-it)), bundles that mean harm
 among them ([the threat model](security/remote-execution.md#what-the-tests-show)).
 

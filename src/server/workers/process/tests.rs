@@ -1,11 +1,13 @@
-//! How a worker's stop is read, and how far ahead of its server a worker's
-//! frames are read: no further than a few, however much the worker writes.
+//! How a worker's stop is read, how far ahead of its server a worker's
+//! frames are read, no further than a few however much the worker writes,
+//! and what is said of a program that is gone before it is written to.
 
 use std::os::unix::process::ExitStatusExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::protocol::jobs::LogLevel;
+use crate::server::WorkerMode;
 
 fn signalled(signal: rustix::process::Signal) -> ExitStatus {
     ExitStatus::from_raw(signal.as_raw())
@@ -119,4 +121,36 @@ fn a_workers_frames_are_read_only_a_few_ahead_of_what_its_server_takes() {
     drop(taken);
     let ended = settled(&read, after);
     assert!(ended <= most + taken_bytes, "{ended} bytes read");
+}
+
+/// A program that is no worker can be gone before its first frame is
+/// written to it: one larger than a pipe holds is written until the
+/// program reads, and fails as it goes without reading. What is said is
+/// that it stopped, how, and its own last words, never what a pipe says of
+/// a reader that is gone.
+#[test]
+fn a_worker_gone_before_it_is_written_to_is_said_to_have_stopped_as_it_started() {
+    let parent = tempfile::tempdir().expect("a directory");
+    let scratch = parent.path().join("scratch");
+    std::fs::create_dir(&scratch).expect("a scratch directory");
+    let program = WorkerProgram {
+        path: PathBuf::from("/bin/sh"),
+        args: ["-c", "echo 'no worker here' >&2; exit 3"]
+            .map(std::ffi::OsString::from)
+            .to_vec(),
+        env: Vec::new(),
+    };
+    let setup = ToWorker::Setup {
+        build: "x".repeat(1 << 20),
+        mode: WorkerMode::python(),
+        cpu_secs: None,
+        memory_bytes: None,
+    };
+    let error = start(&program, &setup, scratch.clone(), Duration::from_secs(30))
+        .expect_err("a worker that is none");
+    assert_eq!(
+        error.to_string(),
+        "the worker stopped as it started (exit status: 3): no worker here"
+    );
+    assert!(!scratch.exists(), "its scratch directory was left");
 }

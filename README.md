@@ -283,13 +283,27 @@ cargo run -- trade run --symbol BTCUSDT --interval 1m --run-id btc-sma-dry
 
 # act at once on what the warm-up decided, instead of waiting for the next signal
 cargo run -- trade run --symbol BTCUSDT --interval 1m --bootstrap-enter
+
+# a Python strategy in place of the built-in one, in dry-run
+cargo run -- trade run --symbol BTCUSDT --interval 1m \
+  --strategy tests/fixtures/golden/sma_cross.py \
+  --entry sma_cross.py:SmaCross --params fast=20,slow=50 \
+  --python quantforge-py/.venv/bin/python
 ```
 
 - A new run downloads the last `--bootstrap-bars` (300) closed bars and
   replays them through the strategy before it acts.
 - Without `--run-id` every command starts a new run with a flat position.
 - A run resumes only under the market, strategy, parameters, mode,
-  environment and account it started with.
+  environment and account it started with. It replays the last bars it had
+  decided on, then decides once on each bar that closed while it was
+  stopped.
+- A Python strategy (`--strategy`, as for [`backtest`](#-python-strategies))
+  runs in dry-run only: the bot's engine stays in the command and asks the
+  strategy, in a worker that is the interpreter `--python` names, for a
+  decision on each closed bar. The run is recorded under the strategy's
+  entry and its bundle's code hash, and resumes only under that bundle.
+  `--mode live` beside `--strategy` is refused.
 
 Live trading, on the Binance Spot testnet first:
 
@@ -838,6 +852,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | --- | --- | --- |
 | Candles | real | real |
 | Orders | none: the engine is built without a trading connector | real spot market orders |
+| Strategy | the built-in one, or a Python one with `--strategy` | the built-in one |
 | Needs | nothing | `--mode live`, credentials, and a confirmation |
 
 - **Confirmation** is `--yes`, or a typed `yes` at the prompt an interactive

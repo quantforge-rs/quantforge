@@ -89,6 +89,49 @@ impl PositionState {
     }
 }
 
+/// The strategy a run is recorded with: the name the run is found by,
+/// [`BotRunState::strategy_name`], and the configuration a resumed run must
+/// have been recorded with, [`BotRunState::strategy_config`]. An engine
+/// drives whatever strategy it is handed; this is what it writes of it.
+///
+/// Both are a storage contract: a run resumes only under the name and the
+/// configuration it was recorded with, value for value, so a change of
+/// either's form strands every stored run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunStrategy {
+    pub name: String,
+    pub config: serde_json::Value,
+}
+
+impl RunStrategy {
+    /// A Python strategy bundle: named by its entry, as
+    /// `sma_cross.py:SmaCross`, and configured by that entry, its
+    /// parameters and its code hash, the SHA-256 of every file it holds,
+    /// its manifest among them. As `state_json` holds it:
+    ///
+    /// ```text
+    /// {"code_hash":"sha256:…","entry":"sma_cross.py:SmaCross","kind":"python","params":{"fast":20,"slow":50}}
+    /// ```
+    ///
+    /// So a run is resumed only by the bundle that started it: other code
+    /// or other parameters are another configuration.
+    pub fn python_bundle(
+        entry: &str,
+        code_hash: &str,
+        params: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        Self {
+            name: entry.to_string(),
+            config: serde_json::json!({
+                "kind": "python",
+                "entry": entry,
+                "params": params,
+                "code_hash": code_hash,
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BotRunState {
     pub run_id: String,
@@ -130,5 +173,35 @@ mod tests {
         let error = serde_json::from_value::<BotRunState>(json)
             .expect_err("state without execution_mode must not load");
         assert!(error.to_string().contains("execution_mode"), "got {error}");
+    }
+
+    // What a run records of a Python bundle is a storage contract: the text
+    // below is what `state_json` holds of it, and what a resume compares.
+    #[test]
+    fn a_python_bundle_is_recorded_by_its_entry_with_its_params_and_code_hash() {
+        let mut params = serde_json::Map::new();
+        params.insert("slow".to_string(), 50.into());
+        params.insert("fast".to_string(), 20.into());
+        let hash = format!("sha256:{}", "ab".repeat(32));
+        let recorded = RunStrategy::python_bundle("sma_cross.py:SmaCross", &hash, params.clone());
+        assert_eq!(recorded.name, "sma_cross.py:SmaCross");
+        assert_eq!(
+            recorded.config.to_string(),
+            format!(
+                r#"{{"code_hash":"{hash}","entry":"sma_cross.py:SmaCross","kind":"python","params":{{"fast":20,"slow":50}}}}"#
+            )
+        );
+        // Other code under the same entry and parameters is another
+        // configuration, and so are other parameters.
+        let other_code = format!("sha256:{}", "cd".repeat(32));
+        assert_ne!(
+            RunStrategy::python_bundle("sma_cross.py:SmaCross", &other_code, params.clone()).config,
+            recorded.config
+        );
+        assert_ne!(
+            RunStrategy::python_bundle("sma_cross.py:SmaCross", &hash, serde_json::Map::new())
+                .config,
+            recorded.config
+        );
     }
 }

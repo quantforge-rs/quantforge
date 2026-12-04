@@ -71,8 +71,11 @@
 //!   routes, the history they serve from the selected store, and how it
 //!   stops ([`server::serve`]); the worker processes that run a strategy
 //!   bundle ([`server::WorkerPool`]), one of which `quantforge backtest
-//!   --strategy` starts for a run of its own; and [`server::read_signal`],
-//!   which reads an alert's body into the model's signal.
+//!   --strategy` starts for a run of its own, and the worker that answers
+//!   for a strategy alone, one callback at a time
+//!   ([`server::StrategySession`]), which `quantforge trade run --strategy`
+//!   hands the live engine; and [`server::read_signal`], which reads an
+//!   alert's body into the model's signal.
 //! - [`net`] — the client of a server's routes ([`net::client::RemoteClient`]),
 //!   which `quantforge backtest --remote` runs a bundle through.
 //!
@@ -87,7 +90,7 @@
 //! | `quantforge data validate` | [`validate_candles`] |
 //! | `quantforge backtest` | [`BacktestEngine`] |
 //! | `quantforge backtest --strategy` | [`server::WorkerPool`], whose worker runs the engine |
-//! | `quantforge trade run` | [`LiveTradeEngine`] |
+//! | `quantforge trade run` | [`LiveTradeEngine`], which drives the built-in strategy or, with `--strategy`, a [`server::StrategySession`] |
 //! | `quantforge serve run` | [`server::serve`] |
 //! | `quantforge backtest --remote` | [`net::client::RemoteClient`] |
 //!
@@ -186,12 +189,12 @@ pub use model::{
     Interval, JobId, JobOutcome, JobPhase, JobRecord, KeyFingerprint, KlineRequest, LegacyRun,
     MarketCoverage, MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance,
     OrderQueryRequest, OrderStatus, PackedSegment, PositionState, ProvenanceRecord, ResultHash,
-    RunIdentity, RunStatus, SchemaMigration, SegmentHash, SegmentPlan, SegmentRef, SegmentRefresh,
-    SegmentTip, Side, StoreActivation, StoreId, StoreIdentity, StoredResult, Symbol, SymbolRules,
-    TargetPosition, TimestampMs, TransferRecord, TransferState, ValidationIssue, ValidationReport,
-    Venue, VenueAccountId, VenueOrderId, VenueTradeId, decimal_from_f64, decimal_to_f64,
-    describe_account, describe_environment, ms_to_rfc3339, now_utc_ms, parse_rfc3339_to_ms,
-    round_down_to_step, validate_candles,
+    RunIdentity, RunStatus, RunStrategy, SchemaMigration, SegmentHash, SegmentPlan, SegmentRef,
+    SegmentRefresh, SegmentTip, Side, StoreActivation, StoreId, StoreIdentity, StoredResult,
+    Symbol, SymbolRules, TargetPosition, TimestampMs, TransferRecord, TransferState,
+    ValidationIssue, ValidationReport, Venue, VenueAccountId, VenueOrderId, VenueTradeId,
+    decimal_from_f64, decimal_to_f64, describe_account, describe_environment, ms_to_rfc3339,
+    now_utc_ms, parse_rfc3339_to_ms, round_down_to_step, validate_candles,
 };
 
 /// The seams. An out-of-tree exchange or storage backend implements the

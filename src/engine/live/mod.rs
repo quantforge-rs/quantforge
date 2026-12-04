@@ -5,6 +5,14 @@
 //! owns run-state identity and resume checks. Only [`LiveTradeConfig`],
 //! [`LiveTradeEngine`], [`LiveTradeSummary`] and [`FillJournal`], which
 //! `trade close` writes through too, leave this namespace.
+//!
+//! The engine drives whatever [`Strategy`] its caller hands it
+//! ([`LiveTradeEngine::run_with_strategy`]): one built into the crate, or
+//! one that answers from a worker process, as a Python strategy does. It
+//! asks the strategy for a decision on each closed bar and acts on what it
+//! answers, and nothing else of the strategy reaches it: what a run
+//! records of its strategy is the caller's to say
+//! ([`LiveTradeConfig::strategy`]).
 
 mod execution;
 mod record;
@@ -15,8 +23,8 @@ pub use record::FillJournal;
 
 use crate::EngineError;
 use crate::{
-    BuiltInStrategyConfig, CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity,
-    RunJournalStore, RunStatus, SignedConnectors, now_utc_ms,
+    CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity, RunJournalStore,
+    RunStatus, RunStrategy, SignedConnectors, Strategy, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
@@ -25,7 +33,10 @@ use tracing::warn;
 #[derive(Clone, Debug)]
 pub struct LiveTradeConfig {
     pub market: MarketId,
-    pub strategy: BuiltInStrategyConfig,
+    /// What the run records of the strategy that drives it: a new run is
+    /// recorded with this name and configuration, and a resumed one must
+    /// have been.
+    pub strategy: RunStrategy,
     pub execution_mode: ExecutionMode,
     /// The identity a new run records, and the one a resumed run must
     /// have been recorded with: the store's environment and, in live
@@ -77,7 +88,24 @@ impl<'a> LiveTradeEngine<'a> {
         }
     }
 
-    pub async fn run(&self, cfg: &LiveTradeConfig) -> Result<LiveTradeSummary, EngineError> {
+    /// Runs `strategy` on `cfg.market` until the loop ends: the run created
+    /// or resumed under what `cfg` records of it, the strategy warmed up on
+    /// the bars it was handed before, then asked on each bar that closes,
+    /// and what it answers carried out in `cfg.execution_mode`. The
+    /// strategy is the caller's, built before the run is recorded: the
+    /// engine never learns how.
+    ///
+    /// That `cfg.strategy` describes `strategy` is the caller's to see to
+    /// as well. A resumed run is compared with what `cfg` records of its
+    /// strategy, never with the strategy handed over: a caller that pairs
+    /// one strategy with another's record resumes that run, and the
+    /// position it holds, under other logic. Build both from one source,
+    /// as `trade run` does.
+    pub async fn run_with_strategy(
+        &self,
+        cfg: &LiveTradeConfig,
+        strategy: &mut dyn Strategy,
+    ) -> Result<LiveTradeSummary, EngineError> {
         let mut summary = LiveTradeSummary::default();
         let mut run_state = self.load_or_create_run_state(cfg)?;
         let rules = self
@@ -96,10 +124,8 @@ impl<'a> LiveTradeEngine<'a> {
                 "exchange reported no min-notional rule; the notional pre-trade check is disabled"
             );
         }
-        let mut strategy = cfg.strategy.build()?;
-
         let result = self
-            .run_inner(cfg, &rules, &mut run_state, strategy.as_mut(), &mut summary)
+            .run_inner(cfg, &rules, &mut run_state, strategy, &mut summary)
             .await;
 
         match result {

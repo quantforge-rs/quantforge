@@ -34,10 +34,8 @@ impl<'a> LiveTradeEngine<'a> {
                 .clone()
                 .unwrap_or_else(|| format!("qf-{}", Uuid::new_v4().simple())),
             market: cfg.market.clone(),
-            strategy_name: cfg.strategy.strategy_name().to_string(),
-            strategy_config: serde_json::to_value(&cfg.strategy).map_err(|err| {
-                EngineError::InvalidConfig(format!("failed to serialize strategy config: {err}"))
-            })?,
+            strategy_name: cfg.strategy.name.clone(),
+            strategy_config: cfg.strategy.config.clone(),
             execution_mode: cfg.execution_mode,
             status: RunStatus::Starting,
             last_processed_open_time_ms: None,
@@ -83,7 +81,10 @@ fn apply_identity_check(
 ///
 /// A run's market, strategy, and execution mode are part of its identity: a
 /// position accumulated under one must never be silently adopted by another
-/// (a dry-run position leaking into live trading being the worst case).
+/// (a dry-run position leaking into live trading being the worst case). The
+/// strategy is the one the run recorded, by name and by configuration: for
+/// a strategy bundle the configuration holds its code hash, so other code
+/// is another strategy.
 fn apply_resume_checks(existing: &BotRunState, cfg: &LiveTradeConfig) -> Result<(), EngineError> {
     if existing.market != cfg.market {
         return Err(EngineError::InvalidConfig(format!(
@@ -99,23 +100,19 @@ fn apply_resume_checks(existing: &BotRunState, cfg: &LiveTradeConfig) -> Result<
         )));
     }
 
-    let strategy_name = cfg.strategy.strategy_name();
-    if existing.strategy_name != strategy_name {
+    if existing.strategy_name != cfg.strategy.name {
         return Err(EngineError::InvalidConfig(format!(
             "run {} was recorded with strategy {}, but this invocation uses {}; \
              refusing to resume",
-            existing.run_id, existing.strategy_name, strategy_name
+            existing.run_id, existing.strategy_name, cfg.strategy.name
         )));
     }
 
-    let strategy_config = serde_json::to_value(&cfg.strategy).map_err(|err| {
-        EngineError::InvalidConfig(format!("failed to serialize strategy config: {err}"))
-    })?;
-    if existing.strategy_config != strategy_config {
+    if existing.strategy_config != cfg.strategy.config {
         return Err(EngineError::InvalidConfig(format!(
             "run {} was recorded with strategy config {}, but this invocation uses {}; \
-             refusing to resume so its position is not driven by different parameters",
-            existing.run_id, existing.strategy_config, strategy_config
+             refusing to resume so its position is not driven by different code or parameters",
+            existing.run_id, existing.strategy_config, cfg.strategy.config
         )));
     }
 
@@ -147,7 +144,7 @@ mod tests {
     use super::*;
     use crate::{
         BuiltInStrategyConfig, Environment, ExchangeId, ExecutionMode, Interval, KeyFingerprint,
-        MarketId, Symbol, VenueAccountId, VenueOrderId,
+        MarketId, RunStrategy, Symbol, VenueAccountId, VenueOrderId,
     };
     use rust_decimal::Decimal;
     use std::str::FromStr;
@@ -186,7 +183,9 @@ mod tests {
     fn config(execution_mode: ExecutionMode) -> LiveTradeConfig {
         LiveTradeConfig {
             market: market(),
-            strategy: BuiltInStrategyConfig::SmaCross { fast: 20, slow: 50 },
+            strategy: BuiltInStrategyConfig::SmaCross { fast: 20, slow: 50 }
+                .run_strategy()
+                .expect("a record"),
             execution_mode,
             identity: RunIdentity::recorded(None, None),
             quote_order_qty: Decimal::from(100),
@@ -250,6 +249,59 @@ mod tests {
             .expect_err("parameter mismatch");
         assert!(matches!(error, EngineError::InvalidConfig(_)));
         assert!(error.to_string().contains("strategy config"), "got {error}");
+    }
+
+    /// A run a Python bundle started, as `python_bundle` records it.
+    fn bundle(code: &str) -> RunStrategy {
+        let mut params = serde_json::Map::new();
+        params.insert("fast".to_string(), 20.into());
+        RunStrategy::python_bundle(
+            "sma_cross.py:SmaCross",
+            &format!("sha256:{}", code.repeat(32)),
+            params,
+        )
+    }
+
+    #[test]
+    fn resume_refuses_a_bundle_of_other_code_and_takes_the_one_that_started_the_run() {
+        let recorded = bundle("ab");
+        let mut existing = run_state();
+        existing.strategy_name = recorded.name.clone();
+        existing.strategy_config = recorded.config.clone();
+        let same = LiveTradeConfig {
+            strategy: bundle("ab"),
+            ..config(ExecutionMode::DryRun)
+        };
+        apply_resume_checks(&existing, &same).expect("the same bundle");
+
+        // The same entry and parameters over other files: another code hash.
+        let edited = LiveTradeConfig {
+            strategy: bundle("cd"),
+            ..config(ExecutionMode::DryRun)
+        };
+        let error = apply_resume_checks(&existing, &edited).expect_err("other code");
+        assert!(matches!(error, EngineError::InvalidConfig(_)));
+        let said = error.to_string();
+        assert!(
+            said.contains(&format!("sha256:{}", "ab".repeat(32)))
+                && said.contains(&format!("sha256:{}", "cd".repeat(32))),
+            "got {said}"
+        );
+        assert!(
+            said.ends_with(
+                "refusing to resume so its position is not driven by different code or parameters"
+            ),
+            "got {said}"
+        );
+
+        // A run the built-in strategy started is not a bundle's to resume.
+        let error =
+            apply_resume_checks(&run_state(), &same).expect_err("a built-in strategy's run");
+        assert_eq!(
+            error.to_string(),
+            "invalid configuration: run run-1 was recorded with strategy sma_cross, but this \
+             invocation uses sma_cross.py:SmaCross; refusing to resume"
+        );
     }
 
     #[test]

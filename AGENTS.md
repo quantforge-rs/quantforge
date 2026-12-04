@@ -214,14 +214,19 @@ boundary below is held by a test.
   exceptions are in the code.
 - **Python runs in a worker process, never in the binary**
   (`tests/e2e/local.rs`): the crate has no PyO3 and no `python` feature.
-  `serve run --job-python` and `backtest --strategy --python` start the
-  interpreter of an environment that holds `quantforge-py` of the same
-  build, and hand it a bundle's files and candles: never a store, a URL or
-  a credential (`docs/python-worker.md`).
+  `serve run --job-python`, `backtest --strategy --python` and `trade run
+  --strategy --python` start the interpreter of an environment that holds
+  `quantforge-py` of the same build, and hand it a bundle's files and
+  candles: never a store, a URL or a credential (`docs/python-worker.md`).
+  `trade run` keeps the live engine in the binary, and asks its worker one
+  callback at a time (`server::StrategySession`).
 - `#![forbid(unsafe_code)]` and `#![deny(missing_debug_implementations)]`:
   every public type has `Debug`, and a struct that holds `&dyn` ports
   implements it by hand with `finish_non_exhaustive()`.
 - Engines share one shape: `XConfig`, `XEngine`, `XResult` or `XSummary`.
+  The live engine drives the strategy its caller built
+  (`run_with_strategy`), and records what `LiveTradeConfig::strategy` says
+  of it: a `RunStrategy`, whose form is a storage contract.
   `pub(crate)` items such as `sync_market_range` serve data sync and live
   trading alike: a change there reaches live trading.
 - Candle strategies are Spot-only. Futures automation is driven by alerts
@@ -252,8 +257,10 @@ boundary below is held by a test.
   `"Buy"`, `"BinanceSpot"`). Columns hold the wire form and `state_json` the
   serde tokens. Never add `#[serde(rename_all)]` or a serde-via-string impl
   to these enums.
-- **Closed bars only.** A strategy never sees a partial bar, and `data sync`
-  stores settled candles only.
+- **Closed bars only, each once.** A strategy never sees a partial bar or
+  the same bar twice, and `data sync` stores settled candles only. A
+  resumed run's warm-up replays the stored bars up to the last one it
+  decided on, never the ones that closed since.
 - **A backtest is a pure function** of its configuration, candles and
   strategy: no clock, no randomness, no I/O. A target produced on bar N
   fills at bar N+1's open. The `engine::backtest` module docs state the
@@ -278,7 +285,8 @@ Never weaken any of these.
    userinfo.
 3. **Resume checks** (`src/engine/live/state.rs`): a run is not resumed when
    its market, strategy name, configuration, execution mode, environment or
-   account differ, or when it is a legacy run. A dry-run position never
+   account differ, or when it is a legacy run. A Python strategy's
+   configuration holds its bundle's code hash. A dry-run position never
    leaks into live trading.
 4. Every operator mutation (`trade close`, `monitor cancel-order`,
    `monitor close-position`) is gated on `--yes`; without it the command
@@ -297,6 +305,10 @@ Never weaken any of these.
    symbol, and decides every refusal before its first request.
 9. Client order IDs stay at 36 characters or fewer.
 10. Missing exchange rules degrade loudly, with a warning, never silently.
+11. **A Python strategy trades in dry-run only**, until QUA-460 opens the
+    live gates to one: `--mode live` beside `--strategy` is refused before
+    anything is opened, and its engine is handed no signed connectors. Its
+    worker answers a position or nothing, and never holds a credential.
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:
@@ -418,9 +430,10 @@ imports as `quantforge_py`; `docs/python-package.md` is its page.
   it reads the crate: the public fields of the structs it binds, the
   `Display` text of the errors it raises verbatim, the protocol's error
   codes and job states, a server's start lines and the wording of its
-  routes' refusals, what `backtest --strategy` prints and refuses with, the
-  result, segment and bundle formats, and several pages under `docs/`. After a change to any of those, run
-  `scripts/python-package-check.sh`.
+  routes' refusals, what `backtest --strategy` and `trade run --strategy`
+  print and refuse with, the journal a dry run leaves, the result, segment
+  and bundle formats, and several pages under `docs/`. After a change to
+  any of those, run `scripts/python-package-check.sh`.
 - Values cross exactly: amounts are `decimal.Decimal` both ways, a `float`
   is a `TypeError`, and nothing is rounded.
 - A file added under `quantforge-py/` joins the `layout` in
@@ -457,7 +470,8 @@ where action is needed.
   digits, and read the added lines for such pairs before the first push.
 - In `data sync`, `trade run` and `monitor watch`, Ctrl-C is seen only
   during a sleep and SIGTERM is not handled; `serve run` handles both at all
-  times. `--max-loops` exists so that tests can bound those loops.
+  times. `--max-loops` exists so that tests can bound those loops. A Python
+  strategy's callback that has not answered is ended by Ctrl-C too.
 
 ## Pointers
 

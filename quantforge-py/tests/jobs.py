@@ -143,6 +143,46 @@ def here(
     )
 
 
+def traded(
+    place, scratch: pathlib.Path, exchange, *arguments, python=None, variables=None
+) -> subprocess.CompletedProcess:
+    """`quantforge trade run --symbol BTCUSDT` with `arguments`, run in the
+    place's directory on the place's store against `exchange`: a dry run by
+    the command line, its engine in the command and a Python strategy's
+    worker this interpreter, or the one `python` names, or none where
+    `python` is `False`. The worker's scratch directory is made in
+    `scratch`, and `variables` are more of the command's environment. It is
+    not held to succeeding."""
+    environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+    environment.update(place.variables)
+    environment.update(variables or {})
+    for variable in ("TMPDIR", "TMP", "TEMP"):
+        environment[variable] = str(scratch)
+    command = [
+        str(stores.binary()),
+        "--log-level",
+        "error",
+        "--base-url",
+        exchange.base_url,
+        "trade",
+        "run",
+        "--symbol",
+        "BTCUSDT",
+    ]
+    if python is not False:
+        command += ["--python", str(python or sys.executable)]
+    return subprocess.run(
+        [*command, *arguments],
+        cwd=place.directory,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=PATIENCE,
+    )
+
+
 def canonical_tar(files: dict[str, bytes]) -> bytes:
     """The canonical tar of a bundle's files, as the bundle spec writes it."""
     out = bytearray()

@@ -44,6 +44,12 @@ impl<'a> Reporter<'a> {
         self.send(&FromWorker::Progress { bars_done });
     }
 
+    /// Says `frame`, as a session says its answers between the lines its
+    /// strategy writes.
+    pub(super) fn say(&mut self, frame: &FromWorker) {
+        self.send(frame);
+    }
+
     fn send(&mut self, frame: &FromWorker) {
         if !self.lost && frames::write(&mut self.output, frame).is_err() {
             self.lost = true;

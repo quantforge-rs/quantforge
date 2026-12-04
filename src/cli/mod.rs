@@ -19,8 +19,10 @@ mod monitor;
 mod serve;
 mod storage_args;
 mod store;
+mod strategy;
 mod trade;
 pub(crate) mod worker;
+mod worker_log;
 
 use context::AppContext;
 
@@ -48,6 +50,9 @@ pub(crate) fn parse() -> Cli {
         error.exit();
     }
     if let Some(error) = backtest::refuse_stray_python(&mut command(), &matches) {
+        error.exit();
+    }
+    if let Some(error) = trade::refuse_stray_python(&mut command(), &matches) {
         error.exit();
     }
     let mut cli =

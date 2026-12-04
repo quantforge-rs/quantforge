@@ -131,31 +131,105 @@ def kline(index: int, close: str, *, trades: int = 100, volume: str = "0.1723500
     ]
 
 
+def trading_rules(symbol: str) -> dict:
+    """A symbol's trading rules as Binance writes them in `exchangeInfo`:
+    quantities in steps of 0.00001, and orders of 5 of the quote asset or
+    more."""
+    return {
+        "timezone": "UTC",
+        "serverTime": NOON,
+        "rateLimits": [],
+        "exchangeFilters": [],
+        "symbols": [
+            {
+                "symbol": symbol,
+                "status": "TRADING",
+                "baseAsset": symbol[:3],
+                "quoteAsset": symbol[3:],
+                "orderTypes": ["LIMIT", "MARKET"],
+                "quoteOrderQtyMarketAllowed": True,
+                "isSpotTradingAllowed": True,
+                "filters": [
+                    {
+                        "filterType": "PRICE_FILTER",
+                        "minPrice": "0.01000000",
+                        "maxPrice": "1000000.00000000",
+                        "tickSize": "0.01000000",
+                    },
+                    {
+                        "filterType": "LOT_SIZE",
+                        "minQty": "0.00001000",
+                        "maxQty": "9000.00000000",
+                        "stepSize": "0.00001000",
+                    },
+                    {
+                        "filterType": "MARKET_LOT_SIZE",
+                        "minQty": "0.00000000",
+                        "maxQty": "141.67845966",
+                        "stepSize": "0.00000000",
+                    },
+                    {
+                        "filterType": "NOTIONAL",
+                        "minNotional": "5.00000000",
+                        "applyMinToMarket": True,
+                        "maxNotional": "9000000.00000000",
+                        "applyMaxToMarket": False,
+                        "avgPriceMins": 5,
+                    },
+                ],
+            }
+        ],
+    }
+
+
 class Exchange:
     """A Binance Spot that answers on this machine: `GET /api/v3/klines`
     with the klines it was given for a symbol and an interval, as the real
-    one pages them, and nothing else."""
+    one pages them, `GET /api/v3/exchangeInfo` with a symbol's trading
+    rules where it was made with `rules`, and nothing else.
 
-    def __init__(self, klines: dict[tuple[str, str], list[list]]):
+    It shows every kline it has, unless `shows` says how many of a market's
+    oldest it shows: an exchange in whose time the rest have not closed yet.
+    Each time a request finds none, it then shows as many as the next of
+    `reveals` says, so that a command that polls it finds more bars at each
+    poll, the same ones on every run."""
+
+    def __init__(self, klines: dict[tuple[str, str], list[list]], *, rules: bool = False):
         self.klines = klines
+        self.rules = rules
         # How many klines each answer held, in the order they were asked for.
         self.answers = []
+        # The path of every request, in the order they came.
+        self.requests = []
+        self.shows = None
+        self.reveals = []
         exchange = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 url = urllib.parse.urlsplit(self.path)
                 asked = dict(urllib.parse.parse_qsl(url.query))
+                exchange.requests.append(url.path)
+                if url.path == "/api/v3/exchangeInfo" and exchange.rules:
+                    self.answer(trading_rules(asked["symbol"]))
+                    return
                 if url.path != "/api/v3/klines":
                     self.send_error(404)
                     return
-                rows = exchange.klines.get((asked["symbol"], asked["interval"]), [])
+                rows = sorted(exchange.klines.get((asked["symbol"], asked["interval"]), []))
+                if exchange.shows is not None:
+                    rows = rows[: exchange.shows]
                 first = int(asked.get("startTime", -(2**63)))
                 last = int(asked.get("endTime", 2**63 - 1))
-                page = [row for row in sorted(rows) if first <= row[0] <= last]
+                page = [row for row in rows if first <= row[0] <= last]
                 page = page[: int(asked.get("limit", 500))]
                 exchange.answers.append(len(page))
-                body = json.dumps(page).encode()
+                if not page and exchange.reveals:
+                    exchange.shows = exchange.reveals.pop(0)
+                self.answer(page)
+
+            def answer(self, value):
+                body = json.dumps(value).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))

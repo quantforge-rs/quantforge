@@ -8,11 +8,14 @@ user's machine: a bundle that runs locally runs on the server, and makes
 the same trades. `quantforge backtest --strategy <path> --python
 <interpreter>` runs a strategy in the same worker on the machine the
 command runs on, with the command in the server's place
-([a run by the command line](#a-run-by-the-command-line)). This page says
-what a worker's host needs, how a job runs, what a bundle may import, what
-a job's log holds, how a job fails, and what a worker keeps from its
-server. [worker-isolation.md](worker-isolation.md) is the process every
-worker runs in, its limits and its sandbox.
+([a run by the command line](#a-run-by-the-command-line)), and `quantforge
+trade run --strategy <path> --python <interpreter>` starts one for the
+strategy of a dry run, whose engine stays in the command
+([a dry run by the command line](#a-dry-run-by-the-command-line)). This
+page says what a worker's host needs, how a job runs, what a bundle may
+import, what a job's log holds, how a job fails, and what a worker keeps
+from its server. [worker-isolation.md](worker-isolation.md) is the process
+every worker runs in, its limits and its sandbox.
 
 ## The environment
 
@@ -237,9 +240,14 @@ bundle's strategy imported, held to the rules and built
 (`quantforge_py/_runtime.py`), then driven by the engine through the
 adapter, and a failure worded with its traceback (`quantforge-py/src/runtime.rs`).
 It runs in the worker (`quantforge-py/src/worker.rs`), and the worker has
-two hosts: a server, which starts one for each job, and the command line,
-which starts one for a run of its own. It needs neither a store nor a
-credential: a host hands it a bundle's files and candles.
+three hosts: a server, which starts one for each job, and the command line
+twice, which starts one for a backtest of its own and one for the strategy
+of a dry run. For a job the engine runs in the worker, over the candles the
+job came with; for a dry run the engine is the command's, and the worker
+answers one callback of the strategy at a time
+(`quantforge-py/src/session.rs`), through the same adapter. It needs
+neither a store nor a credential: a host hands it a bundle's files and
+candles.
 
 ## A run by the command line
 
@@ -349,6 +357,137 @@ its standard input has ended, as a server's does, and its scratch
 directory, `quantforge-jobs-<random>` in the system's temporary directory,
 with the copy of the bundle in it, stays until it is removed.
 
+## A dry run by the command line
+
+`quantforge trade run --strategy <path> --python <interpreter>` runs the
+bot on a Python strategy, in dry-run: real candles as they close, and no
+order sent. The interpreter and the bundle are those of
+[a run by the command line](#a-run-by-the-command-line), and so is the
+worker. What differs is where the engine is:
+
+```bash
+quantforge trade run --symbol BTCUSDT --python .venv/bin/python \
+  --strategy sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50
+```
+
+1. The command parses every flag and reads the strategy, before the store
+   or the exchange is asked anything, and refuses `--mode live` before the
+   store is opened: a Python strategy trades in dry-run only.
+2. It starts the worker, prints `runtime:` and `worker_isolation:`, admits
+   the bundle against that runtime, and prints `bundle:`, its code hash and
+   size, and `strategy:`, its entry.
+3. It hands the worker the bundle's files and the market, and the worker
+   builds the strategy, as it builds a job's:
+   [steps 3 to 5 of a job](#how-a-job-runs). A strategy that cannot be
+   built ends the command there, before any run is recorded.
+4. The engine starts, in the command: the one that runs the built-in
+   strategy. It creates or resumes the run, syncs the bars that closed into
+   its store, warms the strategy up on the last `--bootstrap-bars` stored
+   ones and then, at each poll, hands it every bar that closed since, once.
+   Each callback goes to the worker, with the bar and the engine's state,
+   every amount an exact decimal, and comes back with what the strategy
+   decided: a position, or nothing. The engine acts on it as it acts on the
+   built-in strategy's decision, and journals the order it simulated.
+5. When the run ends, by `--max-loops`, by Ctrl-C or by a failure, the
+   worker is killed and its scratch directory removed.
+
+**The strategy's state lives in the worker.** The object the worker built
+is asked every callback of the run, so what it keeps, its indicators, a
+window of closes, a decimal context it set, is there from one bar to the
+next. It dies with the command: a run resumed with `--run-id` starts a new
+worker, and the warm-up builds the state anew, by replaying the last
+`--bootstrap-bars` stored bars up to the last one the run had decided on.
+The bars that closed while the run was stopped are not among them: each is
+handed to the strategy once, when the run decides on it. The store is read
+as it is when the run resumes: a bar another writer stored meanwhile where
+the store lacked one, before the last bar the run decided on, is replayed
+too, though the run never decided on it.
+
+**Nothing but a decision comes back.** The worker answers each callback
+with the position the strategy asked for, or with none. It sends no order
+and sizes none: the engine does, from `--quote-order-qty` and the
+exchange's rules. A strategy that would place an order of its own has
+nothing to place it with: the worker holds no credential, and on Linux
+opens no socket.
+
+**A run is recorded under its bundle.** Its strategy's name is the bundle's
+entry, as `sma_cross.py:SmaCross`, and its configuration the entry, the
+parameters and the code hash. A run is resumed only by the bundle that
+started it; other parameters, or other code under the same entry, are
+refused, as other windows are for the built-in strategy. It is the engine
+that refuses, and the engine starts once the worker has built the strategy
+(step 4): a bundle that is not the run's has been imported and built in
+its worker by then, where it holds no store and no credential, and is
+asked no callback.
+
+**What differs from a backtest by the command line:**
+
+<!-- begin: sessions -->
+| | A backtest by the command line | A dry run by the command line |
+| --- | --- | --- |
+| The engine | In the worker, over the candles it was handed | In the command, which asks the worker one callback at a time |
+| What the worker is handed | The bundle's files and every candle of the range, at once | The bundle's files and the market, then each bar as the engine reaches it |
+| What it gives back | The trades, the equity curve and the summary | What the strategy decided on each bar |
+| How long it runs | Until the last bar | Until the command stops |
+| A line without its end | Waits for its end, or for the job's | Waits for its end, or for the end of the callback that wrote it |
+| What is held of the log | 100,000 lines and 16 MiB, until they are printed | Nothing: each line is printed as the command takes it |
+| An output that can no longer be written | Stops the run | Leaves the run running, its lines unwritten, as a run of the built-in strategy |
+| An output that is full and unread | Holds the command, never a strategy that runs: Ctrl-C stops the worker whoever reads | Holds the command and its strategy with it, and Ctrl-C until the output is read on or closed |
+<!-- end: sessions -->
+
+[What a bundle may import](#what-a-bundle-may-import), the sandbox, and
+[what a worker keeps from its server](#what-a-worker-keeps-from-its-server),
+which is nothing of the command's, no store, no URL, no exchange credential
+and no descriptor but its pipes, hold as they hold for a backtest. A dry
+run has no limit on its CPU time, its memory or how long it lasts.
+
+**The command takes a line while a callback waits for its answer.** What a
+callback writes is printed as it comes. What a thread of the strategy's own
+writes between two callbacks is printed with the next callback, before that
+callback's own lines, and none of it is left out: a thread that writes more
+meanwhile than its pipe holds waits in its write until then. What is
+written once `on_finish` has answered is not printed: the worker is killed
+as the run ends.
+
+**An output that nobody reads holds a dry run.** The command prints each
+line where its engine runs, so an output that is full and that nobody
+reads, a pager left where it stands, holds the command in its write: no bar
+is asked for and no callback taken meanwhile, and a strategy that writes on
+waits in a write of its own. Ctrl-C waits with it, since the command looks
+for one as it sleeps and while a callback waits, never while it writes.
+Once the output is read on, or closed, the command goes on, and a Ctrl-C
+that came while a callback's line was being written ends that callback, as
+it ends one that has not answered: the worker is stopped and the run fails
+as interrupted.
+
+**A strategy that fails fails its run.** A callback that raises ends the
+run: its traceback is printed as `log: error:` lines, the command exits
+with status 1 and [the message a job fails with](#how-a-job-fails), and
+the run is recorded as `failed`, with that message as its `last_error`.
+The bar it failed on is not recorded as decided: a restart hands it to the
+strategy again. A worker that stops, killed or crashed, fails the run the
+same way, with how it stopped: `the strategy's worker stopped while its
+strategy ran on_bar, at the bar that opened at …: it was stopped by signal
+9 (SIGKILL)`.
+
+**Ctrl-C** during a sleep stops the run as it stops a run of the built-in
+strategy: the strategy is asked to finish, the run is recorded as
+`stopped`, and the summary is printed. While a callback has not answered,
+it stops the worker, and the run fails: `the run was interrupted while its
+strategy ran on_bar, at the bar that opened at …, and the strategy's worker
+was stopped`. A strategy that never answers holds its run until then, and
+nothing but Ctrl-C ends the wait: a callback has no time limit. That holds
+for `on_finish` too: a strategy that does not answer it after a first
+Ctrl-C is ended by a second, and its run is recorded as `failed`. Between a
+poll's requests Ctrl-C is not seen, as it is not for the built-in strategy,
+and it is not kept for the sleep that follows: the engine looks for one as
+it sleeps, and the strategy's session while a callback waits.
+
+**A command that is killed removes nothing,** as for a backtest: its worker
+exits as soon as it notices that its standard input has ended, in the
+middle of a callback too, and its scratch directory stays until it is
+removed.
+
 ## Job start
 
 A job's worker is started ahead of it, with the interpreter up, `quantforge_py`
@@ -401,6 +540,27 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   a socket; an interpreter without the package; Ctrl-C, with the output
   read and with it unread; an output that can no longer be written; and a
   strategy that writes far ahead of its reader.
+
+- `test_cli_trade.py` runs `quantforge trade run --strategy --python` the
+  interpreter the tests run on, over stores of both backends, against an
+  exchange that answers on the test's own machine with the goldens' frozen
+  day: the goldens' SMA cross, whose dry run journals the orders and the
+  closed trades the goldens' recorded decisions make, worked out in the
+  test from the frozen files, which are the built-in strategy's own
+  journal of the same stream row for row, and the same on SQLite and on
+  PostgreSQL; each bar handed to the strategy once, and decided on as the
+  goldens record; a run that polls as bars close, and one resumed by a new
+  command, whose journal is the one a single pass leaves; live mode refused
+  before anything is opened; a run resumed only by the bundle that started
+  it; a strategy that raises, whose traceback is printed and whose run is
+  recorded as failed, and one that cannot be built, which records no run;
+  what a strategy writes, a thread of its own between two callbacks too;
+  the sandbox a server's worker has, and no limit; a worker's environment,
+  parameters, traceback and log, which hold nothing of the store's URL or
+  of an exchange credential of the command's, and its descriptors, none of
+  them a socket; an interpreter without the package; Ctrl-C, while a
+  callback has not answered and between two polls; and an output that
+  nobody reads.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
 every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).

@@ -1,19 +1,94 @@
 //! A Python strategy as `--strategy`, `--entry` and `--params` name it,
-//! made into a bundle by the bundle spec: a directory with a
-//! `quantforge.toml` of its own as it is, or a `.py` file or a directory
-//! without one, beside the manifest written for it, in the one form every
-//! client writes one. Everything is read and checked before any server is
-//! asked or any worker started, and the manifest takes its Python version
-//! from the runtime that runs it once that is known: a server's, or the one
-//! of the worker a run on this machine starts.
+//! for `backtest` and for `trade run` alike, made into a bundle by the
+//! bundle spec: a directory with a `quantforge.toml` of its own as it is,
+//! or a `.py` file or a directory without one, beside the manifest written
+//! for it, in the one form every client writes one. Everything is read and
+//! checked before any server is asked or any worker started, and the
+//! manifest takes its Python version from the runtime that runs it once
+//! that is known: a server's, or the one of the worker a run on this
+//! machine starts. The interpreter of such a worker is `--python`'s, which
+//! is held to its place here too.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use clap::ArgMatches;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::parser::ValueSource;
 use quantforge::ENGINE_VERSION;
 use quantforge::protocol::bundle::{Bundle, BundleLimits, Entry, MANIFEST_FILE, written_manifest};
+
+/// Help section for the flags that name a Python strategy and the
+/// interpreter that runs it on this machine.
+pub(crate) const STRATEGY_HEADING: &str = "Python strategy";
+
+/// Refuses, before anything is opened, a run of a Python strategy on this
+/// machine that names no interpreter, or one that is no file. `otherwise`
+/// is what the command offers in an interpreter's place, if anything, as
+/// `, or run the strategy on a server with --remote`.
+pub(crate) fn check_python(python: Option<&Path>, otherwise: &str) -> Result<()> {
+    match python {
+        None => bail!(
+            "a Python strategy runs here in a Python interpreter with quantforge-py of this \
+             release installed beside it, such as a virtualenv's bin/python: name it with \
+             --python or QF_PYTHON{otherwise}"
+        ),
+        Some(python) if !python.is_file() => bail!(
+            "the Python interpreter for the strategy, {}, is not a file: set --python or \
+             QF_PYTHON to the interpreter of an environment that holds quantforge-py of this \
+             release, such as a virtualenv's bin/python",
+            python.display()
+        ),
+        Some(_) => Ok(()),
+    }
+}
+
+/// What a command says of an interpreter that did not start as a worker
+/// of this build, above the worker's own last words.
+pub(crate) fn not_a_worker(named: &str) -> String {
+    format!(
+        "the Python interpreter {named} did not start as a worker of this build: install the \
+         quantforge-py of this release, {ENGINE_VERSION}, in its environment, or name the \
+         interpreter of an environment that holds it with --python or QF_PYTHON"
+    )
+}
+
+/// The refusal of `--python` given to `command`, a subcommand of `root`
+/// by the path `path`, without the `--strategy` it runs, worded as clap
+/// words a missing argument: the built-in strategy would run in the
+/// strategy's place unasked. Only the flag is held to this: `QF_PYTHON`,
+/// exported for the runs that read it, is left unread by the others.
+/// `matches` are `command`'s own.
+pub(crate) fn python_without_strategy(
+    root: &mut clap::Command,
+    path: &[&str],
+    matches: &ArgMatches,
+) -> Option<clap::Error> {
+    if matches.value_source("python") != Some(ValueSource::CommandLine)
+        || matches.contains_id("strategy")
+    {
+        return None;
+    }
+    root.build();
+    let mut command = root;
+    for name in path {
+        command = command.find_subcommand_mut(name)?;
+    }
+    let usage = command.render_usage();
+    let strategy = command
+        .get_arguments()
+        .find(|arg| arg.get_id() == "strategy")
+        .map(ToString::to_string)?;
+    let mut error = clap::Error::new(ErrorKind::MissingRequiredArgument).with_cmd(command);
+    error.insert(
+        ContextKind::InvalidArg,
+        ContextValue::Strings(vec![strategy]),
+    );
+    error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
+    Some(error)
+}
 
 /// The Python version a written manifest is checked with before the
 /// server's is known: any does, since only admission reads it.
@@ -21,7 +96,7 @@ const PROVISIONAL_PYTHON: &str = "3.11";
 
 /// A strategy read from disk, ready to be bundled for a runtime.
 #[derive(Debug)]
-pub(super) enum Draft {
+pub(crate) enum Draft {
     /// One Python file, at the bundle's root under its own name, beside the
     /// manifest written for it.
     File {
@@ -44,7 +119,7 @@ enum Source {
 }
 
 #[derive(Debug)]
-pub(super) struct Written {
+pub(crate) struct Written {
     entry: Entry,
     params: toml::Table,
 }
@@ -52,7 +127,7 @@ pub(super) struct Written {
 impl Draft {
     /// Reads `--strategy`, with `--entry` and `--params`, and checks the
     /// bundle they make against the spec.
-    pub(super) fn read(path: &Path, entry: Option<&str>, params: Option<&str>) -> Result<Self> {
+    pub(crate) fn read(path: &Path, entry: Option<&str>, params: Option<&str>) -> Result<Self> {
         let shown = path.display();
         let metadata =
             fs::metadata(path).with_context(|| format!("cannot read --strategy {shown}"))?;
@@ -110,7 +185,7 @@ impl Draft {
 
     /// The bundle, a written manifest naming `python`, which must be the
     /// Python of the runtime that runs it.
-    pub(super) fn bundle(&self, python: &str) -> Result<Bundle> {
+    pub(crate) fn bundle(&self, python: &str) -> Result<Bundle> {
         let limits = BundleLimits::default();
         let bundle = match self {
             Self::File {
@@ -142,7 +217,7 @@ impl Draft {
 
 /// `--params`: the body of a TOML inline table, such as `fast=20,slow=50`
 /// or `name="sma", levels=[1, 2]`, read as TOML 1.0 reads one.
-pub(super) fn parse_params(text: &str) -> Result<toml::Table> {
+pub(crate) fn parse_params(text: &str) -> Result<toml::Table> {
     let refuse = |reason: String| {
         anyhow::anyhow!(
             "--params must be TOML key = value pairs separated by commas, as in fast=20,slow=50 \

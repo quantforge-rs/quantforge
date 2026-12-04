@@ -278,7 +278,7 @@ fn a_worker_refuses_whatever_started_it_from_another_build() {
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(
             said.contains(&format!(
-                "this worker is quantforge {} frames 5, and was started by quantforge 0.0.0 \
+                "this worker is quantforge {} frames 6, and was started by quantforge 0.0.0 \
                  frames 0; a worker runs only for a QuantForge of its own build",
                 env!("CARGO_PKG_VERSION")
             )),
@@ -298,7 +298,7 @@ fn a_setup_of_this_build_that_does_not_read_is_refused_as_a_frame() {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 6", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "no_runtime"},
             "cpu_secs": "a minute",
             "memory_bytes": null,
@@ -323,7 +323,7 @@ fn alone(dir: &Path, params: Value) -> Value {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 6", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "synthetic", "runtime": {"engine": "0.3.0", "python": "3.12", "packages": {}}},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,
@@ -417,7 +417,7 @@ fn a_worker_whose_server_goes_away_mid_job_exits() {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 6", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "synthetic", "runtime": {"engine": "0.3.0", "python": "3.12", "packages": {}}},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,
@@ -478,7 +478,7 @@ fn a_worker_given_no_job_exits_once_its_input_ends() {
     stdin
         .write_all(&frame(&json!({
             "type": "setup",
-            "build": format!("quantforge {} frames 5", env!("CARGO_PKG_VERSION")),
+            "build": format!("quantforge {} frames 6", env!("CARGO_PKG_VERSION")),
             "mode": {"kind": "no_runtime"},
             "cpu_secs": 60,
             "memory_bytes": 1_u64 << 31,

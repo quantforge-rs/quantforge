@@ -38,6 +38,12 @@ Options:
   -h, --help
           Print help
 
+Python strategy:
+      --strategy <STRATEGY>  Python strategy to run in place of the built-in one, in dry-run only: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs in the interpreter --python names
+      --entry <ENTRY>        The strategy's file and class, as in sma_cross.py:SmaCross, for a --strategy without a quantforge.toml
+      --params <PARAMS>      The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml
+      --python <PATH>        Python interpreter that runs the --strategy, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python [env: QF_PYTHON=]
+
 Storage:
       --db <DB>
           SQLite database path; refused with --storage postgres [env: QF_DB=] [default: data/market.sqlite]

@@ -262,6 +262,9 @@ fn take(frame: FromWorker, rows: &mut Rows, log: &JobLog) -> Result<Option<Finis
         FromWorker::Trades { rows: more } => rows.trades(more)?,
         FromWorker::Equity { rows: more } => rows.equity(more)?,
         FromWorker::Ready { .. } => return Err("it said it was ready a second time".to_string()),
+        FromWorker::Opened | FromWorker::Answer { .. } => {
+            return Err("it answered as a session's worker does, and was handed a job".to_string());
+        }
     }
     Ok(None)
 }

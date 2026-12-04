@@ -7,17 +7,17 @@
 //! - `local`: a Python strategy's run on this machine, in a worker of the
 //!   command's own.
 //! - `remote`: a run on a server, its log followed, its report printed.
-//! - `strategy`: the strategy flags made into a bundle.
-//! - `log`: a job's log as either run prints it.
 //! - `report`: the report every kind of run prints.
 //! - `jobs`: the jobs a server holds.
+//!
+//! The strategy flags are made into a bundle, and a job's log is printed,
+//! by the modules `trade run` shares: `cli::strategy` and
+//! `cli::worker_log`.
 
 mod jobs;
 mod local;
-mod log;
 mod remote;
 mod report;
-mod strategy;
 
 use std::path::PathBuf;
 
@@ -25,7 +25,7 @@ use crate::cli::common::{
     parse_market, parse_non_negative_decimal, parse_positive_decimal, strategy_config,
 };
 use crate::cli::context::AppContext;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, Subcommand};
@@ -34,15 +34,11 @@ use quantforge::{
     BacktestConfig, BacktestEngine, CandleQuery, CandleStore, ExchangeId, parse_rfc3339_to_ms,
 };
 
+use crate::cli::strategy::{Draft, STRATEGY_HEADING, check_python, python_without_strategy};
 use local::LocalRun;
 use remote::{REMOTE_HEADING, RemoteRun, TokenArgs, remote_url};
-use strategy::Draft;
 
 pub(crate) use jobs::JobsCommand;
-
-/// Help section for the flags that name a Python strategy and where it
-/// runs on this machine.
-const STRATEGY_HEADING: &str = "Python strategy";
 
 // A run's own flags are refused before `jobs` by `refuse_run_flags`: clap's
 // `args_conflicts_with_subcommands` would refuse a global flag there too.
@@ -129,20 +125,10 @@ impl BacktestArgs {
         if self.strategy.is_none() || self.is_remote() {
             return Ok(());
         }
-        match &self.python {
-            None => bail!(
-                "a Python strategy runs here in a Python interpreter with quantforge-py of this \
-                 release installed beside it, such as a virtualenv's bin/python: name it with \
-                 --python or QF_PYTHON, or run the strategy on a server with --remote"
-            ),
-            Some(python) if !python.is_file() => bail!(
-                "the Python interpreter for the strategy, {}, is not a file: set --python or \
-                 QF_PYTHON to the interpreter of an environment that holds quantforge-py of this \
-                 release, such as a virtualenv's bin/python",
-                python.display()
-            ),
-            Some(_) => Ok(()),
-        }
+        check_python(
+            self.python.as_deref(),
+            ", or run the strategy on a server with --remote",
+        )
     }
 }
 
@@ -203,12 +189,8 @@ pub(crate) fn refuse_stray_python(
     {
         return None;
     }
-    let (remote, strategy) = (
-        backtest.contains_id("remote"),
-        backtest.contains_id("strategy"),
-    );
-    if strategy && !remote {
-        return None;
+    if !backtest.contains_id("remote") {
+        return python_without_strategy(root, &["backtest"], backtest);
     }
     root.build();
     let command = root.find_subcommand_mut("backtest")?;
@@ -219,26 +201,16 @@ pub(crate) fn refuse_stray_python(
             .find(|arg| arg.get_id() == id)
             .map(ToString::to_string)
     };
-    let mut error = if remote {
-        let mut error = clap::Error::new(ErrorKind::ArgumentConflict);
-        error.insert(
-            ContextKind::InvalidArg,
-            ContextValue::String(shown("python")?),
-        );
-        error.insert(
-            ContextKind::PriorArg,
-            ContextValue::String(shown("remote")?),
-        );
-        error
-    } else {
-        let mut error = clap::Error::new(ErrorKind::MissingRequiredArgument);
-        error.insert(
-            ContextKind::InvalidArg,
-            ContextValue::Strings(vec![shown("strategy")?]),
-        );
-        error
-    }
-    .with_cmd(command);
+    let mut error = clap::Error::new(ErrorKind::ArgumentConflict);
+    error.insert(
+        ContextKind::InvalidArg,
+        ContextValue::String(shown("python")?),
+    );
+    error.insert(
+        ContextKind::PriorArg,
+        ContextValue::String(shown("remote")?),
+    );
+    let mut error = error.with_cmd(command);
     error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
     Some(error)
 }
