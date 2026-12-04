@@ -1,6 +1,6 @@
-//! The job store of a [`Faulty`] store: a read held back, reads of a job
-//! out of time, a job's log held back or lost, and writes that lapse, each
-//! on demand.
+//! The job store of a [`Faulty`] store: a read, a claim or a cancel held
+//! back, reads of a job out of time, a job's log held back or lost, and
+//! writes that lapse, each on demand.
 
 use crate::model::{
     BundleHash, JobId, JobOutcome, JobRecord, NewJob, NewProvenance, ProvenanceRecord, ResultHash,
@@ -53,6 +53,7 @@ impl<S: JobStore> JobStore for Faulty<S> {
     }
 
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError> {
+        self.held("claim_job");
         self.fault()?;
         self.inner.claim_job(started_at_ms)
     }
@@ -121,6 +122,7 @@ impl<S: JobStore> JobStore for Faulty<S> {
         job_id: &JobId,
         finished_at_ms: TimestampMs,
     ) -> Result<Option<JobRecord>, StorageError> {
+        self.held("cancel_job");
         self.fault()?;
         self.inner.cancel_job(job_id, finished_at_ms)
     }

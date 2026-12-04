@@ -1,7 +1,7 @@
 //! The job store on SQLite: the bundles a server was sent, its jobs and
 //! their results, each change one statement or transaction that names the
 //! phase it moves a job from, so a job is claimed once and never leaves a
-//! final phase.
+//! final phase, and that stamps the move no earlier than the one before it.
 
 use rusqlite::{ErrorCode, OptionalExtension, Row, TransactionBehavior, params};
 
@@ -174,12 +174,14 @@ impl JobStore for SqliteStore {
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError> {
         let connection = self.open()?;
         // One statement: SQLite's write lock makes it the only claim at its
-        // moment, so two stores never claim one job.
+        // moment, so two stores never claim one job. The time was read
+        // before the lock was taken, maybe before the job was submitted: the
+        // job starts no earlier than its submission.
         let row = connection
             .query_row(
                 &format!(
                     r#"
-                    UPDATE jobs SET state = ?1, started_at_ms = ?2
+                    UPDATE jobs SET state = ?1, started_at_ms = MAX(?2, submitted_at_ms)
                     WHERE seq = (SELECT seq FROM jobs WHERE state = ?3 ORDER BY seq LIMIT 1)
                     RETURNING {COLUMNS}
                     "#
@@ -205,14 +207,17 @@ impl JobStore for SqliteStore {
         let (phase, results, failure) = outcome_columns(outcome);
         let mut connection = self.open()?;
         // The end and the results it names, in one transaction: a job never
-        // shows results the store does not hold.
+        // shows results the store does not hold, and never ends before it
+        // started.
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(failed)?;
         let finished = transaction
             .execute(
                 r#"
-                UPDATE jobs SET state = ?2, finished_at_ms = ?3, results_json = ?4, failure_json = ?5
+                UPDATE jobs SET state = ?2,
+                  finished_at_ms = MAX(?3, submitted_at_ms, COALESCE(started_at_ms, submitted_at_ms)),
+                  results_json = ?4, failure_json = ?5
                 WHERE job_id = ?1 AND state = ?6
                 "#,
                 params![
@@ -328,14 +333,18 @@ impl JobStore for SqliteStore {
         finished_at_ms: TimestampMs,
     ) -> Result<Option<JobRecord>, StorageError> {
         let mut connection = self.open()?;
-        // The change and the record it answers, in one transaction.
+        // The change and the record it answers, in one transaction. A job
+        // ends no earlier than it was submitted, or started, if a claim took
+        // it while the cancel waited: SQLite's `MAX` is `NULL` when a value
+        // is, so a start never made counts as the submission.
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(failed)?;
         transaction
             .execute(
                 r#"
-                UPDATE jobs SET state = ?2, finished_at_ms = ?3
+                UPDATE jobs SET state = ?2,
+                  finished_at_ms = MAX(?3, submitted_at_ms, COALESCE(started_at_ms, submitted_at_ms))
                 WHERE job_id = ?1 AND state IN (?4, ?5)
                 "#,
                 params![
@@ -368,7 +377,9 @@ impl JobStore for SqliteStore {
         connection
             .execute(
                 r#"
-                UPDATE jobs SET state = ?1, finished_at_ms = ?2, failure_json = ?3
+                UPDATE jobs SET state = ?1,
+                  finished_at_ms = MAX(?2, submitted_at_ms, COALESCE(started_at_ms, submitted_at_ms)),
+                  failure_json = ?3
                 WHERE state = ?4
                 "#,
                 params![

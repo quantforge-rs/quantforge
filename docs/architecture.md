@@ -509,13 +509,14 @@ src/
     └── tests/                  the routes in process, over a real SQLite store
         ├── mod.rs              the fixtures, health, version, unknown paths and methods
         ├── shutdown.rs         the shutdown that finishes a request in progress
-        ├── faulty.rs           a store that fails, stalls, runs out of time or holds a log or a read back on demand
+        ├── faulty.rs           a store that fails, stalls, runs out of time or holds a log or a call back on demand
         ├── faulty/             the job store of that store
-        │   └── jobs.rs         reads held back or out of time, a log held back or lost, and writes that lapse
+        │   └── jobs.rs         reads, claims and cancels held back, reads out of time, a log held back or lost, and writes that lapse
         ├── history.rs          ranges read back exactly, empty answers, queries without category
         ├── markets.rs          every stored market, in order, with its span
         ├── queries.rs          the queries refused before the store is asked anything
         ├── queue.rs            a job that waits out a busy store as it starts, and a log stored before its end is said
+        ├── times.rs            a claim held up while its job is submitted, and a cancel while its job is claimed: the times stay in order
         ├── outages.rs          a job that waits out its store however long, writes asked again after a lost answer, and a stop that gives up at once
         ├── backtesting.rs      three days of candles, two packed, and a worker that backtests what it is handed
         ├── provenance.rs       a job's bars from its segments and those packed for it, and the provenance route

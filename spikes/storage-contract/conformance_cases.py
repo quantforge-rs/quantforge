@@ -353,9 +353,17 @@ class Model:
     def claim_job(self, at):
         for job in self.jobs:
             if job["phase"] == "queued":
-                job["phase"], job["started_at_ms"] = "running", at
+                # A job never starts before it was submitted.
+                job["phase"], job["started_at_ms"] = "running", max(at, job["submitted_at_ms"])
                 return dict(job)
         return None
+
+    @staticmethod
+    def ended_at(job, at):
+        """When a job given `at` ends: never before it started, or before it
+        was submitted, whether it started or not."""
+        started = job["started_at_ms"]
+        return max(at, job["submitted_at_ms"], job["submitted_at_ms"] if started is None else started)
 
     def finish_job(self, job_id, outcome, at):
         job = self.find_job(job_id)
@@ -368,7 +376,7 @@ class Model:
                 self.results.setdefault(result["hash"], result["data"])
         else:
             job["phase"], job["failure_json"] = "failed", outcome["failed"]
-        job["finished_at_ms"] = at
+        job["finished_at_ms"] = self.ended_at(job, at)
         return True
 
     def load_result(self, name):
@@ -423,14 +431,15 @@ class Model:
         if job is None:
             return None
         if job["phase"] in ("queued", "running"):
-            job["phase"], job["finished_at_ms"] = "cancelled", at
+            job["phase"], job["finished_at_ms"] = "cancelled", self.ended_at(job, at)
         return dict(job)
 
     def fail_running_jobs(self, failure, at):
         failed = 0
         for job in self.jobs:
             if job["phase"] == "running":
-                job["phase"], job["finished_at_ms"], job["failure_json"] = "failed", at, failure
+                ended = self.ended_at(job, at)
+                job["phase"], job["finished_at_ms"], job["failure_json"] = "failed", ended, failure
                 failed += 1
         return failed
 
@@ -1716,9 +1725,13 @@ def job_id(n):
     return f"{n:032x}"
 
 
-def new_job(n, bundle, request=None):
+def new_job(n, bundle, request=None, at=None):
+    """Job n, submitted at `at`, or else n milliseconds after T: before every
+    time a scenario gives a claim, an end or a cancel, which each is then
+    stamped with, but in the two scenarios that give a time before it."""
     return {"job_id": job_id(n), "bundle": bundle_name(bundle),
-            "request_json": request or f'{{"job":{n}}}', "submitted_at_ms": T + n * MINUTE}
+            "request_json": request or f'{{"job":{n}}}',
+            "submitted_at_ms": T + n if at is None else at}
 
 
 SUCCEEDED = {"succeeded": '[{"name":"metrics","media_type":"application/json"}]'}
@@ -1858,6 +1871,33 @@ def jobs_scenarios():
     s.fail_running_jobs(RESTARTED, T + 600)
     s.jobs(10)
     s.claim_job(T + 700)
+    out.append(s)
+
+    # A server reads the clock before its store call, and the call can wait:
+    # a claim or a cancel can be given a time from before the job last moved.
+    s = Scenario("jobs.start_not_before_submission", "a claim given a time before its job was submitted starts the job at its submission, and one given that time or later starts it then: a job never starts before it was submitted")
+    s.store_bundle(BUNDLE_A)
+    for n in (1, 2, 3):
+        s.submit_job(new_job(n, BUNDLE_A, at=T + n * MINUTE))
+    s.claim_job(T + 100)
+    s.claim_job(T + 2 * MINUTE)
+    s.claim_job(T + 4 * MINUTE)
+    s.jobs(10)
+    out.append(s)
+
+    s = Scenario("jobs.end_not_before_start", "an end, a cancel or a failure on restart given a time before its job started ends the job at its start, a cancel of a queued job given a time before its submission ends it at its submission, and one given a later time ends it then: a job never ends before it started or was submitted")
+    s.store_bundle(BUNDLE_A)
+    for n in (1, 2, 3, 4, 5):
+        s.submit_job(new_job(n, BUNDLE_A, at=T + n * MINUTE))
+    s.cancel_job(job_id(1), T + 100)
+    s.claim_job(T + 10 * MINUTE)
+    s.finish_job(job_id(2), SUCCEEDED, T + 200)
+    s.claim_job(T + 11 * MINUTE)
+    s.cancel_job(job_id(3), T + 300)
+    s.claim_job(T + 12 * MINUTE)
+    s.claim_job(T + 13 * MINUTE)
+    s.fail_running_jobs(RESTARTED, T + 12 * MINUTE + 500)
+    s.jobs(10)
     out.append(s)
 
     s = Scenario("jobs.json_kept_verbatim", "a job's request, results and failure are kept as the text given, whatever it holds")

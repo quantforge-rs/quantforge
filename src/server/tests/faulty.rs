@@ -1,7 +1,7 @@
 //! A store that fails, or stalls until released, or lists its markets
 //! backwards, or finds itself out of time for its first candle reads or
 //! for some reads of a job, or holds back or loses the write of a job's
-//! log, or holds back one kind of read, or lets a job's writes lapse, on
+//! log, or holds back one kind of call, or lets a job's writes lapse, on
 //! demand, and otherwise answers as the store it wraps: for what no real
 //! store does on cue.
 
@@ -34,8 +34,8 @@ pub(super) struct Faulty<S> {
     busy_jobs: Mutex<(usize, usize)>,
     /// Whether the call that stores a job's log fails, and no other.
     loses_logs: bool,
-    /// A stall for each call of the read named, and no other call.
-    read_stall: Option<(&'static str, Stall)>,
+    /// A stall for each call of the one named, and no other call.
+    call_stall: Option<(&'static str, Stall)>,
     /// What the next of a job's writes do instead of answering, in order,
     /// each with the call it names.
     lapses: Lapses,
@@ -58,7 +58,7 @@ impl<S> Faulty<S> {
             log_stall: None,
             busy_jobs: Mutex::new((0, 0)),
             loses_logs: false,
-            read_stall: None,
+            call_stall: None,
             lapses: Lapses::default(),
         }
     }
@@ -140,18 +140,19 @@ impl<S> Faulty<S> {
         }
     }
 
-    /// Each call of the read named `read`, `load_bundle`, `load_segment` or
-    /// `load_result`, says it began, then waits until released; every other
-    /// call answers at once.
-    pub(super) fn holding_reads(
+    /// Each call named `call`, of the reads `load_bundle`, `load_segment`
+    /// and `load_result` and the writes `claim_job` and `cancel_job`, says
+    /// it began, then waits until released, before the store it wraps is
+    /// asked anything; every other call answers at once.
+    pub(super) fn holding_calls(
         inner: S,
-        read: &'static str,
+        call: &'static str,
         began: Sender<()>,
         release: Receiver<()>,
     ) -> Self {
         Self {
-            read_stall: Some((
-                read,
+            call_stall: Some((
+                call,
                 Stall {
                     began: Mutex::new(began),
                     release: Mutex::new(release),
@@ -161,9 +162,9 @@ impl<S> Faulty<S> {
         }
     }
 
-    /// Waits, when `read` is the read this store holds back.
-    fn held(&self, read: &str) {
-        let stall = self.read_stall.as_ref().filter(|(held, _)| *held == read);
+    /// Waits, when `call` is the call this store holds back.
+    fn held(&self, call: &str) {
+        let stall = self.call_stall.as_ref().filter(|(held, _)| *held == call);
         if let Some((_, stall)) = stall {
             stall.wait();
         }

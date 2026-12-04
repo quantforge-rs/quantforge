@@ -332,7 +332,7 @@ const QUERIES: &[Query] = &[
         indexes: &["idx_jobs_state", "jobs_pkey"],
         never_scanned: &["jobs"],
         write: true,
-        sql: "UPDATE jobs SET state = 'running', started_at_ms = 1 \
+        sql: "UPDATE jobs SET state = 'running', started_at_ms = GREATEST(1, submitted_at_ms) \
               WHERE seq = (SELECT seq FROM jobs WHERE state = 'queued' ORDER BY seq LIMIT 1 \
                            FOR UPDATE SKIP LOCKED) \
                 AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'transfer' AND value::jsonb ->> 'state' = 'Copying') \
@@ -343,8 +343,9 @@ const QUERIES: &[Query] = &[
         indexes: &["jobs_job_id_key"],
         never_scanned: &["jobs"],
         write: true,
-        sql: "UPDATE jobs SET state = 'succeeded', finished_at_ms = 2, results_json = '[]', \
-                              failure_json = NULL \
+        sql: "UPDATE jobs SET state = 'succeeded', \
+                              finished_at_ms = GREATEST(2, submitted_at_ms, started_at_ms), \
+                              results_json = '[]', failure_json = NULL \
               WHERE job_id = lpad(to_hex(19850), 32, '0') AND state = 'running' AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'transfer' AND value::jsonb ->> 'state' = 'Copying')",
     },
     Query {
@@ -352,7 +353,8 @@ const QUERIES: &[Query] = &[
         indexes: &["jobs_job_id_key"],
         never_scanned: &["jobs"],
         write: true,
-        sql: "UPDATE jobs SET state = 'cancelled', finished_at_ms = 2 \
+        sql: "UPDATE jobs SET state = 'cancelled', \
+                              finished_at_ms = GREATEST(2, submitted_at_ms, started_at_ms) \
               WHERE job_id = lpad(to_hex(19950), 32, '0') AND state IN ('queued', 'running') \
                 AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'transfer' AND value::jsonb ->> 'state' = 'Copying') \
               RETURNING job_id",
@@ -362,7 +364,9 @@ const QUERIES: &[Query] = &[
         indexes: &["idx_jobs_state"],
         never_scanned: &["jobs"],
         write: true,
-        sql: "UPDATE jobs SET state = 'failed', finished_at_ms = 2, failure_json = '{}' \
+        sql: "UPDATE jobs SET state = 'failed', \
+                              finished_at_ms = GREATEST(2, submitted_at_ms, started_at_ms), \
+                              failure_json = '{}' \
               WHERE state = 'running' AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'transfer' AND value::jsonb ->> 'state' = 'Copying')",
     },
     Query {

@@ -48,7 +48,9 @@ pub struct JobList {
 
 /// Where a job stands, named by `kind`. A job is queued, then running, and
 /// then succeeded, failed, or cancelled; it can also fail or be cancelled
-/// before it starts. The last three are final.
+/// before it starts. The last three are final. Its times never go back: it
+/// starts no earlier than it was submitted, and ends no earlier than it
+/// started, or was submitted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]

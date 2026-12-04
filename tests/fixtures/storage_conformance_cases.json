@@ -7852,7 +7852,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -7862,7 +7862,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "queued",
       "started_at_ms": null,
       "finished_at_ms": null,
@@ -7876,7 +7876,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"again\":true}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      },
      "refused": {
       "kind": "invalid_argument",
@@ -7889,7 +7889,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      },
      "refused": {
       "kind": "invalid_argument",
@@ -7908,7 +7908,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "queued",
       "started_at_ms": null,
       "finished_at_ms": null,
@@ -7939,7 +7939,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -7948,7 +7948,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -7957,7 +7957,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000
+      "submitted_at_ms": 1792454400003
      }
     },
     {
@@ -7968,7 +7968,7 @@
        "job_id": "00000000000000000000000000000003",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":3}",
-       "submitted_at_ms": 1792454580000,
+       "submitted_at_ms": 1792454400003,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -7979,7 +7979,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -7990,7 +7990,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -8007,7 +8007,7 @@
        "job_id": "00000000000000000000000000000003",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":3}",
-       "submitted_at_ms": 1792454580000,
+       "submitted_at_ms": 1792454400003,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -8018,7 +8018,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -8055,7 +8055,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -8064,7 +8064,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -8073,7 +8073,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000
+      "submitted_at_ms": 1792454400003
      }
     },
     {
@@ -8083,7 +8083,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -8098,7 +8098,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400200,
       "finished_at_ms": null,
@@ -8114,7 +8114,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000,
+      "submitted_at_ms": 1792454400003,
       "phase": "cancelled",
       "started_at_ms": null,
       "finished_at_ms": 1792454400300,
@@ -8135,7 +8135,7 @@
        "job_id": "00000000000000000000000000000003",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":3}",
-       "submitted_at_ms": 1792454580000,
+       "submitted_at_ms": 1792454400003,
        "phase": "cancelled",
        "started_at_ms": null,
        "finished_at_ms": 1792454400300,
@@ -8146,7 +8146,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "running",
        "started_at_ms": 1792454400200,
        "finished_at_ms": null,
@@ -8157,7 +8157,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "running",
        "started_at_ms": 1792454400100,
        "finished_at_ms": null,
@@ -8184,7 +8184,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -8193,7 +8193,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -8202,7 +8202,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000
+      "submitted_at_ms": 1792454400003
      }
     },
     {
@@ -8212,7 +8212,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -8254,7 +8254,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400400,
       "finished_at_ms": null,
@@ -8288,7 +8288,7 @@
        "job_id": "00000000000000000000000000000003",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":3}",
-       "submitted_at_ms": 1792454580000,
+       "submitted_at_ms": 1792454400003,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -8299,7 +8299,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "failed",
        "started_at_ms": 1792454400400,
        "finished_at_ms": 1792454400500,
@@ -8310,7 +8310,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "succeeded",
        "started_at_ms": 1792454400100,
        "finished_at_ms": 1792454400200,
@@ -8324,6 +8324,342 @@
   {
    "id": "jobs.cancelled_queued_or_running",
    "doc": "a queued or running job is cancelled, keeping when it started; an ended job stays as it is and an unknown one is not found",
+   "steps": [
+    {
+     "op": "store_bundle",
+     "hash": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+     "data": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+     "expect": true
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000001",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":1}",
+      "submitted_at_ms": 1792454400001
+     }
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000002",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454400002
+     }
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454400003
+     }
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000001",
+     "at": 1792454400100,
+     "expect": {
+      "job_id": "00000000000000000000000000000001",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":1}",
+      "submitted_at_ms": 1792454400001,
+      "phase": "cancelled",
+      "started_at_ms": null,
+      "finished_at_ms": 1792454400100,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792454400200,
+     "expect": {
+      "job_id": "00000000000000000000000000000002",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454400002,
+      "phase": "running",
+      "started_at_ms": 1792454400200,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000002",
+     "at": 1792454400300,
+     "expect": {
+      "job_id": "00000000000000000000000000000002",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454400002,
+      "phase": "cancelled",
+      "started_at_ms": 1792454400200,
+      "finished_at_ms": 1792454400300,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "finish_job",
+     "job_id": "00000000000000000000000000000002",
+     "outcome": {
+      "succeeded": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]"
+     },
+     "at": 1792454400400,
+     "expect": false
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000002",
+     "at": 1792454400500,
+     "expect": {
+      "job_id": "00000000000000000000000000000002",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454400002,
+      "phase": "cancelled",
+      "started_at_ms": 1792454400200,
+      "finished_at_ms": 1792454400300,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792454400600,
+     "expect": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454400003,
+      "phase": "running",
+      "started_at_ms": 1792454400600,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "finish_job",
+     "job_id": "00000000000000000000000000000003",
+     "outcome": {
+      "succeeded": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]"
+     },
+     "at": 1792454400700,
+     "expect": true
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000003",
+     "at": 1792454400800,
+     "expect": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454400003,
+      "phase": "succeeded",
+      "started_at_ms": 1792454400600,
+      "finished_at_ms": 1792454400700,
+      "results_json": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]",
+      "failure_json": null
+     }
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000009",
+     "at": 1792454400900,
+     "expect": null
+    }
+   ]
+  },
+  {
+   "id": "jobs.running_failed_on_restart",
+   "doc": "every running job, and nothing else, is failed with the reason given, as a server does as it starts",
+   "steps": [
+    {
+     "op": "store_bundle",
+     "hash": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+     "data": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+     "expect": true
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000001",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":1}",
+      "submitted_at_ms": 1792454400001
+     }
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000002",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454400002
+     }
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454400003
+     }
+    },
+    {
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000004",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":4}",
+      "submitted_at_ms": 1792454400004
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792454400100,
+     "expect": {
+      "job_id": "00000000000000000000000000000001",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":1}",
+      "submitted_at_ms": 1792454400001,
+      "phase": "running",
+      "started_at_ms": 1792454400100,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792454400200,
+     "expect": {
+      "job_id": "00000000000000000000000000000002",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454400002,
+      "phase": "running",
+      "started_at_ms": 1792454400200,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792454400300,
+     "expect": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454400003,
+      "phase": "running",
+      "started_at_ms": 1792454400300,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "finish_job",
+     "job_id": "00000000000000000000000000000003",
+     "outcome": {
+      "succeeded": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]"
+     },
+     "at": 1792454400400,
+     "expect": true
+    },
+    {
+     "op": "fail_running_jobs",
+     "failure": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}",
+     "at": 1792454400500,
+     "expect": 2
+    },
+    {
+     "op": "fail_running_jobs",
+     "failure": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}",
+     "at": 1792454400600,
+     "expect": 0
+    },
+    {
+     "op": "jobs",
+     "limit": 10,
+     "expect": [
+      {
+       "job_id": "00000000000000000000000000000004",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":4}",
+       "submitted_at_ms": 1792454400004,
+       "phase": "queued",
+       "started_at_ms": null,
+       "finished_at_ms": null,
+       "results_json": null,
+       "failure_json": null
+      },
+      {
+       "job_id": "00000000000000000000000000000003",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":3}",
+       "submitted_at_ms": 1792454400003,
+       "phase": "succeeded",
+       "started_at_ms": 1792454400300,
+       "finished_at_ms": 1792454400400,
+       "results_json": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]",
+       "failure_json": null
+      },
+      {
+       "job_id": "00000000000000000000000000000002",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":2}",
+       "submitted_at_ms": 1792454400002,
+       "phase": "failed",
+       "started_at_ms": 1792454400200,
+       "finished_at_ms": 1792454400500,
+       "results_json": null,
+       "failure_json": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}"
+      },
+      {
+       "job_id": "00000000000000000000000000000001",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":1}",
+       "submitted_at_ms": 1792454400001,
+       "phase": "failed",
+       "started_at_ms": 1792454400100,
+       "finished_at_ms": 1792454400500,
+       "results_json": null,
+       "failure_json": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}"
+      }
+     ]
+    },
+    {
+     "op": "claim_job",
+     "at": 1792454400700,
+     "expect": {
+      "job_id": "00000000000000000000000000000004",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":4}",
+      "submitted_at_ms": 1792454400004,
+      "phase": "running",
+      "started_at_ms": 1792454400700,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    }
+   ]
+  },
+  {
+   "id": "jobs.start_not_before_submission",
+   "doc": "a claim given a time before its job was submitted starts the job at its submission, and one given that time or later starts it then: a job never starts before it was submitted",
    "steps": [
     {
      "op": "store_bundle",
@@ -8359,128 +8695,94 @@
      }
     },
     {
-     "op": "cancel_job",
-     "job_id": "00000000000000000000000000000001",
+     "op": "claim_job",
      "at": 1792454400100,
      "expect": {
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
       "submitted_at_ms": 1792454460000,
-      "phase": "cancelled",
-      "started_at_ms": null,
-      "finished_at_ms": 1792454400100,
-      "results_json": null,
-      "failure_json": null
-     }
-    },
-    {
-     "op": "claim_job",
-     "at": 1792454400200,
-     "expect": {
-      "job_id": "00000000000000000000000000000002",
-      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
-      "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
       "phase": "running",
-      "started_at_ms": 1792454400200,
+      "started_at_ms": 1792454460000,
       "finished_at_ms": null,
       "results_json": null,
       "failure_json": null
      }
     },
     {
-     "op": "cancel_job",
-     "job_id": "00000000000000000000000000000002",
-     "at": 1792454400300,
-     "expect": {
-      "job_id": "00000000000000000000000000000002",
-      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
-      "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
-      "phase": "cancelled",
-      "started_at_ms": 1792454400200,
-      "finished_at_ms": 1792454400300,
-      "results_json": null,
-      "failure_json": null
-     }
-    },
-    {
-     "op": "finish_job",
-     "job_id": "00000000000000000000000000000002",
-     "outcome": {
-      "succeeded": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]"
-     },
-     "at": 1792454400400,
-     "expect": false
-    },
-    {
-     "op": "cancel_job",
-     "job_id": "00000000000000000000000000000002",
-     "at": 1792454400500,
-     "expect": {
-      "job_id": "00000000000000000000000000000002",
-      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
-      "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
-      "phase": "cancelled",
-      "started_at_ms": 1792454400200,
-      "finished_at_ms": 1792454400300,
-      "results_json": null,
-      "failure_json": null
-     }
-    },
-    {
      "op": "claim_job",
-     "at": 1792454400600,
+     "at": 1792454520000,
      "expect": {
-      "job_id": "00000000000000000000000000000003",
+      "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
-      "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000,
+      "request_json": "{\"job\":2}",
+      "submitted_at_ms": 1792454520000,
       "phase": "running",
-      "started_at_ms": 1792454400600,
+      "started_at_ms": 1792454520000,
       "finished_at_ms": null,
       "results_json": null,
       "failure_json": null
      }
     },
     {
-     "op": "finish_job",
-     "job_id": "00000000000000000000000000000003",
-     "outcome": {
-      "succeeded": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]"
-     },
-     "at": 1792454400700,
-     "expect": true
-    },
-    {
-     "op": "cancel_job",
-     "job_id": "00000000000000000000000000000003",
-     "at": 1792454400800,
+     "op": "claim_job",
+     "at": 1792454640000,
      "expect": {
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
       "submitted_at_ms": 1792454580000,
-      "phase": "succeeded",
-      "started_at_ms": 1792454400600,
-      "finished_at_ms": 1792454400700,
-      "results_json": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]",
+      "phase": "running",
+      "started_at_ms": 1792454640000,
+      "finished_at_ms": null,
+      "results_json": null,
       "failure_json": null
      }
     },
     {
-     "op": "cancel_job",
-     "job_id": "00000000000000000000000000000009",
-     "at": 1792454400900,
-     "expect": null
+     "op": "jobs",
+     "limit": 10,
+     "expect": [
+      {
+       "job_id": "00000000000000000000000000000003",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":3}",
+       "submitted_at_ms": 1792454580000,
+       "phase": "running",
+       "started_at_ms": 1792454640000,
+       "finished_at_ms": null,
+       "results_json": null,
+       "failure_json": null
+      },
+      {
+       "job_id": "00000000000000000000000000000002",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":2}",
+       "submitted_at_ms": 1792454520000,
+       "phase": "running",
+       "started_at_ms": 1792454520000,
+       "finished_at_ms": null,
+       "results_json": null,
+       "failure_json": null
+      },
+      {
+       "job_id": "00000000000000000000000000000001",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":1}",
+       "submitted_at_ms": 1792454460000,
+       "phase": "running",
+       "started_at_ms": 1792454460000,
+       "finished_at_ms": null,
+       "results_json": null,
+       "failure_json": null
+      }
+     ]
     }
    ]
   },
   {
-   "id": "jobs.running_failed_on_restart",
-   "doc": "every running job, and nothing else, is failed with the reason given, as a server does as it starts",
+   "id": "jobs.end_not_before_start",
+   "doc": "an end, a cancel or a failure on restart given a time before its job started ends the job at its start, a cancel of a queued job given a time before its submission ends it at its submission, and one given a later time ends it then: a job never ends before it started or was submitted",
    "steps": [
     {
      "op": "store_bundle",
@@ -8525,45 +8827,40 @@
      }
     },
     {
-     "op": "claim_job",
+     "op": "submit_job",
+     "job": {
+      "job_id": "00000000000000000000000000000005",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":5}",
+      "submitted_at_ms": 1792454700000
+     }
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000001",
      "at": 1792454400100,
      "expect": {
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
       "submitted_at_ms": 1792454460000,
-      "phase": "running",
-      "started_at_ms": 1792454400100,
-      "finished_at_ms": null,
+      "phase": "cancelled",
+      "started_at_ms": null,
+      "finished_at_ms": 1792454460000,
       "results_json": null,
       "failure_json": null
      }
     },
     {
      "op": "claim_job",
-     "at": 1792454400200,
+     "at": 1792455000000,
      "expect": {
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
       "submitted_at_ms": 1792454520000,
       "phase": "running",
-      "started_at_ms": 1792454400200,
-      "finished_at_ms": null,
-      "results_json": null,
-      "failure_json": null
-     }
-    },
-    {
-     "op": "claim_job",
-     "at": 1792454400300,
-     "expect": {
-      "job_id": "00000000000000000000000000000003",
-      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
-      "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000,
-      "phase": "running",
-      "started_at_ms": 1792454400300,
+      "started_at_ms": 1792455000000,
       "finished_at_ms": null,
       "results_json": null,
       "failure_json": null
@@ -8571,49 +8868,115 @@
     },
     {
      "op": "finish_job",
-     "job_id": "00000000000000000000000000000003",
+     "job_id": "00000000000000000000000000000002",
      "outcome": {
       "succeeded": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]"
      },
-     "at": 1792454400400,
+     "at": 1792454400200,
      "expect": true
     },
     {
-     "op": "fail_running_jobs",
-     "failure": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}",
-     "at": 1792454400500,
-     "expect": 2
+     "op": "claim_job",
+     "at": 1792455060000,
+     "expect": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454580000,
+      "phase": "running",
+      "started_at_ms": 1792455060000,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "cancel_job",
+     "job_id": "00000000000000000000000000000003",
+     "at": 1792454400300,
+     "expect": {
+      "job_id": "00000000000000000000000000000003",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":3}",
+      "submitted_at_ms": 1792454580000,
+      "phase": "cancelled",
+      "started_at_ms": 1792455060000,
+      "finished_at_ms": 1792455060000,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792455120000,
+     "expect": {
+      "job_id": "00000000000000000000000000000004",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":4}",
+      "submitted_at_ms": 1792454640000,
+      "phase": "running",
+      "started_at_ms": 1792455120000,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
+    },
+    {
+     "op": "claim_job",
+     "at": 1792455180000,
+     "expect": {
+      "job_id": "00000000000000000000000000000005",
+      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+      "request_json": "{\"job\":5}",
+      "submitted_at_ms": 1792454700000,
+      "phase": "running",
+      "started_at_ms": 1792455180000,
+      "finished_at_ms": null,
+      "results_json": null,
+      "failure_json": null
+     }
     },
     {
      "op": "fail_running_jobs",
      "failure": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}",
-     "at": 1792454400600,
-     "expect": 0
+     "at": 1792455120500,
+     "expect": 2
     },
     {
      "op": "jobs",
      "limit": 10,
      "expect": [
       {
+       "job_id": "00000000000000000000000000000005",
+       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+       "request_json": "{\"job\":5}",
+       "submitted_at_ms": 1792454700000,
+       "phase": "failed",
+       "started_at_ms": 1792455180000,
+       "finished_at_ms": 1792455180000,
+       "results_json": null,
+       "failure_json": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}"
+      },
+      {
        "job_id": "00000000000000000000000000000004",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":4}",
        "submitted_at_ms": 1792454640000,
-       "phase": "queued",
-       "started_at_ms": null,
-       "finished_at_ms": null,
+       "phase": "failed",
+       "started_at_ms": 1792455120000,
+       "finished_at_ms": 1792455120500,
        "results_json": null,
-       "failure_json": null
+       "failure_json": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}"
       },
       {
        "job_id": "00000000000000000000000000000003",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":3}",
        "submitted_at_ms": 1792454580000,
-       "phase": "succeeded",
-       "started_at_ms": 1792454400300,
-       "finished_at_ms": 1792454400400,
-       "results_json": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]",
+       "phase": "cancelled",
+       "started_at_ms": 1792455060000,
+       "finished_at_ms": 1792455060000,
+       "results_json": null,
        "failure_json": null
       },
       {
@@ -8621,39 +8984,24 @@
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
        "submitted_at_ms": 1792454520000,
-       "phase": "failed",
-       "started_at_ms": 1792454400200,
-       "finished_at_ms": 1792454400500,
-       "results_json": null,
-       "failure_json": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}"
+       "phase": "succeeded",
+       "started_at_ms": 1792455000000,
+       "finished_at_ms": 1792455000000,
+       "results_json": "[{\"name\":\"metrics\",\"media_type\":\"application/json\"}]",
+       "failure_json": null
       },
       {
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
        "submitted_at_ms": 1792454460000,
-       "phase": "failed",
-       "started_at_ms": 1792454400100,
-       "finished_at_ms": 1792454400500,
+       "phase": "cancelled",
+       "started_at_ms": null,
+       "finished_at_ms": 1792454460000,
        "results_json": null,
-       "failure_json": "{\"code\":\"internal\",\"message\":\"the server stopped while the job ran\"}"
+       "failure_json": null
       }
      ]
-    },
-    {
-     "op": "claim_job",
-     "at": 1792454400700,
-     "expect": {
-      "job_id": "00000000000000000000000000000004",
-      "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
-      "request_json": "{\"job\":4}",
-      "submitted_at_ms": 1792454640000,
-      "phase": "running",
-      "started_at_ms": 1792454400700,
-      "finished_at_ms": null,
-      "results_json": null,
-      "failure_json": null
-     }
     }
    ]
   },
@@ -8673,7 +9021,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
       "request_json": "{\"symbol\":\"币安人生USDT\",\"note\":\"tab\\tquote\\\"\",\"n\":1.10}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -8682,7 +9030,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
       "request_json": "{}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -8692,7 +9040,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
       "request_json": "{\"symbol\":\"币安人生USDT\",\"note\":\"tab\\tquote\\\"\",\"n\":1.10}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -8716,7 +9064,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
       "request_json": "{}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400300,
       "finished_at_ms": null,
@@ -8741,7 +9089,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
        "request_json": "{}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "failed",
        "started_at_ms": 1792454400300,
        "finished_at_ms": 1792454400400,
@@ -8752,7 +9100,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:d7853f10c1f17a188d601a33431043f913c2f71c2b843ac560bf6a4fbcab85f0",
        "request_json": "{\"symbol\":\"币安人生USDT\",\"note\":\"tab\\tquote\\\"\",\"n\":1.10}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "succeeded",
        "started_at_ms": 1792454400100,
        "finished_at_ms": 1792454400200,
@@ -8779,7 +9127,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -8789,7 +9137,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -8845,7 +9193,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "succeeded",
       "started_at_ms": 1792454400100,
       "finished_at_ms": 1792454400200,
@@ -8884,7 +9232,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -8893,7 +9241,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -8902,7 +9250,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000
+      "submitted_at_ms": 1792454400003
      }
     },
     {
@@ -8911,7 +9259,7 @@
       "job_id": "00000000000000000000000000000004",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":4}",
-      "submitted_at_ms": 1792454640000
+      "submitted_at_ms": 1792454400004
      }
     },
     {
@@ -8921,7 +9269,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -8937,7 +9285,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "cancelled",
       "started_at_ms": 1792454400100,
       "finished_at_ms": 1792454400200,
@@ -9000,7 +9348,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400400,
       "finished_at_ms": null,
@@ -9045,7 +9393,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000,
+      "submitted_at_ms": 1792454400003,
       "phase": "running",
       "started_at_ms": 1792454400700,
       "finished_at_ms": null,
@@ -9113,7 +9461,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -9122,7 +9470,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -9132,7 +9480,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -9163,7 +9511,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400300,
       "finished_at_ms": null,
@@ -9210,7 +9558,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "succeeded",
        "started_at_ms": 1792454400300,
        "finished_at_ms": 1792454400400,
@@ -9221,7 +9569,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "succeeded",
        "started_at_ms": 1792454400100,
        "finished_at_ms": 1792454400200,
@@ -9248,7 +9596,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -9257,7 +9605,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -9272,7 +9620,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -9316,7 +9664,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -9355,7 +9703,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -9364,7 +9712,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -9373,7 +9721,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000
+      "submitted_at_ms": 1792454400003
      }
     },
     {
@@ -9382,7 +9730,7 @@
       "job_id": "00000000000000000000000000000004",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":4}",
-      "submitted_at_ms": 1792454640000
+      "submitted_at_ms": 1792454400004
      }
     },
     {
@@ -9393,7 +9741,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "cancelled",
       "started_at_ms": null,
       "finished_at_ms": 1792454400100,
@@ -9408,7 +9756,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400200,
       "finished_at_ms": null,
@@ -9432,7 +9780,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000,
+      "submitted_at_ms": 1792454400003,
       "phase": "running",
       "started_at_ms": 1792454400400,
       "finished_at_ms": null,
@@ -9511,7 +9859,7 @@
        "job_id": "00000000000000000000000000000004",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":4}",
-       "submitted_at_ms": 1792454640000,
+       "submitted_at_ms": 1792454400004,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -9522,7 +9870,7 @@
        "job_id": "00000000000000000000000000000003",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":3}",
-       "submitted_at_ms": 1792454580000,
+       "submitted_at_ms": 1792454400003,
        "phase": "running",
        "started_at_ms": 1792454400400,
        "finished_at_ms": null,
@@ -9533,7 +9881,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "succeeded",
        "started_at_ms": 1792454400200,
        "finished_at_ms": 1792454400300,
@@ -9544,7 +9892,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "cancelled",
        "started_at_ms": null,
        "finished_at_ms": 1792454400100,
@@ -9571,7 +9919,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -9580,7 +9928,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -9595,7 +9943,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -9684,7 +10032,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -9724,7 +10072,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -9733,7 +10081,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -9742,7 +10090,7 @@
       "job_id": "00000000000000000000000000000003",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":3}",
-      "submitted_at_ms": 1792454580000
+      "submitted_at_ms": 1792454400003
      }
     },
     {
@@ -9878,7 +10226,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -9997,7 +10345,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000
+      "submitted_at_ms": 1792454400001
      }
     },
     {
@@ -10006,7 +10354,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000
+      "submitted_at_ms": 1792454400002
      }
     },
     {
@@ -10016,7 +10364,7 @@
       "job_id": "00000000000000000000000000000001",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":1}",
-      "submitted_at_ms": 1792454460000,
+      "submitted_at_ms": 1792454400001,
       "phase": "running",
       "started_at_ms": 1792454400100,
       "finished_at_ms": null,
@@ -10035,7 +10383,7 @@
        "job_id": "00000000000000000000000000000002",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":2}",
-       "submitted_at_ms": 1792454520000,
+       "submitted_at_ms": 1792454400002,
        "phase": "queued",
        "started_at_ms": null,
        "finished_at_ms": null,
@@ -10046,7 +10394,7 @@
        "job_id": "00000000000000000000000000000001",
        "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
        "request_json": "{\"job\":1}",
-       "submitted_at_ms": 1792454460000,
+       "submitted_at_ms": 1792454400001,
        "phase": "running",
        "started_at_ms": 1792454400100,
        "finished_at_ms": null,
@@ -10062,7 +10410,7 @@
       "job_id": "00000000000000000000000000000002",
       "bundle": "sha256:40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
       "request_json": "{\"job\":2}",
-      "submitted_at_ms": 1792454520000,
+      "submitted_at_ms": 1792454400002,
       "phase": "running",
       "started_at_ms": 1792454400200,
       "finished_at_ms": null,

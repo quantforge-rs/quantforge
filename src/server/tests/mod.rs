@@ -5,7 +5,8 @@
 //! `queries`, the segment route in `segments`, uploads in `jobs`, the other
 //! job routes in `submissions`, a result the store holds damaged in
 //! `results`, the log route's refusals in `logs`, a busy store at a job's
-//! start and a stop racing the dispatcher in `queue`, a store that cannot
+//! start and a stop racing the dispatcher in `queue`, a job's times kept in
+//! order while its store calls wait in `times`, a store that cannot
 //! answer a job for longer, or loses its answers, in `outages`, what a job records as
 //! it starts and the provenance route in `provenance`, the rerun route in
 //! `reruns` and its refusals in `rerun_refusals`, over the store and worker
@@ -34,6 +35,7 @@ mod segments;
 mod shutdown;
 mod store;
 mod submissions;
+mod times;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

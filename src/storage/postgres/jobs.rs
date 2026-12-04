@@ -2,7 +2,8 @@
 //! the phase it moves a job from and carries the copy guard, and a claim
 //! skips a job another claim holds locked, so stores claiming at once each
 //! get a job of their own. A job's end and the results it names are one
-//! transaction.
+//! transaction. Each change stamps the job no earlier than the one before
+//! it, `GREATEST` passing over the start a queued job lacks.
 
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{ToSql, Type};
@@ -43,7 +44,7 @@ const SUBMIT: &str = concat!(
 /// The oldest queued job a claim does not find locked by another.
 const CLAIM: &str = concat!(
     r#"
-    UPDATE jobs SET state = $1, started_at_ms = $2
+    UPDATE jobs SET state = $1, started_at_ms = GREATEST($2, submitted_at_ms)
     WHERE seq = (SELECT seq FROM jobs WHERE state = $3 ORDER BY seq LIMIT 1 FOR UPDATE SKIP LOCKED)
       AND "#,
     copying::not_copying!(),
@@ -55,8 +56,8 @@ const CLAIM: &str = concat!(
 
 const FINISH: &str = concat!(
     r#"
-    UPDATE jobs SET state = $2, finished_at_ms = $3, results_json = $4, failure_json = $5
-    WHERE job_id = $1 AND state = $6 AND "#,
+    UPDATE jobs SET state = $2, finished_at_ms = GREATEST($3, submitted_at_ms, started_at_ms),
+      results_json = $4, failure_json = $5 WHERE job_id = $1 AND state = $6 AND "#,
     copying::not_copying!()
 );
 
@@ -71,7 +72,7 @@ const LOAD_RESULT: &str = "SELECT data FROM job_results WHERE hash = $1";
 
 const CANCEL: &str = concat!(
     r#"
-    UPDATE jobs SET state = $2, finished_at_ms = $3
+    UPDATE jobs SET state = $2, finished_at_ms = GREATEST($3, submitted_at_ms, started_at_ms)
     WHERE job_id = $1 AND state IN ($4, $5) AND "#,
     copying::not_copying!(),
     r#"
@@ -82,8 +83,8 @@ const CANCEL: &str = concat!(
 
 const FAIL_RUNNING: &str = concat!(
     r#"
-    UPDATE jobs SET state = $1, finished_at_ms = $2, failure_json = $3
-    WHERE state = $4 AND "#,
+    UPDATE jobs SET state = $1, finished_at_ms = GREATEST($2, submitted_at_ms, started_at_ms),
+      failure_json = $3 WHERE state = $4 AND "#,
     copying::not_copying!()
 );
 
