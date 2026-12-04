@@ -1050,7 +1050,16 @@ def test_a_mask_a_thread_changes_as_the_view_of_it_is_made_is_refused_and_the_pr
     # so NumPy copies none and lets the thread in nowhere else. The mask is
     # not borrowed then, and is refused for what it has become.
     changed, refusal = MASK_CHANGES[change]
-    rows = RACED_ROWS
+    # The thread gets in there only if it has asked for the interpreter by
+    # then, which it does once it has waited for it as long as the switch
+    # interval, 5 ms by default. On a fast machine the call turns RACED_ROWS
+    # rows of floats into decimals and comes to the view sooner than that,
+    # and the thread would get in only once the call is over: ten times as
+    # many rows hold the interpreter for long enough. A shorter interval
+    # would not do: the call would take the interpreter back as soon, before
+    # the thread has come to the mask, and on Windows, which waits in whole
+    # milliseconds, at once.
+    rows = 10 * RACED_ROWS
     for _ in range(3):
         ran = on_its_own(
             f"""

@@ -51,6 +51,19 @@ cases of [segment-spec.md](segment-spec.md#the-shared-cases).
   reversed range read nothing
 - `candles.exact_bounds`: a bound on a candle's open time includes it, and
   one past it does not
+- `candles.recent_up_to_bounds`: a read of the newest candles up to a time
+  is ascending and keeps the newest: a time on a candle's open time
+  includes it, one between two candles reads up to the earlier, and one
+  before the first candle reads nothing
+- `candles.recent_up_to_limits`: a read up to a time with a zero limit
+  reads nothing, and one whose limit is beyond the candles up to that time
+  reads every one of them, the largest limit there is included
+- `candles.recent_up_to_across_a_gap`: where the store lacks candles before
+  a time, a read up to it keeps the newest the store holds, however long
+  the stretch it lacks
+- `candles.recent_up_to_markets_isolated`: a read up to a time reads only
+  its own market's candles, whatever other product lines, symbols and
+  intervals hold before and after that time
 - `candles.markets_isolated`: the same open time on every product line,
   symbol and interval reads back only its own candle
 - `candles.decimal_scale`: every decimal column keeps the text it was
@@ -585,7 +598,7 @@ A step is one operation and its answer: a result, or a refusal of a kind
 
 | Steps | What they check |
 | --- | --- |
-| `upsert`, `load`, `recent`, `max_open_time` | the candle store, every candle compared as text |
+| `upsert`, `load`, `recent`, `recent_up_to`, `max_open_time` | the candle store, every candle compared as text |
 | `coverage` | the markets the candle store holds, by their stored keys, each with its first and last open time, in any order |
 | `create_run`, `save_run`, `load_run`, `run_identity`, `latest_run`, `identity_matches` | runs and their identities, every state compared as its JSON |
 | `append_order_event`, `list_order_events`, `append_closed_trade`, `list_closed_trades` | the two journals |

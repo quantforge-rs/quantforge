@@ -117,6 +117,15 @@ impl CandleStore for AnyStore {
         delegate!(self, store => store.load_recent_candles(market, limit))
     }
 
+    fn load_recent_candles_up_to(
+        &self,
+        market: &MarketId,
+        end_time_ms: TimestampMs,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        delegate!(self, store => store.load_recent_candles_up_to(market, end_time_ms, limit))
+    }
+
     fn max_open_time_ms(&self, market: &MarketId) -> Result<Option<TimestampMs>, StorageError> {
         delegate!(self, store => store.max_open_time_ms(market))
     }

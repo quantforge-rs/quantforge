@@ -37,9 +37,12 @@ QUA-359 added it, against PostgreSQL 16.15 in Docker
 statements and a transfer's keyset reads later that day, when QUA-358 added
 schema 6. The execution store's statements were measured on 2026-11-15,
 when QUA-206 added schema 10, against PostgreSQL 16.15 from prebuilt
-binaries on Linux (x86-64), with the same default settings. Each query was
-explained with literal values, reads with `EXPLAIN (ANALYZE, BUFFERS)` and
-writes without running them.
+binaries on Linux (x86-64), with the same default settings. The candle
+store's read of the newest candles up to a time was measured on
+2026-12-04, when QUA-566 added it, against PostgreSQL 16.16 from Homebrew
+on macOS 26.7.3 (arm64), with the same default settings, and kept its index
+on 18.7. Each query was explained with literal values, reads with
+`EXPLAIN (ANALYZE, BUFFERS)` and writes without running them.
 The PostgreSQL stores send the same values as parameters of unnamed
 statements (tokio-postgres' `query_typed`), which PostgreSQL plans when
 they are bound, for those values, as it plans the literals.
@@ -85,6 +88,7 @@ it, with the indexes its plan uses:
 <!-- begin: queries -->
 - `candles.load`: `candles_pkey`
 - `candles.recent`: `candles_pkey`
+- `candles.recent_up_to`: `candles_pkey`
 - `candles.max_open_time`: `candles_pkey`
 - `candles.first_market`: `candles_pkey`
 - `candles.next_market`: `candles_pkey`
@@ -154,6 +158,7 @@ market by market; where the other order differs, it is in brackets.
 | --- | --- | --- | --- | --- | --- |
 | `candles.load` | `load_candles` with a range and a limit | Index Scan on `candles_pkey`, under the limit | 1,000 | 24 (131) | 0.26 ms (0.31) |
 | `candles.recent` | `load_recent_candles` | Index Scan Backward on `candles_pkey` | 300 | 13 (43) | 0.09 ms (0.12) |
+| `candles.recent_up_to` | `load_recent_candles_up_to`, a resumed run's warm-up | Index Scan Backward on `candles_pkey` from the time, under the limit | 300 | 13 (47) | 0.14 ms (0.17) |
 | `candles.max_open_time` | `max_open_time_ms`, and a segment refresh's tip | Index Only Scan Backward on `candles_pkey` | 1 | 4 | 0.04 ms (0.06) |
 | `candles.first_market` | `market_coverage`, for the first market | Index Only Scan on `candles_pkey`, under the limit | 1 | 4 | 0.03 ms |
 | `candles.next_market` | `market_coverage`, for each market after it | Index Only Scan on `candles_pkey` from the key before, under the limit | 1 | 4 (5) | 0.05 ms (0.04) |

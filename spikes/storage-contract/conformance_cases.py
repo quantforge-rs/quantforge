@@ -213,6 +213,14 @@ def unreadable(rows, columns):
     return None
 
 
+def newest(rows, limit):
+    """The newest `limit` of rows in open-time order, all of them for a
+    limit beyond their count, and the refusal of a read of them."""
+    out = rows[max(len(rows) - limit, 0) :]
+    # Read newest first, then returned oldest first.
+    return out, unreadable(list(reversed(out)), CANDLE_DECIMALS)
+
+
 # --- The reference model -----------------------------------------------------
 
 
@@ -284,10 +292,10 @@ class Model:
         return out, unreadable(out, CANDLE_DECIMALS)
 
     def recent(self, market, limit):
-        rows = self.rows(market)
-        out = rows[len(rows) - limit :] if limit else []
-        # Read newest first, then returned oldest first.
-        return out, unreadable(list(reversed(out)), CANDLE_DECIMALS)
+        return newest(self.rows(market), limit)
+
+    def recent_up_to(self, market, end, limit):
+        return newest([c for c in self.rows(market) if c["open_time_ms"] <= end], limit)
 
     def max_open_time(self, market):
         rows = self.rows(market)
@@ -744,6 +752,11 @@ class Scenario:
         expect, refused = self.model.recent(market, limit)
         answer = {"refused": refused} if refused else {"expect": expect}
         self.step("recent", market=market, limit=limit, **answer)
+
+    def recent_up_to(self, market, end, limit):
+        expect, refused = self.model.recent_up_to(market, end, limit)
+        answer = {"refused": refused} if refused else {"expect": expect}
+        self.step("recent_up_to", market=market, end=end, limit=limit, **answer)
 
     def max_open_time(self, market):
         self.step("max_open_time", market=market, expect=self.model.max_open_time(market))
@@ -1203,6 +1216,7 @@ def candle_scenarios():
     s.upsert("eth", [candle(T, "1")])
     s.load("spot")
     s.recent("spot", 5)
+    s.recent_up_to("spot", T, 5)
     s.max_open_time("spot")
     out.append(s)
 
@@ -1299,6 +1313,70 @@ def candle_scenarios():
     out.append(s)
 
     s = Scenario(
+        "candles.recent_up_to_bounds",
+        "a read of the newest candles up to a time is ascending and keeps the newest: a time on a candle's open time includes it, one between two candles reads up to the earlier, and one before the first candle reads nothing",
+    )
+    # Two minutes apart, so a time can fall between two candles; closes
+    # fall as open times rise, so no other column can pass for time.
+    spaced = [candle(i * 2 * MINUTE, close) for i, close in enumerate(["105", "104", "103", "102", "101"])]
+    s.upsert("spot", [spaced[i] for i in (3, 0, 4, 2, 1)])
+    s.recent_up_to("spot", 4 * MINUTE, 2)
+    s.recent_up_to("spot", 5 * MINUTE, 2)
+    s.recent_up_to("spot", 4 * MINUTE - 1, 2)
+    s.recent_up_to("spot", 8 * MINUTE, 2)
+    s.recent_up_to("spot", I64_MAX, 2)
+    s.recent("spot", 2)
+    s.recent_up_to("spot", 0, 2)
+    s.recent_up_to("spot", -1, 2)
+    s.recent_up_to("spot", I64_MIN, 2)
+    out.append(s)
+
+    s = Scenario(
+        "candles.recent_up_to_limits",
+        "a read up to a time with a zero limit reads nothing, and one whose limit is beyond the candles up to that time reads every one of them, the largest limit there is included",
+    )
+    s.upsert("spot", [candle(i * MINUTE, f"{101 + i}") for i in range(6)])
+    s.recent_up_to("spot", 3 * MINUTE, 0)
+    s.recent_up_to("spot", 3 * MINUTE, 3)
+    s.recent_up_to("spot", 3 * MINUTE, 4)
+    s.recent_up_to("spot", 3 * MINUTE, 5)
+    s.recent_up_to("spot", 3 * MINUTE, 2**64 - 1)
+    out.append(s)
+
+    s = Scenario(
+        "candles.recent_up_to_across_a_gap",
+        "where the store lacks candles before a time, a read up to it keeps the newest the store holds, however long the stretch it lacks",
+    )
+    # A hundred candles, a stretch of ten thousand the store lacks, then
+    # three: a resumed run's warm-up over a store that lacks nearly a week
+    # of bars.
+    s.upsert("spot", series={"from": T, "count": 100})
+    s.upsert("spot", series={"from": T, "count": 10_103, "range": [10_100, 10_103]})
+    s.recent_up_to("spot", T + 10_101 * MINUTE, 5)
+    s.recent_up_to("spot", T + 10_100 * MINUTE, 1)
+    s.recent_up_to("spot", T + 10_100 * MINUTE - 1, 3)
+    s.recent_up_to("spot", T + 5_000 * MINUTE, 2)
+    out.append(s)
+
+    s = Scenario(
+        "candles.recent_up_to_markets_isolated",
+        "a read up to a time reads only its own market's candles, whatever other product lines, symbols and intervals hold before and after that time",
+    )
+    s.upsert("spot", [candle(T + i * 2 * MINUTE, f"10{i}") for i in range(3)])
+    # Each beside the spot market's key: the product line before it, the
+    # symbol and the interval after it, and the other venue.
+    s.upsert("linear", [candle(T + (i - 5) * MINUTE, "201") for i in range(10)])
+    s.upsert("eth", [candle(T + (i - 5) * MINUTE, "301") for i in range(10)])
+    s.upsert("spot_5m", [candle(T + (i - 1) * 5 * MINUTE, f"40{i}", interval="5m") for i in range(3)])
+    s.upsert("bybit_spot", [candle(T + MINUTE, "501")])
+    s.recent_up_to("spot", T + 3 * MINUTE, 50)
+    s.recent_up_to("spot", T - MINUTE, 50)
+    s.recent_up_to("linear", T + 3 * MINUTE, 3)
+    s.recent_up_to("spot_5m", T + 3 * MINUTE, 50)
+    s.recent_up_to("eth_5m", T + 3 * MINUTE, 50)
+    out.append(s)
+
+    s = Scenario(
         "candles.markets_isolated",
         "the same open time on every product line, symbol and interval reads back only its own candle",
     )
@@ -1367,6 +1445,10 @@ def candle_scenarios():
     s.load("spot", end=T)
     s.recent("spot", 1)
     s.recent("spot", 2)
+    s.recent_up_to("spot", T, 1)
+    s.recent_up_to("spot", T + MINUTE, 1)
+    s.recent_up_to("spot", T + 2 * MINUTE, 1)
+    s.recent_up_to("spot", T + 2 * MINUTE, 2)
     s.max_open_time("spot")
     out.append(s)
 

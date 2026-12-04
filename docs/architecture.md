@@ -335,6 +335,7 @@ src/
 │   │   ├── schema.rs           the DDL of every schema version, the advisory lock, the control row
 │   │   ├── migrate.rs          the schema chain: created at init, one transaction per step under the lock
 │   │   ├── candles.rs          CandleStore: batches unnested into one upsert that marks changed windows
+│   │   ├── batch.rs            a batch as the upsert takes it: the last candle of each open time, the windows it marks
 │   │   ├── coverage.rs         the markets the candle table holds, each found in two indexed steps
 │   │   ├── jobs.rs             JobStore: guarded statements, a claim skipping what another holds locked
 │   │   ├── job_logs.rs         a job's log: stored once under its job's ID, behind the copy guard, and read back
@@ -509,6 +510,8 @@ src/
         ├── mod.rs              the fixtures, health, version, unknown paths and methods
         ├── shutdown.rs         the shutdown that finishes a request in progress
         ├── faulty.rs           a store that fails, stalls, runs out of time or holds a log or a read back on demand
+        ├── faulty/             the job store of that store
+        │   └── jobs.rs         reads held back or out of time, a log held back or lost, and writes that lapse
         ├── history.rs          ranges read back exactly, empty answers, queries without category
         ├── markets.rs          every stored market, in order, with its span
         ├── queries.rs          the queries refused before the store is asked anything

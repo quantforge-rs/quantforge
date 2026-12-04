@@ -40,6 +40,7 @@
 //! every storage port. A host selects it through `storage::factory`.
 
 mod activation;
+mod batch;
 mod bridge;
 mod candles;
 mod control;
