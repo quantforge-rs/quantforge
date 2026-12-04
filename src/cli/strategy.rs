@@ -183,6 +183,24 @@ impl Draft {
         Ok(draft)
     }
 
+    /// The strategy's entry, as `sma_cross.py:SmaCross`: the one the flags
+    /// gave, or the one a directory's own manifest names. It is the name a
+    /// run of the strategy is recorded under, known before any runtime is.
+    pub(crate) fn entry(&self) -> Result<String> {
+        match self {
+            Self::File { written, .. }
+            | Self::Dir {
+                written: Some(written),
+                ..
+            } => Ok(written.entry.to_string()),
+            Self::Dir { written: None, .. } => Ok(self
+                .bundle(PROVISIONAL_PYTHON)?
+                .manifest()
+                .entry()
+                .to_string()),
+        }
+    }
+
     /// The bundle, a written manifest naming `python`, which must be the
     /// Python of the runtime that runs it.
     pub(crate) fn bundle(&self, python: &str) -> Result<Bundle> {
@@ -335,6 +353,7 @@ mod tests {
         let own = "format = 1\nentry = \"sma.py:Sma\"\nengine = \">=0.1.0\"\npython = \"3.12\"\n";
         fs::write(root.path().join(MANIFEST_FILE), own).expect("a manifest");
         let draft = Draft::read(root.path(), None, None).expect("a draft");
+        assert_eq!(draft.entry().expect("its manifest's entry"), "sma.py:Sma");
         let bundle = draft.bundle("3.99").expect("a bundle");
         assert_eq!(bundle.manifest().entry().to_string(), "sma.py:Sma");
         assert_eq!(bundle.manifest().python().to_string(), "3.12");
@@ -366,6 +385,7 @@ mod tests {
             "{error}"
         );
         let draft = Draft::read(&file, Some("sma.py:Sma"), Some("fast=2")).expect("a draft");
+        assert_eq!(draft.entry().expect("the flag's entry"), "sma.py:Sma");
         let bundle = draft.bundle("3.12").expect("a bundle");
         assert_eq!(bundle.manifest().python().to_string(), "3.12");
         assert_eq!(

@@ -47,7 +47,8 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
                 anyhow!(
                     "no run found for market={} interval={} strategy={}; runs are selected \
                      by --interval and --strategy-name, so pass them explicitly if the bot \
-                     used non-default values",
+                     used non-default values: a Python strategy's run is named by its entry, \
+                     as in --strategy-name sma_cross.py:SmaCross",
                     market.symbol,
                     market.interval,
                     args.strategy.strategy_name

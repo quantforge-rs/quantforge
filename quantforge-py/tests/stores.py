@@ -25,6 +25,8 @@ run a statement and read rows as text.
 
 import base64
 import contextlib
+import dataclasses
+import decimal
 import functools
 import hashlib
 import hmac
@@ -182,11 +184,165 @@ def trading_rules(symbol: str) -> dict:
     }
 
 
+def eight(amount) -> str:
+    """An amount as Binance writes one: eight decimal places, cut and never
+    rounded up."""
+    places = decimal.Decimal("0.00000001")
+    return format(decimal.Decimal(amount).quantize(places, rounding=decimal.ROUND_DOWN), "f")
+
+
+class Account:
+    """The account behind an API key at an `Exchange` that answers on this
+    machine: its key and its secret, what it holds of the two assets of its
+    market, and every market order it filled.
+
+    A signed request is held to both, as Binance holds one: to the key in
+    its `X-MBX-APIKEY` header, and to its `signature`, the HMAC-SHA-256 of
+    the rest of its query under the secret. One that fails either is
+    answered as Binance answers it, and kept in `refused`.
+
+    A market order fills whole and at once, at the close of the newest
+    kline the exchange shows of its market, and is answered in full, as
+    Binance answers `newOrderRespType=FULL`: a buy of the quote amount
+    asked, in whole steps of the symbol's rules (`trading_rules`), charged
+    a fee in the base asset; a sell of the quantity asked, charged a fee in
+    the quote asset. Nothing is ever left open, so the account has no open
+    order to list."""
+
+    FEE = decimal.Decimal("0.001")
+    STEP = decimal.Decimal("0.00001")
+
+    def __init__(self, key: str, secret: str, *, base: str = "0", quote: str = "10000"):
+        self.key, self.secret = key, secret
+        self.base, self.quote = decimal.Decimal(base), decimal.Decimal(quote)
+        # Every order it filled, as it answered it.
+        self.orders = []
+        # The method and path of every signed request it refused.
+        self.refused = []
+
+    def refusal(self, key: str | None, query: str):
+        """Why a signed request is not this account's, as the status and
+        the body Binance answers one with, or `None` where it is."""
+        if key != self.key:
+            return 401, {"code": -2015, "msg": "Invalid API-key, IP, or permissions for action."}
+        payload, found, signature = query.rpartition("&signature=")
+        signed = hmac.new(self.secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if not found or not hmac.compare_digest(signature, signed):
+            return 400, {"code": -1022, "msg": "Signature for this request is not valid."}
+        return None
+
+    def read(self, path: str, asked: dict):
+        """What the account answers a signed read with."""
+        if path == "/api/v3/account":
+            balances = [("BTC", self.base), ("USDT", self.quote)]
+            if asked.get("omitZeroBalances") == "true":
+                balances = [(asset, held) for asset, held in balances if held]
+            return {
+                "makerCommission": 10,
+                "takerCommission": 10,
+                "canTrade": True,
+                "balances": [
+                    {"asset": asset, "free": eight(held), "locked": eight(0)}
+                    for asset, held in balances
+                ],
+            }
+        if path == "/api/v3/openOrders":
+            return []
+        # `myTrades`: each fill as the trade it was, the oldest first.
+        trades = [
+            {
+                "symbol": order["symbol"],
+                "id": fill["tradeId"],
+                "orderId": order["orderId"],
+                "orderListId": -1,
+                "price": fill["price"],
+                "qty": fill["qty"],
+                "quoteQty": order["cummulativeQuoteQty"],
+                "commission": fill["commission"],
+                "commissionAsset": fill["commissionAsset"],
+                "time": order["transactTime"],
+                "isBuyer": order["side"] == "BUY",
+                "isMaker": False,
+                "isBestMatch": True,
+            }
+            for order in self.orders
+            for fill in order["fills"]
+        ]
+        return trades[-int(asked.get("limit", 500)) :]
+
+    def fill(self, asked: dict, kline: list):
+        """Fills the market order a request asks for at the close of
+        `kline`, and answers the status and the body Binance answers it
+        with: the order in full, or why the account cannot fill it."""
+        price = decimal.Decimal(kline[4])
+        if asked["side"] == "BUY":
+            spent = decimal.Decimal(asked["quoteOrderQty"])
+            steps = (spent / price / self.STEP).to_integral_value(rounding=decimal.ROUND_DOWN)
+            qty = steps * self.STEP
+            fee, charged = decimal.Decimal(eight(qty * self.FEE)), "BTC"
+            base, quote = self.base + qty - fee, self.quote - qty * price
+        else:
+            spent = decimal.Decimal(0)
+            qty = decimal.Decimal(asked["quantity"])
+            fee, charged = decimal.Decimal(eight(qty * price * self.FEE)), "USDT"
+            base, quote = self.base - qty, self.quote + qty * price - fee
+        if qty <= 0 or base < 0 or quote < 0:
+            return 400, {
+                "code": -2010,
+                "msg": "Account has insufficient balance for requested action.",
+            }
+        self.base, self.quote = base, quote
+        number = len(self.orders) + 1
+        order = {
+            "symbol": asked["symbol"],
+            "orderId": number,
+            "orderListId": -1,
+            "clientOrderId": asked.get("newClientOrderId", f"filled-{number}"),
+            # The market's own time: the close of the kline it stood at.
+            "transactTime": kline[6],
+            "price": eight(0),
+            "origQty": eight(qty),
+            "executedQty": eight(qty),
+            "origQuoteOrderQty": eight(spent),
+            "cummulativeQuoteQty": eight(qty * price),
+            "status": "FILLED",
+            "timeInForce": "GTC",
+            "type": "MARKET",
+            "side": asked["side"],
+            "workingTime": kline[6],
+            "fills": [
+                {
+                    "price": eight(price),
+                    "qty": eight(qty),
+                    "commission": eight(fee),
+                    "commissionAsset": charged,
+                    "tradeId": number * 100,
+                }
+            ],
+        }
+        self.orders.append(order)
+        return 200, order
+
+
+@dataclasses.dataclass
+class Call:
+    """One request an `Exchange` was sent: its method, its path, what its
+    query asked, and the API key in its header, if it carried one."""
+
+    method: str
+    path: str
+    asked: dict
+    key: str | None
+
+
 class Exchange:
     """A Binance Spot that answers on this machine: `GET /api/v3/klines`
     with the klines it was given for a symbol and an interval, as the real
     one pages them, `GET /api/v3/exchangeInfo` with a symbol's trading
-    rules where it was made with `rules`, and nothing else.
+    rules where it was made with `rules`, and, where it was made with an
+    `account`, the signed requests a live run and the commands beside it
+    send: `GET /api/v3/account`, `POST /api/v3/order` for a market order,
+    `GET /api/v3/openOrders` and `GET /api/v3/myTrades`. Nothing else.
 
     It shows every kline it has, unless `shows` says how many of a market's
     oldest it shows: an exchange in whose time the rest have not closed yet.
@@ -194,24 +350,65 @@ class Exchange:
     `reveals` says, so that a command that polls it finds more bars at each
     poll, the same ones on every run."""
 
-    def __init__(self, klines: dict[tuple[str, str], list[list]], *, rules: bool = False):
+    SIGNED_READS = ("/api/v3/account", "/api/v3/openOrders", "/api/v3/myTrades")
+
+    def __init__(
+        self,
+        klines: dict[tuple[str, str], list[list]],
+        *,
+        rules: bool = False,
+        account: Account | None = None,
+    ):
         self.klines = klines
         self.rules = rules
+        self.account = account
         # How many klines each answer held, in the order they were asked for.
         self.answers = []
-        # The path of every request, in the order they came.
+        # The path of every request, in the order they came, and each
+        # request with what it asked.
         self.requests = []
+        self.calls = []
         self.shows = None
         self.reveals = []
         exchange = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
+            def taken(self):
+                """The request's URL and what its query asked, noted."""
                 url = urllib.parse.urlsplit(self.path)
                 asked = dict(urllib.parse.parse_qsl(url.query))
                 exchange.requests.append(url.path)
+                key = self.headers.get("X-MBX-APIKEY")
+                exchange.calls.append(Call(self.command, url.path, asked, key))
+                return url, asked
+
+            def own(self, url) -> bool:
+                """Whether a signed request is the account's own; one that
+                is not is answered here."""
+                refusal = exchange.account.refusal(self.headers.get("X-MBX-APIKEY"), url.query)
+                if refusal is None:
+                    return True
+                exchange.account.refused.append((self.command, url.path))
+                self.answer(refusal[1], refusal[0])
+                return False
+
+            def do_POST(self):
+                url, asked = self.taken()
+                if url.path != "/api/v3/order" or exchange.account is None:
+                    self.send_error(404)
+                    return
+                if self.own(url):
+                    status, body = exchange.account.fill(asked, exchange.newest(asked["symbol"]))
+                    self.answer(body, status)
+
+            def do_GET(self):
+                url, asked = self.taken()
                 if url.path == "/api/v3/exchangeInfo" and exchange.rules:
                     self.answer(trading_rules(asked["symbol"]))
+                    return
+                if url.path in exchange.SIGNED_READS and exchange.account is not None:
+                    if self.own(url):
+                        self.answer(exchange.account.read(url.path, asked))
                     return
                 if url.path != "/api/v3/klines":
                     self.send_error(404)
@@ -228,9 +425,9 @@ class Exchange:
                     exchange.shows = exchange.reveals.pop(0)
                 self.answer(page)
 
-            def answer(self, value):
+            def answer(self, value, status=200):
                 body = json.dumps(value).encode()
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -249,6 +446,13 @@ class Exchange:
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.server.server_address[1]}/"
+
+    def newest(self, symbol: str) -> list:
+        """The newest kline the exchange shows of the symbol's market:
+        where its market stands."""
+        (rows,) = [rows for (named, _), rows in self.klines.items() if named == symbol]
+        rows = sorted(rows)
+        return (rows if self.shows is None else rows[: self.shows])[-1]
 
     def close(self):
         self.server.shutdown()

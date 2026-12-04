@@ -305,10 +305,15 @@ Never weaken any of these.
    symbol, and decides every refusal before its first request.
 9. Client order IDs stay at 36 characters or fewer.
 10. Missing exchange rules degrade loudly, with a warning, never silently.
-11. **A Python strategy trades in dry-run only**, until QUA-460 opens the
-    live gates to one: `--mode live` beside `--strategy` is refused before
-    anything is opened, and its engine is handed no signed connectors. Its
-    worker answers a position or nothing, and never holds a credential.
+11. **A Python strategy's worker answers a position or nothing, and is
+    never handed a credential.** `--mode live` beside `--strategy` passes
+    the gates of rail 2 before anything of the strategy starts, and the
+    engine in the command sends every order; a dry run's engine is handed
+    no signed connectors. Where the worker's sandbox does not hold, a live
+    run warns before it trades.
+12. **A failed live run sends nothing more**, an exit least of all: what it
+    holds stays recorded, with a warning that names the run and the
+    quantity, for `trade close` to sell or a resumed run to take up.
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:
@@ -399,7 +404,9 @@ the logic lives in both engines and in `trade close`.
 - `tests/e2e/` commands start from `isolated_cmd` (a cleared environment).
   Testnet-tier commands carry real keys: run them through
   `assert_testnet_success`, never `.assert()`, whose failure report prints
-  arguments and environment.
+  arguments and environment. Exported keys alone never place an order: the
+  Python suite's testnet session trades only with
+  `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through `on_the_testnet`.
 - Fakes are hand-written trait implementations: no mocking crate. Fixtures
   are deterministic: nothing depends on `now()`.
 - Whatever only Unix tests or only PostgreSQL tests use is `cfg`-gated, or
@@ -431,8 +438,9 @@ imports as `quantforge_py`; `docs/python-package.md` is its page.
   `Display` text of the errors it raises verbatim, the protocol's error
   codes and job states, a server's start lines and the wording of its
   routes' refusals, what `backtest --strategy` and `trade run --strategy`
-  print and refuse with, the journal a dry run leaves, the result, segment
-  and bundle formats, and several pages under `docs/`. After a change to
+  print, warn and refuse with, the journal a dry run and a live run leave,
+  what `trade close` prints, the result, segment and bundle formats, and
+  several pages under `docs/`. After a change to
   any of those, run `scripts/python-package-check.sh`.
 - Values cross exactly: amounts are `decimal.Decimal` both ways, a `float`
   is a `TypeError`, and nothing is rounded.

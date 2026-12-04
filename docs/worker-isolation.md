@@ -94,8 +94,8 @@ with as `job_limits: cpu 600 s, memory 4096 MiB, wall clock 1800 s`.
 
 **A run by the command line has none of the three.** `backtest --strategy
 --python` starts its worker with no limit, and so does `trade run
---strategy --python`, whose worker answers for a dry run's strategy for as
-long as the bot runs: the worker sets neither
+--strategy --python`, whose worker answers for the bot's strategy, in
+dry-run or in live mode, for as long as the bot runs: the worker sets neither
 `RLIMIT_CPU` nor `RLIMIT_AS` on itself and says so, `cpu none, memory
 none`, whatever the system could enforce, and the command kills it only
 when the run is interrupted. A limit the process was started under still
@@ -197,6 +197,12 @@ open:
   the server's among them, and on Windows the server's memory. A Linux
   kernel without Landlock leaves files open too, and one before 6.2 lets a
   job empty a file its user may write.
+- The strategy of a live `trade run` is such a job, beside a command that
+  holds exchange credentials: where a guard does not hold it reaches what
+  its user reaches, those credentials among it. The command says so in a
+  warning as the run starts, and runs: the strategy is its operator's own
+  code, and only one trusted with the account should trade live there
+  ([live mode](python-worker.md#live-mode)).
 - A job can fill its scratch directory's disk: nothing limits how much it
   writes.
 - The seccomp filter names the calls it refuses, and every other call

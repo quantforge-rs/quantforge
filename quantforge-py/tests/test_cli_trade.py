@@ -1,6 +1,7 @@
-"""A Python strategy's dry run by the command line: `quantforge trade run
---strategy --python` this interpreter, on a store of either backend
-(docs/python-worker.md, "A dry run by the command line").
+"""A Python strategy's run of the bot by the command line: `quantforge trade
+run --strategy --python` this interpreter, on a store of either backend, in
+dry-run and in live mode (docs/python-worker.md, "A trade run by the
+command line").
 
 The engine is the command's: it syncs the bars as they close into its
 store, reads them back, and journals what it does there. The strategy is
@@ -25,18 +26,30 @@ PostgreSQL:
   what names the strategy.
 - **The other store:** both backends hold the same journal.
 
-Then what a dry run of a Python strategy is held to beside its journal:
-live mode refused before anything is opened; a run resumed only by the
-bundle that started it, and taken up where it stopped, with the bars that
-closed meanwhile decided on once; a strategy that raises, whose traceback
-is printed and whose run is recorded as failed; what a strategy writes; a
-worker that holds nothing of the store or of a credential, in a server's
-sandbox; and Ctrl-C, while a callback has not answered and between two
-polls.
+Then what a dry run of a Python strategy is held to beside its journal: a
+run resumed only by the bundle that started it, and taken up where it
+stopped, with the bars that closed meanwhile decided on once; a strategy
+that raises, whose traceback is printed and whose run is recorded as
+failed; what a strategy writes; a worker that holds nothing of the store or
+of a credential, in a server's sandbox; and Ctrl-C, while a callback has
+not answered and between two polls.
+
+Then live mode, at an exchange that answers on this machine and holds an
+account (`stores.Account`), which fills the orders it is sent and holds
+each signed request to its key and its signature. The gates of a live run
+are the built-in strategy's, by the script's preview and by the terminal's
+question; a session places an order and closes it, journaled as the
+exchange answered it, on both stores; a strategy that raises with a
+position open ends its run with the position recorded and nothing more
+sent, which `trade close` then sells, found by the strategy's entry; a run
+is resumed only as what recorded it; and the worker of a live run holds no
+more of a credential than a dry run's. Last, the same session on the
+Binance Spot testnet, where the run is told to place orders there.
 """
 
 import contextlib
 import dataclasses
+import hashlib
 import json
 import os
 import pathlib
@@ -198,10 +211,15 @@ class Journal:
     trades: list
     run: dict
     strategy: tuple
+    # Each order's client order ID, in the orders' order.
+    clients: list = dataclasses.field(default_factory=list)
 
 
-def journal(place, run_id: str) -> Journal:
-    orders = []
+def journal(place, run_id: str, made=("qf-dry-",)) -> Journal:
+    """The journal of run `run_id`, each of whose orders was made under a
+    client order ID that starts as one of `made` does: a dry run's unless a
+    test says otherwise."""
+    orders, clients = [], []
     for seq, symbol, side, kind, status, order_id, client_id, transacted, raw in place.sql(
         "SELECT CAST(seq AS TEXT), symbol, side, order_type, status, order_id, client_order_id, "
         "CAST(transact_time_ms AS TEXT), raw_json FROM order_events "
@@ -211,7 +229,8 @@ def journal(place, run_id: str) -> Journal:
         # The one part of an order that is the run's own: a random part, and
         # the clock's last digits.
         assert raw.pop("client_order_id") == client_id
-        assert client_id.startswith("qf-dry-") and len(client_id) <= 36, client_id
+        assert client_id.startswith(made) and len(client_id) <= 36, client_id
+        clients.append(client_id)
         orders.append(
             dict(
                 seq=int(seq),
@@ -263,7 +282,7 @@ def journal(place, run_id: str) -> Journal:
     run = dict(
         exchange=exchange, symbol=symbol, interval=interval, identity=identity, state=state
     )
-    return Journal(orders, trades, run, strategy)
+    return Journal(orders, trades, run, strategy, clients)
 
 
 # What a dry run makes of the goldens' decisions, worked out here from the
@@ -781,53 +800,6 @@ def test_a_dry_run_polls_as_bars_close_and_a_resumed_one_takes_up_where_it_stopp
     assert (orders, trades) == (len(whole.orders), len(whole.trades))
 
 
-LIVE_REFUSED = (
-    "a Python strategy trades in dry-run only: --mode live with --strategy is not built yet, "
-    "and will take the credentials and the confirmation --mode live asks of the built-in "
-    "strategy; leave out --mode live to run the strategy in dry-run, where no order can be sent"
-)
-
-
-def test_live_mode_is_refused_for_a_python_strategy_before_anything_is_opened(place, tmp_path):
-    credentials = {"QF_API_KEY": "an-exchange-key-of-the-test", "QF_API_SECRET": "its-own-secret"}
-    with stores.Exchange({MARKET: DAY[:SHOWN]}, rules=True) as exchange:
-        for extra in ([], ["--yes"]):
-            ran = jobs.traded(
-                place,
-                scratch(tmp_path),
-                exchange,
-                *written(tmp_path, HOLD),
-                "--mode",
-                "live",
-                *extra,
-                variables=credentials,
-            )
-            assert ran.returncode == 1, ran.stdout
-            assert ran.stderr == f"Error: {LIVE_REFUSED}\n"
-            # Nothing was printed: no preview of a live run, no prompt.
-            assert ran.stdout == ""
-        # Refused whatever else the command is given or lacks: before the
-        # interpreter is looked at.
-        unnamed = jobs.traded(
-            place,
-            scratch(tmp_path),
-            exchange,
-            *written(tmp_path, HOLD),
-            "--mode",
-            "live",
-            python=False,
-        )
-        assert unnamed.stderr == f"Error: {LIVE_REFUSED}\n"
-        # The exchange was asked nothing, no store was opened and no worker
-        # started.
-        assert exchange.requests == []
-    if place.backend == "sqlite":
-        assert not place.path.exists()
-    else:
-        assert place.tables() == 0
-    assert list(scratch(tmp_path).iterdir()) == []
-
-
 def test_a_resumed_dry_run_is_held_to_the_bundle_that_started_it(tmp_path):
     place = stored(stores.Place.sqlite(tmp_path), 60)
     flags = written(tmp_path, HOLD)
@@ -1207,10 +1179,13 @@ def test_a_dry_runs_worker_has_a_servers_sandbox_and_no_limit(tmp_path):
         assert (outside / "made.txt").exists()
 
 
-def test_the_worker_of_a_dry_run_holds_nothing_of_the_store_or_of_a_credential(tmp_path):
+@pytest.mark.parametrize("mode", [[], ["--mode", "live", "--yes"]], ids=["dry-run", "live"])
+def test_the_worker_of_a_run_holds_nothing_of_the_store_or_of_a_credential(tmp_path, mode):
     # A role of the test's own, with a password no line could hold by
     # chance, where the run has a PostgreSQL server; a SQLite file in a
-    # directory of such a name where it has none.
+    # directory of such a name where it has none. And the exchange's
+    # credentials, which a live run signs with and a dry run only holds:
+    # the worker is handed neither's.
     server = stores.server()
     marked = f"qf-{secrets.token_hex(8)}"
     credentials = {"QF_API_KEY": "an-exchange-key-of-the-test", "QF_API_SECRET": "its-own-secret"}
@@ -1248,7 +1223,7 @@ def test_the_worker_of_a_dry_run_holds_nothing_of_the_store_or_of_a_credential(t
                     raise RuntimeError(repr(dict(os.environ)))
                 return None
     """ % opened(61)
-    arguments = [*written(tmp_path, source), "--params", "window=3", "--max-loops", "1"]
+    arguments = [*written(tmp_path, source), "--params", "window=3", "--max-loops", "1", *mode]
 
     def run(place):
         stored(place, 60)
@@ -1267,9 +1242,10 @@ def test_the_worker_of_a_dry_run_holds_nothing_of_the_store_or_of_a_credential(t
     # The strategy raised what its worker's environment held, in the middle
     # of its run: the run failed, and nothing it printed or failed with
     # names the store, what opens it, or a credential the command was
-    # given.
+    # given, the fingerprint a live run records of its key among it.
     assert ran.returncode == 1, ran.stdout
     everything = ran.stdout + ran.stderr
+    hidden.append(hashlib.sha256(credentials["QF_API_KEY"].encode()).hexdigest()[:16])
     for secret in hidden:
         assert secret not in everything, secret
     names = [line.split(" ", 2)[1] for line in logged(ran) if line.startswith("env ")]
@@ -1707,33 +1683,1006 @@ def test_a_dry_run_whose_output_can_no_longer_be_written_goes_on(tmp_path):
     assert list(scratch(tmp_path).iterdir()) == []
 
 
-def test_the_page_says_what_differs_between_a_backtest_and_a_dry_run(page, tmp_path):
+# Live mode: `--mode live --yes`, at an exchange that holds an account
+# (`stores.Account`) and fills the market orders it is sent, each at the
+# close of the newest bar it shows and answered in full. The command is
+# given the account's key and its secret, signs with them, and hands its
+# worker neither.
+
+# The exchange's credentials: letters and dashes alone, as a sentinel is.
+KEY, SECRET = "an-exchange-key-of-the-test", "its-own-secret"
+CREDENTIALS = {"QF_API_KEY": KEY, "QF_API_SECRET": SECRET}
+LIVE = ["--mode", "live", "--yes"]
+
+# What a live run on a store bound to no environment records of who traded
+# it: the fingerprint of its API key, sixteen hex digits of its SHA-256
+# (docs/storage-schema.md).
+TRADED_BY = [None, "key_fingerprint", hashlib.sha256(KEY.encode()).hexdigest()[:16], "recorded"]
+
+NO_CREDENTIALS = (
+    "trade run --mode live requires exchange credentials: pass --api-key and --api-secret, or "
+    "set QF_API_KEY and QF_API_SECRET"
+)
+
+# What a live run says where its worker's sandbox does not hold.
+UNGUARDED = (
+    "the strategy's worker is not sandboxed on this system: its network guard or its file guard "
+    "does not hold, so the strategy reaches what its user reaches, which can include the "
+    "exchange credentials this run trades with; trade live only with a strategy you trust with "
+    "the account"
+)
+
+# What the engine says of a live run that failed with a position open.
+HOLDS = (
+    "the run failed with a position open, and sends no further order: the position stays as it "
+    "is until `trade close` sells it or the run is resumed"
+)
+
+FLAT = dict(qty="0", entry_price=None, entry_time_ms=None, entry_order_id=None)
+
+
+def bar_a_poll(exchange, first: int, polls: int):
+    """Has the exchange show the day's first `first` minutes, and one more
+    each time a poll has found none: a market in which one bar closes
+    between two polls of a run, for `polls` of them. By the time a run
+    decides on the bar a poll found, the exchange shows the bar after it,
+    which is where its market stands for an order: an order fills at the
+    close of the bar after the one it was decided on."""
+    exchange.shows = first
+    exchange.reveals = list(range(first + 1, first + polls + 1))
+
+
+def warned(ran, of: str) -> list[str]:
+    """The warnings a run logged that say `of`."""
+    return [line for line in ran.stdout.splitlines() if " WARN " in line and of in line]
+
+
+def test_the_gates_of_a_live_run_are_the_built_in_strategys_for_a_python_strategy(
+    place, tmp_path
+):
+    flags = written(tmp_path, HOLD)
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        # Without `--yes`, where no terminal asks: the preview, exit status
+        # 0, and nothing started, with the credentials in hand or without.
+        for variables in ({}, CREDENTIALS):
+            ours = jobs.traded(
+                place, scratch(tmp_path), exchange, *flags, "--mode", "live", variables=variables
+            )
+            theirs = jobs.traded(
+                place,
+                scratch(tmp_path),
+                exchange,
+                "--mode",
+                "live",
+                python=False,
+                variables=variables,
+            )
+            assert (ours.returncode, ours.stderr) == (theirs.returncode, theirs.stderr) == (0, "")
+            assert theirs.stdout.splitlines() == [
+                "refusing to start live trading without --yes",
+                "would run strategy sma_cross on binance_spot BTCUSDT 1m",
+                f"with REAL orders via {exchange.base_url}",
+                "re-run with --yes to confirm, or use --mode dry-run",
+            ]
+            # The same lines, the strategy named by the entry its run would
+            # be recorded under.
+            assert ours.stdout == theirs.stdout.replace(
+                "strategy sma_cross on", "strategy strategy.py:Hold on"
+            )
+        # Confirmed, and without credentials: the built-in strategy's
+        # refusal, word for word, before a worker is started.
+        for arguments, python in ((flags, None), ([], False)):
+            ran = jobs.traded(place, scratch(tmp_path), exchange, *arguments, *LIVE, python=python)
+            assert (ran.returncode, ran.stdout) == (1, "")
+            assert ran.stderr == f"Error: {NO_CREDENTIALS}\n"
+        # Neither asked the exchange anything, started a worker or recorded
+        # a run.
+        assert exchange.requests == []
+    assert list(scratch(tmp_path).iterdir()) == []
+    assert place.sql("SELECT count(*) FROM bot_runs") == [["0"]]
+
+
+def at_a_terminal(place, tmp_path, exchange, arguments, answer: str):
+    """`quantforge trade run --symbol BTCUSDT` with `arguments`, run at a
+    terminal of the test's own with the exchange's credentials, and its
+    question answered with `answer`: what the terminal showed, line by
+    line, how the command ended, and what it failed with."""
+    import pty
+    import select
+    import termios
+
+    master, slave = pty.openpty()
+    # Nothing typed is shown: what the terminal holds is what the command
+    # wrote.
+    attributes = termios.tcgetattr(slave)
+    attributes[3] &= ~termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, attributes)
+    environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+    environment.update(place.variables)
+    environment.update(CREDENTIALS)
+    for variable in ("TMPDIR", "TMP", "TEMP"):
+        environment[variable] = str(scratch(tmp_path))
+    command = [
+        str(stores.binary()),
+        "--log-level",
+        "error",
+        "--base-url",
+        exchange.base_url,
+        "trade",
+        "run",
+        "--symbol",
+        "BTCUSDT",
+        *arguments,
+    ]
+    process = subprocess.Popen(
+        command,
+        cwd=place.directory,
+        env=environment,
+        stdin=slave,
+        stdout=slave,
+        stderr=subprocess.PIPE,
+    )
+    os.close(slave)
+    shown, answered, deadline = b"", False, time.monotonic() + WITHIN
+    try:
+        while True:
+            assert time.monotonic() < deadline, f"the command went on: it showed {shown!r}"
+            ready, _, _ = select.select([master], [], [], 0.1)
+            if not ready:
+                if process.poll() is not None:
+                    break
+                continue
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                # Linux says so once the command has gone.
+                break
+            if not chunk:
+                break
+            shown += chunk
+            if not answered and shown.endswith(b"anything else aborts: "):
+                os.write(master, answer.encode() + b"\n")
+                answered = True
+        status = process.wait(WITHIN)
+        errors = process.stderr.read().decode()
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(WITHIN)
+        process.stderr.close()
+        os.close(master)
+    assert answered, f"the command asked nothing: it showed {shown!r} and failed with {errors!r}"
+    return shown.decode().replace("\r\n", "\n").splitlines(), status, errors
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a terminal of the test's own is a POSIX pty")
+def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_of_the_built_in(
+    tmp_path,
+):
+    place = stored(stores.Place.sqlite(tmp_path), 60)
+    python = [*written(tmp_path, HOLD), "--python", sys.executable]
+    asks = "type 'yes' to confirm, anything else aborts: "
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+
+        def question(name: str) -> list[str]:
+            return [
+                "about to start live trading:",
+                f"strategy {name} on binance_spot BTCUSDT 1m",
+                f"REAL orders via {exchange.base_url}",
+            ]
+
+        # Anything but a typed yes aborts, for either strategy alike, with
+        # nothing sent and nothing started.
+        for name, strategy in (("sma_cross", []), ("strategy.py:Hold", python)):
+            for answer in ("no", "y", ""):
+                lines, status, errors = at_a_terminal(
+                    place, tmp_path, exchange, [*strategy, "--mode", "live"], answer
+                )
+                assert (status, errors) == (0, ""), (name, answer)
+                assert lines == [*question(name), asks + "aborted; no orders sent"], (name, answer)
+        assert exchange.requests == []
+        assert list(scratch(tmp_path).iterdir()) == []
+        assert place.sql("SELECT count(*) FROM bot_runs") == [["0"]]
+
+        # A typed yes starts the run: the built-in strategy's, and the
+        # Python strategy's, whose worker starts only now.
+        ran = ["--mode", "live", "--max-loops", "1", "--run-id"]
+        lines, status, errors = at_a_terminal(place, tmp_path, exchange, [*ran, "built-in"], "YES")
+        assert (status, errors) == (0, "")
+        assert lines[:4] == [*question("sma_cross"), asks + "run_id: built-in"]
+        lines, status, errors = at_a_terminal(
+            place, tmp_path, exchange, [*python, *ran, "asked"], "yes"
+        )
+        assert (status, errors) == (0, "")
+        assert lines[:3] == question("strategy.py:Hold")
+        assert lines[3].startswith(asks + "runtime: python "), lines
+        assert "strategy: strategy.py:Hold" in lines and "run_id: asked" in lines, lines
+    for run_id in ("built-in", "asked"):
+        state = journal(place, run_id).run["state"]
+        assert (state["execution_mode"], state["status"]) == ("Live", "Stopped")
+
+
+def test_a_live_run_says_where_its_workers_sandbox_does_not_hold_and_a_dry_run_does_not(
+    tmp_path,
+):
+    place = stored(stores.Place.sqlite(tmp_path), 60)
+    flags = [*written(tmp_path, HOLD), "--max-loops", "1"]
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        dry = jobs.traded(place, scratch(tmp_path), exchange, *flags, log="warn")
+        live = jobs.traded(
+            place, scratch(tmp_path), exchange, *flags, *LIVE, variables=CREDENTIALS, log="warn"
+        )
+    assert (dry.returncode, live.returncode) == (0, 0), (dry.stderr, live.stderr)
+    # A dry run prints what its worker enforces and has nothing to lose by
+    # it: no warning, whatever the system.
+    assert warned(dry, "sandboxed") == []
+    posture = said(live)["worker_isolation"]
+    assert posture == said(dry)["worker_isolation"]
+    _, _, network, files = posture.split(", ")
+    if (network, files) == ("network seccomp", "files landlock"):
+        # Both guards hold: the strategy reaches nothing of the command's.
+        assert warned(live, "sandboxed") == []
+    else:
+        # A guard does not: said once, with each of the two guards as the
+        # worker reported it, after the worker said so and before the
+        # strategy is handed anything.
+        (line,) = warned(live, "sandboxed")
+        guards = f"network={network.split()[1]} files={files.split()[1]}"
+        assert UNGUARDED in line and line.endswith(guards), line
+        lines = live.stdout.splitlines()
+        assert lines.index(f"worker_isolation: {posture}") < lines.index(line)
+        assert lines.index(line) < [n for n, each in enumerate(lines) if each[:8] == "bundle: "][0]
+    if os.environ.get(SANDBOX_REQUIRED) == "1":
+        assert warned(live, "sandboxed") == []
+
+
+# A strategy that enters at the first bar its run decides on and leaves two
+# bars later, and says the position it is handed at each.
+ROUND_TRIP = f"""
+import quantforge_py as qf
+
+
+class RoundTrip(qf.Strategy):
+    def on_bar(self, ctx, bar):
+        if bar.open_time_ms >= {opened(60)}:
+            print("held", bar.open_time_ms, ctx.position_qty)
+        if bar.open_time_ms == {opened(60)}:
+            return qf.TargetPosition.LONG_ALL_IN
+        if bar.open_time_ms == {opened(62)}:
+            return qf.TargetPosition.FLAT
+        return None
+"""
+
+
+def test_a_live_session_places_an_order_and_closes_it_journaled_as_the_exchange_answered(
+    place, tmp_path
+):
+    stored(place, 60)
+    account = stores.Account(KEY, SECRET)
+    flags = written(tmp_path, ROUND_TRIP, entry="RoundTrip")
+    with stores.Exchange({MARKET: DAY[:64]}, rules=True, account=account) as exchange:
+        # Four bars, one a poll: an entry, a bar held, an exit, a bar flat.
+        bar_a_poll(exchange, 60, 4)
+        ran = jobs.traded(
+            place,
+            scratch(tmp_path),
+            exchange,
+            *flags,
+            *LIVE,
+            "--poll-secs",
+            "1",
+            "--max-loops",
+            "4",
+            "--run-id",
+            "live",
+            variables=CREDENTIALS,
+        )
+        calls = list(exchange.calls)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stderr == ""
+    printed = said(ran)
+    assert printed["strategy"] == "strategy.py:RoundTrip"
+    assert [printed[key] for key in ("processed_bars", "submitted_orders", "closed_trades")] == [
+        "4",
+        "2",
+        "1",
+    ]
+    assert printed["last_processed_open_time"] == stores.rfc3339(opened(63))
+
+    # The exchange filled two orders, each where its market stood by then:
+    # at the close of the bar after the one it was decided on.
+    buy, sell = account.orders
+    assert (buy["side"], buy["fills"][0]["price"]) == ("BUY", DAY[61][4])
+    assert (sell["side"], sell["fills"][0]["price"]) == ("SELL", DAY[63][4])
+    # What the entry left: what it bought, less the fee the exchange took
+    # of it.
+    assert buy["fills"][0]["commissionAsset"] == "BTC"
+    held = Decimal(buy["executedQty"]) - Decimal(buy["fills"][0]["commission"])
+    assert Decimal(0) < held < Decimal(buy["executedQty"])
+    # The strategy was handed the engine's position at each bar, which is
+    # the exchange's fill and no bar's close times an amount: nothing
+    # before the entry, what the entry left while it held, nothing since.
+    assert logged(ran) == [
+        f"held {opened(60)} 0",
+        f"held {opened(61)} {text(held)}",
+        f"held {opened(62)} {text(held)}",
+        f"held {opened(63)} 0",
+    ]
+
+    # What the exchange was asked: the entry, the account before the exit,
+    # the exit, each under the key and signed with the secret; and what a
+    # dry run asks, with no key. The secret itself is in no request.
+    signed = [call for call in calls if call.key is not None]
+    assert [(call.method, call.path) for call in signed] == [
+        ("POST", "/api/v3/order"),
+        ("GET", "/api/v3/account"),
+        ("POST", "/api/v3/order"),
+    ]
+    assert {call.key for call in signed} == {KEY} and account.refused == []
+    assert {call.path for call in calls if call.key is None} == {
+        "/api/v3/exchangeInfo",
+        "/api/v3/klines",
+    }
+    assert SECRET not in repr(calls)
+    entry, _, exit_ = signed
+    # An entry is sized by its quote amount, and an exit sells what the
+    # entry left, in whole steps of the exchange's rules.
+    asked = ("symbol", "side", "type", "newOrderRespType", "quoteOrderQty")
+    assert [entry.asked[name] for name in asked] == ["BTCUSDT", "BUY", "MARKET", "FULL", "100"]
+    assert "quantity" not in entry.asked
+    sold = (held / STEP).to_integral_value(rounding=ROUND_DOWN) * STEP
+    assert (exit_.asked["side"], Decimal(exit_.asked["quantity"])) == ("SELL", sold)
+    assert "quoteOrderQty" not in exit_.asked
+    assert Decimal(sell["executedQty"]) == sold
+
+    # The journal holds each order as the exchange answered it: its ID, its
+    # time, its answer whole, and every amount digit for digit.
+    live = journal(place, "live", made=("qf-entry-", "qf-exit-"))
+    assert live.clients == [buy["clientOrderId"], sell["clientOrderId"]]
+    assert live.clients == [entry.asked["newClientOrderId"], exit_.asked["newClientOrderId"]]
+    assert live.clients[0].startswith("qf-entry-") and live.clients[1].startswith("qf-exit-")
+    for order, answered in zip(live.orders, account.orders, strict=True):
+        assert [order[name] for name in ("symbol", "side", "order_type", "status")] == [
+            "BTCUSDT",
+            answered["side"],
+            "MARKET",
+            "FILLED",
+        ]
+        assert order["order_id"] == str(answered["orderId"])
+        assert order["transact_time_ms"] == answered["transactTime"]
+        raw = order["raw"]
+        assert raw["raw"] == answered
+        assert raw["executed_qty"] == answered["executedQty"]
+        assert raw["cumulative_quote_qty"] == answered["cummulativeQuoteQty"]
+        (fill,), (filled,) = raw["fills"], answered["fills"]
+        assert [fill[name] for name in ("price", "qty", "commission", "commission_asset")] == [
+            filled[name] for name in ("price", "qty", "commission", "commissionAsset")
+        ]
+    # And the trade the two made, at the exchange's prices and times.
+    (trade,) = live.trades
+    assert [trade[name] for name in ("symbol", "entry_order_id", "exit_order_id")] == [
+        "BTCUSDT",
+        "1",
+        "2",
+    ]
+    assert (trade["entry_time_ms"], trade["exit_time_ms"]) == (str(closed(61)), str(closed(63)))
+    entered, left = Decimal(DAY[61][4]), Decimal(DAY[63][4])
+    assert (Decimal(trade["entry_price"]), Decimal(trade["exit_price"])) == (entered, left)
+    assert trade["qty"] == sell["executedQty"]
+    assert Decimal(trade["gross_quote_pnl"]) == (left - entered) * sold
+    # The run is a live one, recorded under its bundle and under the key
+    # that traded it, and ends flat: what the exit could not sell is less
+    # than the exchange trades, and is written off.
+    assert live.run == dict(
+        exchange="binance_spot",
+        symbol="BTCUSDT",
+        interval="1m",
+        identity=TRADED_BY,
+        state=dict(
+            market=dict(exchange="BinanceSpot", symbol="BTCUSDT", interval="M1"),
+            execution_mode="Live",
+            status="Stopped",
+            last_processed_open_time_ms=opened(63),
+            last_error=None,
+            position=FLAT,
+        ),
+    )
+    assert live.strategy == (
+        "strategy.py:RoundTrip",
+        {
+            "kind": "python",
+            "entry": "strategy.py:RoundTrip",
+            "params": {},
+            "code_hash": printed["bundle"].split()[0],
+        },
+    )
+    assert list(scratch(tmp_path).iterdir()) == []
+
+
+# A strategy that enters at the first bar its run decides on, and raises at
+# the next.
+ENTERS_THEN_RAISES = f"""
+import quantforge_py as qf
+
+
+class Fragile(qf.Strategy):
+    name = "fragile"
+
+    def on_bar(self, ctx, bar):
+        if bar.open_time_ms == {opened(60)}:
+            return qf.TargetPosition.LONG_ALL_IN
+        if bar.open_time_ms == {opened(61)}:
+            raise RuntimeError("no")
+        return None
+"""
+
+
+def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trade_close_sells_it(
+    place, tmp_path
+):
+    stored(place, 60)
+    account = stores.Account(KEY, SECRET)
+    flags = written(tmp_path, ENTERS_THEN_RAISES, entry="Fragile")
+    entry = "strategy.py:Fragile"
+    live = [*flags, *LIVE, "--poll-secs", "1", "--run-id", "fragile"]
+    with stores.Exchange({MARKET: DAY[:64]}, rules=True, account=account) as exchange:
+        bar_a_poll(exchange, 60, 4)
+        ran = jobs.traded(
+            place,
+            scratch(tmp_path),
+            exchange,
+            *live,
+            "--max-loops",
+            "4",
+            variables=CREDENTIALS,
+            log="warn",
+        )
+        # The run failed at its second bar, in the strategy's words, its
+        # traceback printed.
+        failure = (
+            f'the strategy "fragile" failed in on_bar, at the bar that opened at {opened(61)}: '
+            "RuntimeError: no; its traceback is in the job's log"
+        )
+        assert ran.returncode == 1, ran.stdout
+        assert ran.stderr == f"Error: {failure}\n"
+        assert logged(ran, "error") == [
+            "Traceback (most recent call last):",
+            '  File "strategy.py", line 11, in on_bar',
+            '    raise RuntimeError("no")',
+            "RuntimeError: no",
+            failure.split(":")[0],
+        ]
+        assert "run_id: " not in ran.stdout
+
+        # The engine stopped where it stood. The exchange was sent the
+        # entry and no order since: none of a strategy that had failed, and
+        # no exit to flatten what the run holds. It read no account either.
+        (buy,) = account.orders
+        signed = [(call.method, call.path) for call in exchange.calls if call.key is not None]
+        assert signed == [("POST", "/api/v3/order")] and account.refused == []
+        held = Decimal(buy["executedQty"]) - Decimal(buy["fills"][0]["commission"])
+        # It says what it holds, once: the run, the market and the quantity.
+        (line,) = warned(ran, "position open")
+        for part in (HOLDS, "run_id=fragile", "symbol=BTCUSDT", f"position_qty={text(held)}"):
+            assert part in line, (part, line)
+
+        # The journal is whole: the run failed, in the strategy's words,
+        # holding what the exchange filled; the one order the exchange was
+        # sent, as it answered it; no trade; and the bar the strategy
+        # failed on left for a restart.
+        failed = journal(place, "fragile", made=("qf-entry-",))
+        state = failed.run["state"]
+        assert (state["status"], state["last_error"]) == ("Failed", failure)
+        assert state["last_processed_open_time_ms"] == opened(60)
+        assert state["execution_mode"] == "Live" and failed.run["identity"] == TRADED_BY
+        position = state["position"]
+        assert (position["qty"], position["entry_order_id"]) == (text(held), "1")
+        assert Decimal(position["entry_price"]) == Decimal(DAY[61][4])
+        assert position["entry_time_ms"] == closed(61)
+        (order,) = failed.orders
+        assert (order["side"], order["order_id"], order["raw"]["raw"]) == ("BUY", "1", buy)
+        assert failed.trades == []
+        assert list(scratch(tmp_path).iterdir()) == []
+
+        # The strategy mended is another bundle, and its run is not the old
+        # one's to take up: refused before the exchange is asked anything.
+        strategy = pathlib.Path(flags[1])
+        mended = ENTERS_THEN_RAISES.replace('raise RuntimeError("no")', "return None")
+        strategy.write_bytes(jobs.strategy_file(mended))
+        before = len(exchange.calls)
+        resumed = jobs.traded(
+            place, scratch(tmp_path), exchange, *live, "--max-loops", "1", variables=CREDENTIALS
+        )
+        assert resumed.returncode == 1, resumed.stdout
+        assert resumed.stderr.rstrip().endswith(
+            "refusing to resume so its position is not driven by different code or parameters"
+        )
+        assert len(exchange.calls) == before
+        assert journal(place, "fragile", made=("qf-entry-",)).run == failed.run
+
+        # `trade close` sells what the run holds. The run is found by its
+        # strategy's entry, the name it was recorded under: the built-in
+        # strategy's name, which is the default, finds none.
+        def close(*arguments):
+            return jobs.commanded(
+                place,
+                exchange,
+                "trade",
+                "close",
+                "--symbol",
+                "BTCUSDT",
+                *arguments,
+                variables=CREDENTIALS,
+            )
+
+        unnamed = close("--yes")
+        assert unnamed.returncode == 1 and unnamed.stderr == (
+            "Error: no run found for market=BTCUSDT interval=1m strategy=sma_cross; runs are "
+            "selected by --interval and --strategy-name, so pass them explicitly if the bot used "
+            "non-default values: a Python strategy's run is named by its entry, as in "
+            "--strategy-name sma_cross.py:SmaCross\n"
+        )
+        assert len(account.orders) == 1
+        sold = (held / STEP).to_integral_value(rounding=ROUND_DOWN) * STEP
+        looked = close("--strategy-name", entry)
+        assert looked.returncode == 0, looked.stderr
+        assert looked.stdout.splitlines() == [
+            "run_id: fragile",
+            f"sell_qty: {text(sold)}",
+            "No order sent. Re-run with --yes to execute the market sell.",
+        ]
+        assert len(account.orders) == 1
+        closed_run = close("--strategy-name", entry, "--yes")
+        assert closed_run.returncode == 0, closed_run.stderr
+        _, sell = account.orders
+        assert (sell["side"], Decimal(sell["executedQty"])) == ("SELL", sold)
+        # The market stood, for the sell, at the newest bar the exchange
+        # shows by now.
+        newest = exchange.newest("BTCUSDT")
+        assert sell["fills"][0]["price"] == newest[4]
+
+        # And `monitor status` finds the run by the same name.
+        status = jobs.commanded(
+            place,
+            exchange,
+            "monitor",
+            "status",
+            "--symbol",
+            "BTCUSDT",
+            "--strategy-name",
+            entry,
+            variables=CREDENTIALS,
+        )
+        assert status.returncode == 0, status.stderr
+        reported = said(status)
+        assert [reported[key] for key in ("latest_run_id", "run_status", "position_qty")] == [
+            "fragile",
+            "stopped",
+            "0",
+        ]
+        assert (reported["open_orders"], reported["recent_trades"]) == ("0", "2")
+
+    # The run is flat and stopped, its failure answered by the close, with
+    # the trade the entry and the close made, and still its bundle's.
+    after = journal(place, "fragile", made=("qf-entry-", "manual-close-"))
+    state = after.run["state"]
+    assert (state["status"], state["last_error"], state["position"]) == ("Stopped", None, FLAT)
+    assert [order["side"] for order in after.orders] == ["BUY", "SELL"]
+    assert after.orders[1]["raw"]["raw"] == sell
+    (trade,) = after.trades
+    assert (trade["entry_order_id"], trade["exit_order_id"]) == ("1", "2")
+    assert (Decimal(trade["entry_price"]), Decimal(trade["exit_price"])) == (
+        Decimal(DAY[61][4]),
+        Decimal(newest[4]),
+    )
+    assert trade["qty"] == sell["executedQty"]
+    assert after.strategy == failed.strategy and after.strategy[0] == entry
+
+
+# A strategy that enters at the first bar its run decides on, and holds.
+ENTERS = f"""
+import quantforge_py as qf
+
+
+class Enters(qf.Strategy):
+    def __init__(self, **given):
+        pass
+
+    def on_bar(self, ctx, bar):
+        if bar.open_time_ms == {opened(60)}:
+            return qf.TargetPosition.LONG_ALL_IN
+        return None
+"""
+
+
+def test_a_live_run_of_a_python_strategy_is_resumed_only_as_what_recorded_it(place, tmp_path):
+    stored(place, 60)
+    account = stores.Account(KEY, SECRET)
+    flags = written(tmp_path, ENTERS, entry="Enters")
+    with stores.Exchange({MARKET: DAY[:64]}, rules=True, account=account) as exchange:
+        exchange.shows = 62
+
+        def run(*arguments, variables=CREDENTIALS):
+            return jobs.traded(
+                place,
+                scratch(tmp_path),
+                exchange,
+                *flags,
+                *arguments,
+                "--run-id",
+                "kept",
+                "--max-loops",
+                "1",
+                variables=variables,
+            )
+
+        def refused(ran, *held):
+            assert ran.returncode == 1, ran.stdout
+            assert "run_id" not in said(ran)
+            (line,) = ran.stderr.splitlines()
+            for each in held:
+                assert each in line, (each, line)
+
+        # A live run that entered and stopped, holding what it bought.
+        began = run(*LIVE)
+        assert began.returncode == 0, began.stderr
+        assert (said(began)["processed_bars"], said(began)["submitted_orders"]) == ("2", "1")
+        recorded = journal(place, "kept", made=("qf-entry-",))
+        # A bar has closed since.
+        exchange.shows = 63
+        asked = len(exchange.calls)
+
+        # Not in dry-run: what the exchange holds is no dry run's to take.
+        refused(
+            run(),
+            "Error: invalid configuration: run kept was recorded in live mode, but this "
+            "invocation is dry_run mode; refusing to resume so a live position cannot leak into "
+            "dry_run trading",
+        )
+        # Not under another key: the account that holds it is not that
+        # key's to sell.
+        another = {"QF_API_KEY": "another-key-of-the-test", "QF_API_SECRET": SECRET}
+        refused(
+            run(*LIVE, variables=another),
+            f"Error: invalid configuration: run kept: account was recorded as "
+            f"key_fingerprint:{TRADED_BY[2]}, but this invocation is key_fingerprint:",
+            "; refusing to resume",
+        )
+        # Not under other parameters, which are another configuration.
+        refused(
+            run(*LIVE, "--params", "window=4"),
+            '"params":{"window":4}',
+            "refusing to resume so its position is not driven by different code or parameters",
+        )
+        # Not by the built-in strategy.
+        refused(
+            jobs.traded(
+                place,
+                scratch(tmp_path),
+                exchange,
+                *LIVE,
+                "--run-id",
+                "kept",
+                python=False,
+                variables=CREDENTIALS,
+            ),
+            "Error: invalid configuration: run kept was recorded with strategy "
+            "strategy.py:Enters, but this invocation uses sma_cross; refusing to resume",
+        )
+        # None of them asked the exchange anything, and the run is as it
+        # was recorded.
+        assert len(exchange.calls) == asked and len(account.orders) == 1
+        assert journal(place, "kept", made=("qf-entry-",)).run == recorded.run
+
+        # Under the bundle, the mode and the key that recorded it, the run
+        # goes on: the bar that closed since is decided on, the position is
+        # the one it holds, and nothing is bought again.
+        resumed = run(*LIVE)
+        assert resumed.returncode == 0, resumed.stderr
+        assert (said(resumed)["processed_bars"], said(resumed)["submitted_orders"]) == ("1", "0")
+        assert len(account.orders) == 1
+    kept = journal(place, "kept", made=("qf-entry-",))
+    assert kept.run["state"]["position"] == recorded.run["state"]["position"]
+    assert kept.run["state"]["last_processed_open_time_ms"] == opened(62)
+    assert kept.strategy == recorded.strategy and kept.orders == recorded.orders
+
+
+# The same session on the Binance Spot testnet: real requests and real
+# fills, in a market whose bars are a second long. It runs only where the
+# tests are told to place orders there, `QUANTFORGE_TEST_TESTNET_ORDERS=1`,
+# with the account's keys in `QF_API_KEY` and `QF_API_SECRET`: exported keys
+# alone place no order.
+
+TESTNET_ORDERS = "QUANTFORGE_TEST_TESTNET_ORDERS"
+TESTNET = "https://testnet.binance.vision/"
+ONE_SECOND = ["--symbol", "BTCUSDT", "--interval", "1s"]
+
+
+class Keys:
+    """The keys of the Spot testnet account the tests may trade on, which
+    nothing here shows: not the report of a failed assertion, which shows
+    the values it compared, and not a report asked for the names of a
+    frame."""
+
+    def __init__(self, key: str, secret: str):
+        self._key, self._secret = key, secret
+
+    def __repr__(self) -> str:
+        return "<the testnet keys>"
+
+    def given(self) -> dict:
+        """The variables a command reads them from."""
+        return {"QF_API_KEY": self._key, "QF_API_SECRET": self._secret}
+
+    def traded_by(self) -> list:
+        """What a run on a store bound to the testnet records of who
+        traded it."""
+        fingerprint = hashlib.sha256(self._key.encode()).hexdigest()[:16]
+        return ["testnet", "key_fingerprint", fingerprint, "recorded"]
+
+    def hidden(self, said: str) -> str:
+        """What a command said, either key written out as what it is."""
+        return said.replace(self._key, "<the key>").replace(self._secret, "<the secret>")
+
+
+def keys_of_the_testnet() -> Keys:
+    """The account's keys, where the tests were told to place orders on
+    the testnet; anywhere else the test is skipped, saying how to run it."""
+    key = os.environ.get("QF_API_KEY", "").strip()
+    secret = os.environ.get("QF_API_SECRET", "").strip()
+    if os.environ.get(TESTNET_ORDERS) != "1" or not key or not secret:
+        pytest.skip(
+            f"places orders on the Binance Spot testnet: set {TESTNET_ORDERS}=1, with the "
+            "account's keys in QF_API_KEY and QF_API_SECRET"
+        )
+    return Keys(key, secret)
+
+
+def on_the_testnet(place, tmp_path, keys: Keys, *arguments, within: int = 40):
+    """`quantforge` with `arguments` against the Spot testnet, in the
+    place's directory on the place's store, the account's keys in its
+    environment and nowhere else: not among its arguments, and under no
+    name of this frame, which a failure's report could show. It is not
+    held to succeeding, only to ending within `within` seconds."""
+    variables = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+    variables.update(place.variables)
+    for variable in ("TMPDIR", "TMP", "TEMP"):
+        variables[variable] = str(scratch(tmp_path))
+    command = [str(stores.binary()), "--log-level", "error", "--base-url", TESTNET, *arguments]
+    try:
+        return subprocess.run(
+            command,
+            cwd=place.directory,
+            env={**variables, **keys.given()},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=within,
+        )
+    except subprocess.TimeoutExpired:
+        pass
+    # Raised out here, with no frame of the run beneath it and none of what
+    # the run was given.
+    raise AssertionError(f"`quantforge {' '.join(arguments[:2])}` went on for {within} s")
+
+
+def status_on_the_testnet(place, tmp_path, keys: Keys, entry: str) -> dict:
+    """What `monitor status` reports of the one-second market and of the
+    latest run of the strategy `entry` on it."""
+    ran = on_the_testnet(
+        place, tmp_path, keys, "monitor", "status", *ONE_SECOND, "--strategy-name", entry
+    )
+    assert ran.returncode == 0, keys.hidden(ran.stderr)
+    return said(ran)
+
+
+def run_on_the_testnet(
+    place, tmp_path, keys: Keys, source: str, entry: str, run_id: str, loops: int
+):
+    """A live run of the strategy `source` on the one-second market of the
+    testnet, on a store bound to it: twenty of the quote asset an entry, a
+    poll a second, `loops` of them."""
+    bound = on_the_testnet(
+        place, tmp_path, keys, "store", "bind", "--environment", "testnet", "--yes"
+    )
+    assert bound.returncode == 0, keys.hidden(bound.stderr)
+    ran = on_the_testnet(
+        place,
+        tmp_path,
+        keys,
+        "trade",
+        "run",
+        *ONE_SECOND,
+        "--python",
+        sys.executable,
+        *written(tmp_path, source, entry=entry),
+        *LIVE,
+        "--quote-order-qty",
+        "20",
+        "--bootstrap-bars",
+        "5",
+        "--poll-secs",
+        "1",
+        "--max-loops",
+        str(loops),
+        "--run-id",
+        run_id,
+    )
+    assert ran.returncode == 0, keys.hidden(ran.stdout + ran.stderr)
+    return ran
+
+
+def filled(order: dict) -> Decimal:
+    """What the exchange says it executed of an order the journal holds,
+    which it filled whole."""
+    answered = order["raw"]["raw"]
+    assert (order["status"], answered["status"]) == ("FILLED", "FILLED"), answered
+    assert order["order_id"] == str(answered["orderId"])
+    return Decimal(answered["executedQty"])
+
+
+# A strategy that enters as soon as it is flat, leaves at the next bar, and
+# then holds nothing: it decides by the position it is handed, so the
+# bars of the warm-up, which hand it none, decide nothing.
+ENTERS_AND_LEAVES = """
+import quantforge_py as qf
+
+
+class RoundTrip(qf.Strategy):
+    def __init__(self):
+        self.left = False
+
+    def on_bar(self, ctx, bar):
+        if ctx.position_qty > 0:
+            self.left = True
+            return qf.TargetPosition.FLAT
+        if self.left:
+            return None
+        return qf.TargetPosition.LONG_ALL_IN
+"""
+
+
+def test_a_testnet_session_of_a_python_strategy_places_an_order_and_closes_it(place, tmp_path):
+    keys = keys_of_the_testnet()
+    entry = "strategy.py:RoundTrip"
+    open_before = status_on_the_testnet(place, tmp_path, keys, entry)["open_orders"]
+    ran = run_on_the_testnet(
+        place, tmp_path, keys, ENTERS_AND_LEAVES, "RoundTrip", "testnet", loops=8
+    )
+    printed = said(ran)
+    assert (printed["submitted_orders"], printed["closed_trades"]) == ("2", "1"), ran.stdout
+    assert printed["strategy"] == entry
+
+    # The journal holds the entry and the exit as the testnet answered
+    # them, each filled whole, and the trade they made.
+    live = journal(place, "testnet", made=("qf-entry-", "qf-exit-"))
+    buy, sell = live.orders
+    assert (buy["side"], sell["side"]) == ("BUY", "SELL")
+    assert buy["order_id"] != sell["order_id"]
+    bought, sold = filled(buy), filled(sell)
+    assert Decimal(0) < sold <= bought
+    (trade,) = live.trades
+    assert (trade["entry_order_id"], trade["exit_order_id"]) == (buy["order_id"], sell["order_id"])
+    assert Decimal(trade["qty"]) == sold
+    assert Decimal(trade["entry_price"]) > 0 and Decimal(trade["exit_price"]) > 0
+    # The run is a live one on the testnet, under the key that traded it
+    # and under its bundle, and ended flat.
+    assert live.run["identity"] == keys.traded_by()
+    state = live.run["state"]
+    assert (state["execution_mode"], state["status"], state["last_error"]) == (
+        "Live",
+        "Stopped",
+        None,
+    )
+    assert state["position"] == FLAT
+    assert live.strategy[0] == entry
+    assert live.strategy[1]["code_hash"] == printed["bundle"].split()[0]
+    # Nothing is left open at the exchange: a market order rests nowhere.
+    after = status_on_the_testnet(place, tmp_path, keys, entry)
+    assert [after[key] for key in ("latest_run_id", "run_status", "position_qty")] == [
+        "testnet",
+        "stopped",
+        "0",
+    ]
+    assert after["open_orders"] == open_before
+    assert list(scratch(tmp_path).iterdir()) == []
+
+
+# A strategy that enters and holds.
+ENTERS_AND_HOLDS = """
+import quantforge_py as qf
+
+
+class Enters(qf.Strategy):
+    def on_bar(self, ctx, bar):
+        return qf.TargetPosition.LONG_ALL_IN
+"""
+
+
+def test_a_testnet_position_a_python_strategy_left_is_sold_by_trade_close(place, tmp_path):
+    keys = keys_of_the_testnet()
+    entry = "strategy.py:Enters"
+    named = [*ONE_SECOND, "--strategy-name", entry]
+    open_before = status_on_the_testnet(place, tmp_path, keys, entry)["open_orders"]
+    ran = run_on_the_testnet(place, tmp_path, keys, ENTERS_AND_HOLDS, "Enters", "held", loops=4)
+    assert said(ran)["submitted_orders"] == "1", ran.stdout
+    # The run stopped holding what it bought.
+    held = journal(place, "held", made=("qf-entry-",))
+    (buy,) = held.orders
+    position = held.run["state"]["position"]
+    assert Decimal(0) < Decimal(position["qty"]) <= filled(buy)
+    assert position["entry_order_id"] == buy["order_id"]
+
+    # `trade close` finds the run by its strategy's entry: looked at
+    # first, then sold.
+    looked = on_the_testnet(place, tmp_path, keys, "trade", "close", *named)
+    assert looked.returncode == 0, keys.hidden(looked.stderr)
+    assert looked.stdout.splitlines()[0] == "run_id: held"
+    assert looked.stdout.splitlines()[2:] == [
+        "No order sent. Re-run with --yes to execute the market sell."
+    ]
+    assert len(journal(place, "held", made=("qf-entry-",)).orders) == 1
+    closed_run = on_the_testnet(place, tmp_path, keys, "trade", "close", *named, "--yes")
+    assert closed_run.returncode == 0, keys.hidden(closed_run.stdout + closed_run.stderr)
+
+    after = journal(place, "held", made=("qf-entry-", "manual-close-"))
+    _, sell = after.orders
+    assert sell["side"] == "SELL" and Decimal(0) < filled(sell) <= filled(buy)
+    (trade,) = after.trades
+    assert (trade["entry_order_id"], trade["exit_order_id"]) == (buy["order_id"], sell["order_id"])
+    state = after.run["state"]
+    assert (state["status"], state["position"]) == ("Stopped", FLAT)
+    assert after.run["identity"] == keys.traded_by() and after.strategy == held.strategy
+    status = status_on_the_testnet(place, tmp_path, keys, entry)
+    assert [status[key] for key in ("latest_run_id", "run_status", "position_qty")] == [
+        "held",
+        "stopped",
+        "0",
+    ]
+    assert status["open_orders"] == open_before
+
+
+def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tmp_path):
     rows = page(PAGE).rows("sessions")
     assert [row[0] for row in rows] == [
         "The engine",
         "What the worker is handed",
         "What it gives back",
+        "Orders",
         "How long it runs",
         "A line without its end",
         "What is held of the log",
         "An output that can no longer be written",
         "An output that is full and unread",
     ]
-    # The refusal the page quotes is the one the command gives.
     said = " ".join(page(PAGE).text.split())
-    assert "a Python strategy trades in dry-run only" in said
-    assert LIVE_REFUSED.startswith("a Python strategy trades in dry-run only: ")
+    configured = " ".join(page("docs/configuration.md").text.split())
+    # What a live run warns of is on both pages as the command says it, word
+    # for word, and so is how its preview names the strategy.
+    for quoted in (
+        f"`{UNGUARDED}`",
+        f"``{HOLDS}``",
+        "`would run strategy sma_cross.py:SmaCross on binance_spot BTCUSDT 1m`",
+    ):
+        assert quoted in said, quoted
+        assert quoted in configured, quoted
+    # Neither page speaks of a mode a Python strategy is refused.
+    for text in (said, configured):
+        assert "dry-run only" not in text and "--mode live with --strategy" not in text
     # And the page's own run of the command line is one the command takes:
-    # every flag it names is a flag of `trade run`.
+    # every flag it names is a flag of `trade run`, and the close it shows
+    # of a failed run's position is one `trade close` takes.
     shown = (
         "quantforge trade run --symbol BTCUSDT --python .venv/bin/python \\ --strategy "
         "sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50"
     )
     assert shown in said
     helped = stores.quantforge("trade", "run", "--help", cwd=tmp_path).stdout
-    for flag in ("--symbol", "--python", "--strategy", "--entry", "--params"):
+    for flag in ("--symbol", "--python", "--strategy", "--entry", "--params", "--mode"):
         assert f"{flag} <" in helped, flag
-    # The configuration page states the same refusal, word for word.
-    configured = " ".join(page("docs/configuration.md").text.split())
-    assert f"`{LIVE_REFUSED}`" in configured
-
+    close = "quantforge trade close --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross --yes"
+    assert f"`{close}`" in said
+    helped = stores.quantforge("trade", "close", "--help", cwd=tmp_path).stdout
+    for flag in ("--symbol <", "--strategy-name <", "--yes"):
+        assert flag in helped, flag

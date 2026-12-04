@@ -89,6 +89,21 @@ otherwise they skip with a `SKIP (testnet tier)` marker on stderr. Run one
 tier alone with `cargo test --test e2e offline::` or
 `cargo test --test e2e testnet::`.
 
+Those tests only read. The Python package's suite has a testnet session
+that trades: a Python strategy's live `trade run` that buys and sells
+about 20 USDT of BTCUSDT, and one whose position `trade close` sells
+(`quantforge-py/tests/test_cli_trade.py`). Exported keys alone never place
+an order: the session runs only where `QUANTFORGE_TEST_TESTNET_ORDERS=1`
+is set beside them, and is skipped anywhere else.
+
+```bash
+cd quantforge-py
+QUANTFORGE_TEST_TESTNET_ORDERS=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/testnet-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/testnet-api-secret)" \
+  python -m pytest tests/test_cli_trade.py -k testnet
+```
+
 ## The conformance suite
 
 `src/exchange/conformance/` holds every exchange connector to one contract,
@@ -237,7 +252,8 @@ in Python, by the command line's own `backtest --strategy` and as a
 server's job, over candles read out of a SQLite store and out of a
 PostgreSQL one, has to bring the goldens every time; and it holds the bot's
 dry run of that strategy, `trade run --strategy`, to the goldens' decisions
-and to the built-in strategy's journal on both stores. So a change to a
+and to the built-in strategy's journal on both stores, and a live run of a
+Python strategy to what an exchange of the test's own answered. So a change to a
 store, to the candle reader, to `backtest`, to `trade run` or the live
 engine, to a server's jobs, to their workers or to the Python client needs
 the check too, with

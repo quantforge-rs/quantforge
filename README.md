@@ -300,11 +300,13 @@ cargo run -- trade run --symbol BTCUSDT --interval 1m \
   decided on, then decides once on each bar that closed while it was
   stopped.
 - A Python strategy (`--strategy`, as for [`backtest`](#-python-strategies))
-  runs in dry-run only: the bot's engine stays in the command and asks the
-  strategy, in a worker that is the interpreter `--python` names, for a
-  decision on each closed bar. The run is recorded under the strategy's
-  entry and its bundle's code hash, and resumes only under that bundle.
-  `--mode live` beside `--strategy` is refused.
+  runs in dry-run and, behind the gates below, in live mode: the bot's
+  engine stays in the command and asks the strategy, in a worker that is
+  the interpreter `--python` names, for a decision on each closed bar. The
+  strategy answers a position or nothing: the engine sends a live run's
+  orders, and the worker is handed no credential. The run is recorded
+  under the strategy's entry and its bundle's code hash, and resumes only
+  under that bundle.
 
 Live trading, on the Binance Spot testnet first:
 
@@ -326,6 +328,13 @@ cargo run -- trade run --symbol BTCUSDT --interval 1m --mode live --yes
 # sell what the bot holds: look first, then confirm
 cargo run -- trade close --symbol BTCUSDT
 cargo run -- trade close --symbol BTCUSDT --yes
+
+# a Python strategy, live: the same gates, and its run found by its entry
+cargo run -- trade run --symbol BTCUSDT --interval 1m --mode live --yes \
+  --strategy tests/fixtures/golden/sma_cross.py \
+  --entry sma_cross.py:SmaCross --params fast=20,slow=50 \
+  --python quantforge-py/.venv/bin/python
+cargo run -- trade close --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross --yes
 ```
 
 The preview a script gets, with exit status 0 and nothing sent:
@@ -343,6 +352,20 @@ and never sends the order a second time. Stopped with Ctrl-C meanwhile, it
 fails naming the order, which its journal then does not hold: reconcile it with
 `monitor status` before resuming the run.
 
+A run that fails sends nothing more, and never an exit of its own. A live
+run that fails with a position open says so, naming the run and the
+quantity: the position stays at the exchange and in the run's record until
+`trade close` sells it or `--run-id` takes the run up again. For a Python
+strategy that is a callback that raises or a worker that stops, as much as
+an exchange that refuses; and a strategy that was mended is another bundle,
+which its old run refuses: close that run, and start a new one.
+
+A Python strategy's worker is sandboxed on Linux. Where it is not, as on
+macOS and Windows, a live run warns that the strategy reaches what its user
+reaches, the exchange credentials among it: trade live there only with a
+strategy you trust with the account
+([python-worker.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#live-mode)).
+
 ### 👀 Monitor and intervene
 
 Every `monitor` command signs its requests, so it needs
@@ -357,6 +380,9 @@ cargo run -- monitor watch --symbol BTCUSDT --poll-secs 10
 
 # a bot that ran with other settings is found by them
 cargo run -- monitor status --symbol BTCUSDT --interval 5m --strategy-name sma_cross
+
+# the run of a Python strategy is found by its entry
+cargo run -- monitor status --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross
 
 cargo run -- monitor orders --symbol BTCUSDT
 cargo run -- monitor trades --symbol BTCUSDT --limit 50
@@ -853,7 +879,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | --- | --- | --- |
 | Candles | real | real |
 | Orders | none: the engine is built without a trading connector | real spot market orders |
-| Strategy | the built-in one, or a Python one with `--strategy` | the built-in one |
+| Strategy | the built-in one, or a Python one with `--strategy` | the built-in one, or a Python one with `--strategy` |
 | Needs | nothing | `--mode live`, credentials, and a confirmation |
 
 - **Confirmation** is `--yes`, or a typed `yes` at the prompt an interactive

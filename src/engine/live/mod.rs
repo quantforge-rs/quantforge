@@ -123,6 +123,14 @@ impl<'a> LiveTradeEngine<'a> {
     /// one strategy with another's record resumes that run, and the
     /// position it holds, under other logic. Build both from one source,
     /// as `trade run` does.
+    ///
+    /// A run that fails, by its strategy, its exchange or its store, ends
+    /// where it stands, recorded as failed in the failure's words. The
+    /// engine sends nothing more for it, and never an exit to flatten what
+    /// it holds: a live run that fails with a position open says so in a
+    /// warning that names the run and the quantity, and the position stays,
+    /// at the venue and in the run's record, until it is sold (`trade
+    /// close`) or the run is resumed.
     pub async fn run_with_strategy(
         &self,
         cfg: &LiveTradeConfig,
@@ -172,6 +180,18 @@ impl<'a> LiveTradeEngine<'a> {
                         run_id = %run_state.run_id,
                         error = %failure,
                         "the store did not take the run's failure either"
+                    );
+                }
+                // A failed run sends nothing more, an exit least of all:
+                // what it holds is the operator's to sell or to keep.
+                if cfg.execution_mode == ExecutionMode::Live && run_state.position.is_open() {
+                    warn!(
+                        run_id = %run_state.run_id,
+                        symbol = %cfg.market.symbol,
+                        position_qty = %run_state.position.qty,
+                        "the run failed with a position open, and sends no further order: the \
+                         position stays as it is until `trade close` sells it or the run is \
+                         resumed"
                     );
                 }
                 Err(err)

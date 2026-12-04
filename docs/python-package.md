@@ -350,7 +350,7 @@ adds nothing to a run.
 | Host | The engine's thread | A callback that fails |
 | --- | --- | --- |
 | Python: `run_backtest`, and a worker, which is a Python interpreter: a server's, and the command line's own | The thread that called, attached throughout | Raises its own exception, in the caller; a worker fails its job with it, its traceback in the job's log |
-| A worker that answers for a strategy alone: the command line's, for the bot's dry run | None in the worker: the engine is the command's, and the worker's main thread takes the interpreter for each callback it is asked | Ends the session: the worker fails it with the exception, its traceback in the run's log |
+| A worker that answers for a strategy alone: the command line's, for the bot's run, in dry-run or live | None in the worker: the engine is the command's, and the worker's main thread takes the interpreter for each callback it is asked | Ends the session: the worker fails it with the exception, its traceback in the run's log |
 | One that embeds Python | A thread of the host's own, attached once around the run and detached while the engine computes | Is the engine's error, with the traceback in its text |
 
 **A host that embeds Python attaches its engine thread once, around the
@@ -383,10 +383,11 @@ command line's `--python`, running the package's private worker,
 in the runtime every host of a bundle shares
 ([the Python worker](python-worker.md)).
 
-**A dry run's worker waits for each callback without the interpreter.**
+**A trade run's worker waits for each callback without the interpreter.**
 `quantforge trade run --strategy --python` keeps the live engine in the
-command and asks its worker one callback at a time
-([a dry run by the command line](python-worker.md#a-dry-run-by-the-command-line)).
+command, in dry-run and in live mode, and asks its worker one callback at a
+time
+([a trade run by the command line](python-worker.md#a-trade-run-by-the-command-line)).
 A bar comes when it closes, minutes after the one before it, and a thread
 of the strategy's own runs meanwhile: the worker's main thread gives the
 interpreter up while it waits, and takes it again for each callback. It is
@@ -462,18 +463,18 @@ quantforge-py/
 │   ├── session.rs          a session in the worker: a bundle's strategy built once and asked one callback at a time by a host whose own engine drives it, the next callback waited for without the interpreter, a line said as its callback returns
 │   ├── strategy.rs         Strategy, StrategyContext and TargetPosition: the class a strategy derives from, what its callbacks are handed, what they hand back
 │   ├── trade.rs            ClosedTrade: one closed round trip, with the venue's order IDs as text
-│   └── worker.rs           the worker a server runs Python bundles in, and a command a backtest or a dry run's strategy: the server's own frames, limits and sandbox, the environment it offers, what its job writes taken into the job's log
+│   └── worker.rs           the worker a server runs Python bundles in, and a command a backtest or a trade run's strategy: the server's own frames, limits and sandbox, the environment it offers, what its job writes taken into the job's log
 └── tests/
     ├── conftest.py         what the tests share: the checkout's manifests, the installed distribution, how a page and a refusal are read, how a strategy is run on either host, how a result is compared with a fixture's, where a store lives on each backend, and the protocol's codes and states as the crate has them
-    ├── jobs.py             what the job tests share: a `serve run` whose workers are this interpreter, on a store of either backend, the command line's own run of a strategy in this interpreter, a backtest and the bot's dry run, the report the goldens give, bundles as their canonical tar, the job routes spoken to with the standard library alone, a result's Arrow files read back as text, and a job in each state for a client to list, get and cancel
+    ├── jobs.py             what the job tests share: a `serve run` whose workers are this interpreter, on a store of either backend, the command line's own run of a strategy in this interpreter, a backtest and the bot's run, a command that starts no worker, the report the goldens give, bundles as their canonical tar, the job routes spoken to with the standard library alone, a result's Arrow files read back as text, and a job in each state for a client to list, get and cancel
     ├── standin.py          what the client's tests share: a server of the test's own, which answers what a test tells it to and records what it was asked, as a WebSocket too, with the frames a test gives it, and one that stores an upload and queues a submission as a server does
-    ├── stores.py           what the reader's tests share: stores the quantforge command line wrote from an exchange that answers on this machine, with its klines and, for a run that trades, a symbol's rules, showing more bars as it is polled where a test says so, a SQLite file and a PostgreSQL database of its own, and the server spoken to with the standard library alone
+    ├── stores.py           what the reader's tests share: stores the quantforge command line wrote from an exchange that answers on this machine, with its klines and, for a run that trades, a symbol's rules, showing more bars as it is polled where a test says so, and holding an account for a live run, which fills market orders and holds each signed request to its key and its signature, a SQLite file and a PostgreSQL database of its own, and the server spoken to with the standard library alone
     ├── test_backtest.py    a backtest's config, a closed trade, an equity point and a result
     ├── test_bundles.py     a bundle as the package builds one: the spec's shared cases through the package, a code hash against a builder on the standard library's tarfile, a directory as the spec collects it, the manifest written from the arguments, and every refusal of a strategy, an entry, a parameter and a package
     ├── test_bundles_page.py  the page of bundles and submission, held to the package, its examples run against a real server
     ├── test_candles.py     a candle, and a batch of candles by its candles and by its columns, with the market it names
     ├── test_cli_backtest.py  a strategy run by the command line itself, `quantforge backtest --strategy --python` this interpreter, on either backend: the goldens' report digit for digit, a raising strategy's traceback printed, what a strategy writes, an import refused, a bundle's own manifest held to the runtime, a server's sandbox and no limit, a worker that holds nothing of the store or of a credential, an interpreter without the package, and Ctrl-C
-    ├── test_cli_trade.py   a strategy's dry run by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: the journal the goldens' decisions make, which is the built-in strategy's own and the same on both stores, each bar handed over once, a run polled and resumed, live mode refused, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, Ctrl-C, and an output that nobody reads
+    ├── test_cli_trade.py   a strategy's run of the bot by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: in dry-run, the journal the goldens' decisions make, which is the built-in strategy's own and the same on both stores, each bar handed over once, a run polled and resumed, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, Ctrl-C, and an output that nobody reads; in live mode, at an exchange of the test's own that holds an account, the gates of a live run, a session that places an order and closes it, a strategy that raises with a position open and `trade close` selling it, and a run resumed only as what recorded it; and, where the tests are told to place orders there, the same session on the Binance Spot testnet
     ├── test_client.py      the client against servers of the test's own: what it refuses before it asks, which token it sends and where it sends none, the version it agrees on, the exception each of the protocol's codes is raised as, a refused token, what is asked again, and every answer it refuses to read
     ├── test_client_jobs.py  the client against a real `serve run` on either backend: its jobs in every state listed and got as the server's own routes give them, a queued and a running one cancelled, and the server's refusals raised in its words
     ├── test_client_page.py  the page of the client, held to the package, its examples run against a real server
@@ -776,7 +777,7 @@ They hold the installed package to the checkout they are in:
   without the package is named with what to install; and Ctrl-C stops the
   run and its worker
   ([a run by the command line](python-worker.md#a-run-by-the-command-line)).
-- **A dry run by the command line** (`test_cli_trade.py`): `quantforge
+- **A trade run by the command line** (`test_cli_trade.py`): `quantforge
   trade run --strategy --python` the interpreter the tests run on, the
   live engine in the command and the strategy in its worker, over stores
   of both backends, against an exchange that answers on the test's own
@@ -791,9 +792,8 @@ They hold the installed package to the checkout they are in:
   the stored ones replayed and the others in order, each with the engine's
   position, and decides on each as the goldens record. A run that polls as
   bars close, stopped and then resumed by a new command and a new worker
-  after more bars closed, leaves the journal a single pass leaves. Live
-  mode is refused for a Python strategy before the store is opened, the
-  exchange asked or a worker started; a run is resumed only by the bundle
+  after more bars closed, leaves the journal a single pass leaves. A run
+  is resumed only by the bundle
   that started it, other code and other parameters refused; a strategy
   that raises fails its run, its traceback printed and the run recorded as
   failed, and one that cannot be built records none; what a callback
@@ -807,8 +807,33 @@ They hold the installed package to the checkout they are in:
   run is recorded; Ctrl-C ends a callback that has not answered, with its
   worker, and between two polls stops the run as it stops any; and an
   output that is full and that nobody reads holds the command, and Ctrl-C
-  with it, until it is read on or closed
-  ([a dry run by the command line](python-worker.md#a-dry-run-by-the-command-line)).
+  with it, until it is read on or closed. Then live mode, against an
+  exchange of the test's own that holds an account: it fills each market
+  order at the close of the newest bar it shows, charges a fee, answers in
+  full as Binance does, and holds every signed request to its key and to
+  its signature. The gates of a live run are the built-in strategy's, line
+  for line but for the strategy's name: the preview a script gets, the
+  question a terminal is asked, at a terminal of the test's own, and the
+  credentials, asked for before a worker starts. A session of a strategy
+  that enters and leaves places two orders, each journaled as the exchange
+  answered it, its answer kept whole and every amount as its text, with
+  the trade they made, on both stores; the strategy is handed the
+  position the exchange's fill left. A strategy that raises with a
+  position open ends its run with the position recorded, the one order
+  the exchange was sent, no trade and a warning that names the run and
+  the quantity; the exchange is sent nothing more; the strategy mended is
+  refused its run; and `trade close` finds the run by the strategy's
+  entry, sells the position and records the trade, as `monitor status`
+  then reports it. A live run is resumed only in live mode, under the key
+  and by the bundle that recorded it. The worker of a live run holds no
+  more of a credential than a dry run's, and where its sandbox does not
+  hold, a live run says so and a dry run does not. Last, where the tests
+  are told to place orders there, `QUANTFORGE_TEST_TESTNET_ORDERS=1` with
+  the account's keys in `QF_API_KEY` and `QF_API_SECRET`, the session and
+  the close run on the Binance Spot testnet, in its one-second market, on
+  a store bound to it, and nothing is left open there; anywhere else those
+  two tests skip
+  ([a trade run by the command line](python-worker.md#a-trade-run-by-the-command-line)).
 - **The client** (`test_client.py`, `test_client_jobs.py`,
   `test_client_page.py`): first against servers of the test's own, which
   answer what a test tells them to and record what they were asked. What
@@ -1114,6 +1139,5 @@ The spikes under `spikes/` are workspaces of their own, as before.
 
 | What | Story |
 | --- | --- |
-| Live trading with a Python strategy: `trade run --strategy --mode live` behind the gates a live run passes, and `trade close` of its run | QUA-460 |
 | Type stubs and the `py.typed` marker | QUA-471 |
 | The release to PyPI, and whether it carries a source distribution | QUA-476 |
