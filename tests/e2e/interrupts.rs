@@ -1,0 +1,361 @@
+//! The binary stopped by its operator outside a sleep: Ctrl-C, or SIGTERM,
+//! sent as the mock exchange serves one of its requests. `trade run`, `data
+//! sync`, `monitor watch` and `trade close` listen from before their first
+//! request, so a signal never has its default action once one has started:
+//! a run and a sync stop at their next check, recorded and summed up as one
+//! stopped in its sleep is, the watch once the report in hand is printed,
+//! and `trade close` before its sell, with nothing sent. Each command would
+//! otherwise run for an hour more, which the tests do not wait for. What
+//! each asserts holds wherever the signal lands after it is sent: the
+//! engines' checks themselves are `tests/live_engine.rs`'s.
+
+use std::io::Read;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use quantforge::{RunJournalStore, RunStatus, ms_to_rfc3339};
+use rust_decimal::Decimal;
+
+use crate::harness::{CliOutput, FAKE_API_KEY, FAKE_API_SECRET, TestBed, isolated_std_cmd};
+use crate::mock_binance::{
+    MockBinance, Scenario, account_response, exchange_info_btcusdt, kline_row, order_full_response,
+};
+use crate::offline::{CLOSE_RUN_ID, anchor_ms, seed_open_live_run};
+
+const MINUTE: i64 = 60_000;
+
+/// 2024-01-01T00:00:00Z: long settled.
+const DAY_START: i64 = 1_704_067_200_000;
+
+/// How long a step may take before the test fails instead of hanging.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// The command a test runs, which the mock's hook signals once its process
+/// is known: a request comes only from a command that runs.
+#[derive(Clone, Default)]
+struct Target {
+    pid: Arc<AtomicU32>,
+}
+
+impl Target {
+    /// A hook that sends `signal` to the command the `call`th time it runs,
+    /// counted from 1, and then holds that answer back for `pause`.
+    fn sends(
+        &self,
+        signal: &'static str,
+        call: usize,
+        pause: Duration,
+    ) -> impl FnMut() + Send + 'static {
+        let target = self.clone();
+        let mut calls = 0;
+        move || {
+            calls += 1;
+            if calls != call {
+                return;
+            }
+            let deadline = Instant::now() + PATIENCE;
+            let mut pid = target.pid.load(Ordering::SeqCst);
+            while pid == 0 && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+                pid = target.pid.load(Ordering::SeqCst);
+            }
+            let _ = Command::new("kill")
+                .args(["-s", signal, &pid.to_string()])
+                .status();
+            std::thread::sleep(pause);
+        }
+    }
+}
+
+/// How a command ended, and what it printed.
+struct Ended {
+    status: ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+impl Ended {
+    fn printed(&self) -> CliOutput {
+        CliOutput::parse(self.stdout.as_bytes())
+    }
+}
+
+/// The binary on `bed`'s store against `mock`, with the fake credentials.
+fn command(bed: &TestBed, mock: &MockBinance) -> Command {
+    let mut cmd = isolated_std_cmd();
+    cmd.current_dir(bed.dir());
+    match bed.postgres_url() {
+        Some(url) => cmd
+            .args(["--storage", "postgres"])
+            .env("QF_POSTGRES_URL", url),
+        None => cmd.arg("--db").arg(bed.db_path()),
+    };
+    cmd.args(["--log-level", "error", "--base-url", &mock.base_url()])
+        .env("QF_API_KEY", FAKE_API_KEY)
+        .env("QF_API_SECRET", FAKE_API_SECRET);
+    cmd
+}
+
+/// Runs `cmd` to its end, telling `target` its process, and kills it where
+/// it has not ended within `PATIENCE`.
+fn run_to_end(mut cmd: Command, target: &Target) -> Ended {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("the command starts");
+    target.pid.store(child.id(), Ordering::SeqCst);
+    let mut stdout = child.stdout.take().expect("its stdout");
+    let mut stderr = child.stderr.take().expect("its stderr");
+    let out = std::thread::spawn(move || {
+        let mut read = String::new();
+        let _ = stdout.read_to_string(&mut read);
+        read
+    });
+    let err = std::thread::spawn(move || {
+        let mut read = String::new();
+        let _ = stderr.read_to_string(&mut read);
+        read
+    });
+    let deadline = Instant::now() + PATIENCE;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("its status") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the command did not stop");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ended {
+        status,
+        stdout: out.join().expect("its stdout"),
+        stderr: err.join().expect("its stderr"),
+    }
+}
+
+/// A run of the built-in strategy that would poll every hour, signalled
+/// with `signal` as the exchange serves its first request, the symbol's
+/// rules, in dry-run or, `live`, in live mode. It stops as one stopped in
+/// its sleep does: its process is not ended by the signal, its run is
+/// recorded as stopped, and its summary is printed. Its warm-up decides
+/// nothing, so no order is due whenever it stops.
+fn a_run_signalled_at_its_first_request(signal: &'static str, live: bool) {
+    let bed = TestBed::new();
+    let anchor = anchor_ms();
+    let target = Target::default();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.klines_page(vec![
+        kline_row(anchor, "100.00000000"),
+        kline_row(anchor + MINUTE, "100.00000000"),
+    ]);
+    scenario.on_request(
+        "GET",
+        "/api/v3/exchangeInfo",
+        target.sends(signal, 1, Duration::ZERO),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = command(&bed, &mock);
+    cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(["--fast", "1", "--slow", "2", "--bootstrap-bars", "5"])
+        .args(["--poll-secs", "3600", "--run-id", "e2e-signalled"]);
+    if live {
+        cmd.args(["--mode", "live", "--yes"]);
+    }
+    let ended = run_to_end(cmd, &target);
+    assert_eq!(ended.status.code(), Some(0), "{}", ended.stderr);
+    let printed = ended.printed();
+    assert_eq!(printed.get("run_id"), Some("e2e-signalled"));
+    assert_eq!(printed.get("submitted_orders"), Some("0"));
+    let state = bed
+        .store()
+        .load_run_state("e2e-signalled")
+        .expect("a read")
+        .expect("the run");
+    assert_eq!((state.status, state.last_error), (RunStatus::Stopped, None));
+}
+
+#[test]
+fn ctrl_c_before_a_dry_runs_first_sleep_stops_it_as_one_in_its_sleep_does() {
+    a_run_signalled_at_its_first_request("INT", false);
+}
+
+#[test]
+fn ctrl_c_before_a_live_runs_first_sleep_stops_it_as_one_in_its_sleep_does() {
+    a_run_signalled_at_its_first_request("INT", true);
+}
+
+#[test]
+fn sigterm_stops_a_run_as_ctrl_c_does() {
+    a_run_signalled_at_its_first_request("TERM", false);
+}
+
+#[test]
+fn ctrl_c_during_a_polls_requests_stops_a_run_in_the_sleep_that_follows_at_once() {
+    let bed = TestBed::new();
+    let anchor = anchor_ms();
+    let target = Target::default();
+    // The warm-up's two bars, in the window the run syncs before it, and
+    // then nothing: the sync before the warm-up asks twice, and the first
+    // poll asks once more, finds no bar, and would sleep for an hour.
+    let warm_up = [anchor + 6 * MINUTE, anchor + 7 * MINUTE];
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.klines_page(
+        warm_up
+            .iter()
+            .map(|open| kline_row(*open, "100.00000000"))
+            .collect(),
+    );
+    scenario.klines_page(Vec::new());
+    scenario.on_request(
+        "GET",
+        "/api/v3/klines",
+        target.sends("INT", 3, Duration::ZERO),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = command(&bed, &mock);
+    cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(["--fast", "1", "--slow", "2", "--bootstrap-bars", "5"])
+        .args(["--poll-secs", "3600", "--run-id", "e2e-polled"]);
+    let ended = run_to_end(cmd, &target);
+    assert_eq!(ended.status.code(), Some(0), "{}", ended.stderr);
+    // The run had recorded its warm-up when the poll was interrupted.
+    let printed = ended.printed();
+    assert_eq!(printed.get("processed_bars"), Some("0"));
+    let last = ms_to_rfc3339(warm_up[1]);
+    assert_eq!(printed.get("last_processed_open_time"), Some(last.as_str()));
+    let state = bed
+        .store()
+        .load_run_state("e2e-polled")
+        .expect("a read")
+        .expect("the run");
+    assert_eq!((state.status, state.last_error), (RunStatus::Stopped, None));
+}
+
+#[test]
+fn ctrl_c_during_a_syncs_page_stops_it_with_what_it_stored_and_its_summary() {
+    let bed = TestBed::new();
+    let target = Target::default();
+    let mut scenario = Scenario::new();
+    scenario.klines_page(
+        (0..5)
+            .map(|index| kline_row(DAY_START + index * MINUTE, "100.00000000"))
+            .collect(),
+    );
+    scenario.on_request(
+        "GET",
+        "/api/v3/klines",
+        target.sends("INT", 1, Duration::ZERO),
+    );
+    let mock = MockBinance::start(scenario);
+
+    // Without an end, the sync follows the market for ever.
+    let mut cmd = command(&bed, &mock);
+    cmd.args(["data", "sync", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(["--start", "2024-01-01T00:00:00Z", "--poll-secs", "3600"]);
+    let ended = run_to_end(cmd, &target);
+    assert_eq!(ended.status.code(), Some(0), "{}", ended.stderr);
+    let printed = ended.printed();
+    assert_eq!(printed.get("iterations"), Some("1"));
+    assert_eq!(printed.get("written"), Some("5"));
+    assert_eq!(printed.get("last_open_time"), Some("2024-01-01T00:04:00Z"));
+}
+
+#[test]
+fn ctrl_c_during_a_watchs_report_stops_it_once_the_report_is_printed() {
+    let bed = TestBed::new();
+    let target = Target::default();
+    // One report's answers: a second report would find none, and fail.
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.05000000"));
+    scenario.open_orders(serde_json::json!([]));
+    scenario.my_trades(serde_json::json!([]));
+    scenario.on_request(
+        "GET",
+        "/api/v3/account",
+        target.sends("INT", 1, Duration::ZERO),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = command(&bed, &mock);
+    cmd.args([
+        "monitor",
+        "watch",
+        "--symbol",
+        "BTCUSDT",
+        "--poll-secs",
+        "3600",
+    ]);
+    let ended = run_to_end(cmd, &target);
+    assert_eq!(ended.status.code(), Some(0), "{}", ended.stderr);
+    assert_eq!(
+        ended.stdout.lines().filter(|line| *line == "---").count(),
+        1
+    );
+    assert_eq!(ended.printed().get("symbol"), Some("BTCUSDT"));
+}
+
+#[test]
+fn ctrl_c_before_trade_close_sends_its_sell_stops_it_with_nothing_sent() {
+    let bed = TestBed::new();
+    seed_open_live_run(&bed);
+    let target = Target::default();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    // The sell would fill, were it sent.
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    // Ctrl-C as the first request is served, which is held back long
+    // enough for the command to count it before it reaches its sell.
+    scenario.on_request(
+        "GET",
+        "/api/v3/exchangeInfo",
+        target.sends("INT", 1, Duration::from_millis(500)),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = command(&bed, &mock);
+    cmd.args([
+        "trade",
+        "close",
+        "--symbol",
+        "BTCUSDT",
+        "--run-id",
+        CLOSE_RUN_ID,
+    ])
+    .arg("--yes");
+    let ended = run_to_end(cmd, &target);
+    assert_eq!(ended.status.code(), Some(1), "{}", ended.stdout);
+    assert_eq!(
+        ended.stderr,
+        "Error: interrupted before the sell was sent; no order sent\n"
+    );
+    let sells = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+        .count();
+    assert_eq!(sells, 0, "no sell was sent");
+    let state = bed
+        .store()
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("a read")
+        .expect("the run");
+    assert_eq!(state.position.qty, Decimal::new(1, 2));
+    assert_eq!(state.status, RunStatus::Running);
+}

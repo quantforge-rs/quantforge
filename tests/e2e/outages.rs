@@ -2,9 +2,9 @@
 //! as its store stops taking calls for a while, waits for the store and
 //! records the close once; a live run whose store cannot take what an
 //! order's fill left waits for it, never sending the order again, and a
-//! run its operator stops meanwhile fails naming the order, which its
-//! journal does not hold; on each backend, losing the store as that backend
-//! does. And `serve run` on PostgreSQL, the server the tests may restart
+//! run or a close its operator stops meanwhile fails naming the order,
+//! which its journal does not hold; on each backend, losing the store as
+//! that backend does. And `serve run` on PostgreSQL, the server the tests may restart
 //! crashing under it, answers `503` while it is down and `200` once it is
 //! back, within its pool, and leaves no session and no worker once it
 //! stops.
@@ -123,9 +123,10 @@ mod signals {
         FAKE_API_KEY, FAKE_API_SECRET, TestBed, isolated_std_cmd, on_each_backend,
     };
     use crate::mock_binance::{
-        MockBinance, Scenario, exchange_info_btcusdt, kline_row, order_full_response,
+        MockBinance, Scenario, account_response, exchange_info_btcusdt, kline_row,
+        order_full_response,
     };
-    use crate::offline::anchor_ms;
+    use crate::offline::{CLOSE_RUN_ID, anchor_ms, seed_open_live_run};
 
     const MINUTE: i64 = 60_000;
 
@@ -137,9 +138,9 @@ mod signals {
     /// How long a step may take before the test fails instead of hanging.
     const PATIENCE: Duration = Duration::from_secs(30);
 
-    /// `trade run --mode live` on the bed's store against `mock`, its
-    /// output piped.
-    fn live_run(bed: &TestBed, mock: &MockBinance) -> Command {
+    /// The binary on the bed's store against `mock`, with the fake
+    /// credentials, saying what it waits for, its output piped.
+    fn command(bed: &TestBed, mock: &MockBinance) -> Command {
         let mut cmd = isolated_std_cmd();
         cmd.current_dir(bed.dir());
         match bed.postgres_url() {
@@ -151,14 +152,70 @@ mod signals {
         cmd.args(["--log-level", "warn", "--base-url", &mock.base_url()])
             .env("QF_API_KEY", FAKE_API_KEY)
             .env("QF_API_SECRET", FAKE_API_SECRET)
-            .args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
-            .args(["--mode", "live", "--yes", "--fast", "1", "--slow", "2"])
-            .args(["--bootstrap-bars", "5", "--poll-secs", "1", "--max-loops"])
-            .args(["2", "--quote-order-qty", "100", "--run-id", RUN])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
+    }
+
+    /// `trade run --mode live` on the bed's store against `mock`.
+    fn live_run(bed: &TestBed, mock: &MockBinance) -> Command {
+        let mut cmd = command(bed, mock);
+        cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
+            .args(["--mode", "live", "--yes", "--fast", "1", "--slow", "2"])
+            .args(["--bootstrap-bars", "5", "--poll-secs", "1", "--max-loops"])
+            .args(["2", "--quote-order-qty", "100", "--run-id", RUN]);
+        cmd
+    }
+
+    /// Runs `cmd` until it says it waits for its store, then stops it as
+    /// its operator would, with one Ctrl-C: one that comes while it waits
+    /// ends the wait, wherever in it it lands. Answers how the command
+    /// ended and what it wrote to its standard error.
+    fn stopped_while_it_waits(mut cmd: Command) -> (std::process::ExitStatus, String) {
+        let mut child = cmd.spawn().expect("the command starts");
+        let stdout = child.stdout.take().expect("its stdout");
+        let mut stderr = child.stderr.take().expect("its stderr");
+        let (sender, lines) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let line = lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|error| panic!("the command never waited for its store: {error}"));
+            if line.contains(WAITING) {
+                break;
+            }
+        }
+
+        let pid = child.id().to_string();
+        let sent = Command::new("kill").args(["-s", "INT", &pid]).status();
+        assert!(sent.is_ok_and(|status| status.success()), "SIGINT sent");
+        let deadline = Instant::now() + PATIENCE;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("its status") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the command did not stop");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let mut said = String::new();
+        stderr.read_to_string(&mut said).expect("its stderr");
+        (status, said)
+    }
+
+    /// How many orders `mock` was sent.
+    fn orders_sent(mock: &MockBinance) -> usize {
+        mock.requests()
+            .into_iter()
+            .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+            .count()
     }
 
     fn a_live_run_stopped_while_its_store_cannot_take_a_fill_names_the_order(bed: &TestBed) {
@@ -186,41 +243,7 @@ mod signals {
         });
         let mock = MockBinance::start(scenario);
 
-        let mut child = live_run(bed, &mock).spawn().expect("trade run starts");
-        let stdout = child.stdout.take().expect("its stdout");
-        let mut stderr = child.stderr.take().expect("its stderr");
-        let (sender, lines) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if sender.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        let deadline = Instant::now() + PATIENCE;
-        loop {
-            let line = lines
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|error| panic!("the run never waited for its store: {error}"));
-            if line.contains(WAITING) {
-                break;
-            }
-        }
-
-        // Its operator stops it: Ctrl-C, again until it ends, since one
-        // that lands outside a wait is not seen.
-        let deadline = Instant::now() + PATIENCE;
-        let status = loop {
-            if let Some(status) = child.try_wait().expect("its status") {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "the run did not stop");
-            let pid = child.id().to_string();
-            let _ = Command::new("kill").args(["-s", "INT", &pid]).status();
-            std::thread::sleep(Duration::from_millis(250));
-        };
-        let mut said = String::new();
-        stderr.read_to_string(&mut said).expect("its stderr");
+        let (status, said) = stopped_while_it_waits(live_run(bed, &mock));
         assert_eq!(status.code(), Some(1), "{said}");
         for part in [
             "order BUY mock-7 (venue order 7) executed, but the store did not take the run's new \
@@ -230,12 +253,7 @@ mod signals {
         ] {
             assert!(said.contains(part), "{part:?} is not in {said}");
         }
-        let orders = mock
-            .requests()
-            .into_iter()
-            .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
-            .count();
-        assert_eq!(orders, 1, "the order was sent once");
+        assert_eq!(orders_sent(&mock), 1, "the order was sent once");
 
         // Back, the store holds the run as it stood before the fill, as the
         // message says.
@@ -250,6 +268,56 @@ mod signals {
     }
 
     on_each_backend!(a_live_run_stopped_while_its_store_cannot_take_a_fill_names_the_order);
+
+    fn trade_close_stopped_while_its_store_cannot_take_its_sell_names_the_order(bed: &TestBed) {
+        let mut scenario = Scenario::new();
+        scenario.exchange_info(exchange_info_btcusdt());
+        scenario.account(account_response("BTC", "0.01000000"));
+        scenario.order_response(order_full_response(
+            "SELL",
+            1_002,
+            "0.01000000",
+            "110.00000000",
+            "11000.00000000",
+            "0.11000000",
+        ));
+        // The store goes away as the venue fills the sell, and stays away.
+        let away: Arc<Mutex<Option<Box<dyn Any + Send>>>> = Arc::default();
+        let (slot, owner) = (Arc::clone(&away), BedPlace::of(bed));
+        scenario.on_request("POST", "/api/v3/order", move || {
+            *slot.lock().expect("the fault") = Some(owner.take_away());
+        });
+        let mock = MockBinance::start(scenario);
+        seed_open_live_run(bed);
+
+        let mut close = command(bed, &mock);
+        close
+            .args(["trade", "close", "--symbol", "BTCUSDT", "--run-id"])
+            .args([CLOSE_RUN_ID, "--yes"]);
+        let (status, said) = stopped_while_it_waits(close);
+        assert_eq!(status.code(), Some(1), "{said}");
+        for part in [
+            "order SELL mock-1002 (venue order 1002) executed, but the store did not take the \
+             run's new position before the run was stopped (",
+            "run e2e-close-guard does not record it: reconcile manually with `monitor status` \
+             before resuming the run",
+        ] {
+            assert!(said.contains(part), "{part:?} is not in {said}");
+        }
+        assert_eq!(orders_sent(&mock), 1, "the sell was sent once");
+
+        // Back, the store holds the run as it stood before the sell.
+        drop(away.lock().expect("the fault").take());
+        let state = bed
+            .store()
+            .load_run_state(CLOSE_RUN_ID)
+            .expect("a read")
+            .expect("the run");
+        assert_eq!(state.position.qty, Decimal::new(1, 2));
+        assert_eq!(state.status, RunStatus::Running);
+    }
+
+    on_each_backend!(trade_close_stopped_while_its_store_cannot_take_its_sell_names_the_order);
 
     #[cfg(feature = "postgres")]
     mod postgres {

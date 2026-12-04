@@ -1,12 +1,14 @@
 //! The poll loop: bootstrap replay, bar fetching, closed-bar detection,
 //! and the per-bar strategy evaluation cadence. A strategy is handed each
 //! closed bar once, in order: the warm-up replays bars the run decided on
-//! before, or would have, and the loop every bar after them.
+//! before, or would have, and the loop every bar after them. An
+//! interrupted run stops at its next check, before the next bar it would
+//! hand over or a poll's next request: the bar in hand is finished first.
 
 use super::state::current_target;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
-use crate::engine::data_sync::{sleep_or_shutdown, sync_market_range};
+use crate::engine::data_sync::sync_market_range;
 use crate::{
     BotRunState, Candle, CandleQuery, RunStatus, Strategy, StrategyContext, SymbolRules, now_utc_ms,
 };
@@ -57,6 +59,7 @@ impl<'a> LiveTradeEngine<'a> {
                 start_ms,
                 now,
                 cfg.batch_limit,
+                &self.interrupts,
             )
             .await?;
         }
@@ -77,6 +80,9 @@ impl<'a> LiveTradeEngine<'a> {
 
         let mut last_bootstrap_target = current_target(&run_state.position);
         for candle in &closed_bootstrap {
+            if self.interrupts.asked() {
+                break;
+            }
             ctx.now_ms = candle.close_time_ms;
             ctx.position_qty = run_state.position.qty;
             if let Some(target) = strategy.on_bar(&ctx, candle)? {
@@ -84,7 +90,9 @@ impl<'a> LiveTradeEngine<'a> {
             }
         }
 
-        if run_state.last_processed_open_time_ms.is_none() {
+        // A new run interrupted before it decided on its first bar enters
+        // nothing and records no bar: resumed, it starts as a new run does.
+        if run_state.last_processed_open_time_ms.is_none() && !self.interrupts.asked() {
             run_state.last_processed_open_time_ms = closed_bootstrap.last().map(|c| c.open_time_ms);
             run_state.status = RunStatus::Running;
             run_state.updated_at_ms = now_utc_ms();
@@ -106,7 +114,9 @@ impl<'a> LiveTradeEngine<'a> {
         }
 
         let mut loops = 0usize;
-        loop {
+        // Checked before each poll's requests and before each bar: a bar's
+        // decision, its order and its record are never cut apart.
+        while !self.interrupts.asked() {
             let end_ms = now_utc_ms();
             let start_ms = run_state
                 .last_processed_open_time_ms
@@ -121,6 +131,7 @@ impl<'a> LiveTradeEngine<'a> {
                     start_ms,
                     end_ms,
                     cfg.batch_limit,
+                    &self.interrupts,
                 )
                 .await?;
             }
@@ -144,6 +155,9 @@ impl<'a> LiveTradeEngine<'a> {
                     .unwrap_or(false)
                 {
                     continue;
+                }
+                if self.interrupts.asked() {
+                    break;
                 }
 
                 ctx.now_ms = candle.close_time_ms;
@@ -170,7 +184,7 @@ impl<'a> LiveTradeEngine<'a> {
             if cfg.max_loops.map(|max| loops >= max).unwrap_or(false) {
                 break;
             }
-            if sleep_or_shutdown(cfg.poll_interval).await {
+            if self.interrupts.sleep(cfg.poll_interval).await {
                 break;
             }
         }

@@ -1,11 +1,11 @@
 //! Fetching one range of klines into the candle store, settled candles
-//! only. Data sync and the live engine both drive it.
+//! only, page by page until the range ends or the run is interrupted. Data
+//! sync and the live engine both drive it.
 
-use crate::EngineError;
+use crate::engine::{EngineError, Interrupts};
 use crate::{
     Candle, CandleStore, KlineRequest, MarketDataConnector, MarketId, TimestampMs, now_utc_ms,
 };
-use std::time::Duration;
 use tracing::warn;
 
 /// How long after its close a candle is stored: a second, the clock drift
@@ -41,6 +41,10 @@ pub(crate) fn settled_len(batch: &[Candle], cutoff_ms: TimestampMs) -> usize {
         .count()
 }
 
+/// Fetches `start_ms..=end_ms` of `market` from `source` into `store`, a
+/// page of at most `batch_limit` candles at a time. Once `interrupts` are
+/// asked no page is asked for: the pages stored stay, and the range is
+/// left where it stands, for a later sync to take up.
 pub(crate) async fn sync_market_range(
     source: &dyn MarketDataConnector,
     store: &dyn CandleStore,
@@ -48,6 +52,7 @@ pub(crate) async fn sync_market_range(
     start_ms: i64,
     end_ms: i64,
     batch_limit: u16,
+    interrupts: &Interrupts,
 ) -> Result<SyncRangeOutcome, EngineError> {
     let mut outcome = SyncRangeOutcome::default();
     if end_ms < start_ms {
@@ -57,7 +62,7 @@ pub(crate) async fn sync_market_range(
     let step_ms = market.interval.step_ms();
     let mut cursor = start_ms;
 
-    while cursor <= end_ms {
+    while cursor <= end_ms && !interrupts.asked() {
         // Read before the request: the exchange may read a candle that
         // closes while the request is in flight before it closes.
         let cutoff_ms = now_utc_ms();
@@ -96,13 +101,6 @@ pub(crate) async fn sync_market_range(
     Ok(outcome)
 }
 
-pub(crate) async fn sleep_or_shutdown(duration: Duration) -> bool {
-    tokio::select! {
-        _ = tokio::time::sleep(duration) => false,
-        _ = tokio::signal::ctrl_c() => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +111,7 @@ mod tests {
     use rust_decimal::Decimal;
     use std::collections::VecDeque;
     use std::sync::Mutex;
+    use std::time::Duration;
 
     fn market() -> MarketId {
         MarketId::new(
@@ -240,9 +239,17 @@ mod tests {
                 candle(forming),
             ]
         })]);
-        let outcome = sync_market_range(&source, &store, &market(), 0, i64::MAX / 2, 1000)
-            .await
-            .expect("sync");
+        let outcome = sync_market_range(
+            &source,
+            &store,
+            &market(),
+            0,
+            i64::MAX / 2,
+            1000,
+            &Interrupts::new(),
+        )
+        .await
+        .expect("sync");
         assert_eq!(outcome.written, 2);
         let stored = stored(&store);
         assert_eq!(stored.len(), 2);
@@ -262,9 +269,17 @@ mod tests {
             page(|now| vec![candle(now - 10_000)]),
             page(|_| unreachable!("paging stops at an unsettled candle")),
         ]);
-        let outcome = sync_market_range(&source, &store, &market(), 0, i64::MAX / 2, 1000)
-            .await
-            .expect("sync");
+        let outcome = sync_market_range(
+            &source,
+            &store,
+            &market(),
+            0,
+            i64::MAX / 2,
+            1000,
+            &Interrupts::new(),
+        )
+        .await
+        .expect("sync");
         assert_eq!(outcome.written, 0);
         assert_eq!(outcome.first_open_time_ms, None);
         assert!(outcome.unsettled_from_ms.is_some());
@@ -282,10 +297,49 @@ mod tests {
             vec![candle]
         })]);
         source.delay = Duration::from_millis(300);
-        let outcome = sync_market_range(&source, &store, &market(), 0, i64::MAX / 2, 1000)
-            .await
-            .expect("sync");
+        let outcome = sync_market_range(
+            &source,
+            &store,
+            &market(),
+            0,
+            i64::MAX / 2,
+            1000,
+            &Interrupts::new(),
+        )
+        .await
+        .expect("sync");
         assert_eq!(outcome.written, 0);
         assert_eq!(outcome.unsettled_from_ms, Some(0));
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_range_asks_for_no_page_more_and_keeps_the_ones_stored() {
+        let (_tempdir, store) = store();
+        let interrupts = Interrupts::new();
+        let asked = interrupts.clone();
+        // The run is asked to stop while its first page is on its way: the
+        // page is stored, and the next one is never asked for.
+        let source = ScriptedSource::new(vec![
+            page(move |_| {
+                asked.interrupt();
+                vec![candle(0), candle(60_000)]
+            }),
+            page(|_| unreachable!("no page is asked for once the run is interrupted")),
+        ]);
+        let outcome = sync_market_range(
+            &source,
+            &store,
+            &market(),
+            0,
+            i64::MAX / 2,
+            1000,
+            &interrupts,
+        )
+        .await
+        .expect("sync");
+        assert_eq!(outcome.written, 2);
+        assert_eq!(stored(&store), vec![0, 60_000]);
+        assert_eq!(outcome.unsettled_from_ms, None);
+        assert_eq!(source.pages.lock().expect("lock").len(), 1);
     }
 }

@@ -1,8 +1,10 @@
 //! `quantforge monitor watch` — repeat the status report on an interval
-//! until Ctrl-C or `--max-loops`.
+//! until Ctrl-C, SIGTERM or `--max-loops`; one that comes during a report
+//! stops the watch once that report is printed.
 
 use super::status;
 use crate::cli::common::{MarketArgs, PollArgs, StrategyArgs};
+use crate::cli::signals;
 use anyhow::Result;
 use clap::Args;
 use quantforge::{AnyStore, MarketDataConnector, SignedConnectors};
@@ -26,6 +28,9 @@ pub(crate) async fn handle_monitor_watch(
     signed: SignedConnectors<'_>,
     args: MonitorWatchArgs,
 ) -> Result<()> {
+    // Before the first request: from here on Ctrl-C and SIGTERM end the
+    // watch after the report in hand, never in the middle of it.
+    let interrupts = signals::listen()?;
     let mut loops = 0usize;
     loop {
         println!("---");
@@ -44,9 +49,11 @@ pub(crate) async fn handle_monitor_watch(
             break;
         }
 
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(args.poll.poll_secs)) => {}
-            _ = tokio::signal::ctrl_c() => break,
+        if interrupts
+            .sleep(Duration::from_secs(args.poll.poll_secs))
+            .await
+        {
+            break;
         }
     }
 

@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use quantforge::{
     Candle, CandleQuery, CandleStore, DataSyncConfig, DataSyncEngine, ExchangeCapabilities,
-    ExchangeConnector, ExchangeError, ExchangeId, Interval, KlineRequest, MarketDataConnector,
-    MarketId, SegmentPlan, SegmentStore, SqliteStore, Symbol, SymbolRules, TimestampMs, now_utc_ms,
+    ExchangeConnector, ExchangeError, ExchangeId, Interrupts, Interval, KlineRequest,
+    MarketDataConnector, MarketId, SegmentPlan, SegmentStore, SqliteStore, Symbol, SymbolRules,
+    TimestampMs, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use tempfile::TempDir;
@@ -64,15 +65,25 @@ fn plan(store: &SqliteStore, market: &MarketId, first: i64, last: i64) -> Segmen
     store.resolve_segments(market, first, last).expect("plan")
 }
 
-/// Serves its pages in order, then nothing.
+/// Serves its pages in order, then nothing, asking the sync to stop as it
+/// serves one where it was made `interrupting`.
 struct ScriptedSource {
     pages: Mutex<VecDeque<Vec<Candle>>>,
+    interrupts: Option<Interrupts>,
 }
 
 impl ScriptedSource {
     fn new(pages: Vec<Vec<Candle>>) -> Self {
         Self {
             pages: Mutex::new(pages.into()),
+            interrupts: None,
+        }
+    }
+
+    fn interrupting(pages: Vec<Vec<Candle>>, interrupts: &Interrupts) -> Self {
+        Self {
+            interrupts: Some(interrupts.clone()),
+            ..Self::new(pages)
         }
     }
 }
@@ -94,6 +105,9 @@ impl ExchangeConnector for ScriptedSource {
 #[async_trait::async_trait]
 impl MarketDataConnector for ScriptedSource {
     async fn fetch_klines(&self, _request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        if let Some(interrupts) = &self.interrupts {
+            interrupts.interrupt();
+        }
         Ok(self
             .pages
             .lock()
@@ -141,6 +155,39 @@ async fn data_sync_packs_each_window_its_pass_closes() {
     assert_eq!(plan.segments.len(), 1);
     assert_eq!(plan.segments[0].window_start_ms, T);
     assert_eq!(plan.tip.map(|tip| tip.first_open_ms), Some(T + DAY));
+}
+
+#[tokio::test]
+async fn an_interrupted_sync_packs_the_page_it_stored_asks_for_no_other_and_sleeps_no_more() {
+    let (_tempdir, store) = store();
+    let candles = minutes(T, 1500);
+    // A sync that would follow the market for ever, asked to stop while
+    // its first page, a day and a minute, is on its way.
+    let interrupts = Interrupts::new();
+    let source = ScriptedSource::interrupting(
+        vec![candles[..1441].to_vec(), candles[1441..].to_vec()],
+        &interrupts,
+    );
+    let following = DataSyncConfig {
+        follow: true,
+        poll_interval: Duration::from_secs(3_600),
+        max_loops: None,
+        ..config(T, None)
+    };
+    let engine = DataSyncEngine::new(&source, &store)
+        .with_segments(&store)
+        .with_interrupts(&interrupts);
+    let summary = tokio::time::timeout(Duration::from_secs(30), engine.run(&following))
+        .await
+        .expect("an interrupted sync stops")
+        .expect("sync");
+    assert_eq!((summary.iterations, summary.written), (1, 1441));
+    assert_eq!(summary.segments_built, 1, "the day it stored is packed");
+    assert_eq!(
+        source.pages.lock().expect("lock").len(),
+        1,
+        "the next page was never asked for"
+    );
 }
 
 #[tokio::test]

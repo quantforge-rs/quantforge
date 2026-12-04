@@ -388,8 +388,8 @@ quantforge trade run --symbol BTCUSDT --python .venv/bin/python \
    every amount an exact decimal, and comes back with what the strategy
    decided: a position, or nothing. The engine acts on it as it acts on the
    built-in strategy's decision, and journals the order it simulated.
-5. When the run ends, by `--max-loops`, by Ctrl-C or by a failure, the
-   worker is killed and its scratch directory removed.
+5. When the run ends, by `--max-loops`, by Ctrl-C or SIGTERM, or by a
+   failure, the worker is killed and its scratch directory removed.
 
 **The strategy's state lives in the worker.** The object the worker built
 is asked every callback of the run, so what it keeps, its indicators, a
@@ -453,12 +453,12 @@ as the run ends.
 line where its engine runs, so an output that is full and that nobody
 reads, a pager left where it stands, holds the command in its write: no bar
 is asked for and no callback taken meanwhile, and a strategy that writes on
-waits in a write of its own. Ctrl-C waits with it, since the command looks
-for one as it sleeps and while a callback waits, never while it writes.
-Once the output is read on, or closed, the command goes on, and a Ctrl-C
-that came while a callback's line was being written ends that callback, as
-it ends one that has not answered: the worker is stopped and the run fails
-as interrupted.
+waits in a write of its own. Ctrl-C waits with it: the command counts it
+at once, but acts on it at its next check and while a callback waits,
+never in the middle of a write. Once the output is read on, or closed, the
+command goes on, and a Ctrl-C that came while a callback's line was being
+written ends that callback, as it ends one that has not answered: the
+worker is stopped and the run fails as interrupted.
 
 **A strategy that fails fails its run.** A callback that raises ends the
 run: its traceback is printed as `log: error:` lines, the command exits
@@ -470,23 +470,26 @@ same way, with how it stopped: `the strategy's worker stopped while its
 strategy ran on_bar, at the bar that opened at …: it was stopped by signal
 9 (SIGKILL)`.
 
-**Ctrl-C** during a sleep stops the run as it stops a run of the built-in
-strategy: the strategy is asked to finish, the run is recorded as
-`stopped`, and the summary is printed. While a callback has not answered,
-it stops the worker, and the run fails: `the run was interrupted while its
-strategy ran on_bar, at the bar that opened at …, and the strategy's worker
-was stopped`. A strategy that never answers holds its run until then, and
-nothing but Ctrl-C ends the wait: a callback has no time limit. That holds
-for `on_finish` too: a strategy that does not answer it after a first
-Ctrl-C is ended by a second, and its run is recorded as `failed`. Between a
-poll's requests Ctrl-C is not seen, as it is not for the built-in strategy,
-and it is not kept for the sleep that follows: the engine looks for one as
-it sleeps, and the strategy's session while a callback waits.
+**Ctrl-C** that comes while no callback waits stops the run as it stops a
+run of the built-in strategy, at its next check, wherever it came: in a
+sleep, or between a poll's requests
+([configuration.md](configuration.md#stopping-a-command)). The strategy is
+asked to finish, the run is recorded as `stopped`, and the summary is
+printed. While a callback has not answered, it stops the worker, and the
+run fails: `the run was interrupted while its strategy ran on_bar, at the
+bar that opened at …, and the strategy's worker was stopped`. A strategy
+that never answers holds its run until then, and nothing but Ctrl-C ends
+the wait: a callback has no time limit. That holds for `on_finish` too: the
+Ctrl-C that stopped the run is not that callback's, and a strategy that
+does not answer it is ended by a second, and its run is recorded as
+`failed`. The command counts every Ctrl-C from before its worker starts,
+and the engine and the strategy's session check the same count, so they
+agree on which one stopped the run. SIGTERM does what Ctrl-C does.
 
-**A command that is killed removes nothing,** as for a backtest: its worker
-exits as soon as it notices that its standard input has ended, in the
-middle of a callback too, and its scratch directory stays until it is
-removed.
+**A command that is killed removes nothing,** as for a backtest: killed
+with SIGKILL, or by the loss of its machine, its worker exits as soon as it
+notices that its standard input has ended, in the middle of a callback
+too, and its scratch directory stays until it is removed.
 
 ## Job start
 

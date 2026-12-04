@@ -1,11 +1,15 @@
 //! Deterministic execution engines: backtest simulation, market-data
 //! ingestion, the polling live/dry-run trader, and the transfer of one
-//! store into another.
+//! store into another. A run that polls stops when its caller's
+//! [`Interrupts`] are asked.
 
 pub mod backtest;
 pub mod data_sync;
+mod interrupts;
 pub mod live;
 pub mod transfer;
+
+pub use interrupts::Interrupts;
 
 use thiserror::Error;
 

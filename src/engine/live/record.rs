@@ -1,19 +1,19 @@
 //! What a filled order leaves in its run's journal: the run's state with
 //! the position the fill left, the order event, and for an exit the closed
 //! trade. Each is written until the store takes it. A store that cannot
-//! answer is waited out, and only the operator's Ctrl-C ends the wait; an
-//! append whose outcome is unknown is looked for before it is made again,
-//! though one that the PostgreSQL server commits after the look is then
-//! journaled twice; and the order is never sent again, only its journal
-//! written again (`docs/storage-durability.md`, "Retrying").
+//! answer is waited out, and only the operator ends the wait, by an
+//! interrupt asked while it waits; an append whose outcome is unknown is
+//! looked for before it is made again, though one that the PostgreSQL
+//! server commits after the look is then journaled twice; and the order is
+//! never sent again, only its journal written again
+//! (`docs/storage-durability.md`, "Retrying").
 
 use std::fmt;
 use std::time::Duration;
 
 use tracing::warn;
 
-use crate::EngineError;
-use crate::engine::data_sync::sleep_or_shutdown;
+use crate::engine::{EngineError, Interrupts};
 use crate::{
     BotRunState, ClosedTrade, ExchangeOrder, RunJournalStore, StorageError, StorageErrorKind,
 };
@@ -34,9 +34,10 @@ const NEWEST: usize = 20;
 /// takes it. `trade run` and `trade close` write through it, so that a
 /// store failing as an order fills never leaves the run without the
 /// position the venue now holds, and never sends the order twice.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct FillJournal<'a> {
     store: &'a dyn RunJournalStore,
+    interrupts: Interrupts,
 }
 
 impl fmt::Debug for FillJournal<'_> {
@@ -54,9 +55,23 @@ enum Unrecorded {
 }
 
 impl<'a> FillJournal<'a> {
-    /// Writes into `store`'s run journal.
+    /// Writes into `store`'s run journal. Without
+    /// [`FillJournal::with_interrupts`], only the store taking a write ends
+    /// the wait for it.
     pub fn new(store: &'a dyn RunJournalStore) -> Self {
-        Self { store }
+        Self {
+            store,
+            interrupts: Interrupts::new(),
+        }
+    }
+
+    /// Ends a wait for the store once `interrupts` are asked while it
+    /// waits: the write then fails naming the order, which the journal does
+    /// not hold. One asked before the wait began, while the order was on
+    /// its way, does not end it.
+    pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
+        self.interrupts = interrupts.clone();
+        self
     }
 
     /// Saves `state`, the run with the position `order` left, until the
@@ -70,7 +85,10 @@ impl<'a> FillJournal<'a> {
         state: &BotRunState,
         order: &ExchangeOrder,
     ) -> Result<(), EngineError> {
-        let saved = patiently("the run's position", || self.store.save_run_state(state)).await;
+        let saved = patiently("the run's position", &self.interrupts, || {
+            self.store.save_run_state(state)
+        })
+        .await;
         saved.map_err(|unrecorded| {
             let (failure, when) = match unrecorded {
                 Unrecorded::Refused(failure) => (failure, ""),
@@ -99,7 +117,7 @@ impl<'a> FillJournal<'a> {
         let mut first = Some(first);
         // Once an append's outcome is unknown, the event may be there.
         let mut unknown = false;
-        let appended = patiently("the order event", || {
+        let appended = patiently("the order event", &self.interrupts, || {
             let answer = match first.take() {
                 Some(answer) => answer,
                 None => {
@@ -148,7 +166,7 @@ impl<'a> FillJournal<'a> {
     ) -> Result<(), EngineError> {
         // Once an append's outcome is unknown, the trade may be there.
         let mut unknown = false;
-        let appended = patiently("the closed trade", || {
+        let appended = patiently("the closed trade", &self.interrupts, || {
             if unknown && self.holds_trade(run_id, trade)? {
                 return Ok(());
             }
@@ -189,12 +207,16 @@ impl<'a> FillJournal<'a> {
 
 /// Makes `attempt` until it lands, again after a pause while the store
 /// cannot answer or its outcome is unknown, each pause longer than the
-/// last; the operator's Ctrl-C ends the wait, and any other failure ends
-/// it at once.
+/// last; `interrupts` asked while it waits end the wait, and any other
+/// failure ends it at once.
 async fn patiently(
     what: &str,
+    interrupts: &Interrupts,
     mut attempt: impl FnMut() -> Result<(), StorageError>,
 ) -> Result<(), Unrecorded> {
+    // Counted before the first attempt: one asked while the order was on
+    // its way stops the run once its fill is recorded, and not this wait.
+    let seen = interrupts.count();
     let mut pause = FIRST_PAUSE;
     loop {
         let failure = match attempt() {
@@ -209,8 +231,9 @@ async fn patiently(
              without sending the order again",
             pause.as_secs()
         );
-        if sleep_or_shutdown(pause).await {
-            return Err(Unrecorded::Stopped(failure));
+        tokio::select! {
+            () = tokio::time::sleep(pause) => {}
+            () = interrupts.more_than(seen) => return Err(Unrecorded::Stopped(failure)),
         }
         pause = (pause * 2).min(LONGEST_PAUSE);
     }

@@ -20,29 +20,26 @@
 //! printed as `log:` lines: what a callback writes as it comes, and what a
 //! thread of the strategy's own writes between two callbacks with the next
 //! one, since the worker is read while a callback waits. Ctrl-C while a
-//! callback has not answered stops the worker and fails the run; during a
-//! sleep it stops the run as it stops any. A line is printed where the
+//! callback has not answered stops the worker and fails the run; at any
+//! other time it stops the run as it stops any. A line is printed where the
 //! engine runs: an output that is full and that nobody reads holds the
 //! command in that write, and Ctrl-C with it, until it is read on or
 //! closed.
 //!
-//! The engine hears Ctrl-C as it sleeps, and the strategy's session has to
-//! know of the same one by the time the engine asks the strategy to finish,
-//! or that callback would be ended by the Ctrl-C that stopped the loop. So
-//! no thread of its own counts them here: the session asks what was heard
-//! (`CtrlC`) as it asks each callback and while it waits for the answer.
+//! The engine and the strategy's session are handed the same interrupts,
+//! the ones the command counts from before the worker starts (`signals`):
+//! the Ctrl-C that stopped the loop is counted before the engine asks the
+//! strategy to finish, and so does not end that callback, while one that
+//! comes after it does.
 
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::task::{Context as Polled, Poll, Waker};
 
 use anyhow::{Context, Result, bail};
-use quantforge::server::{
-    self, Interrupts, SessionLines, StrategyWorker, WorkerMode, WorkerProgram,
-};
+use quantforge::server::{self, SessionLines, StrategyWorker, WorkerMode, WorkerProgram};
 use quantforge::{
-    EngineError, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, MarketId, RunStrategy,
+    EngineError, Interrupts, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, MarketId,
+    RunStrategy,
 };
 
 use crate::cli::common::describe_runtime;
@@ -53,13 +50,15 @@ use crate::cli::worker_log::{plain, worded};
 /// Runs the strategy `draft` describes through an engine of its own, on
 /// the store and the market data `ctx` holds, in a worker that is the
 /// interpreter `python`, under the configuration `config` makes of what
-/// the run records of its strategy. The worker is gone, and its scratch
-/// directory with it, by the time this returns, however it returns.
+/// the run records of its strategy, until `interrupts` stop it. The worker
+/// is gone, and its scratch directory with it, by the time this returns,
+/// however it returns.
 pub(super) async fn run(
     ctx: &AppContext,
     market: &MarketId,
     draft: &Draft,
     python: &Path,
+    interrupts: &Interrupts,
     config: impl FnOnce(RunStrategy) -> LiveTradeConfig,
 ) -> Result<LiveTradeSummary> {
     // The engine a strategy outside this process meets is handed no signed
@@ -70,50 +69,9 @@ pub(super) async fn run(
         &ctx.store,
         &ctx.store,
         None,
-    );
-    // From here on Ctrl-C reaches a callback that has not answered, in
-    // place of ending this process with the worker's callback unanswered.
-    let ctrl_c = Arc::new(CtrlC::listen().context("failed to listen for Ctrl-C")?);
-    let interrupts = Interrupts::heard_by(move || ctrl_c.heard());
-    in_worker(&engine, market, draft, python, config, &interrupts).await
-}
-
-/// Ctrl-C as a strategy's session hears of it: listened for from the
-/// moment this is made, and counted when the session asks, never by a
-/// thread of its own. The engine hears the same Ctrl-C in its sleep: by
-/// the time it has stopped its loop and asks the strategy to finish, this
-/// has heard it too, and the session counts it before that callback is
-/// asked, so the callback is not ended by it.
-struct CtrlC(Mutex<Heard>);
-
-#[cfg(unix)]
-type Heard = tokio::signal::unix::Signal;
-#[cfg(windows)]
-type Heard = tokio::signal::windows::CtrlC;
-
-impl CtrlC {
-    fn listen() -> std::io::Result<Self> {
-        #[cfg(unix)]
-        let heard = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-        #[cfg(windows)]
-        let heard = tokio::signal::windows::ctrl_c()?;
-        Ok(Self(Mutex::new(heard)))
-    }
-
-    /// How many more times Ctrl-C was heard since this was last asked: one
-    /// for any number that came together.
-    fn heard(&self) -> u64 {
-        let Ok(mut heard) = self.0.lock() else {
-            return 0;
-        };
-        // Asked, not waited for: nothing is woken when the next one comes.
-        let mut polled = Polled::from_waker(Waker::noop());
-        let mut count = 0;
-        while let Poll::Ready(Some(())) = heard.poll_recv(&mut polled) {
-            count += 1;
-        }
-        count
-    }
+    )
+    .with_interrupts(interrupts);
+    in_worker(&engine, market, draft, python, config, interrupts).await
 }
 
 async fn in_worker(
@@ -159,7 +117,7 @@ async fn in_worker(
         bundle.canonical_tar().len()
     );
     println!("strategy: {entry}");
-    if interrupts.count() > 0 {
+    if interrupts.asked() {
         bail!("the run was interrupted before its strategy was started, and nothing is recorded");
     }
 

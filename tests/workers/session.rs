@@ -7,17 +7,15 @@
 //! left once a session is dropped.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use quantforge::protocol::jobs::LogLevel;
-use quantforge::server::{
-    Guard, Interrupts, SessionLines, StrategySession, StrategyWorker, WorkerMode,
-};
+use quantforge::server::{Guard, SessionLines, StrategySession, StrategyWorker, WorkerMode};
 use quantforge::{
-    Candle, ExchangeId, Interval, MarketId, Strategy, StrategyContext, StrategyError, Symbol,
-    TargetPosition,
+    Candle, ExchangeId, Interrupts, Interval, MarketId, Strategy, StrategyContext, StrategyError,
+    Symbol, TargetPosition,
 };
 use rust_decimal::Decimal;
 use tempfile::TempDir;
@@ -488,35 +486,25 @@ fn an_interrupt_that_comes_between_two_callbacks_is_not_the_sessions_to_act_on()
 }
 
 #[test]
-fn an_interrupt_heard_as_a_callback_is_asked_is_counted_before_it_and_a_later_one_ends_it() {
-    // Interrupts the session asks for itself, as a host makes them whose
-    // engine hears the operator too: `heard` is what has come since.
-    let heard = Arc::new(AtomicU64::new(0));
-    let interrupts = Interrupts::heard_by({
-        let heard = Arc::clone(&heard);
-        move || heard.swap(0, Ordering::SeqCst)
-    });
-    let mut opened = open_heeding("say = true\nhold_at = 2", interrupts).expect("a session");
+fn an_interrupt_counted_before_a_callback_is_asked_is_not_its_own_and_one_more_ends_it() {
+    // The interrupts the engine checks too: a host hands both the same.
+    let interrupts = Interrupts::new();
+    let mut opened =
+        open_heeding("say = true\nhold_at = 2", interrupts.clone()).expect("a session");
     let (pid, lines) = (opened.session.pid(), Arc::clone(&opened.lines));
 
-    // One came while no callback was waiting, and the engine has acted on
-    // it. Nothing has counted it yet, as a thread of its own might not
-    // have: the session counts it as it asks the next callback, which is
-    // asked and answers.
-    heard.store(1, Ordering::SeqCst);
+    // One came while no callback was waiting, and stopped the engine's
+    // loop: the callback asked after it, as the one that asks the strategy
+    // to finish is, answers.
+    interrupts.interrupt();
     bounded(pid, || opened.session.on_bar(&ctx(1, "0"), &bar(0, "100")))
         .expect("a bar after an interrupt");
-    assert_eq!(
-        heard.load(Ordering::SeqCst),
-        0,
-        "the session did not ask what was heard"
-    );
 
-    // One that comes while a callback has not answered ends that callback.
+    // One more, while a callback has not answered, ends that callback.
     let interrupted = std::thread::scope(|scope| {
         let asked = scope.spawn(|| opened.session.on_bar(&ctx(2, "0"), &bar(1, "101")));
         in_the_worker(&lines, 2, pid);
-        heard.store(1, Ordering::SeqCst);
+        interrupts.interrupt();
         bounded(pid, || asked.join().expect("the callback"))
     })
     .expect_err("an interrupted callback");
