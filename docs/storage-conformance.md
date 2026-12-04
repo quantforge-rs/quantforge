@@ -310,13 +310,15 @@ exist.
 logs and their provenance. A bundle is stored once under its name; a job
 moves from queued to running to one final phase, or straight to cancelled,
 each move one guarded change, so a claim never takes a job twice and nothing
-changes an ended job; a succeeded job's results are stored in the change that
-ends it, each once under its name; what a server kept of a job's log is
-stored once, under the job; and so is a job's provenance, with the segments
-packed for the job, in one change that names no segment the store lacks. The
-scenarios use any bytes, names and text: checking a bundle, a result or a
-segment against its name, and reading a log or a provenance, is the
-server's.
+changes an ended job, and stamped no earlier than the move before it, so a
+time read before a call that waited never puts a job's start before its
+submission, or its end before its start; a succeeded job's results are
+stored in the change that ends it, each once under its name; what a server
+kept of a job's log is stored once, under the job; and so is a job's
+provenance, with the segments packed for the job, in one change that names
+no segment the store lacks. The scenarios use any bytes, names and text:
+checking a bundle, a result or a segment against its name, and reading a
+log or a provenance, is the server's.
 
 <!-- begin: jobs -->
 - `jobs.bundle_stored_once`: a bundle is stored once under its name, every
@@ -334,6 +336,14 @@ server's.
   not found
 - `jobs.running_failed_on_restart`: every running job, and nothing else, is
   failed with the reason given, as a server does as it starts
+- `jobs.start_not_before_submission`: a claim given a time before its job was
+  submitted starts the job at its submission, and one given that time or
+  later starts it then: a job never starts before it was submitted
+- `jobs.end_not_before_start`: an end, a cancel or a failure on restart given
+  a time before its job started ends the job at its start, a cancel of a
+  queued job given a time before its submission ends it at its submission,
+  and one given a later time ends it then: a job never ends before it started
+  or was submitted
 - `jobs.json_kept_verbatim`: a job's request, results and failure are kept as
   the text given, whatever it holds
 - `jobs.results_stored_with_the_end`: a succeeded job's results are stored as

@@ -1430,7 +1430,11 @@ shared suite's `jobs` group holds both backends to the same answers
   instead. Each move is one guarded statement or transaction that changes a
   row only from the state it expects, so a job never leaves a final state:
   ending a job that a cancel already ended changes nothing, and the cancel
-  stands.
+  stands. Its times move forward too: the server reads its clock before a
+  call that can wait while the job moves, so each move is stamped with the
+  time it is given or the job's last stamp, whichever is later.
+  `started_at_ms` is never before `submitted_at_ms`, and `finished_at_ms`
+  never before either.
 - **A claim takes the job submitted first.** `seq` orders submissions, and
   a claim moves the lowest queued `seq` to `running` in one statement:
   on PostgreSQL its subquery locks that row `FOR UPDATE SKIP LOCKED`, so

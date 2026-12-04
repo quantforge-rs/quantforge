@@ -390,6 +390,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `JobStore::claim_job`, `finish_job`, `cancel_job` and `fail_running_jobs` stamp a job no earlier than its last move, whatever time they are given: a job starts no earlier than it was submitted and ends no earlier than it started, or was submitted; a store implemented outside QuantForge must keep the same order, which the conformance scenarios `jobs.start_not_before_submission` and `jobs.end_not_before_start` hold
 - a resumed `trade run` warms its strategy up in one read of at most `--bootstrap-bars` stored bars up to the last one the run decided on; where the store lacked bars before that one, it read spans of the market's time, each twice as long as the one before, with a read for a bar before each span that held too few, and read the last span whole to keep its newest bars; the bars it warms up on are the same
 - `trade run` acts on Ctrl-C at its next check, before the next bar it would hand its strategy, the warm-up's among them, before a poll's next request and between two pages of the bars it fetches, where it looked only in its sleep; the bar in hand is finished first, with its order and its record, and a new run stopped before it decided on its first bar enters nothing, records no bar, and starts as a new run when it is resumed
 - `data sync` acts on Ctrl-C between two pages, keeping what it stored, where it fetched the whole range first; the pass in hand packs its segments and the summary is printed, and a bounded sync stopped short does not warn that the exchange returned no candles for the rest
@@ -504,6 +505,9 @@ All notable changes to this project will be documented in this file.
 - `BacktestConfig` no longer implements `Default`; construct its fields explicitly instead of relying on fabricated cash and fee values
 
 ### Fixed
+
+- a backtest job's status could say it started before it was submitted, by as long as the claim that took it had waited for the store: `serve run` reads its clock before each store call, and a claim, such as the one a server makes as it starts, could wait while the job was submitted; a job now starts no earlier than its submission, on SQLite and on PostgreSQL
+- a job cancelled while a claim took it could say it ended before it started, its cancel stamped with the time it read before the claim; a job now ends no earlier than its start, or its submission when it never started, whether it is cancelled, ends or is failed as a server starts
 
 - Ctrl-C before the first sleep of `trade run` or `data sync` ended the process where it stood, with no exit status, the strategy not asked to finish, the run not recorded as `stopped` and no summary printed, and in live mode possibly between an order sent and its fill recorded; after the first sleep, one that came outside a sleep was lost, and the operator had to press Ctrl-C again; either now stops the run at its next check, as one in its sleep does
 - a run resumed with `trade run --run-id` handed its strategy the bars that closed while it was stopped twice, once as the warm-up replayed the newest stored bars and once as the loop decided on them, so the strategy decided on each from indicators that had already seen the bars after it, in live mode too: an SMA cross of 1 and 2 bars entered at 120 where the bar at 110 was the entry; the warm-up now replays the last `--bootstrap-bars` stored bars up to the last one the run had decided on, and each bar that closed meanwhile reaches the strategy once

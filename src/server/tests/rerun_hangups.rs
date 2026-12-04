@@ -32,7 +32,7 @@ async fn a_rerun_whose_client_hangs_up_keeps_its_slot_until_the_store_has_read_f
             ..Backtesting::new(Later::Costlier)
         };
         let jobs = Jobs::new(
-            served(Faulty::holding_reads(store, read, began, released)),
+            served(Faulty::holding_calls(store, read, began, released)),
             worker,
             JobLimits {
                 concurrency: 1,

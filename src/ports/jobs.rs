@@ -13,10 +13,14 @@ use crate::model::{
 /// and never changed; a job moves from queued to running to one final
 /// phase, or from queued or running straight to cancelled, and each move is
 /// one guarded change, so a job never leaves a final phase and is never
-/// claimed twice. A succeeded job's results are stored in the change that
-/// ends it, each once under its name, and never changed; what a server
-/// kept of a job's log is stored once, under the job; and so is a job's
-/// provenance, with the segments the server packed for it.
+/// claimed twice. Each move is stamped no earlier than the one before it,
+/// whatever time the call is given: a server reads its clock before a call
+/// that can wait while the job moves, so a job starts no earlier than it
+/// was submitted and ends no earlier than it started, or was submitted. A
+/// succeeded job's results are stored in the change that ends it, each
+/// once under its name, and never changed; what a server kept of a job's
+/// log is stored once, under the job; and so is a job's provenance, with
+/// the segments the server packed for it.
 pub trait JobStore: Send + Sync {
     /// Stores a bundle's canonical tar under its name. Answers whether it
     /// was new: a bundle stored again changes nothing.
@@ -41,15 +45,16 @@ pub trait JobStore: Send + Sync {
     fn jobs(&self, limit: usize) -> Result<Vec<JobRecord>, StorageError>;
 
     /// The job submitted first of those still queued, now running since
-    /// `started_at_ms`, or `None` when none is queued. Stores claiming at
-    /// once each get a job of their own.
+    /// `started_at_ms`, or since its submission when that is later, or
+    /// `None` when none is queued. Stores claiming at once each get a job
+    /// of their own.
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError>;
 
-    /// Ends a running job with its outcome, and in the same change stores
-    /// each result of a succeeded one under its name; a result the store
-    /// holds already stays as it is. Answers `false`, changing and storing
-    /// nothing, when the job is not running, such as one cancelled while it
-    /// ran.
+    /// Ends a running job with its outcome, at `finished_at_ms` or at its
+    /// start when that is later, and in the same change stores each result
+    /// of a succeeded one under its name; a result the store holds already
+    /// stays as it is. Answers `false`, changing and storing nothing, when
+    /// the job is not running, such as one cancelled while it ran.
     fn finish_job(
         &self,
         job_id: &JobId,
@@ -98,17 +103,19 @@ pub trait JobStore: Send + Sync {
     /// on a build that recorded none.
     fn provenance(&self, job_id: &JobId) -> Result<Option<ProvenanceRecord>, StorageError>;
 
-    /// Cancels a queued or running job, and answers its record: cancelled,
-    /// or unchanged when it had already ended. `None` when there is no such
-    /// job.
+    /// Cancels a queued or running job, at `finished_at_ms` or at its
+    /// submission or its start when that is later, and answers its record:
+    /// cancelled, or unchanged when it had already ended. `None` when there
+    /// is no such job.
     fn cancel_job(
         &self,
         job_id: &JobId,
         finished_at_ms: TimestampMs,
     ) -> Result<Option<JobRecord>, StorageError>;
 
-    /// Fails every running job with `failure_json`: what a server does as it
-    /// starts, for the jobs that ran when it stopped. Answers how many.
+    /// Fails every running job with `failure_json`, each at `finished_at_ms`
+    /// or at its start when that is later: what a server does as it starts,
+    /// for the jobs that ran when it stopped. Answers how many.
     fn fail_running_jobs(
         &self,
         failure_json: &str,
