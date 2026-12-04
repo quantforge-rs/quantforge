@@ -1,5 +1,5 @@
 //! Candle table: its schema, the `CandleStore` implementation, and the row
-//! decoder shared by the two read paths.
+//! decoder its reads share.
 
 use super::errors::{commit_failed, failed};
 use super::{SqliteStore, parse_decimal_str, row_error, segments};
@@ -51,6 +51,16 @@ const NEXT_MARKET: &str = r#"
 const MAX_OPEN_TIME: &str = r#"
     SELECT MAX(open_time_ms) FROM candles
     WHERE exchange = ?1 AND symbol = ?2 AND interval = ?3
+"#;
+
+/// A market's newest candles up to a time: back along the key from that
+/// time, newest first, as far as the limit.
+const RECENT_UP_TO: &str = r#"
+    SELECT open_time_ms, close_time_ms, open, high, low, close, volume, trades
+    FROM candles
+    WHERE exchange = ?1 AND symbol = ?2 AND interval = ?3 AND open_time_ms <= ?4
+    ORDER BY open_time_ms DESC
+    LIMIT ?5
 "#;
 
 /// A market's key, as stored, and the open time of its first candle.
@@ -178,18 +188,7 @@ impl CandleStore for SqliteStore {
 
         let mut stmt = connection.prepare(&sql).map_err(failed)?;
         let rows = stmt
-            .query_map(params_from_iter(sql_params), |row| {
-                parse_candle_row(
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, Option<i64>>(7)?,
-                )
-            })
+            .query_map(params_from_iter(sql_params), candle_row)
             .map_err(failed)?;
 
         let mut candles = Vec::new();
@@ -225,18 +224,7 @@ impl CandleStore for SqliteStore {
                     market.interval.as_str(),
                     limit as i64
                 ],
-                |row| {
-                    parse_candle_row(
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, Option<i64>>(7)?,
-                    )
-                },
+                candle_row,
             )
             .map_err(failed)?;
 
@@ -244,6 +232,38 @@ impl CandleStore for SqliteStore {
         for row in rows {
             candles.push(row.map_err(row_error)?);
         }
+        candles.reverse();
+        Ok(candles)
+    }
+
+    fn load_recent_candles_up_to(
+        &self,
+        market: &MarketId,
+        end_time_ms: TimestampMs,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        // A limit past SQLite's largest integer leaves out no candle.
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let connection = self.open()?;
+        let mut stmt = connection.prepare(RECENT_UP_TO).map_err(failed)?;
+        let rows = stmt
+            .query_map(
+                params![
+                    market.exchange.as_str(),
+                    market.symbol.as_str(),
+                    market.interval.as_str(),
+                    end_time_ms,
+                    limit
+                ],
+                candle_row,
+            )
+            .map_err(failed)?;
+
+        let mut candles = Vec::new();
+        for row in rows {
+            candles.push(row.map_err(row_error)?);
+        }
+        // Read newest first, returned oldest first.
         candles.reverse();
         Ok(candles)
     }
@@ -295,6 +315,20 @@ impl CandleStore for SqliteStore {
         }
         Ok(covered)
     }
+}
+
+/// The candle of a row of the columns every read selects, in their order.
+fn candle_row(row: &Row<'_>) -> rusqlite::Result<Candle> {
+    parse_candle_row(
+        row.get(0)?,
+        row.get(1)?,
+        row.get::<_, String>(2)?,
+        row.get::<_, String>(3)?,
+        row.get::<_, String>(4)?,
+        row.get::<_, String>(5)?,
+        row.get::<_, String>(6)?,
+        row.get::<_, Option<i64>>(7)?,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

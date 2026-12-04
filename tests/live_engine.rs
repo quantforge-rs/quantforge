@@ -1059,6 +1059,17 @@ impl<S: CandleStore> CandleStore for WrittenMeanwhile<'_, S> {
         self.store.load_recent_candles(market, limit)
     }
 
+    fn load_recent_candles_up_to(
+        &self,
+        market: &MarketId,
+        end_time_ms: TimestampMs,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        self.store_the_next(market)?;
+        self.store
+            .load_recent_candles_up_to(market, end_time_ms, limit)
+    }
+
     fn max_open_time_ms(&self, market: &MarketId) -> Result<Option<TimestampMs>, StorageError> {
         self.store.max_open_time_ms(market)
     }
@@ -1128,6 +1139,162 @@ async fn a_resumed_run_warms_up_on_as_many_bars_beside_a_writer_that_stores_one_
         strategy.bars(),
         handed,
         "the two newest bars the run had processed, then each later bar once"
+    );
+}
+
+/// A read of a market's candles as a store was asked it, and how many
+/// candles it answered.
+#[derive(Debug, PartialEq, Eq)]
+enum CandleRead {
+    Range {
+        start: Option<TimestampMs>,
+        end: Option<TimestampMs>,
+        limit: Option<usize>,
+        answered: usize,
+    },
+    Recent {
+        limit: usize,
+        answered: usize,
+    },
+    RecentUpTo {
+        end: TimestampMs,
+        limit: usize,
+        answered: usize,
+    },
+}
+
+/// A candle store that notes every read of a market's candles, in order.
+struct ReadsNoted<'a, S> {
+    store: &'a S,
+    reads: Mutex<Vec<CandleRead>>,
+}
+
+impl<S> ReadsNoted<'_, S> {
+    fn note(&self, read: CandleRead) {
+        self.reads.lock().expect("the reads").push(read);
+    }
+}
+
+impl<S: CandleStore> CandleStore for ReadsNoted<'_, S> {
+    fn init(&self) -> Result<(), StorageError> {
+        self.store.init()
+    }
+
+    fn upsert_candles(&self, market: &MarketId, candles: &[Candle]) -> Result<usize, StorageError> {
+        self.store.upsert_candles(market, candles)
+    }
+
+    fn load_candles(
+        &self,
+        market: &MarketId,
+        query: CandleQuery,
+    ) -> Result<Vec<Candle>, StorageError> {
+        let (start, end, limit) = (query.start_time_ms, query.end_time_ms, query.limit);
+        let candles = self.store.load_candles(market, query)?;
+        self.note(CandleRead::Range {
+            start,
+            end,
+            limit,
+            answered: candles.len(),
+        });
+        Ok(candles)
+    }
+
+    fn load_recent_candles(
+        &self,
+        market: &MarketId,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        let candles = self.store.load_recent_candles(market, limit)?;
+        self.note(CandleRead::Recent {
+            limit,
+            answered: candles.len(),
+        });
+        Ok(candles)
+    }
+
+    fn load_recent_candles_up_to(
+        &self,
+        market: &MarketId,
+        end_time_ms: TimestampMs,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        let candles = self
+            .store
+            .load_recent_candles_up_to(market, end_time_ms, limit)?;
+        self.note(CandleRead::RecentUpTo {
+            end: end_time_ms,
+            limit,
+            answered: candles.len(),
+        });
+        Ok(candles)
+    }
+
+    fn max_open_time_ms(&self, market: &MarketId) -> Result<Option<TimestampMs>, StorageError> {
+        self.store.max_open_time_ms(market)
+    }
+
+    fn market_coverage(&self) -> Result<Vec<MarketCoverage>, StorageError> {
+        self.store.market_coverage()
+    }
+}
+
+#[tokio::test]
+async fn a_resumed_run_warms_up_in_one_read_of_bootstrap_bars_however_long_a_gap_before_its_cursor()
+{
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // A warm-up of four bars over a store that holds a hundred bars, lacks
+    // the two thousand after them, and holds the run's last two: the four
+    // newest up to the cursor are two from each side of the stretch. Read
+    // from spans of the market's time, each twice as long as the one
+    // before, the warm-up took ten spans, nine reads for a bar before a
+    // span, and a last span of 48 bars.
+    let cfg = LiveTradeConfig {
+        bootstrap_bars: 4,
+        ..engine_config(ExecutionMode::DryRun, "run-resumed-across-a-stretch")
+    };
+    let minutes: Vec<i64> = (-2100..-2000).chain(0..2).collect();
+    let Stopped { anchor, missed } = stopped_run_over(&store, &cfg, &minutes, &[101]);
+    let cursor = anchor + 60_000;
+    let noted = ReadsNoted {
+        store: &store,
+        reads: Mutex::new(Vec::new()),
+    };
+    let source = ScriptedMarketData::new(vec![missed.clone()]);
+    let engine = LiveTradeEngine::new(&source, &noted, &store, None);
+    let mut strategy = Scripted::default();
+    engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("dry run");
+    assert_eq!(
+        strategy.bars(),
+        [
+            anchor - 2002 * 60_000,
+            anchor - 2001 * 60_000,
+            anchor,
+            cursor,
+            missed[0].open_time_ms
+        ],
+        "the four newest stored bars up to the cursor, then the missed bar"
+    );
+    assert_eq!(
+        *noted.reads.lock().expect("the reads"),
+        [
+            CandleRead::RecentUpTo {
+                end: cursor,
+                limit: 4,
+                answered: 4
+            },
+            CandleRead::Range {
+                start: Some(cursor + 60_000),
+                end: None,
+                limit: None,
+                answered: 1
+            },
+        ],
+        "one read of the warm-up, then the poll's read of the bars after the cursor"
     );
 }
 

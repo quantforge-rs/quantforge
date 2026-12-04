@@ -107,6 +107,23 @@ pub fn step<S: CandleStore + ?Sized>(cases: &Cases, store: &S, step: &Step) -> b
                 _ => panic!("a recent read expects candles or a refusal"),
             }
         }
+        Step::RecentUpTo {
+            market,
+            end,
+            limit,
+            expect,
+            refused,
+        } => {
+            let outcome = store.load_recent_candles_up_to(&cases.market(market), *end, *limit);
+            let what = format!("recent {limit} up to {end}");
+            match (expect, refused) {
+                (Some(expect), None) => {
+                    assert_eq!(&texts(&outcome.expect("recent up to")), expect, "{what}")
+                }
+                (None, Some(refused)) => expect_refused(outcome, refused, &what),
+                _ => panic!("a recent read up to a time expects candles or a refusal"),
+            }
+        }
         Step::MaxOpenTime { market, expect } => {
             let newest = store
                 .max_open_time_ms(&cases.market(market))

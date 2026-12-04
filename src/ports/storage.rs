@@ -143,14 +143,27 @@ impl fmt::Display for StorageErrorKind {
 pub trait CandleStore: Send + Sync {
     fn init(&self) -> Result<(), StorageError>;
     fn upsert_candles(&self, market: &MarketId, candles: &[Candle]) -> Result<usize, StorageError>;
+    /// The candles of `market` whose open times lie in the query's range,
+    /// both bounds included, ascending: a limit keeps the oldest.
     fn load_candles(
         &self,
         market: &MarketId,
         query: CandleQuery,
     ) -> Result<Vec<Candle>, StorageError>;
+    /// The newest `limit` candles of `market`, ascending.
     fn load_recent_candles(
         &self,
         market: &MarketId,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError>;
+    /// The newest `limit` candles of `market` whose open time is at or
+    /// before `end_time_ms`, ascending. One read back along the market's
+    /// candles from that time, of `limit` candles at most, however long a
+    /// stretch before it the store lacks.
+    fn load_recent_candles_up_to(
+        &self,
+        market: &MarketId,
+        end_time_ms: TimestampMs,
         limit: usize,
     ) -> Result<Vec<Candle>, StorageError>;
     fn max_open_time_ms(&self, market: &MarketId) -> Result<Option<TimestampMs>, StorageError>;

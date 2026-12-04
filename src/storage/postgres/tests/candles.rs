@@ -2,7 +2,7 @@
 //! in open-time order, and the windows that duplicates which differ mark
 //! whatever is stored, as SQLite's row by row writes would.
 
-use crate::storage::postgres::candles::Batch;
+use crate::storage::postgres::batch::Batch;
 use crate::{Candle, ExchangeId, Interval, MarketId, StorageError, Symbol};
 use rust_decimal::Decimal;
 

@@ -53,6 +53,17 @@ const QUERIES: &[Query] = &[
               ORDER BY open_time_ms DESC LIMIT 300",
     },
     Query {
+        id: "candles.recent_up_to",
+        indexes: &["candles_pkey"],
+        never_scanned: &["candles"],
+        write: false,
+        sql: "SELECT open_time_ms, close_time_ms, open, high, low, close, volume, trades \
+              FROM candles \
+              WHERE exchange = 'binance_spot' AND symbol = 'BTCUSDT' AND interval = '1m' \
+                AND open_time_ms <= 1791417600000 \
+              ORDER BY open_time_ms DESC LIMIT 300",
+    },
+    Query {
         id: "candles.max_open_time",
         indexes: &["candles_pkey"],
         never_scanned: &["candles"],

@@ -704,6 +704,13 @@
      "expect": []
     },
     {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454400000,
+     "limit": 5,
+     "expect": []
+    },
+    {
      "op": "max_open_time",
      "market": "spot",
      "expect": null
@@ -1693,6 +1700,1119 @@
    ]
   },
   {
+   "id": "candles.recent_up_to_bounds",
+   "doc": "a read of the newest candles up to a time is ascending and keeps the newest: a time on a candle's open time includes it, one between two candles reads up to the earlier, and one before the first candle reads nothing",
+   "steps": [
+    {
+     "op": "upsert",
+     "market": "spot",
+     "candles": [
+      {
+       "open_time_ms": 360000,
+       "close_time_ms": 419999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "105",
+       "high": "105",
+       "low": "105",
+       "close": "105",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 480000,
+       "close_time_ms": 539999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 240000,
+       "close_time_ms": 299999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 5
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 240000,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 240000,
+       "close_time_ms": 299999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 300000,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 240000,
+       "close_time_ms": 299999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 239999,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "105",
+       "high": "105",
+       "low": "105",
+       "close": "105",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 480000,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 360000,
+       "close_time_ms": 419999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 480000,
+       "close_time_ms": 539999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 9223372036854775807,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 360000,
+       "close_time_ms": 419999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 480000,
+       "close_time_ms": 539999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent",
+     "market": "spot",
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 360000,
+       "close_time_ms": 419999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 480000,
+       "close_time_ms": 539999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 0,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "105",
+       "high": "105",
+       "low": "105",
+       "close": "105",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": -1,
+     "limit": 2,
+     "expect": []
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": -9223372036854775808,
+     "limit": 2,
+     "expect": []
+    }
+   ]
+  },
+  {
+   "id": "candles.recent_up_to_limits",
+   "doc": "a read up to a time with a zero limit reads nothing, and one whose limit is beyond the candles up to that time reads every one of them, the largest limit there is included",
+   "steps": [
+    {
+     "op": "upsert",
+     "market": "spot",
+     "candles": [
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 60000,
+       "close_time_ms": 119999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 180000,
+       "close_time_ms": 239999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 240000,
+       "close_time_ms": 299999,
+       "open": "105",
+       "high": "105",
+       "low": "105",
+       "close": "105",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 300000,
+       "close_time_ms": 359999,
+       "open": "106",
+       "high": "106",
+       "low": "106",
+       "close": "106",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 6
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 180000,
+     "limit": 0,
+     "expect": []
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 180000,
+     "limit": 3,
+     "expect": [
+      {
+       "open_time_ms": 60000,
+       "close_time_ms": 119999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 180000,
+       "close_time_ms": 239999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 180000,
+     "limit": 4,
+     "expect": [
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 60000,
+       "close_time_ms": 119999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 180000,
+       "close_time_ms": 239999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 180000,
+     "limit": 5,
+     "expect": [
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 60000,
+       "close_time_ms": 119999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 180000,
+       "close_time_ms": 239999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 180000,
+     "limit": 18446744073709551615,
+     "expect": [
+      {
+       "open_time_ms": 0,
+       "close_time_ms": 59999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 60000,
+       "close_time_ms": 119999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 120000,
+       "close_time_ms": 179999,
+       "open": "103",
+       "high": "103",
+       "low": "103",
+       "close": "103",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 180000,
+       "close_time_ms": 239999,
+       "open": "104",
+       "high": "104",
+       "low": "104",
+       "close": "104",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "candles.recent_up_to_across_a_gap",
+   "doc": "where the store lacks candles before a time, a read up to it keeps the newest the store holds, however long the stretch it lacks",
+   "steps": [
+    {
+     "op": "upsert",
+     "market": "spot",
+     "series": {
+      "from": 1792454400000,
+      "count": 100
+     },
+     "written": 100
+    },
+    {
+     "op": "upsert",
+     "market": "spot",
+     "series": {
+      "from": 1792454400000,
+      "count": 10103,
+      "range": [
+       10100,
+       10103
+      ]
+     },
+     "written": 3
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1793060460000,
+     "limit": 5,
+     "expect": [
+      {
+       "open_time_ms": 1792460220000,
+       "close_time_ms": 1792460279999,
+       "open": "147.97",
+       "high": "147.97",
+       "low": "147.97",
+       "close": "147.97",
+       "volume": "0.50000000",
+       "trades": 20
+      },
+      {
+       "open_time_ms": 1792460280000,
+       "close_time_ms": 1792460339999,
+       "open": "148.98",
+       "high": "148.98",
+       "low": "148.98",
+       "close": "148.98",
+       "volume": "0.50000000",
+       "trades": 74
+      },
+      {
+       "open_time_ms": 1792460340000,
+       "close_time_ms": 1792460399999,
+       "open": "149.99",
+       "high": "149.99",
+       "low": "149.99",
+       "close": "149.99",
+       "volume": "0.50000000",
+       "trades": 31
+      },
+      {
+       "open_time_ms": 1793060400000,
+       "close_time_ms": 1793060459999,
+       "open": "100.00",
+       "high": "100.00",
+       "low": "100.00",
+       "close": "100.00",
+       "volume": "0.50000000",
+       "trades": 86
+      },
+      {
+       "open_time_ms": 1793060460000,
+       "close_time_ms": 1793060519999,
+       "open": "101.01",
+       "high": "101.01",
+       "low": "101.01",
+       "close": "101.01",
+       "volume": "0.50000000",
+       "trades": 43
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1793060400000,
+     "limit": 1,
+     "expect": [
+      {
+       "open_time_ms": 1793060400000,
+       "close_time_ms": 1793060459999,
+       "open": "100.00",
+       "high": "100.00",
+       "low": "100.00",
+       "close": "100.00",
+       "volume": "0.50000000",
+       "trades": 86
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1793060399999,
+     "limit": 3,
+     "expect": [
+      {
+       "open_time_ms": 1792460220000,
+       "close_time_ms": 1792460279999,
+       "open": "147.97",
+       "high": "147.97",
+       "low": "147.97",
+       "close": "147.97",
+       "volume": "0.50000000",
+       "trades": 20
+      },
+      {
+       "open_time_ms": 1792460280000,
+       "close_time_ms": 1792460339999,
+       "open": "148.98",
+       "high": "148.98",
+       "low": "148.98",
+       "close": "148.98",
+       "volume": "0.50000000",
+       "trades": 74
+      },
+      {
+       "open_time_ms": 1792460340000,
+       "close_time_ms": 1792460399999,
+       "open": "149.99",
+       "high": "149.99",
+       "low": "149.99",
+       "close": "149.99",
+       "volume": "0.50000000",
+       "trades": 31
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792754400000,
+     "limit": 2,
+     "expect": [
+      {
+       "open_time_ms": 1792460280000,
+       "close_time_ms": 1792460339999,
+       "open": "148.98",
+       "high": "148.98",
+       "low": "148.98",
+       "close": "148.98",
+       "volume": "0.50000000",
+       "trades": 74
+      },
+      {
+       "open_time_ms": 1792460340000,
+       "close_time_ms": 1792460399999,
+       "open": "149.99",
+       "high": "149.99",
+       "low": "149.99",
+       "close": "149.99",
+       "volume": "0.50000000",
+       "trades": 31
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "candles.recent_up_to_markets_isolated",
+   "doc": "a read up to a time reads only its own market's candles, whatever other product lines, symbols and intervals hold before and after that time",
+   "steps": [
+    {
+     "op": "upsert",
+     "market": "spot",
+     "candles": [
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454459999,
+       "open": "100",
+       "high": "100",
+       "low": "100",
+       "close": "100",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454520000,
+       "close_time_ms": 1792454579999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454640000,
+       "close_time_ms": 1792454699999,
+       "open": "102",
+       "high": "102",
+       "low": "102",
+       "close": "102",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 3
+    },
+    {
+     "op": "upsert",
+     "market": "linear",
+     "candles": [
+      {
+       "open_time_ms": 1792454100000,
+       "close_time_ms": 1792454159999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454160000,
+       "close_time_ms": 1792454219999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454220000,
+       "close_time_ms": 1792454279999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454280000,
+       "close_time_ms": 1792454339999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454340000,
+       "close_time_ms": 1792454399999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454459999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454460000,
+       "close_time_ms": 1792454519999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454520000,
+       "close_time_ms": 1792454579999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454580000,
+       "close_time_ms": 1792454639999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454640000,
+       "close_time_ms": 1792454699999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 10
+    },
+    {
+     "op": "upsert",
+     "market": "eth",
+     "candles": [
+      {
+       "open_time_ms": 1792454100000,
+       "close_time_ms": 1792454159999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454160000,
+       "close_time_ms": 1792454219999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454220000,
+       "close_time_ms": 1792454279999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454280000,
+       "close_time_ms": 1792454339999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454340000,
+       "close_time_ms": 1792454399999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454459999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454460000,
+       "close_time_ms": 1792454519999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454520000,
+       "close_time_ms": 1792454579999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454580000,
+       "close_time_ms": 1792454639999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454640000,
+       "close_time_ms": 1792454699999,
+       "open": "301",
+       "high": "301",
+       "low": "301",
+       "close": "301",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 10
+    },
+    {
+     "op": "upsert",
+     "market": "spot_5m",
+     "candles": [
+      {
+       "open_time_ms": 1792454100000,
+       "close_time_ms": 1792454399999,
+       "open": "400",
+       "high": "400",
+       "low": "400",
+       "close": "400",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454699999,
+       "open": "401",
+       "high": "401",
+       "low": "401",
+       "close": "401",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454700000,
+       "close_time_ms": 1792454999999,
+       "open": "402",
+       "high": "402",
+       "low": "402",
+       "close": "402",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 3
+    },
+    {
+     "op": "upsert",
+     "market": "bybit_spot",
+     "candles": [
+      {
+       "open_time_ms": 1792454460000,
+       "close_time_ms": 1792454519999,
+       "open": "501",
+       "high": "501",
+       "low": "501",
+       "close": "501",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ],
+     "written": 1
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454580000,
+     "limit": 50,
+     "expect": [
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454459999,
+       "open": "100",
+       "high": "100",
+       "low": "100",
+       "close": "100",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454520000,
+       "close_time_ms": 1792454579999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454340000,
+     "limit": 50,
+     "expect": []
+    },
+    {
+     "op": "recent_up_to",
+     "market": "linear",
+     "end": 1792454580000,
+     "limit": 3,
+     "expect": [
+      {
+       "open_time_ms": 1792454460000,
+       "close_time_ms": 1792454519999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454520000,
+       "close_time_ms": 1792454579999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454580000,
+       "close_time_ms": 1792454639999,
+       "open": "201",
+       "high": "201",
+       "low": "201",
+       "close": "201",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot_5m",
+     "end": 1792454580000,
+     "limit": 50,
+     "expect": [
+      {
+       "open_time_ms": 1792454100000,
+       "close_time_ms": 1792454399999,
+       "open": "400",
+       "high": "400",
+       "low": "400",
+       "close": "400",
+       "volume": "1.000",
+       "trades": 1
+      },
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454699999,
+       "open": "401",
+       "high": "401",
+       "low": "401",
+       "close": "401",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "eth_5m",
+     "end": 1792454580000,
+     "limit": 50,
+     "expect": []
+    }
+   ]
+  },
+  {
    "id": "candles.markets_isolated",
    "doc": "the same open time on every product line, symbol and interval reads back only its own candle",
    "steps": [
@@ -2636,6 +3756,62 @@
     {
      "op": "recent",
      "market": "spot",
+     "limit": 2,
+     "refused": {
+      "kind": "invalid_argument",
+      "contains": "1.00000000000000000000000000001"
+     }
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454400000,
+     "limit": 1,
+     "expect": [
+      {
+       "open_time_ms": 1792454400000,
+       "close_time_ms": 1792454459999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454460000,
+     "limit": 1,
+     "refused": {
+      "kind": "invalid_argument",
+      "contains": "1.00000000000000000000000000001"
+     }
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454520000,
+     "limit": 1,
+     "expect": [
+      {
+       "open_time_ms": 1792454520000,
+       "close_time_ms": 1792454579999,
+       "open": "101",
+       "high": "101",
+       "low": "101",
+       "close": "101",
+       "volume": "1.000",
+       "trades": 1
+      }
+     ]
+    },
+    {
+     "op": "recent_up_to",
+     "market": "spot",
+     "end": 1792454520000,
      "limit": 2,
      "refused": {
       "kind": "invalid_argument",

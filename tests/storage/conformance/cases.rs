@@ -111,6 +111,15 @@ pub enum Step {
         #[serde(default)]
         refused: Option<Refusal>,
     },
+    RecentUpTo {
+        market: String,
+        end: i64,
+        limit: usize,
+        #[serde(default)]
+        expect: Option<Vec<CandleText>>,
+        #[serde(default)]
+        refused: Option<Refusal>,
+    },
     MaxOpenTime {
         market: String,
         expect: Option<i64>,

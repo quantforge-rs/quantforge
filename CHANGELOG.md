@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `CandleStore::load_recent_candles_up_to` reads the newest candles of a market whose open time is at or before a given time, ascending, in one read back along the candles' key of at most the limit, on SQLite, on PostgreSQL and through `AnyStore`; a `CandleStore` implemented outside the crate adds it
 - `trade run`, `data sync`, `monitor watch` and `trade close` stop on SIGTERM, on Unix, as they stop on Ctrl-C, so a service manager or a container runtime that stops a run has it recorded as `stopped` and its summary printed, where SIGTERM ended the process where it stood
 - `Interrupts` count how many times a run has been asked to stop: a caller hands them to `LiveTradeEngine::with_interrupts`, `DataSyncEngine::with_interrupts` and `FillJournal::with_interrupts`, and to a strategy's session, and asks with `Interrupts::interrupt`; the command line counts each Ctrl-C and SIGTERM in them from before a command's first request
 - `trade run --strategy <path> --python <interpreter>` runs the bot on a Python strategy, in dry-run: the engine that runs the built-in strategy stays in the command, with the selected store, SQLite or PostgreSQL, and the exchange, and asks a worker process of the command's own, the interpreter `--python` names, for the strategy's decision on each closed bar; `--entry` and `--params` name the strategy as for `backtest`, and `--fast` and `--slow` are refused beside it; `docs/configuration.md` "Python strategies in dry-run" is its contract
@@ -389,6 +390,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- a resumed `trade run` warms its strategy up in one read of at most `--bootstrap-bars` stored bars up to the last one the run decided on; where the store lacked bars before that one, it read spans of the market's time, each twice as long as the one before, with a read for a bar before each span that held too few, and read the last span whole to keep its newest bars; the bars it warms up on are the same
 - `trade run` acts on Ctrl-C at its next check, before the next bar it would hand its strategy, the warm-up's among them, before a poll's next request and between two pages of the bars it fetches, where it looked only in its sleep; the bar in hand is finished first, with its order and its record, and a new run stopped before it decided on its first bar enters nothing, records no bar, and starts as a new run when it is resumed
 - `data sync` acts on Ctrl-C between two pages, keeping what it stored, where it fetched the whole range first; the pass in hand packs its segments and the summary is printed, and a bounded sync stopped short does not warn that the exchange returned no candles for the rest
 - the wait for a store that cannot take what a filled order left, in `trade run` and `trade close`, ends on a Ctrl-C that comes while it waits, and no longer on one that came while the order was on its way: the fill is recorded once the store takes it, and the run then stops; another Ctrl-C ends the wait

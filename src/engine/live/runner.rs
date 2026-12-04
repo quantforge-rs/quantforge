@@ -206,6 +206,9 @@ impl<'a> LiveTradeEngine<'a> {
     /// up on them too, a strategy would be handed them twice, and decide on
     /// each from indicators that had already seen the bars after it.
     ///
+    /// Either way it is one read of `bootstrap_bars` bars at most, however
+    /// long a stretch before the last of them the store lacks.
+    ///
     /// They are read from the store as it is when the run resumes: a run
     /// keeps the open time of the last bar it decided on, and no list of
     /// the bars. One that another writer stored meanwhile where the store
@@ -216,61 +219,20 @@ impl<'a> LiveTradeEngine<'a> {
         cfg: &LiveTradeConfig,
         run_state: &BotRunState,
     ) -> Result<Vec<Candle>, EngineError> {
-        let Some(last_processed) = run_state.last_processed_open_time_ms else {
-            return Ok(self
+        let candles = match run_state.last_processed_open_time_ms {
+            None => self
                 .candle_store
-                .load_recent_candles(&cfg.market, cfg.bootstrap_bars)?);
-        };
-        // Read from a span of the market's time that ends at the cursor: no
-        // read holds a bar from after it, however many came in while the
-        // run was stopped and whatever another writer stores meanwhile. A
-        // store can lack bars, so a span as long as the warm-up can hold
-        // fewer: it is then made twice as long, until one holds the whole
-        // warm-up or the store holds no bar before it. A span is read whole
-        // and its newest bars kept, so one made longer over a stretch the
-        // store lacks costs a read of every bar it holds beyond the stretch:
-        // the port has no read of the newest bars up to a time, which would
-        // hold the warm-up and no more.
-        let step = cfg.market.interval.step_ms();
-        let mut bars = i64::try_from(cfg.bootstrap_bars).ok();
-        loop {
-            // The open time of the first of that many bars, or none where
-            // it is before any time there is: every bar up to the cursor.
-            let start = bars
-                .and_then(|bars| bars.checked_sub(1))
-                .and_then(|before| before.checked_mul(step))
-                .and_then(|back| last_processed.checked_sub(back));
-            let mut candles = self.candle_store.load_candles(
+                .load_recent_candles(&cfg.market, cfg.bootstrap_bars)?,
+            // Read back from the cursor: no bar from after it is among
+            // them, however many came in while the run was stopped and
+            // whatever another writer stores meanwhile.
+            Some(last_processed) => self.candle_store.load_recent_candles_up_to(
                 &cfg.market,
-                CandleQuery {
-                    start_time_ms: start,
-                    end_time_ms: Some(last_processed),
-                    limit: None,
-                },
-            )?;
-            let whole = candles.len() >= cfg.bootstrap_bars
-                || match start.map(|start| start.checked_sub(1)) {
-                    Some(Some(before)) => self
-                        .candle_store
-                        .load_candles(
-                            &cfg.market,
-                            CandleQuery {
-                                start_time_ms: None,
-                                end_time_ms: Some(before),
-                                limit: Some(1),
-                            },
-                        )?
-                        .is_empty(),
-                    _ => true,
-                };
-            if whole {
-                // The newest of them, where a span held more.
-                let more = candles.len().saturating_sub(cfg.bootstrap_bars);
-                candles.drain(..more);
-                return Ok(candles);
-            }
-            bars = bars.and_then(|bars| bars.checked_mul(2));
-        }
+                last_processed,
+                cfg.bootstrap_bars,
+            )?,
+        };
+        Ok(candles)
     }
 }
 
