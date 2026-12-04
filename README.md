@@ -95,7 +95,8 @@ cargo run -- trade run --symbol BTCUSDT --interval 1m
 ```
 
 It downloads the bars it needs, warms the strategy up on them, then acts on
-each newly closed bar, with no way to send an order. Ctrl-C stops it:
+each newly closed bar, with no way to send an order. Ctrl-C, or SIGTERM,
+stops it once the bar in hand is recorded:
 
 ```text
 run_id: qf-f317a3e7039943029b1664da6b42f34b

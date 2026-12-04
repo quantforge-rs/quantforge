@@ -54,6 +54,7 @@ src/
 │   ├── mod.rs                  quantforge: root parser, global flags, dispatch into groups
 │   ├── common.rs               shared flattened args, execution-mode enum, parse and print helpers
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
+│   ├── signals.rs              Ctrl-C and SIGTERM, counted from before a command's first request into the Interrupts its engine checks
 │   ├── storage_args.rs         the global storage flags, where each value came from, their redaction, and tests
 │   ├── strategy.rs             --strategy, --entry and --params made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
 │   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
@@ -403,6 +404,7 @@ src/
 ├── engine/                     the drivers: backtest, ingestion, live trading
 │   ├── mod.rs                  EngineError, which every engine returns
 │   ├── backtest.rs             BacktestEngine: fills at the next bar's open
+│   ├── interrupts.rs           Interrupts: how many times a run was asked to stop, which the engines check and a strategy's session heeds
 │   ├── data_sync/              DataSyncEngine: historical and incremental ingestion
 │   │   ├── mod.rs              the engine and its pass loop, which keeps the segments packed
 │   │   └── range.rs            fetching one range, settled candles only; live trading shares it
@@ -487,7 +489,7 @@ src/
     │   ├── scratch.rs          the scratch directories: owner-only, removed with their worker, a bundle written into one through no link
     │   ├── child.rs            the worker's side: setup, its runtime readied, its limits and sandbox, the job and its end, or a session's callbacks as they come
     │   ├── runtime.rs          WorkerRuntime: what a worker runs its job in, or its session, readied before the sandbox, and each as the worker holds it; the runtime quantforge_py compiles runs Python bundles
-    │   ├── session.rs          StrategyWorker: one worker started for one strategy, with no limit, and the session opened on it; Interrupts, and a session's lines
+    │   ├── session.rs          StrategyWorker: one worker started for one strategy, with no limit, and the session opened on it; a session's lines
     │   ├── session/            the session as an engine drives it
     │   │   └── callbacks.rs    StrategySession: an engine's Strategy whose every callback is asked of the worker and waited for, and each way a session ends
     │   ├── report.rs           Reporter: a job's lines and progress, said as frames while it runs
@@ -629,7 +631,9 @@ code.
   the interpreter named, the flags checked and the candles read on each
   backend, `dry_run.rs` for `trade run --strategy` up to its worker's start,
   live mode refused for a Python strategy before anything is opened and no
-  run recorded for a worker that does not start,
+  run recorded for a worker that does not start, `interrupts.rs` for
+  `trade run`, `data sync`, `monitor watch` and `trade close` stopped by
+  Ctrl-C or SIGTERM outside a sleep, on Unix,
   `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
 - `tests/snapshots/`: the committed `--help` output of every command, plus
@@ -639,9 +643,10 @@ code.
   `tests/live_engine.rs`, and `tests/backtest_jobs/`: library
   integration tests; the live engine's dry runs and resume checks, a
   strategy of a test's own handed to it, one that answers from a worker
-  held to the journal of the same strategy run in process, and a resumed
-  run that hands its strategy each bar that closed meanwhile once, and the
-  job queue's lifecycle with a scripted worker, a job's log followed,
+  held to the journal of the same strategy run in process, a resumed run
+  that hands its strategy each bar that closed meanwhile once, a run its
+  `Interrupts` stop at each of its checks and in a wait for its store, and
+  the job queue's lifecycle with a scripted worker, a job's log followed,
   replayed and flooded among it (`logs.rs`), run on SQLite and, with
   `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL
 - `tests/strategy_cases.rs`: the strategy boundary's shared cases, runs of

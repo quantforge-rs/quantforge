@@ -17,6 +17,7 @@ mod context;
 mod data;
 mod monitor;
 mod serve;
+mod signals;
 mod storage_args;
 mod store;
 mod strategy;

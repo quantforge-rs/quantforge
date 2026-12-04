@@ -1,10 +1,13 @@
 //! `quantforge trade close` — manual position exit with the confirmation
-//! flow, journal-deferral ordering, and dust write-off rules.
+//! flow, journal-deferral ordering, and dust write-off rules. Ctrl-C or
+//! SIGTERM before the sell is sent stops it with nothing sent; one after it
+//! waits until the sell is recorded.
 
 use crate::cli::common::{
     ConfirmArgs, MarketArgs, StrategyArgs, parse_market, print_order, round_quantity_for_rules,
 };
 use crate::cli::context::AppContext;
+use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
@@ -84,6 +87,9 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         .matches(&ctx.run_identity(ExecutionMode::Live))
         .map_err(|err| anyhow!("run {}: {err}; refusing to close it", run_state.run_id))?;
 
+    // Before the first request: from here on Ctrl-C and SIGTERM never end
+    // the command where it stands, between a sell sent and its record.
+    let interrupts = signals::listen()?;
     let rules = ctx
         .exchange
         .market_data
@@ -114,6 +120,11 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             market.symbol
         );
     }
+    // The last moment the operator's stop can keep the sell from going out;
+    // once it is sent, it is recorded before the command ends.
+    if interrupts.asked() {
+        bail!("interrupted before the sell was sent; no order sent");
+    }
 
     let order = signed
         .trading
@@ -130,7 +141,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
     // position mutation below is persisted: the executed sell must be
     // reflected in run state even when the journal write fails. Both are
     // written until the store takes them; the sell is never sent again.
-    let fills = FillJournal::new(store);
+    let fills = FillJournal::new(store).with_interrupts(&interrupts);
     let appended = store.append_order_event(&run_state.run_id, &order);
 
     let executed_qty = order.executed_qty.ok_or_else(|| {

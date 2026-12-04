@@ -1514,9 +1514,10 @@ def test_ctrl_c_between_two_polls_stops_a_dry_run_as_it_stops_any(tmp_path):
         with begun(place, tmp_path, exchange, SAYS, *arguments) as process:
             read_until(process, f"log: decided {opened(61)}")
             # The run records the bar and then sleeps until its next poll,
-            # half a minute away. A Ctrl-C is seen during a sleep, so one is
-            # sent once the bar is recorded: one alone, since another that
-            # came while the strategy finished would be that callback's.
+            # half a minute away. A Ctrl-C is sent once the bar is recorded,
+            # when no callback waits, which it would end: one alone, since
+            # another that came while the strategy finished would be that
+            # callback's.
             deadline = time.monotonic() + WITHIN
             recorded = "SELECT state_json FROM bot_runs WHERE run_id = 'slept'"
             while json.loads(place.value(recorded))["last_processed_open_time_ms"] != opened(61):
@@ -1650,9 +1651,9 @@ def test_an_output_nobody_reads_holds_a_dry_run_and_its_ctrl_c_until_it_is_read_
                 full = full + 1 if waits > 0 and waits == was else 0
                 was = waits
             process.send_signal(signal.SIGINT)
-            # The command acts on Ctrl-C where it looks for one, and it
-            # looks for none while it writes: it waits on, and its worker
-            # with it, in the middle of the callback.
+            # The command counts the Ctrl-C at once, but acts on it only
+            # where it checks, never in the middle of a write: it waits on,
+            # and its worker with it, in the middle of the callback.
             time.sleep(2)
             assert process.poll() is None, process.stderr.read()
             assert not gone(worker)

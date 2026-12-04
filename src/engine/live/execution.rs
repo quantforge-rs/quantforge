@@ -128,7 +128,7 @@ impl<'a> LiveTradeEngine<'a> {
         // Both are written until the store takes them; the order is never
         // sent again.
         let (fills, run_id) = (
-            FillJournal::new(self.journal_store),
+            FillJournal::new(self.journal_store).with_interrupts(&self.interrupts),
             run_state.run_id.clone(),
         );
         let appended = self.journal_store.append_order_event(&run_id, &order);

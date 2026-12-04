@@ -99,11 +99,10 @@ pub use signal::{external_signal, read_signal, refusal_receipt};
 pub use store::{ServedStore, ServerStore, StoreLimits};
 pub use workers::{
     DEFAULT_JOB_CPU_SECS, DEFAULT_JOB_MEMORY_MIB, DEFAULT_JOB_WALL_SECS, Execution, Guard,
-    Interrupts, JOB_PACKAGES, JobEnd, PYTHON_WORKER_MODULE, PoolConfig, Posture, Prepared,
-    Reporter, RunningWorker, SessionLine, SessionLines, StrategySession, StrategyWorker,
-    WORKER_COMMAND, WorkerError, WorkerJob, WorkerLimits, WorkerMode, WorkerPool, WorkerProgram,
-    WorkerRuntime, WorkerSession, protect_server, run_backtest, run_session, run_worker,
-    run_worker_with,
+    JOB_PACKAGES, JobEnd, PYTHON_WORKER_MODULE, PoolConfig, Posture, Prepared, Reporter,
+    RunningWorker, SessionLine, SessionLines, StrategySession, StrategyWorker, WORKER_COMMAND,
+    WorkerError, WorkerJob, WorkerLimits, WorkerMode, WorkerPool, WorkerProgram, WorkerRuntime,
+    WorkerSession, protect_server, run_backtest, run_session, run_worker, run_worker_with,
 };
 
 /// Answers every route on `listener` until `shutdown` resolves, the history

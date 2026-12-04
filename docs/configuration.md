@@ -88,7 +88,7 @@ Explanations belong in the Setting cell.
 | Trading pair such as `BTCUSDT`, trimmed and uppercased | `--symbol <symbol>` | — | required | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch`, `monitor orders`, `monitor trades`, `monitor cancel-order`, `monitor close-position` |
 | Candle interval: `1s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `8h`, `12h`, `1d`, `3d`, or `1w`; with `--strategy-name` it also selects the run that `trade close`, `monitor status`, and `monitor watch` act on | `--interval <interval>` | — | `1m` | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch` |
 | RFC3339 time to start syncing from; omitted, syncing starts at the current time with no backfill | `--start <rfc3339>` | — | none | `data sync` |
-| RFC3339 time to stop syncing at; omitted, syncing runs until Ctrl-C | `--end <rfc3339>` | — | none | `data sync` |
+| RFC3339 time to stop syncing at; omitted, syncing runs until Ctrl-C or SIGTERM | `--end <rfc3339>` | — | none | `data sync` |
 | RFC3339 start of the window over stored candles; omitted, from the first one | `--start <rfc3339>` | — | none | `data validate`, `backtest` |
 | RFC3339 end of the window over stored candles; omitted, through the last one | `--end <rfc3339>` | — | none | `data validate`, `backtest` |
 | Candles requested per klines call, capped at the exchange's page size | `--limit <count>` | — | `1000` | `data sync`, `trade run` |
@@ -292,6 +292,48 @@ and it touches no account. A run that takes no interpreter, of the built-in
 strategy or on a server, leaves the variable unread, unless it is empty: an
 empty one is a usage error for every `backtest` and every `trade run`.
 
+## Stopping a command
+
+`trade run`, `data sync`, `monitor watch` and `trade close` listen for
+Ctrl-C and, on Unix, for SIGTERM, which service managers and container
+runtimes send, from before their first request until they end: from then
+on neither signal ends the process where it stands. Each acts on one at its
+next check, where nothing it began is under way:
+
+- **`trade run`** checks before the next bar it would hand its strategy,
+  the warm-up's among them, before a poll's next request, between two
+  pages of the bars it fetches, and in its sleep, which ends at once. The
+  bar in hand is finished first, with its order and its record. The
+  strategy is then asked to finish, the run is recorded as `stopped`, and
+  the summary is printed, with exit status 0. A new run stopped before it
+  decided on its first bar enters nothing and records no bar, and starts
+  as a new run does when it is resumed.
+- **A wait for the store** that cannot take what a filled order left, in
+  `trade run` and `trade close`, ends on a signal that comes while it
+  waits: the command then fails naming the order, which its journal does
+  not hold, with exit status 1. One that came before the wait began, while
+  the order was on its way, does not end it: the fill is recorded first. A
+  second signal stops nothing the first did not: it ends such a wait, as
+  any signal does, and never the process.
+- **`data sync`** stops between two pages, with what it stored: the pass
+  in hand packs its segments and the summary is printed, with exit status
+  0.
+- **`monitor watch`** stops once the report in hand is printed, with exit
+  status 0.
+- **`trade close`** stopped before its sell is sent sends nothing, and
+  exits with status 1, saying `interrupted before the sell was sent; no
+  order sent`. Once the sell is sent it is recorded before the command
+  ends.
+- **A Python strategy's dry run** stops as a run of the built-in strategy
+  does, and the signal also ends a callback that has not answered
+  ([below](#python-strategies-in-dry-run)).
+
+`serve run` stops on the same two signals in a way of its own: it finishes
+the requests in progress and fails the jobs that run. A process killed with
+SIGKILL, or by the loss of its machine, ends where it stands: a live
+order's fill that was not recorded yet is then missing from its run's
+journal ([storage-durability.md](storage-durability.md#retrying)).
+
 ## Local Python backtests
 
 `backtest --strategy <path> --python <interpreter>` runs a Python strategy
@@ -436,16 +478,16 @@ engine's position, and answers what the strategy decided
   message, and the bar it failed on is left for a restart. A strategy that
   cannot be built, an import a bundle may not make among the reasons, ends
   the command before any run is recorded or the exchange is asked.
-- **Ctrl-C** during a sleep stops the run as it stops any: the strategy is
-  asked to finish, the run is recorded as `stopped`, and the summary is
-  printed. While a callback has not answered, it stops the worker, and the
-  run fails as interrupted, with exit status 1, the bar left for a restart.
-  That holds for `on_finish` too: a strategy that does not answer it after
-  a first Ctrl-C is ended by a second. Between a poll's requests Ctrl-C is
-  not seen, as for the built-in strategy, and it is not kept for the sleep
-  that follows. An output that is full and that nobody reads, a pager left
-  where it stands, holds the command where it writes, and Ctrl-C with it,
-  until it is read on or closed
+- **Ctrl-C**, or SIGTERM, that comes while no callback waits stops the run
+  as it stops any ([above](#stopping-a-command)): the strategy is asked to
+  finish, the run is recorded as `stopped`, and the summary is printed.
+  While a callback has not answered, it stops the worker, and the run fails
+  as interrupted, with exit status 1, the bar left for a restart. That
+  holds for `on_finish` too: the signal that stopped the run is not that
+  callback's, and a strategy that does not answer it is ended by a second.
+  An output that is full and that nobody reads, a pager left where it
+  stands, holds the command where it writes, and the signal with it, until
+  it is read on or closed
   ([python-worker.md](python-worker.md#a-dry-run-by-the-command-line)).
 
 ## Remote backtests

@@ -10,9 +10,9 @@
 
 mod range;
 
-pub(crate) use range::{sleep_or_shutdown, sync_market_range};
+pub(crate) use range::sync_market_range;
 
-use crate::EngineError;
+use crate::engine::{EngineError, Interrupts};
 use crate::{CandleStore, MarketDataConnector, MarketId, SegmentStore, now_utc_ms};
 use std::time::Duration;
 use tracing::{info, warn};
@@ -46,6 +46,7 @@ pub struct DataSyncEngine<'a> {
     source: &'a dyn MarketDataConnector,
     store: &'a dyn CandleStore,
     segments: Option<&'a dyn SegmentStore>,
+    interrupts: Interrupts,
 }
 
 impl<'a> std::fmt::Debug for DataSyncEngine<'a> {
@@ -60,6 +61,7 @@ impl<'a> DataSyncEngine<'a> {
             source,
             store,
             segments: None,
+            interrupts: Interrupts::new(),
         }
     }
 
@@ -67,6 +69,15 @@ impl<'a> DataSyncEngine<'a> {
     /// pass that writes candles.
     pub fn with_segments(mut self, segments: &'a dyn SegmentStore) -> Self {
         self.segments = Some(segments);
+        self
+    }
+
+    /// Stops the sync once `interrupts` are asked: no page is asked for
+    /// after them, the pass in hand packs what it stored, and the sleep
+    /// before the next pass ends at once. Without them a sync stops only at
+    /// its end, or after `max_loops` passes.
+    pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
+        self.interrupts = interrupts.clone();
         self
     }
 
@@ -93,6 +104,7 @@ impl<'a> DataSyncEngine<'a> {
                     next_start_time_ms,
                     end_time_ms,
                     cfg.batch_limit,
+                    &self.interrupts,
                 )
                 .await?;
                 summary.written += outcome.written;
@@ -148,19 +160,22 @@ impl<'a> DataSyncEngine<'a> {
             if !should_continue(cfg, next_start_time_ms, loops) {
                 break;
             }
-            if sleep_or_shutdown(cfg.poll_interval).await {
+            if self.interrupts.sleep(cfg.poll_interval).await {
                 break;
             }
         }
 
         // A bounded sync that ends before reaching its end boundary leaves a
-        // gap the operator would otherwise only discover via `data validate`.
-        if is_uncovered(
-            cfg,
-            next_start_time_ms,
-            last_effective_end_ms,
-            unsettled_from_ms,
-        ) {
+        // gap the operator would otherwise only discover via `data validate`:
+        // not one the operator stopped, which leaves it for them to take up.
+        if !self.interrupts.asked()
+            && is_uncovered(
+                cfg,
+                next_start_time_ms,
+                last_effective_end_ms,
+                unsettled_from_ms,
+            )
+        {
             warn!(
                 uncovered_start_ms = next_start_time_ms,
                 uncovered_end_ms = last_effective_end_ms,

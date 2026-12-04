@@ -1,9 +1,11 @@
 //! `quantforge data sync` — pull klines from the exchange into the store,
 //! bounded or following, resuming from the stored high-water mark, and pack
-//! each closed window into a segment.
+//! each closed window into a segment, until its end, or until Ctrl-C or
+//! SIGTERM stops it between two pages.
 
 use crate::cli::common::{MarketArgs, PollArgs, parse_market};
 use crate::cli::context::AppContext;
+use crate::cli::signals;
 use anyhow::{Context, Result};
 use clap::Args;
 use quantforge::{DataSyncConfig, DataSyncEngine, ms_to_rfc3339, parse_rfc3339_to_ms};
@@ -32,22 +34,29 @@ pub(crate) async fn handle_data_sync(ctx: &AppContext, args: DataSyncArgs) -> Re
     let store = &ctx.store;
     let client = ctx.exchange.market_data.as_ref();
     let market = parse_market(ctx.exchange_id(), args.market.symbol, args.market.interval)?;
-    let engine = DataSyncEngine::new(client, store).with_segments(store);
+    let start_time_ms = args
+        .start
+        .as_deref()
+        .map(parse_rfc3339_to_ms)
+        .transpose()
+        .context("failed to parse --start")?;
+    let end_time_ms = args
+        .end
+        .as_deref()
+        .map(parse_rfc3339_to_ms)
+        .transpose()
+        .context("failed to parse --end")?;
+    // Before the first request: from here on Ctrl-C and SIGTERM stop the
+    // sync between two pages, with what it stored, never where it stands.
+    let interrupts = signals::listen()?;
+    let engine = DataSyncEngine::new(client, store)
+        .with_segments(store)
+        .with_interrupts(&interrupts);
     let summary = engine
         .run(&DataSyncConfig {
             market,
-            start_time_ms: args
-                .start
-                .as_deref()
-                .map(parse_rfc3339_to_ms)
-                .transpose()
-                .context("failed to parse --start")?,
-            end_time_ms: args
-                .end
-                .as_deref()
-                .map(parse_rfc3339_to_ms)
-                .transpose()
-                .context("failed to parse --end")?,
+            start_time_ms,
+            end_time_ms,
             batch_limit: args.limit,
             follow: args.follow,
             poll_interval: Duration::from_secs(args.poll.poll_secs),

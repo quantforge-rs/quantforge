@@ -5,18 +5,18 @@
 
 use quantforge::protocol::bundle::{Bundle, BundleLimits, Runtime};
 use quantforge::server::{
-    Interrupts, StrategySession, StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram,
+    StrategySession, StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram,
 };
 use quantforge::{
     AccountConnector, AccountTrade, AssetBalance, BotRunState, BuiltInStrategyConfig,
     CancelOrderRequest, Candle, CandleQuery, CandleStore, ClosedTrade, EngineError, Environment,
     ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeId, ExchangeOrder,
-    ExecutionMode, Interval, KeyFingerprint, KlineRequest, LiveTradeConfig, LiveTradeEngine,
-    LiveTradeSummary, MarketCoverage, MarketDataConnector, MarketId, MarketOrderRequest,
-    OrderQueryRequest, OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus,
-    RunStrategy, Side, SignedConnectors, SqliteStore, StorageError, Strategy, StrategyContext,
-    StrategyError, Symbol, SymbolRules, TargetPosition, TimestampMs, TradingConnector,
-    VenueAccountId, VenueOrderId, now_utc_ms,
+    ExecutionMode, Interrupts, Interval, KeyFingerprint, KlineRequest, LiveTradeConfig,
+    LiveTradeEngine, LiveTradeSummary, MarketCoverage, MarketDataConnector, MarketId,
+    MarketOrderRequest, OrderQueryRequest, OrderStatus, PositionState, RunIdentity,
+    RunJournalStore, RunStatus, RunStrategy, Side, SignedConnectors, SqliteStore, StorageError,
+    Strategy, StrategyContext, StrategyError, Symbol, SymbolRules, TargetPosition, TimestampMs,
+    TradingConnector, VenueAccountId, VenueOrderId, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -108,6 +108,7 @@ macro_rules! test_exchange {
 
 test_exchange!(
     ScriptedMarketData,
+    InterruptingMarketData,
     RefusingVenue,
     ScriptedVenue,
     FaultingVenue
@@ -1185,8 +1186,14 @@ impl Drop for Watchdog {
 }
 
 /// A session on a worker of this build's own, in the synthetic mode, whose
-/// strategy is the SMA cross every run here is driven by.
-fn sma_in_a_worker(scratch: &std::path::Path) -> StrategySession {
+/// strategy is the SMA cross every run here is driven by, heeding
+/// `interrupts`; one that `says` writes a line before each answer, which
+/// its session reads, and looks for an interrupt after, before the answer.
+fn sma_in_a_worker(
+    scratch: &std::path::Path,
+    interrupts: &Interrupts,
+    says: bool,
+) -> StrategySession {
     let program = WorkerProgram {
         path: env!("CARGO_BIN_EXE_quantforge").into(),
         args: vec![WORKER_COMMAND.into()],
@@ -1195,11 +1202,14 @@ fn sma_in_a_worker(scratch: &std::path::Path) -> StrategySession {
     let runtime: Runtime =
         serde_json::from_str(r#"{"engine":"0.3.0","python":"3.12","packages":{}}"#)
             .expect("a runtime");
-    let manifest = "format = 1\nentry = \"strategy.py:Hold\"\nengine = \">=0.3.0, <0.4.0\"\n\
-                    python = \"3.12\"\n\n[params]\nfast = 1\nslow = 2\n";
+    let say = if says { "say = true\n" } else { "" };
+    let manifest = format!(
+        "format = 1\nentry = \"strategy.py:Hold\"\nengine = \">=0.3.0, <0.4.0\"\n\
+         python = \"3.12\"\n\n[params]\nfast = 1\nslow = 2\n{say}"
+    );
     let bundle = Bundle::from_files(
         [
-            ("quantforge.toml", manifest),
+            ("quantforge.toml", manifest.as_str()),
             ("strategy.py", "class Hold:\n    pass\n"),
         ],
         &BundleLimits::default(),
@@ -1209,7 +1219,7 @@ fn sma_in_a_worker(scratch: &std::path::Path) -> StrategySession {
         .expect("a started worker");
     let _watched = Watchdog::over(worker.pid());
     worker
-        .open(&bundle, &market(), Box::new(|_| {}), &Interrupts::new())
+        .open(&bundle, &market(), Box::new(|_| {}), interrupts)
         .expect("a session")
 }
 
@@ -1271,7 +1281,7 @@ async fn journal_of<S: CandleStore + RunJournalStore>(
     };
     let summary = if in_a_worker {
         let scratch = tempdir().expect("a scratch directory");
-        let mut session = sma_in_a_worker(scratch.path());
+        let mut session = sma_in_a_worker(scratch.path(), &Interrupts::new(), false);
         let _watched = Watchdog::over(session.pid());
         engine
             .run_with_strategy(&cfg, &mut session)
@@ -2231,6 +2241,509 @@ async fn a_closed_trade_whose_answer_was_lost_is_looked_for_and_not_journaled_tw
         1,
         "found where it landed, and not appended again"
     );
+}
+
+// ── Interrupts ───────────────────────────────────────────────────────
+//
+// What stops a run is its caller's to say: `trade run` counts each Ctrl-C
+// and SIGTERM in the `Interrupts` it hands the engine, and the tests below
+// ask for one themselves, at the moment they choose. A run stops at its
+// next check: before the next bar it would hand its strategy, before a
+// poll's next request, and in its sleep, which ends at once. The bar in
+// hand is finished first, its order and its record with it, and a wait for
+// the store ends only on an interrupt asked while it waits.
+
+/// How long an interrupted run may take to stop before its test fails: a
+/// run that missed its interrupt sleeps for an hour.
+const STOPS_WITHIN: Duration = Duration::from_secs(30);
+
+/// A poll interval no run here waits out.
+const AN_HOUR: Duration = Duration::from_secs(3_600);
+
+/// The SMA cross every run here is driven by, which keeps what it was
+/// asked, in order, and asks the run to stop as it is handed the bar that
+/// opened at `stop_at`.
+struct Watched {
+    inner: Box<dyn Strategy>,
+    asked: Vec<String>,
+    interrupts: Interrupts,
+    stop_at: Option<TimestampMs>,
+}
+
+impl Watched {
+    fn new(interrupts: &Interrupts, stop_at: Option<TimestampMs>) -> Self {
+        Self {
+            inner: SMA.build().expect("the strategy"),
+            asked: Vec::new(),
+            interrupts: interrupts.clone(),
+            stop_at,
+        }
+    }
+}
+
+impl Strategy for Watched {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn on_start(&mut self, ctx: &StrategyContext) -> Result<(), StrategyError> {
+        self.asked.push("start".to_string());
+        self.inner.on_start(ctx)
+    }
+
+    fn on_bar(
+        &mut self,
+        ctx: &StrategyContext,
+        candle: &Candle,
+    ) -> Result<Option<TargetPosition>, StrategyError> {
+        self.asked.push(format!("bar {}", candle.open_time_ms));
+        if self.stop_at == Some(candle.open_time_ms) {
+            self.interrupts.interrupt();
+        }
+        self.inner.on_bar(ctx, candle)
+    }
+
+    fn on_finish(&mut self, ctx: &StrategyContext) -> Result<(), StrategyError> {
+        self.asked.push("finish".to_string());
+        self.inner.on_finish(ctx)
+    }
+}
+
+/// Which request `InterruptingMarketData` asks the run to stop at.
+#[derive(Clone, Copy)]
+enum StopAt {
+    /// The symbol rules: the run's first request.
+    Rules,
+    /// The page of klines of this number, counted from 1.
+    Page(usize),
+}
+
+/// Market data as `ScriptedMarketData` serves it, which asks the run to
+/// stop as the request `at` names is served.
+struct InterruptingMarketData {
+    scripted: ScriptedMarketData,
+    interrupts: Interrupts,
+    at: StopAt,
+    pages: Mutex<usize>,
+}
+
+impl InterruptingMarketData {
+    fn new(batches: Vec<Vec<Candle>>, interrupts: &Interrupts, at: StopAt) -> Self {
+        Self {
+            scripted: ScriptedMarketData::new(batches),
+            interrupts: interrupts.clone(),
+            at,
+            pages: Mutex::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl MarketDataConnector for InterruptingMarketData {
+    async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        let page = {
+            let mut pages = self.pages.lock().expect("lock");
+            *pages += 1;
+            *pages
+        };
+        if matches!(self.at, StopAt::Page(at) if at == page) {
+            self.interrupts.interrupt();
+        }
+        self.scripted.fetch_klines(request).await
+    }
+
+    async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        if matches!(self.at, StopAt::Rules) {
+            self.interrupts.interrupt();
+        }
+        self.scripted.fetch_symbol_rules(symbol).await
+    }
+
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        unreachable!("the trade engine never reads the server time")
+    }
+}
+
+/// Runs `cfg` with `strategy` on `engine` until it stops, which an
+/// interrupted run does long before `STOPS_WITHIN`.
+async fn until_stopped(
+    engine: &LiveTradeEngine<'_>,
+    cfg: &LiveTradeConfig,
+    strategy: &mut dyn Strategy,
+) -> Result<LiveTradeSummary, EngineError> {
+    tokio::time::timeout(STOPS_WITHIN, engine.run_with_strategy(cfg, strategy))
+        .await
+        .expect("an interrupted run stops at its next check")
+}
+
+/// A live run that would poll every hour, for ever.
+fn polling_for_ever(run_id: &str) -> LiveTradeConfig {
+    LiveTradeConfig {
+        poll_interval: AN_HOUR,
+        max_loops: None,
+        ..engine_config(ExecutionMode::Live, run_id)
+    }
+}
+
+#[tokio::test]
+async fn an_interrupt_during_a_polls_requests_stops_the_run_before_its_next_bar() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    // The run is asked to stop while its first poll's page is on its way:
+    // the page holds an entry, which the venue would refuse.
+    let interrupts = Interrupts::new();
+    let source = InterruptingMarketData::new(
+        vec![Vec::new(), vec![poll_bar.clone()]],
+        &interrupts,
+        StopAt::Page(2),
+    );
+    let venue = RefusingVenue;
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)))
+        .with_interrupts(&interrupts);
+    let mut strategy = Watched::new(&interrupts, None);
+    let summary = until_stopped(&engine, &polling_for_ever("run-poll"), &mut strategy)
+        .await
+        .expect("a stopped run");
+
+    // Stopped as a run whose sleep is interrupted: the strategy asked to
+    // finish, the run recorded as stopped. The page is stored, and its bar
+    // left for the run's next start.
+    assert_eq!(summary.processed_bars, 0);
+    assert_eq!(
+        strategy.asked,
+        [
+            "start".to_string(),
+            format!("bar {anchor}"),
+            format!("bar {}", anchor + 60_000),
+            "finish".to_string()
+        ]
+    );
+    let state = store
+        .load_run_state("run-poll")
+        .expect("load state")
+        .expect("state");
+    assert_eq!((state.status, state.last_error), (RunStatus::Stopped, None));
+    assert_eq!(state.last_processed_open_time_ms, Some(anchor + 60_000));
+    let stored = store
+        .load_candles(&market(), CandleQuery::default())
+        .expect("candles");
+    assert!(stored.contains(&poll_bar), "the page was stored");
+}
+
+#[tokio::test]
+async fn a_new_run_interrupted_before_its_first_bar_enters_nothing_and_resumes_as_a_new_one() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // The warm-up ends on an entry, which `bootstrap_enter` buys.
+    let (_anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    let stored = [warmup.as_slice(), std::slice::from_ref(&entry_bar)].concat();
+    store.upsert_candles(&market(), &stored).expect("seed bars");
+    let cfg = LiveTradeConfig {
+        bootstrap_enter: true,
+        ..polling_for_ever("run-new")
+    };
+    // Asked to stop as the run makes its first request.
+    let interrupts = Interrupts::new();
+    let source = InterruptingMarketData::new(vec![Vec::new()], &interrupts, StopAt::Rules);
+    let venue = RefusingVenue;
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)))
+        .with_interrupts(&interrupts);
+    let mut strategy = Watched::new(&interrupts, None);
+    let summary = until_stopped(&engine, &cfg, &mut strategy)
+        .await
+        .expect("a stopped run");
+
+    // Started and asked to finish, and handed no bar: no page was asked
+    // for, nothing was bought and no bar is recorded.
+    assert_eq!((summary.processed_bars, summary.submitted_orders), (0, 0));
+    assert_eq!(strategy.asked, ["start", "finish"]);
+    assert_eq!(source.scripted.batches.lock().expect("lock").len(), 1);
+    let state = store
+        .load_run_state("run-new")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Stopped);
+    assert_eq!(state.last_processed_open_time_ms, None);
+    assert_eq!(state.position.qty, Decimal::ZERO);
+
+    // Resumed, it starts as a new run does: warmed up, it buys.
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&entry_bar),
+    };
+    let replay = ScriptedMarketData::new(Vec::new());
+    let resumed = LiveTradeEngine::new(&replay, &store, &store, Some(signed(&venue)));
+    let resumed_cfg = LiveTradeConfig {
+        max_loops: Some(1),
+        ..cfg
+    };
+    let summary = run(&resumed, &resumed_cfg).await.expect("the resumed run");
+    assert_eq!(summary.submitted_orders, 1, "the warm-up's entry");
+}
+
+#[tokio::test]
+async fn an_interrupt_with_a_bar_in_hand_records_its_order_and_stops_before_the_next_bar() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    let (anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    // One poll finds an entry, and then an exit, which the venue would
+    // fail: it reads no balance.
+    let exit_bar = engine_bar(anchor + 180_000, Decimal::from(9_000));
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![entry_bar.clone(), exit_bar]]);
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&entry_bar),
+    };
+    let interrupts = Interrupts::new();
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)))
+        .with_interrupts(&interrupts);
+    // The run is asked to stop as its strategy decides on the entry.
+    let mut strategy = Watched::new(&interrupts, Some(entry_bar.open_time_ms));
+    let summary = until_stopped(&engine, &polling_for_ever("run-in-hand"), &mut strategy)
+        .await
+        .expect("a stopped run");
+
+    // The entry is bought and recorded, and the exit's bar never handed
+    // over.
+    assert_eq!((summary.processed_bars, summary.submitted_orders), (1, 1));
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
+    assert!(
+        !strategy
+            .asked
+            .contains(&format!("bar {}", anchor + 180_000)),
+        "{:?}",
+        strategy.asked
+    );
+    assert_eq!(strategy.asked.last().map(String::as_str), Some("finish"));
+    let state = store
+        .load_run_state("run-in-hand")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Stopped);
+    assert_eq!(
+        state.last_processed_open_time_ms,
+        Some(entry_bar.open_time_ms)
+    );
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    let events = store.list_order_events("run-in-hand", 10).expect("events");
+    assert_eq!(events.len(), 1);
+}
+
+/// A journal whose store cannot answer a save of a run's state that holds
+/// a position, its first `unavailable` times, and asks the run to stop as
+/// it is asked the save of number `stop_at`, counted from 1. Every other
+/// call reaches the store.
+struct UnavailablePositions<'a> {
+    inner: &'a SqliteStore,
+    unavailable: usize,
+    stop_at: Option<usize>,
+    interrupts: Interrupts,
+    tries: Mutex<usize>,
+}
+
+impl<'a> UnavailablePositions<'a> {
+    fn new(
+        inner: &'a SqliteStore,
+        unavailable: usize,
+        stop_at: Option<usize>,
+        interrupts: &Interrupts,
+    ) -> Self {
+        Self {
+            inner,
+            unavailable,
+            stop_at,
+            interrupts: interrupts.clone(),
+            tries: Mutex::new(0),
+        }
+    }
+}
+
+impl RunJournalStore for UnavailablePositions<'_> {
+    fn init(&self) -> Result<(), StorageError> {
+        RunJournalStore::init(self.inner)
+    }
+
+    fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
+        self.inner.create_run(state, identity)
+    }
+
+    fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
+        if state.position.qty > Decimal::ZERO {
+            let tried = {
+                let mut tries = self.tries.lock().expect("lock");
+                *tries += 1;
+                *tries
+            };
+            if self.stop_at == Some(tried) {
+                self.interrupts.interrupt();
+            }
+            if tried <= self.unavailable {
+                return Err(StorageError::Unavailable(
+                    "the store is out of reach".to_string(),
+                ));
+            }
+        }
+        self.inner.save_run_state(state)
+    }
+
+    fn run_identity(&self, run_id: &str) -> Result<Option<RunIdentity>, StorageError> {
+        self.inner.run_identity(run_id)
+    }
+
+    fn load_run_state(&self, run_id: &str) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.load_run_state(run_id)
+    }
+
+    fn latest_run_for_market(
+        &self,
+        market: &MarketId,
+        strategy_name: &str,
+    ) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.latest_run_for_market(market, strategy_name)
+    }
+
+    fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        self.inner.append_order_event(run_id, order)
+    }
+
+    fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
+        self.inner.append_closed_trade(run_id, trade)
+    }
+
+    fn list_order_events(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ExchangeOrder>, StorageError> {
+        self.inner.list_order_events(run_id, limit)
+    }
+
+    fn list_closed_trades(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ClosedTrade>, StorageError> {
+        self.inner.list_closed_trades(run_id, limit)
+    }
+}
+
+/// A live run on `journal` whose one poll finds `entry_bar`, a buy that
+/// fills, and which is asked to stop as its strategy decides on it, before
+/// the order is sent.
+async fn interrupted_entry(
+    store: &SqliteStore,
+    journal: &UnavailablePositions<'_>,
+    run_id: &str,
+) -> (Result<LiveTradeSummary, EngineError>, usize) {
+    let (_anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![entry_bar.clone()]]);
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&entry_bar),
+    };
+    let engine = LiveTradeEngine::new(&source, store, journal, Some(signed(&venue)))
+        .with_interrupts(&journal.interrupts);
+    let mut strategy = Watched::new(&journal.interrupts, Some(entry_bar.open_time_ms));
+    let ran = until_stopped(&engine, &polling_for_ever(run_id), &mut strategy).await;
+    let sent = venue.submitted.lock().expect("lock").len();
+    (ran, sent)
+}
+
+#[tokio::test]
+async fn an_interrupt_asked_before_an_order_filled_does_not_end_the_wait_to_record_its_fill() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // The store cannot take the bought position at first, and takes it on
+    // the try after the first pause.
+    let journal = UnavailablePositions::new(&store, 1, None, &Interrupts::new());
+    let (ran, sent) = interrupted_entry(&store, &journal, "run-waits").await;
+    let summary = ran.expect("a run that recorded its fill, then stopped");
+    assert_eq!((summary.submitted_orders, sent), (1, 1));
+    assert!(*journal.tries.lock().expect("lock") >= 2, "the run waited");
+    let state = store
+        .load_run_state("run-waits")
+        .expect("load state")
+        .expect("state");
+    assert_eq!((state.status, state.last_error), (RunStatus::Stopped, None));
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    let events = store.list_order_events("run-waits", 10).expect("events");
+    assert_eq!(events.len(), 1);
+}
+
+#[tokio::test]
+async fn one_more_interrupt_while_the_store_cannot_take_a_fill_ends_the_wait_naming_the_order() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // The store never takes the bought position, and the run is asked to
+    // stop again as the wait tries it a second time.
+    let journal = UnavailablePositions::new(&store, usize::MAX, Some(2), &Interrupts::new());
+    let (ran, sent) = interrupted_entry(&store, &journal, "run-gives-up").await;
+    let failure = ran.expect_err("a run whose wait was ended").to_string();
+    assert!(
+        failure.contains(
+            "order BUY venue-echo (venue order 42) executed, but the store did not take the \
+             run's new position before the run was stopped (storage unavailable: the store is \
+             out of reach); run run-gives-up does not record it"
+        ),
+        "{failure}"
+    );
+    assert_eq!(sent, 1, "the order was sent once");
+    assert_eq!(journal.interrupts.count(), 2);
+}
+
+#[tokio::test]
+async fn the_interrupt_that_stops_a_run_does_not_end_the_finish_of_its_strategy_in_a_worker() {
+    let dir = tempdir().expect("tempdir");
+    let store = sqlite_store(&dir);
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    // The engine and the strategy's session heed the same interrupts, as
+    // `trade run` hands them both; the one that comes during the poll's
+    // requests stops the run.
+    let interrupts = Interrupts::new();
+    let source = InterruptingMarketData::new(
+        vec![Vec::new(), vec![poll_bar]],
+        &interrupts,
+        StopAt::Page(2),
+    );
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).with_interrupts(&interrupts);
+    let cfg = LiveTradeConfig {
+        poll_interval: AN_HOUR,
+        max_loops: None,
+        ..engine_config(ExecutionMode::DryRun, "run-in-a-worker")
+    };
+    // It writes a line before it answers, so the session looks for an
+    // interrupt after the line and before the answer to `on_finish`.
+    let scratch = tempdir().expect("a scratch directory");
+    let mut session = sma_in_a_worker(scratch.path(), &interrupts, true);
+    let _watched = Watchdog::over(session.pid());
+    let summary = until_stopped(&engine, &cfg, &mut session)
+        .await
+        .expect("a stopped run, its strategy finished");
+    assert_eq!(summary.processed_bars, 0);
+    let state = store
+        .load_run_state("run-in-a-worker")
+        .expect("load state")
+        .expect("state");
+    assert_eq!((state.status, state.last_error), (RunStatus::Stopped, None));
 }
 
 #[allow(

@@ -93,7 +93,7 @@ pub use report::Reporter;
 pub use runtime::{
     JobEnd, Prepared, WorkerJob, WorkerRuntime, WorkerSession, run_backtest, run_session,
 };
-pub use session::{Interrupts, SessionLine, SessionLines, StrategySession, StrategyWorker};
+pub use session::{SessionLine, SessionLines, StrategySession, StrategyWorker};
 
 /// The command that makes this binary a worker: `quantforge worker`.
 pub const WORKER_COMMAND: &str = "worker";

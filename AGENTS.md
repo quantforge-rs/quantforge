@@ -468,10 +468,14 @@ where action is needed.
   `password`, then `=`, `:` or `,`, then a value of ten or more characters
   that is not letters, `_`, `.` and `-` alone. Keep test sentinels free of
   digits, and read the added lines for such pairs before the first push.
-- In `data sync`, `trade run` and `monitor watch`, Ctrl-C is seen only
-  during a sleep and SIGTERM is not handled; `serve run` handles both at all
-  times. `--max-loops` exists so that tests can bound those loops. A Python
-  strategy's callback that has not answered is ended by Ctrl-C too.
+- `trade run`, `data sync`, `monitor watch` and `trade close` count Ctrl-C
+  and SIGTERM from before their first request (`src/cli/signals.rs`) into
+  the `Interrupts` their engine checks, which stops at its next check and
+  never between an order and its record; `serve run` handles both in its
+  own way. A test stops an engine with `Interrupts::interrupt`, not a
+  signal, and `--max-loops` exists so that tests can bound those loops. A
+  Python strategy's callback that has not answered is ended by an interrupt
+  that comes while it waits.
 
 ## Pointers
 

@@ -13,6 +13,10 @@
 //! answers, and nothing else of the strategy reaches it: what a run
 //! records of its strategy is the caller's to say
 //! ([`LiveTradeConfig::strategy`]).
+//!
+//! What stops a run is the caller's to say too: the run checks the
+//! [`Interrupts`] it was handed ([`LiveTradeEngine::with_interrupts`]), as
+//! `trade run` hands it the Ctrl-C and SIGTERM it hears.
 
 mod execution;
 mod record;
@@ -21,7 +25,7 @@ mod state;
 
 pub use record::FillJournal;
 
-use crate::EngineError;
+use crate::engine::{EngineError, Interrupts};
 use crate::{
     CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity, RunJournalStore,
     RunStatus, RunStrategy, SignedConnectors, Strategy, now_utc_ms,
@@ -65,6 +69,7 @@ pub struct LiveTradeEngine<'a> {
     candle_store: &'a dyn CandleStore,
     journal_store: &'a dyn RunJournalStore,
     signed: Option<SignedConnectors<'a>>,
+    interrupts: Interrupts,
 }
 
 impl<'a> std::fmt::Debug for LiveTradeEngine<'a> {
@@ -85,7 +90,24 @@ impl<'a> LiveTradeEngine<'a> {
             candle_store,
             journal_store,
             signed,
+            interrupts: Interrupts::new(),
         }
+    }
+
+    /// Stops a run once `interrupts` are asked, at its next check: before
+    /// the next bar it would hand its strategy, the warm-up's among them,
+    /// before a poll's next request, and in its sleep, which they cut
+    /// short. The bar in hand is finished first, with its order and its
+    /// record; the strategy is then asked to finish, and the run is
+    /// recorded as stopped, as when `max_loops` polls have run. A run asked
+    /// before its first bar was decided enters nothing and records no bar.
+    /// The wait for a store that cannot take what a filled order left ends
+    /// on one asked while it waits, and the run then fails naming the
+    /// order ([`FillJournal::with_interrupts`]). Without them a run stops
+    /// only after `max_loops` polls, or on a failure.
+    pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
+        self.interrupts = interrupts.clone();
+        self
     }
 
     /// Runs `strategy` on `cfg.market` until the loop ends: the run created

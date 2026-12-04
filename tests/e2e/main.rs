@@ -42,6 +42,11 @@
 //! run` on PostgreSQL crashing under it, on the server the tests may
 //! restart.
 //!
+//! `interrupts` stops `trade run`, `data sync`, `monitor watch` and `trade
+//! close` with Ctrl-C or SIGTERM outside a sleep, sent as the mock serves
+//! one of their requests. Unix only, as no signal asks a process to stop on
+//! Windows.
+//!
 //! [`migrate`] copies a SQLite store into PostgreSQL with `data migrate`,
 //! held to the acceptance criteria and to the transfer fixture
 //! ([`transfer_fixture`], shared with the storage tests): its refusals
@@ -71,6 +76,8 @@ mod dry_run;
 mod faults;
 mod harness;
 mod history;
+#[cfg(unix)]
+mod interrupts;
 mod jobs;
 mod layout;
 mod local;

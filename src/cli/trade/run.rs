@@ -10,6 +10,7 @@ use crate::cli::common::{
     strategy_config,
 };
 use crate::cli::context::{self, AppContext, display_url};
+use crate::cli::signals;
 use crate::cli::strategy::{Draft, STRATEGY_HEADING, check_python, python_without_strategy};
 use anyhow::{Context, Result, bail};
 use clap::{ArgMatches, Args};
@@ -193,6 +194,10 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
         }
     }
 
+    // After the confirmation, which Ctrl-C answers as it answers any
+    // prompt, and before the run's first request: from here on Ctrl-C and
+    // SIGTERM stop the run at its next check, never where it stands.
+    let interrupts = signals::listen()?;
     let config = |strategy: RunStrategy| LiveTradeConfig {
         market: market.clone(),
         strategy,
@@ -220,7 +225,8 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
                 } else {
                     None
                 },
-            );
+            )
+            .with_interrupts(&interrupts);
             engine
                 .run_with_strategy(&config(builtin.run_strategy()?), strategy.as_mut())
                 .await?
@@ -231,7 +237,7 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
                 .python
                 .as_deref()
                 .context("a Python strategy's run names no --python")?;
-            session::run(ctx, &market, draft, python, config).await?
+            session::run(ctx, &market, draft, python, &interrupts, config).await?
         }
     };
 
