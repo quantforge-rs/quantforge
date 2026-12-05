@@ -1,18 +1,26 @@
-//! A Python strategy's dry run: the strategy in a worker of the command's
-//! own, the interpreter `--python` names running the worker of the
-//! `quantforge_py` installed beside it, and the engine here, with the store
-//! and the exchange. The engine asks the worker for one callback at a time
-//! and acts on what the strategy decides, exactly as it acts on the
-//! built-in strategy's decisions; the strategy keeps its own state in the
-//! worker for as long as the run lasts, and is handed nothing but each
-//! callback's state and bar. The worker sees no store, no URL and no
-//! credential of this process.
+//! A Python strategy's run, in dry-run or in live mode: the strategy in a
+//! worker of the command's own, the interpreter `--python` names running
+//! the worker of the `quantforge_py` installed beside it, and the engine
+//! here, with the store and the exchange. The engine asks the worker for
+//! one callback at a time and acts on what the strategy decides, exactly as
+//! it acts on the built-in strategy's decisions; the strategy keeps its own
+//! state in the worker for as long as the run lasts, and is handed nothing
+//! but each callback's state and bar. The worker sees no store, no URL and
+//! no credential of this process.
 //!
-//! A Python strategy trades in dry-run only, and twice over: the command
-//! refuses live mode before it comes here (`run`), and the engine built
-//! here for the strategy is handed no signed connectors, so that whatever
-//! it were asked it could reach no order endpoint, and holds no credential
-//! a strategy could be handed.
+//! The run trades in the mode its command was given, behind the gates the
+//! command passed before it came here (`run`). A dry run's engine is
+//! handed no signed connectors, so that whatever it were asked it could
+//! reach no order endpoint. A live run's is handed the ones a run of the
+//! built-in strategy is handed, and sends every order itself: the strategy
+//! answers a position or nothing in either mode, sends no order, sizes none
+//! and is handed no credential. Where the worker's sandbox does not hold, a
+//! live run says so before it trades: nothing then keeps the strategy from
+//! what its user reaches.
+//!
+//! A strategy that fails, or whose worker stops, fails its run where it
+//! stands: the engine sends nothing more, and a position the run holds
+//! stays recorded, for `trade close` to sell or a resumed run to take up.
 //!
 //! The run is recorded under the bundle that drives it: its entry as the
 //! strategy's name, and its entry, parameters and code hash as the
@@ -36,11 +44,12 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use quantforge::server::{self, SessionLines, StrategyWorker, WorkerMode, WorkerProgram};
+use quantforge::server::{self, Posture, SessionLines, StrategyWorker, WorkerMode, WorkerProgram};
 use quantforge::{
     EngineError, Interrupts, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, MarketId,
-    RunStrategy,
+    RunStrategy, SignedConnectors,
 };
+use tracing::warn;
 
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
@@ -50,28 +59,53 @@ use crate::cli::worker_log::{plain, worded};
 /// Runs the strategy `draft` describes through an engine of its own, on
 /// the store and the market data `ctx` holds, in a worker that is the
 /// interpreter `python`, under the configuration `config` makes of what
-/// the run records of its strategy, until `interrupts` stop it. The worker
-/// is gone, and its scratch directory with it, by the time this returns,
-/// however it returns.
+/// the run records of its strategy, until `interrupts` stop it. `signed`
+/// is the venue a live run trades at, which the command hands over once
+/// its gates are passed, and `None` for a dry run. The worker is gone, and
+/// its scratch directory with it, by the time this returns, however it
+/// returns.
 pub(super) async fn run(
     ctx: &AppContext,
     market: &MarketId,
     draft: &Draft,
     python: &Path,
+    signed: Option<SignedConnectors<'_>>,
     interrupts: &Interrupts,
     config: impl FnOnce(RunStrategy) -> LiveTradeConfig,
 ) -> Result<LiveTradeSummary> {
-    // The engine a strategy outside this process meets is handed no signed
-    // connectors: it cannot reach an order endpoint, whatever mode its
-    // configuration names, and no credential is within its reach.
+    // Dry-run is structural here as for the built-in strategy: without
+    // `signed` the engine can reach no order endpoint, whatever mode its
+    // configuration names. With it, the connectors stay with the engine, in
+    // this process: the worker is handed nothing of them.
+    let live = signed.is_some();
     let engine = LiveTradeEngine::new(
         ctx.exchange.market_data.as_ref(),
         &ctx.store,
         &ctx.store,
-        None,
+        signed,
     )
     .with_interrupts(interrupts);
-    in_worker(&engine, market, draft, python, config, interrupts).await
+    in_worker(&engine, market, draft, python, config, interrupts, live).await
+}
+
+/// Says, as a live run starts, that its worker's sandbox does not hold,
+/// where it does not: the guard of the network, which keeps a strategy from
+/// every socket and every other process, or the guard of the files outside
+/// its scratch directory. A dry run prints the same posture and has nothing
+/// to lose by it. The guards of a worker's CPU time and its memory are no
+/// part of this: a trade run has no such limit.
+fn warn_unless_sandboxed(posture: &Posture) {
+    if posture.network.is_enforced() && posture.files.is_enforced() {
+        return;
+    }
+    warn!(
+        network = %posture.network,
+        files = %posture.files,
+        "the strategy's worker is not sandboxed on this system: its network guard or its \
+         file guard does not hold, so the strategy reaches what its user reaches, which can \
+         include the exchange credentials this run trades with; trade live only with a \
+         strategy you trust with the account"
+    );
 }
 
 async fn in_worker(
@@ -81,6 +115,7 @@ async fn in_worker(
     python: &Path,
     config: impl FnOnce(RunStrategy) -> LiveTradeConfig,
     interrupts: &Interrupts,
+    live: bool,
 ) -> Result<LiveTradeSummary> {
     let named = python.display().to_string();
     // Before the worker starts: a process of this user must not read the
@@ -99,6 +134,9 @@ async fn in_worker(
     })?;
     println!("runtime: {}", describe_runtime(&runtime));
     println!("worker_isolation: {}", worker.posture());
+    if live {
+        warn_unless_sandboxed(worker.posture());
+    }
 
     let bundle = draft.bundle(&runtime.python.to_string())?;
     bundle

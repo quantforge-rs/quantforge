@@ -107,15 +107,15 @@ Explanations belong in the Setting cell.
 | QuantForge server that holds the job | `--remote <url>` | — | `required` | `backtest jobs status` |
 | Token sent to the `--remote` server with every request, as `Authorization: Bearer`; no server checks one yet. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value; it goes only over `https`, or over `http` to this machine and never through a proxy then, and is refused before any request otherwise; with a token, no redirect is followed | `--remote-token <token>` | `QF_REMOTE_TOKEN` | none | `backtest`, `backtest jobs status` |
 | Python strategy to run in place of the built-in one, whose `--fast` and `--slow` are refused beside it: a `.py` file, bundled beside a `quantforge.toml` written from `--entry` and `--params`, or a directory, bundled as the [bundle spec](bundle-spec.md) collects one, with its own `quantforge.toml` if it holds one. It runs on this machine, in the interpreter `--python` names, or on the server `--remote` names. See [Local Python backtests](#local-python-backtests) | `--strategy <path>` | — | none | `backtest` |
-| Python strategy for the bot to run in place of the built-in one, whose `--fast` and `--slow` are refused beside it, in dry-run only: `--mode live` beside it is refused before anything is opened. A `.py` file or a directory, bundled as `backtest --strategy` bundles one. It runs in the interpreter `--python` names, and the run is recorded under the bundle's entry and code hash. See [Python strategies in dry-run](#python-strategies-in-dry-run) | `--strategy <path>` | — | none | `trade run` |
+| Python strategy for the bot to run in place of the built-in one, whose `--fast` and `--slow` are refused beside it, in dry-run or, behind the confirmation and the credentials every live run passes, in live mode. A `.py` file or a directory, bundled as `backtest --strategy` bundles one. It runs in the interpreter `--python` names, and the run is recorded under the bundle's entry and code hash. See [Python strategies in trade run](#python-strategies-in-trade-run) | `--strategy <path>` | — | none | `trade run` |
 | The strategy's file and class, `path/to/file.py:ClassName`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--entry <file:class>` | — | none | `backtest`, `trade run` |
 | The strategy's parameters, as the body of a TOML inline table, such as `fast=20,slow=50` or `name="sma"`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--params <pairs>` | — | none | `backtest`, `trade run` |
 | Python interpreter that runs the `--strategy` on this machine: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run without `--remote` needs it, and a path that is no file is refused before anything is opened. The flag is refused beside `--remote` and without `--strategy`; the variable, unless it is empty, is left unread by a run that takes no interpreter. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `backtest` |
-| Python interpreter that runs the bot's `--strategy`: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run needs it, and a path that is no file is refused before anything is opened. The flag is refused without `--strategy`; the variable, unless it is empty, is left unread by a run of the built-in strategy. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-dry-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `trade run` |
+| Python interpreter that runs the bot's `--strategy`: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages the strategy imports installed beside it. A `--strategy` run needs it, and a path that is no file is refused before anything is opened. The flag is refused without `--strategy`; the variable, unless it is empty, is left unread by a run of the built-in strategy. The `runtime:` line shows what its worker offers; see [python-worker.md](python-worker.md#a-trade-run-by-the-command-line) | `--python <path>` | `QF_PYTHON` | none | `trade run` |
 | Print the job's ID once the server has queued it, and leave without following it | `--no-wait` | — | `false` | `backtest` |
 | Follow the job's log until the job ends, then print its report; Ctrl-C leaves the job running | `--follow` | — | `false` | `backtest jobs status` |
 | Quote amount spent per entry; a positive decimal | `--quote-order-qty <decimal>` | — | `100` | `trade run` |
-| Execution mode: `dry-run` runs the strategy without any trading venue, `live` places real orders, for the built-in strategy alone | `--mode <mode>` | — | `dry-run` | `trade run` |
+| Execution mode: `dry-run` runs the strategy without any trading venue, `live` places real orders, for the built-in strategy and for a Python one alike | `--mode <mode>` | — | `dry-run` | `trade run` |
 | Confirm a live run, an account change, or a change to the store's record; without it the command only previews the action, except that a live `trade run` on an interactive terminal asks instead | `--yes` | — | `false` | `trade run`, `trade close`, `monitor cancel-order`, `monitor close-position`, `store bind`, `store adopt-run` |
 | Closed candles loaded to warm up the strategy before the first poll | `--bootstrap-bars <count>` | — | `300` | `trade run` |
 | Act on the warm-up signal in the first loop, which may place an order immediately | `--bootstrap-enter` | — | `false` | `trade run` |
@@ -287,7 +287,7 @@ environment rather than on a command line, and it touches no account.
 `--remote` itself has no variable, so an exported one can never send a
 backtest elsewhere unasked. `--python` is the third: like `--job-python`
 for a server, it says where a Python environment lives on the machine,
-which is the same for every run made there, a backtest's or a dry run's,
+which is the same for every run made there, a backtest's or the bot's,
 and it touches no account. A run that takes no interpreter, of the built-in
 strategy or on a server, leaves the variable unread, unless it is empty: an
 empty one is a usage error for every `backtest` and every `trade run`.
@@ -324,9 +324,9 @@ next check, where nothing it began is under way:
   exits with status 1, saying `interrupted before the sell was sent; no
   order sent`. Once the sell is sent it is recorded before the command
   ends.
-- **A Python strategy's dry run** stops as a run of the built-in strategy
-  does, and the signal also ends a callback that has not answered
-  ([below](#python-strategies-in-dry-run)).
+- **A Python strategy's run**, in dry-run or in live mode, stops as a run
+  of the built-in strategy does, and the signal also ends a callback that
+  has not answered ([below](#python-strategies-in-trade-run)).
 
 `serve run` stops on the same two signals in a way of its own: it finishes
 the requests in progress and fails the jobs that run. A process killed with
@@ -411,26 +411,53 @@ everything but a Python strategy.
   run's output could not be written, and the run was stopped`, and exits
   with status 1.
 
-## Python strategies in dry-run
+## Python strategies in trade run
 
 `trade run --strategy <path> --python <interpreter>` runs the bot on a
-Python strategy in place of the built-in one, in dry-run: real candles,
-synced into the selected store, SQLite or PostgreSQL, as they close, and no
-order sent. The engine is the command's own, the one that runs the built-in
-strategy: it syncs and reads the bars, asks the strategy for a decision on
-each closed one, and journals what it does. The strategy runs in a worker
-process of the command's own, the interpreter `--python` names, which the
-engine asks one callback at a time: the worker is handed each bar and the
-engine's position, and answers what the strategy decided
-([python-worker.md](python-worker.md#a-dry-run-by-the-command-line)).
+Python strategy in place of the built-in one: real candles, synced into the
+selected store, SQLite or PostgreSQL, as they close, and no order sent
+unless the run is a live one. The engine is the command's own, the one that
+runs the built-in strategy: it syncs and reads the bars, asks the strategy
+for a decision on each closed one, sends the orders of a live run, and
+journals what it does. The strategy runs in a worker process of the
+command's own, the interpreter `--python` names, which the engine asks one
+callback at a time: the worker is handed each bar and the engine's
+position, and answers what the strategy decided
+([python-worker.md](python-worker.md#a-trade-run-by-the-command-line)).
 
-- **Dry-run only.** `--mode live` beside `--strategy` is refused before the
-  store is opened, the exchange is asked anything or a worker starts, with
-  exit status 1: `a Python strategy trades in dry-run only: --mode live
-  with --strategy is not built yet, and will take the credentials and the
-  confirmation --mode live asks of the built-in strategy; leave out --mode
-  live to run the strategy in dry-run, where no order can be sent`. Live
-  mode runs the built-in strategy alone until then.
+- **Dry-run is the default, and live mode passes the built-in strategy's
+  gates.** `--mode live` beside `--strategy` meets what `--mode live` meets
+  without it, in the same order and the same words. Without `--yes` a
+  script gets the preview, exit status 0 and nothing started, and a
+  terminal is asked for a typed `yes`; confirmed, a run without credentials
+  is refused. The preview and the question name the strategy by its entry,
+  as in `would run strategy sma_cross.py:SmaCross on binance_spot BTCUSDT
+  1m`. Every flag is checked and the interpreter named before either, and
+  no worker starts until both are passed. A live run's store has to keep
+  its commits, whichever strategy drives it
+  ([Durable commits](#durable-commits)).
+- **The strategy is read once, before the gates.** The files a run is
+  handed are the ones the command read as it started, and checked, and
+  named in the preview and the question: a directory or a file changed
+  while the question waits is not what a typed `yes` starts. That holds
+  for `backtest --strategy` too.
+- **Without a sandbox, the gates say so.** On every system but Linux the
+  strategy's worker has no sandbox, and on Linux it has none where the
+  kernel has no Landlock, or has it switched off, or where this build has
+  no seccomp filter for the CPU. Each is known before a worker starts: on
+  Linux the command asks the kernel, and restricts nothing by asking. The
+  preview and the question of a live run then add one line, before the
+  operator confirms, `note: the strategy's worker is not sandboxed on this
+  system: the strategy reaches what its user reaches, which can include
+  the exchange credentials; trade live only with a strategy you trust with
+  the account`. A guard that a kernel refuses only as a worker puts it on
+  is known once the worker has started, and a live run warns then (below).
+- **Orders are the engine's, in either mode.** The strategy answers a
+  position, or nothing. A live run's engine sizes each order from
+  `--quote-order-qty` and the exchange's rules, signs it, sends it, and
+  records its fill before the strategy is asked anything more. The
+  credentials stay in the command: the worker is handed none, and sends
+  nothing.
 - **The interpreter and the bundle** are a local backtest's
   ([above](#local-python-backtests)): `--python` or `QF_PYTHON`, an
   environment that holds `quantforge-py` of this release; and the bundle
@@ -439,16 +466,18 @@ engine's position, and answers what the strategy decided
   before the store is opened.
 - **What the run records.** A run is recorded under its strategy's entry,
   such as `sma_cross.py:SmaCross`, which is the name `--strategy-name`
-  finds it by, and with the bundle as its configuration: its entry, its
-  parameters and its code hash. `--run-id` resumes a run only under the
-  bundle that started it: other parameters, or other code under the same
-  entry, are refused as another `--fast` is for the built-in strategy,
-  `refusing to resume so its position is not driven by different code or
-  parameters`. A `.py` file run from the flags is bundled beside a manifest
-  written for this release's engine and the interpreter's Python, so an
-  upgrade of either gives it another code hash, and `--run-id` then refuses
-  its run: start a new one. A directory keeps the hash of its own
-  `quantforge.toml` and files.
+  finds it by, for `trade close`, `monitor status` and `monitor watch`,
+  and with the bundle as its configuration: its entry, its parameters and
+  its code hash. `--run-id` resumes a run only under the bundle that
+  started it: other parameters, or other code under the same entry, are
+  refused as another `--fast` is for the built-in strategy, `refusing to
+  resume so its position is not driven by different code or parameters`. A
+  `.py` file run from the flags is bundled beside a manifest written for
+  this release's engine and the interpreter's Python, so an upgrade of
+  either gives it another code hash, and `--run-id` then refuses its run:
+  start a new one. A directory keeps the hash of its own `quantforge.toml`
+  and files. A live run is also held to the mode, the environment and the
+  API key it was recorded with, as every live run is.
 - **The strategy's state** is the Python object's, kept in the worker for
   as long as the command runs. A command started again starts a new
   worker, and the warm-up builds the state anew: the last
@@ -470,14 +499,43 @@ engine's position, and answers what the strategy decided
   macOS and Windows, `worker_isolation:` says so and the run goes on, as a
   local backtest does: the strategy then reaches what its user reaches
   ([worker-isolation.md](worker-isolation.md#what-each-operating-system-enforces)).
-  The worker is handed each bar and nothing else of the command's: no
-  store, no URL, and no credential, of a database or of an exchange.
+  A live run says so in a warning as well, before its strategy is handed
+  anything: `the strategy's worker is not sandboxed on this system: its
+  network guard or its file guard does not hold, so the strategy reaches
+  what its user reaches, which can include the exchange credentials this
+  run trades with; trade live only with a strategy you trust with the
+  account`. The worker is handed each bar and nothing else of the
+  command's: no store, no URL, and no credential, of a database or of an
+  exchange.
 - **Failures.** A strategy that raises fails its run: the traceback is
   printed as `log: error:` lines, the command exits with status 1 and the
   message a job would fail with, the run is recorded as `failed` with that
   message, and the bar it failed on is left for a restart. A strategy that
   cannot be built, an import a bundle may not make among the reasons, ends
   the command before any run is recorded or the exchange is asked.
+- **A live run that fails holds what it holds.** The engine sends nothing
+  more once a run has failed, and never an exit of its own: a position
+  stays at the exchange and in the run's record, and a warning names the
+  run, the quantity and the command that sells it, ``the run failed with a
+  position open, and sends no further order: the position stays as it is
+  until `trade close --symbol <symbol> --run-id <run id>` sells it or the
+  run is resumed``. That holds for any failure of a live run from its
+  first request on, the built-in strategy's too: a strategy that raises, a
+  worker that stops, Ctrl-C while a callback has not answered, an exchange
+  that refuses. Where the store does not take the failure either, its
+  record of the run is the one of before, and of before a fill it did not
+  take, and `trade close` and a resume act on the record: the warning then
+  names no command, ``the run failed with a position open, and sends no
+  further order, but the store did not take the run as it failed: its
+  record may not hold this position, so reconcile the two with `monitor
+  status` before `trade close` or a resume acts on the record``. The
+  command, as the first warning writes it out, shows what it would sell,
+  and with `--yes` sells it and records the trade. It names the run by its
+  ID on purpose: `--strategy-name <entry>` finds the latest run of the
+  strategy on the market, which a run started since, a dry run among them,
+  would be. `trade run --run-id` takes the run up again under the bundle
+  that started it, which a strategy that was mended no longer is: close
+  its run, and start a new one.
 - **Ctrl-C**, or SIGTERM, that comes while no callback waits stops the run
   as it stops any ([above](#stopping-a-command)): the strategy is asked to
   finish, the run is recorded as `stopped`, and the summary is printed.
@@ -488,7 +546,7 @@ engine's position, and answers what the strategy decided
   An output that is full and that nobody reads, a pager left where it
   stands, holds the command where it writes, and the signal with it, until
   it is read on or closed
-  ([python-worker.md](python-worker.md#a-dry-run-by-the-command-line)).
+  ([python-worker.md](python-worker.md#a-trade-run-by-the-command-line)).
 
 ## Remote backtests
 

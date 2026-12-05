@@ -103,6 +103,7 @@ pub use workers::{
     RunningWorker, SessionLine, SessionLines, StrategySession, StrategyWorker, WORKER_COMMAND,
     WorkerError, WorkerJob, WorkerLimits, WorkerMode, WorkerPool, WorkerProgram, WorkerRuntime,
     WorkerSession, protect_server, run_backtest, run_session, run_worker, run_worker_with,
+    sandbox_exists,
 };
 
 /// Answers every route on `listener` until `shutdown` resolves, the history

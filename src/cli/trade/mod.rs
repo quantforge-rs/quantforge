@@ -32,7 +32,7 @@ impl TradeCommand {
     }
 
     /// Refuses, before anything is opened, a run it cannot start: a Python
-    /// strategy in live mode, or one with no interpreter to run in.
+    /// strategy with no interpreter to run in.
     pub(crate) fn check(&self) -> Result<()> {
         match self {
             Self::Run(args) => args.check(),
