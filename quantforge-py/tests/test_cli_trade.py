@@ -49,6 +49,7 @@ Binance Spot testnet, where the run is told to place orders there.
 
 import contextlib
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -57,6 +58,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -1714,13 +1716,31 @@ UNGUARDED = (
 
 # What a live run's preview and question add for a Python strategy where
 # its worker has no sandbox, which is known before one starts: on any
-# system but Linux.
-NO_SANDBOX_HERE = sys.platform != "linux"
+# system but Linux, and on a Linux whose kernel lacks a guard.
 UNGUARDED_NOTE = (
     "note: the strategy's worker is not sandboxed on this system: the strategy reaches what its "
     "user reaches, which can include the exchange credentials; trade live only with a strategy "
     "you trust with the account"
 )
+
+
+@functools.cache
+def no_sandbox_here() -> bool:
+    """Whether a worker has no sandbox on this system, by a worker's own
+    word: what a dry run says its worker enforces. The gate of a live run
+    has to know as much before any worker starts."""
+    with tempfile.TemporaryDirectory() as held:
+        tmp_path = pathlib.Path(held)
+        place = stored(stores.Place.sqlite(tmp_path), 60)
+        with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+            dry = jobs.traded(
+                place, scratch(tmp_path), exchange, *written(tmp_path, HOLD), "--max-loops", "1"
+            )
+    assert dry.returncode == 0, dry.stderr
+    _, _, network, files = said(dry)["worker_isolation"].split(", ")
+    sandboxed = (network, files) == ("network seccomp", "files landlock")
+    assert sandboxed or os.environ.get(SANDBOX_REQUIRED) != "1", (network, files)
+    return not sandboxed
 
 
 def holds(run_id: str, symbol: str = "BTCUSDT") -> str:
@@ -1732,6 +1752,14 @@ def holds(run_id: str, symbol: str = "BTCUSDT") -> str:
         f"as it is until `trade close --symbol {symbol} --run-id {run_id}` sells it or the run "
         "is resumed"
     )
+
+# What it says where the store did not take the failure either: the record
+# is then the one of before, so no command is named.
+HELD_UNRECORDED = (
+    "the run failed with a position open, and sends no further order, but the store did not "
+    "take the run as it failed: its record may not hold this position, so reconcile the two "
+    "with `monitor status` before `trade close` or a resume acts on the record"
+)
 
 FLAT = dict(qty="0", entry_price=None, entry_time_ms=None, entry_order_id=None)
 
@@ -1786,7 +1814,7 @@ def test_the_gates_of_a_live_run_are_the_built_in_strategys_for_a_python_strateg
             expected = theirs.stdout.replace(
                 "strategy sma_cross on", "strategy strategy.py:Hold on"
             ).splitlines()
-            if NO_SANDBOX_HERE:
+            if no_sandbox_here():
                 expected.insert(-1, UNGUARDED_NOTE)
             assert ours.stdout.splitlines() == expected
         # Confirmed, and without credentials: the built-in strategy's
@@ -1895,7 +1923,7 @@ def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_o
             ]
             # A Python strategy is named by its file and class; where its
             # worker has no sandbox, the question says so before it asks.
-            if ":" in name and NO_SANDBOX_HERE:
+            if ":" in name and no_sandbox_here():
                 asked.append(UNGUARDED_NOTE)
             return asked
 
@@ -2838,6 +2866,7 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
         f"`{UNGUARDED}`",
         f"`{UNGUARDED_NOTE}`",
         f"``{holds('<run id>', '<symbol>')}``",
+        f"``{HELD_UNRECORDED}``",
         "`would run strategy sma_cross.py:SmaCross on binance_spot BTCUSDT 1m`",
     ):
         assert quoted in said, quoted

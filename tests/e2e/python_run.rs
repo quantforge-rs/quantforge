@@ -18,7 +18,10 @@
 //! part of it `tests/workers/session.rs` and `tests/live_engine.rs`.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
+use quantforge::protocol::bundle::Runtime;
+use quantforge::server::{StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram};
 use quantforge::{
     ENGINE_VERSION, ExchangeId, Interval, MarketId, RunJournalStore, StoreControl, Symbol,
 };
@@ -76,11 +79,40 @@ fn strategy_args() -> Vec<String> {
 }
 
 /// What the preview of a Python strategy's live run adds on a system where
-/// its worker has no sandbox, which is every system but Linux: known before
-/// a worker starts, and so said before the operator confirms.
+/// its worker has no sandbox, which is every system but Linux, and a Linux
+/// whose kernel lacks a guard: known before a worker starts, and so said
+/// before the operator confirms.
 const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this system: the \
      strategy reaches what its user reaches, which can include the exchange credentials; trade \
      live only with a strategy you trust with the account";
+
+/// Whether a worker has a sandbox on this system, by a worker's own word: a
+/// worker of this build is started, with no strategy, and says what it
+/// enforces. The gate has to know as much before any worker starts.
+fn sandboxed() -> bool {
+    static HELD: OnceLock<bool> = OnceLock::new();
+    *HELD.get_or_init(|| {
+        let scratch = tempfile::tempdir().expect("a directory");
+        let program = WorkerProgram {
+            path: env!("CARGO_BIN_EXE_quantforge").into(),
+            args: vec![WORKER_COMMAND.into()],
+            env: Vec::new(),
+        };
+        let runtime: Runtime =
+            serde_json::from_str(r#"{"engine":"0.3.0","python":"3.12","packages":{}}"#)
+                .expect("a runtime");
+        let worker =
+            StrategyWorker::start(&program, &WorkerMode::Synthetic { runtime }, scratch.path())
+                .expect("a started worker");
+        let posture = worker.posture();
+        let sandboxed = posture.network.is_enforced() && posture.files.is_enforced();
+        assert!(
+            sandboxed || std::env::var("QUANTFORGE_TEST_SANDBOX_REQUIRED").as_deref() != Ok("1"),
+            "the workers enforce {posture} here, and the sandbox has to hold"
+        );
+        sandboxed
+    })
+}
 
 /// What `trade run --mode live` prints without `--yes` where no terminal
 /// asks: the run it would start, of the strategy `named`, sent to `url`,
@@ -93,7 +125,7 @@ fn preview(named: &str, url: &str, note: &[&str], python: bool) -> Vec<String> {
         format!("with REAL orders via {url}"),
     ];
     lines.extend(note.iter().map(ToString::to_string));
-    if python && !cfg!(target_os = "linux") {
+    if python && !sandboxed() {
         lines.push(UNGUARDED.to_string());
     }
     lines.push("re-run with --yes to confirm, or use --mode dry-run".to_string());

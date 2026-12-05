@@ -504,9 +504,9 @@ src/
     │   │   ├── hostile.rs      the workloads that try what a job that means harm would: a way out of the scratch directory, and the processes around it
     │   │   └── talk.rs         the workload that writes to its log as much and as fast as it is asked
     │   └── isolation/          the limits and sandbox a worker puts on itself as it starts
-    │       ├── mod.rs          Posture and Guard: what held, and why not; the server closed to workers
+    │       ├── mod.rs          Posture and Guard: what held, and why not; whether a sandbox exists, known before a worker starts; the server closed to workers
     │       ├── unix.rs         rlimits: CPU time and address space, and no core dumps
-    │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; and not dumpable
+    │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; not dumpable; and the kernel asked whether it has Landlock, with nothing restricted
     ├── refusal.rs              every failed answer as an error envelope, and what a storage failure may say
     └── tests/                  the routes in process, over a real SQLite store
         ├── mod.rs              the fixtures, health, version, unknown paths and methods

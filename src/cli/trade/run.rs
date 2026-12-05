@@ -25,10 +25,12 @@ use tracing::warn;
 use super::session;
 
 /// What the preview and the question of a live run add for a Python
-/// strategy on a system where its worker has no sandbox. That much is known
-/// before any worker starts, so it is said before the operator confirms;
-/// what a worker on Linux enforces is known once it has started, and warned
-/// of then (`session`).
+/// strategy on a system where its worker has no sandbox: any system but
+/// Linux, and a Linux whose kernel has no Landlock or whose CPU this build
+/// has no seccomp filter for. That much is known before any worker starts
+/// (`sandbox_exists`), so it is said before the operator confirms; what a
+/// kernel refuses only as a worker puts a guard on is known once the
+/// worker has started, and warned of then (`session`).
 const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this system: the \
      strategy reaches what its user reaches, which can include the exchange credentials; trade \
      live only with a strategy you trust with the account";

@@ -132,8 +132,12 @@ impl<'a> LiveTradeEngine<'a> {
     /// says so in a warning that names the run, the quantity and the
     /// command that sells it, and the position stays, at the venue and in
     /// the run's record, until it is sold (`trade close`) or the run is
-    /// resumed. A run that is refused before it is created or taken up, by
-    /// a resume check, is left as it was.
+    /// resumed. Where the store does not take the failure, the record is
+    /// the one of before it, and of before a fill the store did not take:
+    /// the warning then names no command, and sends the operator to
+    /// `monitor status` to reconcile the record first. A run that is
+    /// refused before it is created or taken up, by a resume check, is
+    /// left as it was.
     pub async fn run_with_strategy(
         &self,
         cfg: &LiveTradeConfig,
@@ -162,26 +166,45 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.stopped_at_ms = Some(run_state.updated_at_ms);
                 // The run's own failure is what the operator must read: one
                 // that names an order the journal does not hold above all.
-                if let Err(failure) = self.journal_store.save_run_state(&run_state) {
-                    warn!(
-                        run_id = %run_state.run_id,
-                        error = %failure,
-                        "the store did not take the run's failure either"
-                    );
-                }
+                let recorded = match self.journal_store.save_run_state(&run_state) {
+                    Ok(()) => true,
+                    Err(failure) => {
+                        warn!(
+                            run_id = %run_state.run_id,
+                            error = %failure,
+                            "the store did not take the run's failure either"
+                        );
+                        false
+                    }
+                };
                 // A failed run sends nothing more, an exit least of all:
                 // what it holds is the operator's to sell or to keep.
                 if cfg.execution_mode == ExecutionMode::Live && run_state.position.is_open() {
-                    warn!(
-                        run_id = %run_state.run_id,
-                        symbol = %cfg.market.symbol,
-                        position_qty = %run_state.position.qty,
-                        "the run failed with a position open, and sends no further order: the \
-                         position stays as it is until `trade close --symbol {} --run-id {}` \
-                         sells it or the run is resumed",
-                        cfg.market.symbol,
-                        run_state.run_id
-                    );
+                    if recorded {
+                        warn!(
+                            run_id = %run_state.run_id,
+                            symbol = %cfg.market.symbol,
+                            position_qty = %run_state.position.qty,
+                            "the run failed with a position open, and sends no further order: \
+                             the position stays as it is until `trade close --symbol {} \
+                             --run-id {}` sells it or the run is resumed",
+                            cfg.market.symbol,
+                            run_state.run_id
+                        );
+                    } else {
+                        // `trade close` and a resume act on the record, which
+                        // is the one of before the failure, and of before a
+                        // fill the store did not take: no command is named.
+                        warn!(
+                            run_id = %run_state.run_id,
+                            symbol = %cfg.market.symbol,
+                            position_qty = %run_state.position.qty,
+                            "the run failed with a position open, and sends no further order, \
+                             but the store did not take the run as it failed: its record may \
+                             not hold this position, so reconcile the two with `monitor \
+                             status` before `trade close` or a resume acts on the record"
+                        );
+                    }
                 }
                 Err(err)
             }

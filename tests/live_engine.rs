@@ -2328,6 +2328,101 @@ async fn a_live_order_whose_position_the_store_refuses_fails_the_run_naming_the_
     assert_eq!(state.status, RunStatus::Running);
 }
 
+/// What this thread logs for as long as this lives, an event a line,
+/// without colour or time: what an engine warns of, in a test whose runtime
+/// keeps to the thread.
+struct Logged {
+    lines: Lines,
+    _logging: tracing::subscriber::DefaultGuard,
+}
+
+#[derive(Clone, Default)]
+struct Lines(std::sync::Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl tracing_subscriber::fmt::MakeWriter<'_> for Lines {
+    type Writer = Lines;
+
+    fn make_writer(&self) -> Lines {
+        self.clone()
+    }
+}
+
+impl Logged {
+    fn start() -> Self {
+        let lines = Lines::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(lines.clone())
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        Self {
+            lines,
+            _logging: tracing::subscriber::set_default(subscriber),
+        }
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8(self.lines.0.lock().expect("lock").clone()).expect("text")
+    }
+}
+
+#[tokio::test]
+async fn a_failed_live_run_whose_failure_the_store_refuses_names_no_close_of_what_it_does_not_record()
+ {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let journal = RefusingPositions { inner: &store };
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&poll_bar),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let logged = Logged::start();
+    run(&engine, &engine_config(ExecutionMode::Live, "run-refused"))
+        .await
+        .expect_err("a position the store refuses");
+    let logged = logged.text();
+
+    // The store holds the run as it stood before the fill, flat: a close by
+    // the run's ID would find nothing to sell, so none is named.
+    let state = store
+        .load_run_state("run-refused")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.position.qty, Decimal::ZERO);
+    assert!(
+        logged.contains("the store did not take the run's failure either"),
+        "{logged}"
+    );
+    assert!(
+        logged.contains(
+            "the run failed with a position open, and sends no further order, but the store \
+             did not take the run as it failed: its record may not hold this position, so \
+             reconcile the two with `monitor status` before `trade close` or a resume acts on \
+             the record"
+        ),
+        "{logged}"
+    );
+    for field in ["run_id=run-refused", "symbol=BTCUSDT", "position_qty="] {
+        assert!(logged.contains(field), "{field} is not in {logged}");
+    }
+    assert!(!logged.contains("--run-id"), "{logged}");
+    assert!(!logged.contains("sells it"), "{logged}");
+}
+
 /// The journal of a store whose first append of the kind named lands and
 /// loses its answer, as a connection lost at the commit leaves it.
 struct LosingAnswers<'a> {

@@ -201,10 +201,11 @@ open:
   holds exchange credentials: where a guard does not hold it reaches what
   its user reaches, those credentials among it. The command says so
   before the operator confirms the run, on a system where no worker has a
-  sandbox, and in a warning as the run starts, and runs: the strategy is
-  its operator's own code, and only one trusted with the account should
-  trade live there
-  ([live mode](python-worker.md#live-mode)).
+  sandbox, a Linux kernel without Landlock among them, which it asks
+  before the gate, and in a warning as the run starts, and runs: the
+  strategy is its operator's own code, and only one trusted with the
+  account should trade live there ([live
+  mode](python-worker.md#live-mode)).
 - A job can fill its scratch directory's disk: nothing limits how much it
   writes.
 - The seccomp filter names the calls it refuses, and every other call

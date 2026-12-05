@@ -202,6 +202,37 @@ fn a_job_cannot_leave_its_workers_process_group_where_seccomp_holds() {
     assert_eq!(left, json!({"setsid": refused, "setpgid": refused}));
 }
 
+/// What `trade run` says before a live run of a Python strategy is
+/// confirmed rests on it: a host that knows of no sandbox says so at the
+/// gate, and one that knows of one says nothing there.
+#[test]
+fn what_a_host_knows_of_the_sandbox_before_a_worker_starts_is_what_its_workers_enforce() {
+    let known = quantforge::server::sandbox_exists();
+    assert_eq!(
+        known,
+        quantforge::server::sandbox_exists(),
+        "asking changes nothing"
+    );
+    let pool = Pool::start(1, roomy());
+    let posture = pool.pool.posture();
+    assert_eq!(
+        posture.network.is_enforced() && posture.files.is_enforced(),
+        known,
+        "the host knew of {} sandbox before its workers started, which enforce: {posture:?}",
+        if known { "a" } else { "no" }
+    );
+    if std::env::consts::OS != "linux" {
+        assert!(!known, "no worker has a sandbox on this system");
+    }
+    // The workers start after the host asked, and are held as before: the
+    // question restricted nothing in this process.
+    let ran = pool.run(input(r#"workload = "inspect""#, candles(1)));
+    assert_eq!(
+        report(&ran)["scratch"],
+        json!(["bundle/quantforge.toml", "bundle/strategy.py"])
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_program_a_job_starts_goes_with_its_worker_or_never_starts() {

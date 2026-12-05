@@ -311,12 +311,14 @@ Never weaken any of these.
     engine in the command sends every order; a dry run's engine is handed
     no signed connectors. The strategy is read once, so what the gate
     names is what runs. Where the worker has no sandbox, the gate says so
-    where that is known before a worker starts, and the run warns before
-    it trades.
+    where that is known before a worker starts, on Linux by asking the
+    kernel, and the run warns before it trades.
 12. **A failed live run sends nothing more**, an exit least of all: what it
     holds stays recorded, from the run's first request on, with a warning
     that names the run, the quantity and the `trade close --run-id` that
-    sells it, or for a resumed run to take up.
+    sells it, or for a resumed run to take up. Where the store did not
+    take the failure, the warning names no command: the record may not
+    hold the position, and `monitor status` comes first.
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:
