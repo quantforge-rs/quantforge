@@ -21,7 +21,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use quantforge::protocol::bundle::Runtime;
-use quantforge::server::{StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram};
+use quantforge::server::{Guard, StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram};
 use quantforge::{
     ENGINE_VERSION, ExchangeId, Interval, MarketId, RunJournalStore, StoreControl, Symbol,
 };
@@ -78,6 +78,13 @@ fn strategy_args() -> Vec<String> {
     .to_vec()
 }
 
+/// Why a worker says a guard does not hold, where a host can know it before
+/// it starts one.
+const KNOWN_BEFORE: [&str; 2] = [
+    "this kernel has no Landlock",
+    "this build has no seccomp filter for",
+];
+
 /// What the preview of a Python strategy's live run adds on a system where
 /// its worker has no sandbox, which is every system but Linux, and a Linux
 /// whose kernel lacks a guard: known before a worker starts, and so said
@@ -86,12 +93,19 @@ const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this sy
      strategy reaches what its user reaches, which can include the exchange credentials; trade \
      live only with a strategy you trust with the account";
 
-/// Whether a worker has a sandbox on this system, by a worker's own word: a
-/// worker of this build is started, with no strategy, and says what it
-/// enforces. The gate has to know as much before any worker starts.
-fn sandboxed() -> bool {
+/// Whether the gate has to say that a worker has no sandbox on this system:
+/// what a host can know before it starts one. Off Linux no worker has one.
+/// On Linux a worker of this build is started, with no strategy, and says
+/// why a guard does not hold: a kernel without Landlock and a CPU this
+/// build has no seccomp filter for are known before a worker starts. A
+/// guard that a kernel refuses only as the worker puts it on is not, and is
+/// for the run's warning to say, not for the gate.
+fn no_sandbox_is_known() -> bool {
     static HELD: OnceLock<bool> = OnceLock::new();
     *HELD.get_or_init(|| {
+        if !cfg!(target_os = "linux") {
+            return true;
+        }
         let scratch = tempfile::tempdir().expect("a directory");
         let program = WorkerProgram {
             path: env!("CARGO_BIN_EXE_quantforge").into(),
@@ -105,12 +119,9 @@ fn sandboxed() -> bool {
             StrategyWorker::start(&program, &WorkerMode::Synthetic { runtime }, scratch.path())
                 .expect("a started worker");
         let posture = worker.posture();
-        let sandboxed = posture.network.is_enforced() && posture.files.is_enforced();
-        assert!(
-            sandboxed || std::env::var("QUANTFORGE_TEST_SANDBOX_REQUIRED").as_deref() != Ok("1"),
-            "the workers enforce {posture} here, and the sandbox has to hold"
-        );
-        sandboxed
+        [&posture.files, &posture.network].into_iter().any(|guard| {
+            matches!(guard, Guard::Unenforced { why } if KNOWN_BEFORE.iter().any(|reason| why.starts_with(reason)))
+        })
     })
 }
 
@@ -125,7 +136,7 @@ fn preview(named: &str, url: &str, note: &[&str], python: bool) -> Vec<String> {
         format!("with REAL orders via {url}"),
     ];
     lines.extend(note.iter().map(ToString::to_string));
-    if python && !sandboxed() {
+    if python && no_sandbox_is_known() {
         lines.push(UNGUARDED.to_string());
     }
     lines.push("re-run with --yes to confirm, or use --mode dry-run".to_string());

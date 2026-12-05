@@ -1725,10 +1725,18 @@ UNGUARDED_NOTE = (
 
 
 @functools.cache
-def no_sandbox_here() -> bool:
-    """Whether a worker has no sandbox on this system, by a worker's own
-    word: what a dry run says its worker enforces. The gate of a live run
-    has to know as much before any worker starts."""
+def no_sandbox_known() -> bool:
+    """Whether the gate of a live run has to say that a worker has no
+    sandbox here: what is known before one starts. Off Linux no worker has
+    one. On Linux it is a kernel without Landlock, which a worker's own word
+    shows, in a dry run: files it does not guard. A network guard that the
+    kernel refuses only as the worker puts it on is not known before one
+    starts: the gate is silent of it, and the run's warning says it, which
+    the test of that warning holds by what the worker enforced. A CPU this
+    build has no seccomp filter for is known before as well, and the crate's
+    own test of the preview, which reads a worker's reasons, holds it."""
+    if sys.platform != "linux":
+        return True
     with tempfile.TemporaryDirectory() as held:
         tmp_path = pathlib.Path(held)
         place = stored(stores.Place.sqlite(tmp_path), 60)
@@ -1737,10 +1745,9 @@ def no_sandbox_here() -> bool:
                 place, scratch(tmp_path), exchange, *written(tmp_path, HOLD), "--max-loops", "1"
             )
     assert dry.returncode == 0, dry.stderr
-    _, _, network, files = said(dry)["worker_isolation"].split(", ")
-    sandboxed = (network, files) == ("network seccomp", "files landlock")
-    assert sandboxed or os.environ.get(SANDBOX_REQUIRED) != "1", (network, files)
-    return not sandboxed
+    _, _, _, files = said(dry)["worker_isolation"].split(", ")
+    assert files == "files landlock" or os.environ.get(SANDBOX_REQUIRED) != "1", files
+    return files != "files landlock"
 
 
 def holds(run_id: str, symbol: str = "BTCUSDT") -> str:
@@ -1814,7 +1821,7 @@ def test_the_gates_of_a_live_run_are_the_built_in_strategys_for_a_python_strateg
             expected = theirs.stdout.replace(
                 "strategy sma_cross on", "strategy strategy.py:Hold on"
             ).splitlines()
-            if no_sandbox_here():
+            if no_sandbox_known():
                 expected.insert(-1, UNGUARDED_NOTE)
             assert ours.stdout.splitlines() == expected
         # Confirmed, and without credentials: the built-in strategy's
@@ -1923,7 +1930,7 @@ def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_o
             ]
             # A Python strategy is named by its file and class; where its
             # worker has no sandbox, the question says so before it asks.
-            if ":" in name and no_sandbox_here():
+            if ":" in name and no_sandbox_known():
                 asked.append(UNGUARDED_NOTE)
             return asked
 

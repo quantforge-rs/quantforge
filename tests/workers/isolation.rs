@@ -202,11 +202,22 @@ fn a_job_cannot_leave_its_workers_process_group_where_seccomp_holds() {
     assert_eq!(left, json!({"setsid": refused, "setpgid": refused}));
 }
 
+/// Why a guard does not hold, where a host can know it before it starts a
+/// worker: a kernel without Landlock, and a CPU this build has no seccomp
+/// filter for. Any other reason is one a kernel gives only as a worker
+/// puts the guard on.
+const KNOWN_BEFORE: [&str; 2] = [
+    "this kernel has no Landlock",
+    "this build has no seccomp filter for",
+];
+
 /// What `trade run` says before a live run of a Python strategy is
 /// confirmed rests on it: a host that knows of no sandbox says so at the
-/// gate, and one that knows of one says nothing there.
+/// gate, and one that knows of one says nothing there. Its no is certain.
+/// Its yes is no promise: a kernel can refuse a guard as a worker puts it
+/// on, which the worker says, and a live run's warning after it.
 #[test]
-fn what_a_host_knows_of_the_sandbox_before_a_worker_starts_is_what_its_workers_enforce() {
+fn what_a_host_knows_of_the_sandbox_before_a_worker_starts_is_what_its_workers_then_say() {
     let known = quantforge::server::sandbox_exists();
     assert_eq!(
         known,
@@ -215,16 +226,27 @@ fn what_a_host_knows_of_the_sandbox_before_a_worker_starts_is_what_its_workers_e
     );
     let pool = Pool::start(1, roomy());
     let posture = pool.pool.posture();
-    assert_eq!(
-        posture.network.is_enforced() && posture.files.is_enforced(),
-        known,
-        "the host knew of {} sandbox before its workers started, which enforce: {posture:?}",
-        if known { "a" } else { "no" }
-    );
-    if std::env::consts::OS != "linux" {
+    if std::env::consts::OS == "linux" {
+        // A worker gives one of the reasons a host can know before, for
+        // either guard, exactly where the host said that no sandbox exists.
+        let foreseen = [&posture.files, &posture.network]
+            .into_iter()
+            .filter_map(unenforced)
+            .any(|why| KNOWN_BEFORE.iter().any(|reason| why.starts_with(reason)));
+        assert_eq!(
+            known,
+            !foreseen,
+            "the host knew of {} sandbox before its workers started, which say: {posture:?}",
+            if known { "a" } else { "no" }
+        );
+    } else {
         assert!(!known, "no worker has a sandbox on this system");
+        assert!(
+            !posture.files.is_enforced() && !posture.network.is_enforced(),
+            "{posture:?}"
+        );
     }
-    // The workers start after the host asked, and are held as before: the
+    // The workers start after the host asked, and run as before: the
     // question restricted nothing in this process.
     let ran = pool.run(input(r#"workload = "inspect""#, candles(1)));
     assert_eq!(
