@@ -812,19 +812,24 @@ They hold the installed package to the checkout they are in:
   order at the close of the newest bar it shows, charges a fee, answers in
   full as Binance does, and holds every signed request to its key and to
   its signature. The gates of a live run are the built-in strategy's, line
-  for line but for the strategy's name: the preview a script gets, the
-  question a terminal is asked, at a terminal of the test's own, and the
-  credentials, asked for before a worker starts. A session of a strategy
+  for line but for the strategy's name and, where a worker has no sandbox,
+  a note before the confirmation: the preview a script gets, the question
+  a terminal is asked, at a terminal of the test's own, and the
+  credentials, asked for before a worker starts. A directory replaced by
+  another strategy while the question waits still runs what the question
+  named. A session of a strategy
   that enters and leaves places two orders, each journaled as the exchange
   answered it, its answer kept whole and every amount as its text, with
   the trade they made, on both stores; the strategy is handed the
   position the exchange's fill left. A strategy that raises with a
   position open ends its run with the position recorded, the one order
-  the exchange was sent, no trade and a warning that names the run and
-  the quantity; the exchange is sent nothing more; the strategy mended is
-  refused its run; and `trade close` finds the run by the strategy's
-  entry, sells the position and records the trade, as `monitor status`
-  then reports it. A live run is resumed only in live mode, under the key
+  the exchange was sent, no trade and a warning that names the run, the
+  quantity and the command that sells it; the exchange is sent nothing
+  more; the strategy mended is refused its run; `trade close` by the
+  strategy's entry finds the run while it is the latest, a dry run started
+  since takes that name and its close is refused, and by the run's ID the
+  position is sold and the trade recorded, as `monitor status` then
+  reports it. A live run is resumed only in live mode, under the key
   and by the bundle that recorded it. The worker of a live run holds no
   more of a credential than a dry run's, and where its sandbox does not
   hold, a live run says so and a dry run does not. Last, where the tests
@@ -832,7 +837,9 @@ They hold the installed package to the checkout they are in:
   the account's keys in `QF_API_KEY` and `QF_API_SECRET`, the session and
   the close run on the Binance Spot testnet, in its one-second market, on
   a store bound to it, and nothing is left open there; anywhere else those
-  two tests skip
+  two tests skip. A testnet command that cannot be run shows nothing of
+  the account's keys in its failure, and a testnet test that fails while
+  its run holds a position closes the run by its ID
   ([a trade run by the command line](python-worker.md#a-trade-run-by-the-command-line)).
 - **The client** (`test_client.py`, `test_client_jobs.py`,
   `test_client_page.py`): first against servers of the test's own, which

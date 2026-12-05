@@ -372,9 +372,11 @@ quantforge trade run --symbol BTCUSDT --python .venv/bin/python \
 ```
 
 1. The command parses every flag and reads the strategy, before the store
-   or the exchange is asked anything. With `--mode live` it then passes the
-   gates a live run of the built-in strategy passes, the confirmation and
-   the credentials, before it starts anything
+   or the exchange is asked anything, and reads it once: the files the
+   worker is handed in step 3 are the ones read here, whatever has become
+   of the path since. With `--mode live` it then passes the gates a live
+   run of the built-in strategy passes, the confirmation and the
+   credentials, before it starts anything
    ([live mode](#live-mode)).
 2. It starts the worker, prints `runtime:` and `worker_isolation:`, admits
    the bundle against that runtime, and prints `bundle:`, its code hash and
@@ -441,6 +443,11 @@ strategy.
   the built-in strategy is. The worker starts once both are passed, and
   the store of a live run has to keep its commits
   ([configuration.md](configuration.md#python-strategies-in-trade-run)).
+- **What is confirmed is what runs.** The strategy named in the preview
+  and the question is the one read as the command started, and the run
+  that a typed `yes` starts is of those files: a directory whose manifest
+  was replaced while the question waited still runs what the question
+  named.
 - **The credentials stay in the command.** The engine signs each request
   itself. The worker is started as a dry run's is, with an environment
   that holds nothing of the command's and no descriptor but its pipes
@@ -453,13 +460,20 @@ strategy.
   `worker_isolation:` reads `none` for the network or for the files, as it
   does for both on macOS and Windows, the strategy runs as its user: it
   can read a file that holds the keys, and on macOS the command's
-  environment, `QF_API_SECRET` in it. A live run says so before its
-  strategy is handed anything, in a warning: `the strategy's worker is not
-  sandboxed on this system: its network guard or its file guard does not
-  hold, so the strategy reaches what its user reaches, which can include
-  the exchange credentials this run trades with; trade live only with a
-  strategy you trust with the account`. It then runs: the strategy is the
-  operator's own code
+  environment, `QF_API_SECRET` in it. A live run says so twice. Where no
+  worker has a sandbox, on every system but Linux, that is known before
+  one starts, and the preview and the question add a line before the
+  operator confirms: `note: the strategy's worker is not sandboxed on this
+  system: the strategy reaches what its user reaches, which can include
+  the exchange credentials; trade live only with a strategy you trust with
+  the account`. And once the worker has said what it enforces, on Linux
+  too, where a kernel may lack a guard, a live run warns before its
+  strategy is handed anything: `the strategy's worker is not sandboxed on
+  this system: its network guard or its file guard does not hold, so the
+  strategy reaches what its user reaches, which can include the exchange
+  credentials this run trades with; trade live only with a strategy you
+  trust with the account`. It then runs: the strategy is the operator's
+  own code
   ([worker-isolation.md](worker-isolation.md#not-covered-yet)).
 - **An order is sent and recorded between two callbacks, never during
   one.** The engine asks the strategy about a bar, and only once it has
@@ -475,12 +489,16 @@ strategy.
   engine sends no exit of its own. What the run holds stays at the
   exchange and in its record, and the engine says so: ``the run failed
   with a position open, and sends no further order: the position stays as
-  it is until `trade close` sells it or the run is resumed``, with the
-  run's ID, the symbol and the quantity. `quantforge trade close --symbol
-  BTCUSDT --strategy-name sma_cross.py:SmaCross --yes` sells it and
-  records the trade. A run whose worker was killed is taken up again by
-  `--run-id`, under the same bundle; a strategy that was mended is another
-  bundle, which its old run refuses: close that run, and start a new one.
+  it is until `trade close --symbol <symbol> --run-id <run id>` sells it
+  or the run is resumed``, with the run's ID, the symbol and the quantity
+  as fields. That command, as the warning writes it out, shows what it
+  would sell, and with `--yes` sells it and records the trade. It names
+  the run by its ID: `--strategy-name sma_cross.py:SmaCross` finds the
+  latest run of the strategy on the market, and a run started since, a
+  dry run among them, is that one, not the run that failed. A run whose
+  worker was killed is taken up again by `trade run --run-id`, under the
+  same bundle; a strategy that was mended is another bundle, which its old
+  run refuses: close that run, and start a new one.
 - **The run is held to what recorded it**, as every live run is: its
   bundle, live mode, the store's environment and the API key. A dry run's
   position never becomes a live one, nor the other way round.

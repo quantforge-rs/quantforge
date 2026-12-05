@@ -436,6 +436,20 @@ position, and answers what the strategy decided
   no worker starts until both are passed. A live run's store has to keep
   its commits, whichever strategy drives it
   ([Durable commits](#durable-commits)).
+- **The strategy is read once, before the gates.** The files a run is
+  handed are the ones the command read as it started, and checked, and
+  named in the preview and the question: a directory or a file changed
+  while the question waits is not what a typed `yes` starts. That holds
+  for `backtest --strategy` too.
+- **Without a sandbox, the gates say so.** On every system but Linux the
+  strategy's worker has no sandbox, which is known before one starts: the
+  preview and the question of a live run then add one line, before the
+  operator confirms, `note: the strategy's worker is not sandboxed on this
+  system: the strategy reaches what its user reaches, which can include
+  the exchange credentials; trade live only with a strategy you trust with
+  the account`. On Linux the worker says what it enforces once it has
+  started, and a live run warns then where a guard does not hold
+  (below).
 - **Orders are the engine's, in either mode.** The strategy answers a
   position, or nothing. A live run's engine sizes each order from
   `--quote-order-qty` and the exchange's rules, signs it, sends it, and
@@ -500,15 +514,19 @@ position, and answers what the strategy decided
 - **A live run that fails holds what it holds.** The engine sends nothing
   more once a run has failed, and never an exit of its own: a position
   stays at the exchange and in the run's record, and a warning names the
-  run and the quantity, ``the run failed with a position open, and sends
-  no further order: the position stays as it is until `trade close` sells
-  it or the run is resumed``. That holds for any failure of a live run,
-  the built-in strategy's too: a strategy that raises, a worker that
-  stops, Ctrl-C while a callback has not answered, an exchange that
-  refuses. `trade close --strategy-name <entry> --yes` sells the position
-  and records the trade. `--run-id` takes the run up again under the
-  bundle that started it, which a strategy that was mended no longer is:
-  close its run, and start a new one.
+  run, the quantity and the command that sells it, ``the run failed with a
+  position open, and sends no further order: the position stays as it is
+  until `trade close --symbol <symbol> --run-id <run id>` sells it or the
+  run is resumed``. That holds for any failure of a live run from its
+  first request on, the built-in strategy's too: a strategy that raises, a
+  worker that stops, Ctrl-C while a callback has not answered, an exchange
+  that refuses. The command, as the warning writes it out, shows what it
+  would sell, and with `--yes` sells it and records the trade. It names
+  the run by its ID on purpose: `--strategy-name <entry>` finds the latest
+  run of the strategy on the market, which a run started since, a dry run
+  among them, would be. `trade run --run-id` takes the run up again under
+  the bundle that started it, which a strategy that was mended no longer
+  is: close its run, and start a new one.
 - **Ctrl-C**, or SIGTERM, that comes while no callback waits stops the run
   as it stops any ([above](#stopping-a-command)): the strategy is asked to
   finish, the run is recorded as `stopped`, and the summary is printed.

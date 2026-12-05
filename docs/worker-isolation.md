@@ -199,9 +199,11 @@ open:
   job empty a file its user may write.
 - The strategy of a live `trade run` is such a job, beside a command that
   holds exchange credentials: where a guard does not hold it reaches what
-  its user reaches, those credentials among it. The command says so in a
-  warning as the run starts, and runs: the strategy is its operator's own
-  code, and only one trusted with the account should trade live there
+  its user reaches, those credentials among it. The command says so
+  before the operator confirms the run, on a system where no worker has a
+  sandbox, and in a warning as the run starts, and runs: the strategy is
+  its operator's own code, and only one trusted with the account should
+  trade live there
   ([live mode](python-worker.md#live-mode)).
 - A job can fill its scratch directory's disk: nothing limits how much it
   writes.

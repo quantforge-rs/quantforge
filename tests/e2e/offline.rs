@@ -292,7 +292,8 @@ fn a_live_run_that_fails_with_a_position_open_holds_it_and_says_so(bed: &TestBed
     for said in [
         "WARN",
         "the run failed with a position open, and sends no further order: the position stays \
-         as it is until `trade close` sells it or the run is resumed",
+         as it is until `trade close --symbol BTCUSDT --run-id e2e-held-1` sells it or the run \
+         is resumed",
         "run_id=e2e-held-1",
         "symbol=BTCUSDT",
         "position_qty=0.00999000",
@@ -450,6 +451,88 @@ fn teapot_from_an_ip_ban_surfaces_the_binance_error_body() {
         .failure()
         .stderr(predicate::str::contains("code=Some(-1003)"))
         .stderr(predicate::str::contains("IP banned"));
+    // The run had begun: it is recorded as it ended, never left as starting.
+    let state = bed
+        .store()
+        .load_run_state("e2e-teapot-1")
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert!(
+        state
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("IP banned")),
+        "{:?}",
+        state.last_error
+    );
+}
+
+// A run that is taken up again and fails at its first request, the market's
+// rules, has failed as any run fails: it is recorded as failed, and a live
+// run that holds a position says so, with the command that sells it.
+fn a_resumed_live_run_that_fails_at_its_first_request_warns_of_what_it_holds(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.enqueue(
+        "GET",
+        "/api/v3/exchangeInfo",
+        CannedResponse::api_error(418, -1003, "Way too much request weight used; IP banned."),
+    );
+    let mock = MockBinance::start(scenario);
+    let seeded = seed_open_live_run(bed);
+
+    let mut cmd = offline_cmd_with_log(bed, &mock, "warn");
+    cmd.env("NO_COLOR", "1").args([
+        "trade",
+        "run",
+        "--symbol",
+        "BTCUSDT",
+        "--mode",
+        "live",
+        "--yes",
+        "--max-loops",
+        "1",
+        "--run-id",
+        CLOSE_RUN_ID,
+    ]);
+    let output = cmd.output().expect("a run");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let warned: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("the run failed with a position open"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        "until `trade close --symbol BTCUSDT --run-id e2e-close-guard` sells it or the run is \
+         resumed",
+        "run_id=e2e-close-guard",
+        "position_qty=0.01",
+    ] {
+        assert!(warned[0].contains(said), "{said}: {}", warned[0]);
+    }
+    // Nothing was sent, and the run holds what it held, recorded as failed.
+    assert!(
+        mock.requests()
+            .iter()
+            .all(|request| request.path == "/api/v3/exchangeInfo"),
+        "a request went out after the rules could not be read"
+    );
+    let state = bed
+        .store()
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(state.position, seeded.position);
+    assert!(
+        state
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("IP banned")),
+        "{:?}",
+        state.last_error
+    );
 }
 
 fn ack_only_order_response_aborts_the_entry_loudly(bed: &TestBed) {
@@ -1522,6 +1605,7 @@ on_each_backend!(
     live_trade_run_completes_an_entry_exit_round_trip_fully_offline,
     live_entry_rejected_with_a_binance_error_body_fails_the_run,
     a_live_run_that_fails_with_a_position_open_holds_it_and_says_so,
+    a_resumed_live_run_that_fails_at_its_first_request_warns_of_what_it_holds,
     a_dry_run_that_fails_with_a_position_open_warns_of_nothing_to_sell,
     a_live_run_that_fails_flat_warns_of_no_position,
     rate_limited_klines_surface_the_http_status_as_an_api_error,

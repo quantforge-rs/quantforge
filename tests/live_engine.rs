@@ -112,7 +112,8 @@ test_exchange!(
     RefusingVenue,
     ScriptedVenue,
     FaultingVenue,
-    FillingVenue
+    FillingVenue,
+    NoRules
 );
 
 /// The signed connectors a fake venue provides, both halves from one value.
@@ -1963,6 +1964,80 @@ async fn live_mode_refuses_to_resume_a_run_under_an_identity_without_an_account(
         .expect("load")
         .expect("state");
     assert_eq!(state, seeded, "the persisted run is untouched");
+}
+
+// ── A run that fails at its first request ────────────────────────────
+//
+// A run exists once it is created or taken up. Whatever fails from then
+// on is its failure, the market's rules among it, which it asks for first:
+// the run is recorded as failed, holding what it held, and is not left as
+// it stood, a new one as `starting` for good.
+
+/// Market data whose rules cannot be read.
+struct NoRules;
+
+#[async_trait::async_trait]
+impl MarketDataConnector for NoRules {
+    async fn fetch_klines(&self, _request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        unreachable!("a run whose rules cannot be read asks for no bar")
+    }
+
+    async fn fetch_symbol_rules(&self, _symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        Err(ExchangeError::InvalidResponse {
+            message: "the exchange lists no rules today".to_string(),
+        })
+    }
+
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        unreachable!("the trade engine never reads the server time")
+    }
+}
+
+#[tokio::test]
+async fn a_run_whose_rules_cannot_be_read_has_failed_and_holds_what_it_held() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    // A live run that holds a position, taken up again.
+    let cfg = engine_config(ExecutionMode::Live, "run-no-rules");
+    let held = seeded_open_run_state(&cfg, anchor_ms());
+    store.create_run(&held, &cfg.identity).expect("the run");
+    let venue = RefusingVenue;
+    let engine = LiveTradeEngine::new(&NoRules, &store, &store, Some(signed(&venue)));
+    let error = run(&engine, &cfg).await.expect_err("no rules");
+    assert!(matches!(error, EngineError::Exchange(_)), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("the exchange lists no rules today"),
+        "{error}"
+    );
+
+    let state = store
+        .load_run_state("run-no-rules")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(state.last_error, Some(error.to_string()));
+    assert!(state.stopped_at_ms.is_some());
+    // What it held and where it stood are as they were: nothing was sent.
+    assert_eq!(state.position, held.position);
+    assert_eq!(
+        state.last_processed_open_time_ms,
+        held.last_processed_open_time_ms
+    );
+
+    // A new run that fails there is recorded as failed too.
+    let new = engine_config(ExecutionMode::DryRun, "run-new-no-rules");
+    let engine = LiveTradeEngine::new(&NoRules, &store, &store, None);
+    run(&engine, &new).await.expect_err("no rules");
+    let state = store
+        .load_run_state("run-new-no-rules")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Failed, PositionState::flat())
+    );
 }
 
 // ── A store that fails as an order fills ─────────────────────────────

@@ -3,7 +3,9 @@
 //! bundle spec: a directory with a `quantforge.toml` of its own as it is,
 //! or a `.py` file or a directory without one, beside the manifest written
 //! for it, in the one form every client writes one. Everything is read and
-//! checked before any server is asked or any worker started, and the
+//! checked before any server is asked or any worker started, and read once:
+//! the files a run is handed are the ones that were checked, and named to
+//! whoever confirmed the run, whatever has become of the path since. The
 //! manifest takes its Python version from the runtime that runs it once
 //! that is known: a server's, or the one of the worker a run on this
 //! machine starts. The interpreter of such a worker is `--python`'s, which
@@ -94,22 +96,21 @@ pub(crate) fn python_without_strategy(
 /// server's is known: any does, since only admission reads it.
 const PROVISIONAL_PYTHON: &str = "3.11";
 
-/// A strategy read from disk, ready to be bundled for a runtime.
+/// A strategy read from disk, ready to be bundled for a runtime: every file
+/// as it was when it was read. A bundle made of it later holds those files,
+/// never what the path holds by then, so that the strategy a run is handed
+/// is the one that was checked, and the one a live run's confirmation
+/// named.
 #[derive(Debug)]
-pub(crate) enum Draft {
-    /// One Python file, at the bundle's root under its own name, beside the
-    /// manifest written for it.
-    File {
-        name: String,
-        bytes: Vec<u8>,
-        written: Written,
-    },
-    /// A directory, collected as the bundle spec says, beside the manifest
-    /// written for it, or with its own when `written` is `None`.
-    Dir {
-        root: PathBuf,
-        written: Option<Written>,
-    },
+pub(crate) struct Draft {
+    /// The bundle's files, each by its path in the bundle, but for the
+    /// manifest where `written` writes it.
+    files: Vec<(String, Vec<u8>)>,
+    /// The manifest to write for the runtime that runs the bundle, or
+    /// `None` where the strategy's directory holds its own, among `files`.
+    written: Option<Written>,
+    /// The strategy's entry, as its manifest names it.
+    entry: String,
 }
 
 /// Where a strategy is read from, before its manifest is settled.
@@ -126,7 +127,8 @@ pub(crate) struct Written {
 
 impl Draft {
     /// Reads `--strategy`, with `--entry` and `--params`, and checks the
-    /// bundle they make against the spec.
+    /// bundle they make against the spec. A directory is collected here,
+    /// once.
     pub(crate) fn read(path: &Path, entry: Option<&str>, params: Option<&str>) -> Result<Self> {
         let shown = path.display();
         let metadata =
@@ -170,66 +172,57 @@ impl Draft {
             let params = params.map(parse_params).transpose()?.unwrap_or_default();
             Some(Written { entry, params })
         };
-        let draft = match (source, written) {
-            (Source::File { name, bytes }, Some(written)) => Self::File {
-                name,
-                bytes,
-                written,
-            },
-            (Source::Dir(root), written) => Self::Dir { root, written },
+        let limits = BundleLimits::default();
+        let provisional = written
+            .as_ref()
+            .map(|written| manifest(written, PROVISIONAL_PYTHON));
+        // The one read of the strategy, checked as the bundle it makes.
+        let checked = match (source, provisional) {
+            (Source::File { name, bytes }, Some(manifest)) => Bundle::from_files(
+                [
+                    (name, bytes),
+                    (MANIFEST_FILE.to_string(), manifest.into_bytes()),
+                ],
+                &limits,
+            )?,
+            (Source::Dir(root), Some(manifest)) => {
+                Bundle::from_dir_with(&root, [(MANIFEST_FILE, manifest)], &limits)?
+            }
+            (Source::Dir(root), None) => Bundle::from_dir(&root, &limits)?,
             (Source::File { .. }, None) => bail!("--strategy {shown} has no manifest to write"),
         };
-        draft.bundle(PROVISIONAL_PYTHON)?;
-        Ok(draft)
+        let files = checked
+            .files()
+            .iter()
+            .map(|file| (file.path().to_string(), file.contents().to_vec()))
+            .filter(|(path, _)| written.is_none() || path != MANIFEST_FILE)
+            .collect();
+        Ok(Self {
+            files,
+            written,
+            entry: checked.manifest().entry().to_string(),
+        })
     }
 
     /// The strategy's entry, as `sma_cross.py:SmaCross`: the one the flags
-    /// gave, or the one a directory's own manifest names. It is the name a
-    /// run of the strategy is recorded under, known before any runtime is.
-    pub(crate) fn entry(&self) -> Result<String> {
-        match self {
-            Self::File { written, .. }
-            | Self::Dir {
-                written: Some(written),
-                ..
-            } => Ok(written.entry.to_string()),
-            Self::Dir { written: None, .. } => Ok(self
-                .bundle(PROVISIONAL_PYTHON)?
-                .manifest()
-                .entry()
-                .to_string()),
-        }
+    /// gave, or the one a directory's own manifest named when it was read.
+    /// It is the name a run of the strategy is recorded under, known before
+    /// any runtime is.
+    pub(crate) fn entry(&self) -> &str {
+        &self.entry
     }
 
-    /// The bundle, a written manifest naming `python`, which must be the
-    /// Python of the runtime that runs it.
+    /// The bundle of the files as they were read, a written manifest naming
+    /// `python`, which must be the Python of the runtime that runs it.
     pub(crate) fn bundle(&self, python: &str) -> Result<Bundle> {
-        let limits = BundleLimits::default();
-        let bundle = match self {
-            Self::File {
-                name,
-                bytes,
-                written,
-            } => Bundle::from_files(
-                [
-                    (name.clone(), bytes.clone()),
-                    (
-                        MANIFEST_FILE.to_string(),
-                        manifest(written, python).into_bytes(),
-                    ),
-                ],
-                &limits,
-            ),
-            Self::Dir {
-                root,
-                written: Some(written),
-            } => Bundle::from_dir_with(root, [(MANIFEST_FILE, manifest(written, python))], &limits),
-            Self::Dir {
-                root,
-                written: None,
-            } => Bundle::from_dir(root, &limits),
-        };
-        Ok(bundle?)
+        let written = self.written.as_ref().map(|written| {
+            (
+                MANIFEST_FILE.to_string(),
+                manifest(written, python).into_bytes(),
+            )
+        });
+        let files = self.files.iter().cloned().chain(written);
+        Ok(Bundle::from_files(files, &BundleLimits::default())?)
     }
 }
 
@@ -266,131 +259,4 @@ fn manifest(written: &Written, python: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn written(entry: &str, params: &str) -> Written {
-        Written {
-            entry: entry.parse().expect("an entry"),
-            params: parse_params(params).expect("params"),
-        }
-    }
-
-    #[test]
-    fn the_same_params_in_any_spelling_write_the_same_manifest() {
-        let one = manifest(&written("sma.py:Sma", "fast=20,slow=50"), "3.11");
-        let two = manifest(&written("sma.py:Sma", " slow = 50 , fast=20 "), "3.11");
-        assert_eq!(one, two);
-        assert_eq!(
-            one,
-            format!(
-                "format = 1\nentry = \"sma.py:Sma\"\nengine = \"=={ENGINE_VERSION}\"\npython = \
-                 \"3.11\"\n\n[params]\nfast = 20\nslow = 50\n"
-            )
-        );
-        assert!(!manifest(&written("sma.py:Sma", ""), "3.11").contains("[params]"));
-    }
-
-    #[test]
-    fn every_value_a_manifest_holds_reads_back_as_the_bundle_takes_it() {
-        let params = r#"n=-7, ratio=0.1, big=1e20, tiny=1e-7, whole=2.0, on=true, name="a \"q\" \\ é	tab", levels=[1, 2.5, "x"], window={size=5, kind="ema"}, "odd key"=1, empty={}"#;
-        let text = manifest(&written("sma.py:Sma", params), "3.11");
-        let bundle = Bundle::from_files(
-            [
-                ("sma.py", "class Sma:\n    pass\n"),
-                ("quantforge.toml", &text),
-            ],
-            &BundleLimits::default(),
-        )
-        .expect("a bundle");
-        let read = serde_json::to_value(bundle.manifest().params()).expect("json");
-        assert_eq!(
-            read,
-            json!({
-                "n": -7, "ratio": 0.1, "big": 1e20, "tiny": 1e-7, "whole": 2.0, "on": true,
-                "name": "a \"q\" \\ é\ttab", "levels": [1, 2.5, "x"],
-                "window": {"size": 5, "kind": "ema"}, "odd key": 1, "empty": {}
-            })
-        );
-    }
-
-    #[test]
-    fn params_that_are_no_table_are_refused_saying_how_to_write_them() {
-        for (text, reason) in [
-            ("fast", "fast=20,slow=50"),
-            ("fast=20,", "fast=20,slow=50"),
-            ("a=1}\nb={", "it closes the table it belongs in"),
-            ("name=sma", "fast=20,slow=50"),
-            ("a=1,a=2", "fast=20,slow=50"),
-        ] {
-            let error = parse_params(text).expect_err("refused");
-            assert!(error.to_string().contains(reason), "{text}: {error}");
-        }
-    }
-
-    #[test]
-    fn a_value_no_manifest_holds_is_refused_by_the_bundle_check() {
-        let root = tempfile::tempdir().expect("a directory");
-        let file = root.path().join("sma.py");
-        fs::write(&file, "class Sma:\n    pass\n").expect("a file");
-        let error = Draft::read(&file, Some("sma.py:Sma"), Some("x=inf")).expect_err("refused");
-        assert!(
-            error
-                .to_string()
-                .contains("a manifest's numbers are finite"),
-            "{error}"
-        );
-        let error =
-            Draft::read(&file, Some("sma.py:Sma"), Some("at=1979-05-27")).expect_err("refused");
-        assert!(error.to_string().contains("TOML date or time"), "{error}");
-    }
-
-    #[test]
-    fn a_directory_with_a_manifest_is_bundled_as_it_is_and_takes_no_flags() {
-        let root = tempfile::tempdir().expect("a directory");
-        fs::write(root.path().join("sma.py"), "class Sma:\n    pass\n").expect("a file");
-        let own = "format = 1\nentry = \"sma.py:Sma\"\nengine = \">=0.1.0\"\npython = \"3.12\"\n";
-        fs::write(root.path().join(MANIFEST_FILE), own).expect("a manifest");
-        let draft = Draft::read(root.path(), None, None).expect("a draft");
-        assert_eq!(draft.entry().expect("its manifest's entry"), "sma.py:Sma");
-        let bundle = draft.bundle("3.99").expect("a bundle");
-        assert_eq!(bundle.manifest().entry().to_string(), "sma.py:Sma");
-        assert_eq!(bundle.manifest().python().to_string(), "3.12");
-        let error =
-            Draft::read(root.path(), Some("sma.py:Sma"), None).expect_err("an entry beside it");
-        assert!(
-            error.to_string().contains("leave out --entry and --params"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_strategy_without_a_manifest_needs_an_entry_that_names_its_file() {
-        let root = tempfile::tempdir().expect("a directory");
-        let file = root.path().join("sma.py");
-        fs::write(&file, "class Sma:\n    pass\n").expect("a file");
-        let error = Draft::read(&file, None, None).expect_err("no entry");
-        assert!(
-            error
-                .to_string()
-                .starts_with("--entry must name the strategy, as in --entry sma.py:MyStrategy"),
-            "{error}"
-        );
-        let error = Draft::read(&file, Some("other.py:Sma"), None).expect_err("another file");
-        assert!(error.to_string().contains("other.py"), "{error}");
-        let error = Draft::read(&file, Some("sma:Sma"), None).expect_err("no file");
-        assert!(
-            error.to_string().starts_with("--entry: invalid entry"),
-            "{error}"
-        );
-        let draft = Draft::read(&file, Some("sma.py:Sma"), Some("fast=2")).expect("a draft");
-        assert_eq!(draft.entry().expect("the flag's entry"), "sma.py:Sma");
-        let bundle = draft.bundle("3.12").expect("a bundle");
-        assert_eq!(bundle.manifest().python().to_string(), "3.12");
-        assert_eq!(
-            bundle.manifest().engine().to_string(),
-            format!("=={ENGINE_VERSION}")
-        );
-    }
-}
+mod tests;

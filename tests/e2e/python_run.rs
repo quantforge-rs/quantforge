@@ -75,15 +75,27 @@ fn strategy_args() -> Vec<String> {
     .to_vec()
 }
 
+/// What the preview of a Python strategy's live run adds on a system where
+/// its worker has no sandbox, which is every system but Linux: known before
+/// a worker starts, and so said before the operator confirms.
+const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this system: the \
+     strategy reaches what its user reaches, which can include the exchange credentials; trade \
+     live only with a strategy you trust with the account";
+
 /// What `trade run --mode live` prints without `--yes` where no terminal
-/// asks: the run it would start, of the strategy `named`, sent to `url`.
-fn preview(named: &str, url: &str, note: &[&str]) -> Vec<String> {
+/// asks: the run it would start, of the strategy `named`, sent to `url`,
+/// with the notes of the flags given and, for a Python strategy, of a
+/// system without a sandbox.
+fn preview(named: &str, url: &str, note: &[&str], python: bool) -> Vec<String> {
     let mut lines = vec![
         "refusing to start live trading without --yes".to_string(),
         format!("would run strategy {named} on binance_spot BTCUSDT 1m"),
         format!("with REAL orders via {url}"),
     ];
     lines.extend(note.iter().map(ToString::to_string));
+    if python && !cfg!(target_os = "linux") {
+        lines.push(UNGUARDED.to_string());
+    }
     lines.push("re-run with --yes to confirm, or use --mode dry-run".to_string());
     lines
 }
@@ -109,9 +121,11 @@ fn market() -> MarketId {
 
 /// The confirmation of a live run is the one the built-in strategy's run
 /// passes, line for line but for the strategy's name, which is the entry
-/// its run would be recorded under. Without `--yes`, where no terminal
-/// asks, it is the preview and exit status 0: no worker is started, nothing
-/// is asked of the exchange, and no run is recorded.
+/// its run would be recorded under, and for one note more where the
+/// strategy's worker has no sandbox, which the built-in strategy has no
+/// need of. Without `--yes`, where no terminal asks, it is the preview and
+/// exit status 0: no worker is started, nothing is asked of the exchange,
+/// and no run is recorded.
 #[test]
 fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategys_is() {
     const PRODUCTION: &str = "https://api.binance.com/";
@@ -156,31 +170,36 @@ fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategy
         // same lines, the one naming `sma_cross` and the other the entry.
         assert_eq!(
             run(NOWHERE, &[], &[], credentials),
-            preview("sma_cross", NOWHERE, &[])
+            preview("sma_cross", NOWHERE, &[], false)
         );
         assert_eq!(
             run(NOWHERE, &of_the_goldens, &[], credentials),
-            preview(ENTRY, NOWHERE, &[])
+            preview(ENTRY, NOWHERE, &[], true)
         );
     }
     assert_eq!(
         run(NOWHERE, &["--strategy", bundled], &[], false),
-        preview("mine.py:Mine", NOWHERE, &[])
+        preview("mine.py:Mine", NOWHERE, &[], true)
     );
-    // What the built-in strategy's preview adds, a Python strategy's adds:
-    // the note of an order on the first loop, and the mark of a production
-    // endpoint, which is never contacted.
+    // What the built-in strategy's preview adds, a Python strategy's adds,
+    // before its own note: the note of an order on the first loop, and the
+    // mark of a production endpoint, which is never contacted.
     assert_eq!(
         run(NOWHERE, &of_the_goldens, &["--bootstrap-enter"], false),
-        preview(ENTRY, NOWHERE, &[NOTE])
+        preview(ENTRY, NOWHERE, &[NOTE], true)
     );
     assert_eq!(
         run(PRODUCTION, &of_the_goldens, &[], false),
-        preview(ENTRY, &format!("{PRODUCTION} (PRODUCTION)"), &[])
+        preview(ENTRY, &format!("{PRODUCTION} (PRODUCTION)"), &[], true)
     );
     assert_eq!(
         run(PRODUCTION, &[], &[], false),
-        preview("sma_cross", &format!("{PRODUCTION} (PRODUCTION)"), &[])
+        preview(
+            "sma_cross",
+            &format!("{PRODUCTION} (PRODUCTION)"),
+            &[],
+            false
+        )
     );
 
     // Nothing was started and nothing recorded.

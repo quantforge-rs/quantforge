@@ -27,8 +27,8 @@ pub use record::FillJournal;
 
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity, RunJournalStore,
-    RunStatus, RunStrategy, SignedConnectors, Strategy, now_utc_ms,
+    BotRunState, CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity,
+    RunJournalStore, RunStatus, RunStrategy, SignedConnectors, Strategy, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
@@ -125,12 +125,15 @@ impl<'a> LiveTradeEngine<'a> {
     /// as `trade run` does.
     ///
     /// A run that fails, by its strategy, its exchange or its store, ends
-    /// where it stands, recorded as failed in the failure's words. The
-    /// engine sends nothing more for it, and never an exit to flatten what
-    /// it holds: a live run that fails with a position open says so in a
-    /// warning that names the run and the quantity, and the position stays,
-    /// at the venue and in the run's record, until it is sold (`trade
-    /// close`) or the run is resumed.
+    /// where it stands, recorded as failed in the failure's words: from its
+    /// first request on, the market's rules, whatever fails is the run's
+    /// failure. The engine sends nothing more for it, and never an exit to
+    /// flatten what it holds: a live run that fails with a position open
+    /// says so in a warning that names the run, the quantity and the
+    /// command that sells it, and the position stays, at the venue and in
+    /// the run's record, until it is sold (`trade close`) or the run is
+    /// resumed. A run that is refused before it is created or taken up, by
+    /// a resume check, is left as it was.
     pub async fn run_with_strategy(
         &self,
         cfg: &LiveTradeConfig,
@@ -138,24 +141,8 @@ impl<'a> LiveTradeEngine<'a> {
     ) -> Result<LiveTradeSummary, EngineError> {
         let mut summary = LiveTradeSummary::default();
         let mut run_state = self.load_or_create_run_state(cfg)?;
-        let rules = self
-            .market_data
-            .fetch_symbol_rules(&cfg.market.symbol)
-            .await?;
-        if rules.effective_market_step_size().is_none() {
-            warn!(
-                symbol = %cfg.market.symbol,
-                "exchange reported no lot-size step; quantity rounding is disabled"
-            );
-        }
-        if rules.min_notional.is_none() {
-            warn!(
-                symbol = %cfg.market.symbol,
-                "exchange reported no min-notional rule; the notional pre-trade check is disabled"
-            );
-        }
         let result = self
-            .run_inner(cfg, &rules, &mut run_state, strategy, &mut summary)
+            .run_from_rules(cfg, &mut run_state, strategy, &mut summary)
             .await;
 
         match result {
@@ -190,12 +177,43 @@ impl<'a> LiveTradeEngine<'a> {
                         symbol = %cfg.market.symbol,
                         position_qty = %run_state.position.qty,
                         "the run failed with a position open, and sends no further order: the \
-                         position stays as it is until `trade close` sells it or the run is \
-                         resumed"
+                         position stays as it is until `trade close --symbol {} --run-id {}` \
+                         sells it or the run is resumed",
+                        cfg.market.symbol,
+                        run_state.run_id
                     );
                 }
                 Err(err)
             }
         }
+    }
+
+    /// The run from its first request on: the market's rules, then the
+    /// loop. A failure here, the rules' among them, is the run's.
+    async fn run_from_rules(
+        &self,
+        cfg: &LiveTradeConfig,
+        run_state: &mut BotRunState,
+        strategy: &mut dyn Strategy,
+        summary: &mut LiveTradeSummary,
+    ) -> Result<(), EngineError> {
+        let rules = self
+            .market_data
+            .fetch_symbol_rules(&cfg.market.symbol)
+            .await?;
+        if rules.effective_market_step_size().is_none() {
+            warn!(
+                symbol = %cfg.market.symbol,
+                "exchange reported no lot-size step; quantity rounding is disabled"
+            );
+        }
+        if rules.min_notional.is_none() {
+            warn!(
+                symbol = %cfg.market.symbol,
+                "exchange reported no min-notional rule; the notional pre-trade check is disabled"
+            );
+        }
+        self.run_inner(cfg, &rules, run_state, strategy, summary)
+            .await
     }
 }

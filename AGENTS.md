@@ -309,11 +309,14 @@ Never weaken any of these.
     never handed a credential.** `--mode live` beside `--strategy` passes
     the gates of rail 2 before anything of the strategy starts, and the
     engine in the command sends every order; a dry run's engine is handed
-    no signed connectors. Where the worker's sandbox does not hold, a live
-    run warns before it trades.
+    no signed connectors. The strategy is read once, so what the gate
+    names is what runs. Where the worker has no sandbox, the gate says so
+    where that is known before a worker starts, and the run warns before
+    it trades.
 12. **A failed live run sends nothing more**, an exit least of all: what it
-    holds stays recorded, with a warning that names the run and the
-    quantity, for `trade close` to sell or a resumed run to take up.
+    holds stays recorded, from the run's first request on, with a warning
+    that names the run, the quantity and the `trade close --run-id` that
+    sells it, or for a resumed run to take up.
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:

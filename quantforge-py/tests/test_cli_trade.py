@@ -1712,11 +1712,26 @@ UNGUARDED = (
     "the account"
 )
 
-# What the engine says of a live run that failed with a position open.
-HOLDS = (
-    "the run failed with a position open, and sends no further order: the position stays as it "
-    "is until `trade close` sells it or the run is resumed"
+# What a live run's preview and question add for a Python strategy where
+# its worker has no sandbox, which is known before one starts: on any
+# system but Linux.
+NO_SANDBOX_HERE = sys.platform != "linux"
+UNGUARDED_NOTE = (
+    "note: the strategy's worker is not sandboxed on this system: the strategy reaches what its "
+    "user reaches, which can include the exchange credentials; trade live only with a strategy "
+    "you trust with the account"
 )
+
+
+def holds(run_id: str, symbol: str = "BTCUSDT") -> str:
+    """What the engine says of a live run that failed with a position open:
+    that nothing more is sent, and the command that sells what it holds,
+    which names the run by its ID."""
+    return (
+        "the run failed with a position open, and sends no further order: the position stays "
+        f"as it is until `trade close --symbol {symbol} --run-id {run_id}` sells it or the run "
+        "is resumed"
+    )
 
 FLAT = dict(qty="0", entry_price=None, entry_time_ms=None, entry_order_id=None)
 
@@ -1765,10 +1780,15 @@ def test_the_gates_of_a_live_run_are_the_built_in_strategys_for_a_python_strateg
                 "re-run with --yes to confirm, or use --mode dry-run",
             ]
             # The same lines, the strategy named by the entry its run would
-            # be recorded under.
-            assert ours.stdout == theirs.stdout.replace(
+            # be recorded under; and, where a worker has no sandbox, one
+            # note more before the last, which the built-in strategy, with
+            # no worker, has no need of.
+            expected = theirs.stdout.replace(
                 "strategy sma_cross on", "strategy strategy.py:Hold on"
-            )
+            ).splitlines()
+            if NO_SANDBOX_HERE:
+                expected.insert(-1, UNGUARDED_NOTE)
+            assert ours.stdout.splitlines() == expected
         # Confirmed, and without credentials: the built-in strategy's
         # refusal, word for word, before a worker is started.
         for arguments, python in ((flags, None), ([], False)):
@@ -1782,11 +1802,12 @@ def test_the_gates_of_a_live_run_are_the_built_in_strategys_for_a_python_strateg
     assert place.sql("SELECT count(*) FROM bot_runs") == [["0"]]
 
 
-def at_a_terminal(place, tmp_path, exchange, arguments, answer: str):
+def at_a_terminal(place, tmp_path, exchange, arguments, answer: str, meanwhile=None):
     """`quantforge trade run --symbol BTCUSDT` with `arguments`, run at a
     terminal of the test's own with the exchange's credentials, and its
-    question answered with `answer`: what the terminal showed, line by
-    line, how the command ended, and what it failed with."""
+    question answered with `answer`, once `meanwhile` has been called, if
+    it is given, while the question waits: what the terminal showed, line
+    by line, how the command ended, and what it failed with."""
     import pty
     import select
     import termios
@@ -1841,6 +1862,8 @@ def at_a_terminal(place, tmp_path, exchange, arguments, answer: str):
                 break
             shown += chunk
             if not answered and shown.endswith(b"anything else aborts: "):
+                if meanwhile is not None:
+                    meanwhile()
                 os.write(master, answer.encode() + b"\n")
                 answered = True
         status = process.wait(WITHIN)
@@ -1865,11 +1888,16 @@ def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_o
     with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
 
         def question(name: str) -> list[str]:
-            return [
+            asked = [
                 "about to start live trading:",
                 f"strategy {name} on binance_spot BTCUSDT 1m",
                 f"REAL orders via {exchange.base_url}",
             ]
+            # A Python strategy is named by its file and class; where its
+            # worker has no sandbox, the question says so before it asks.
+            if ":" in name and NO_SANDBOX_HERE:
+                asked.append(UNGUARDED_NOTE)
+            return asked
 
         # Anything but a typed yes aborts, for either strategy alike, with
         # nothing sent and nothing started.
@@ -1894,12 +1922,52 @@ def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_o
             place, tmp_path, exchange, [*python, *ran, "asked"], "yes"
         )
         assert (status, errors) == (0, "")
-        assert lines[:3] == question("strategy.py:Hold")
-        assert lines[3].startswith(asks + "runtime: python "), lines
+        asked = question("strategy.py:Hold")
+        assert lines[: len(asked)] == asked
+        assert lines[len(asked)].startswith(asks + "runtime: python "), lines
         assert "strategy: strategy.py:Hold" in lines and "run_id: asked" in lines, lines
-    for run_id in ("built-in", "asked"):
+
+        # What is confirmed is what runs. A directory is read before the
+        # question is asked, its own manifest with it; while the question
+        # waits, another strategy takes its place there, under a manifest
+        # that names it. The run a typed yes starts is the one the question
+        # named, of the files as they were read.
+        bundled = tmp_path / "bundled"
+        bundled.mkdir()
+        (bundled / "strategy.py").write_bytes(jobs.strategy_file(HOLD))
+        (bundled / "quantforge.toml").write_bytes(jobs.manifest("strategy.py:Hold"))
+        confirmed = jobs.code_hash(
+            jobs.canonical_tar(
+                {name: (bundled / name).read_bytes() for name in ("quantforge.toml", "strategy.py")}
+            )
+        )
+
+        def replaced():
+            other = HOLD.replace("class Hold", "class Other")
+            (bundled / "other.py").write_bytes(jobs.strategy_file(other))
+            (bundled / "quantforge.toml").write_bytes(jobs.manifest("other.py:Other"))
+
+        lines, status, errors = at_a_terminal(
+            place,
+            tmp_path,
+            exchange,
+            ["--strategy", str(bundled), "--python", sys.executable, *ran, "confirmed"],
+            "yes",
+            meanwhile=replaced,
+        )
+        assert (status, errors) == (0, "")
+        assert (bundled / "other.py").exists(), "the directory was changed while it waited"
+        assert lines[: len(asked)] == asked
+        assert "strategy: strategy.py:Hold" in lines and "run_id: confirmed" in lines, lines
+        (bundle,) = [line for line in lines if line.startswith("bundle: ")]
+        assert bundle.split()[1] == confirmed
+    for run_id in ("built-in", "asked", "confirmed"):
         state = journal(place, run_id).run["state"]
         assert (state["execution_mode"], state["status"]) == ("Live", "Stopped")
+    assert journal(place, "confirmed").strategy == (
+        "strategy.py:Hold",
+        {"kind": "python", "entry": "strategy.py:Hold", "params": {}, "code_hash": confirmed},
+    )
 
 
 def test_a_live_run_says_where_its_workers_sandbox_does_not_hold_and_a_dry_run_does_not(
@@ -2161,9 +2229,11 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
         signed = [(call.method, call.path) for call in exchange.calls if call.key is not None]
         assert signed == [("POST", "/api/v3/order")] and account.refused == []
         held = Decimal(buy["executedQty"]) - Decimal(buy["fills"][0]["commission"])
-        # It says what it holds, once: the run, the market and the quantity.
+        # It says what it holds, once: the run, the market and the quantity,
+        # and the command that sells it, which names the run by its ID.
         (line,) = warned(ran, "position open")
-        for part in (HOLDS, "run_id=fragile", "symbol=BTCUSDT", f"position_qty={text(held)}"):
+        said_of_it = (holds("fragile"), "run_id=fragile", "symbol=BTCUSDT")
+        for part in (*said_of_it, f"position_qty={text(held)}"):
             assert part in line, (part, line)
 
         # The journal is whole: the run failed, in the strategy's words,
@@ -2200,8 +2270,9 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
         assert len(exchange.calls) == before
         assert journal(place, "fragile", made=("qf-entry-",)).run == failed.run
 
-        # `trade close` sells what the run holds. The run is found by its
-        # strategy's entry, the name it was recorded under: the built-in
+        # `trade close` sells what the run holds. Named by its strategy's
+        # entry, the name it was recorded under, the run is found while it
+        # is the latest of that strategy on the market: the built-in
         # strategy's name, which is the default, finds none.
         def close(*arguments):
             return jobs.commanded(
@@ -2232,7 +2303,26 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
             "No order sent. Re-run with --yes to execute the market sell.",
         ]
         assert len(account.orders) == 1
-        closed_run = close("--strategy-name", entry, "--yes")
+        # A run of the strategy started since, a dry run of the mended one,
+        # is the latest from then on: the entry names that run, which holds
+        # nothing an exchange knows of, and the close by it is refused. The
+        # position of the run that failed is still where it was.
+        later = jobs.traded(
+            place, scratch(tmp_path), exchange, *flags, "--max-loops", "1", "--run-id", "later"
+        )
+        assert later.returncode == 0, later.stderr
+        shadowed = close("--strategy-name", entry, "--yes")
+        assert shadowed.returncode == 1 and shadowed.stderr == (
+            "Error: run later was recorded in dry-run mode; its position is synthetic and there "
+            "is nothing to close on the exchange\n"
+        )
+        assert len(account.orders) == 1
+        # By its ID, as the warning wrote the command out, the run that
+        # failed is the one closed: looked at first, then sold.
+        by_id = ("--run-id", "fragile")
+        assert close(*by_id).stdout.splitlines() == looked.stdout.splitlines()
+        assert len(account.orders) == 1
+        closed_run = close(*by_id, "--yes")
         assert closed_run.returncode == 0, closed_run.stderr
         _, sell = account.orders
         assert (sell["side"], Decimal(sell["executedQty"])) == ("SELL", sold)
@@ -2241,7 +2331,8 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
         newest = exchange.newest("BTCUSDT")
         assert sell["fills"][0]["price"] == newest[4]
 
-        # And `monitor status` finds the run by the same name.
+        # And `monitor status` finds the run by its strategy's entry: the
+        # close made it the latest again.
         status = jobs.commanded(
             place,
             exchange,
@@ -2461,10 +2552,37 @@ def on_the_testnet(place, tmp_path, keys: Keys, *arguments, within: int = 40):
             timeout=within,
         )
     except subprocess.TimeoutExpired:
-        pass
-    # Raised out here, with no frame of the run beneath it and none of what
-    # the run was given.
-    raise AssertionError(f"`quantforge {' '.join(arguments[:2])}` went on for {within} s")
+        failed = f"went on for {within} s"
+    except Exception as failure:
+        # A command that could not be started, or whose output could not be
+        # read: whatever it is, the frames it was raised through hold the
+        # environment the command was given.
+        failed = f"could not be run: {type(failure).__name__}"
+    # Raised out here, with no frame of the run beneath it, nothing of what
+    # the run was given, and no failure it could be traced back to.
+    raise AssertionError(f"`quantforge {' '.join(arguments[:2])}` {failed}")
+
+
+@contextlib.contextmanager
+def sold_if_it_fails(place, tmp_path, keys: Keys, run_id: str):
+    """A stretch of a testnet test in which run `run_id` may hold what it
+    bought. A test that fails there would leave the position open on the
+    account, with nothing to say which run holds it: instead the run is
+    closed by its ID, as its operator would close it, and the failure is
+    told what that close answered."""
+    try:
+        yield
+    except Exception as failure:
+        closed = on_the_testnet(
+            place, tmp_path, keys, "trade", "close", *ONE_SECOND, "--run-id", run_id, "--yes"
+        )
+        answered = keys.hidden((closed.stdout + closed.stderr).strip()) or "nothing"
+        failure.add_note(
+            f"run {run_id} may have held a position on the testnet when this failed: "
+            f"`trade close --run-id {run_id} --yes` ended with status {closed.returncode} and "
+            f"answered {answered!r}"
+        )
+        raise
 
 
 def status_on_the_testnet(place, tmp_path, keys: Keys, entry: str) -> dict:
@@ -2513,6 +2631,55 @@ def run_on_the_testnet(
     return ran
 
 
+def test_a_testnet_command_that_fails_to_run_shows_nothing_of_its_keys(tmp_path, monkeypatch):
+    # A report that shows the names of each frame a failure was raised
+    # through, as pytest's does when asked, shows whatever those frames
+    # hold. The command's environment is in the frames of the run itself,
+    # so a failure there is not let through: what is raised has no frame of
+    # the run beneath it and no failure behind it.
+    keys = Keys("the-key-of-an-account", "the-secret-of-an-account")
+    place = stores.Place.sqlite(tmp_path)
+
+    def shown(failure) -> str:
+        """Everything a report with every frame's names would show."""
+        said, behind = [str(failure), repr(failure)], failure
+        while behind is not None:
+            frame = behind.__traceback__
+            while frame is not None:
+                said.extend(repr(value) for value in frame.tb_frame.f_locals.values())
+                frame = frame.tb_next
+            behind = behind.__cause__ or behind.__context__
+        return "\n".join(said)
+
+    for raised in (
+        PermissionError(13, "Permission denied"),
+        subprocess.TimeoutExpired("quantforge", 40),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+    ):
+
+        def failing(*arguments, raised=raised, **given):
+            # As the run itself holds it when it fails.
+            environment = dict(given["env"])
+            assert "the-secret-of-an-account" in environment.values()
+            raise raised
+
+        monkeypatch.setattr(subprocess, "run", failing)
+        with pytest.raises(AssertionError) as caught:
+            on_the_testnet(place, tmp_path, keys, "monitor", "status", "--symbol", "BTCUSDT")
+        failure = caught.value
+        assert failure.__cause__ is None and failure.__context__ is None, raised
+        assert "`quantforge monitor status` " in str(failure), failure
+        everything = shown(failure)
+        assert "the-key-of-an-account" not in everything, raised
+        assert "the-secret-of-an-account" not in everything, raised
+    # And the keys themselves are shown as what they are, never as their
+    # values.
+    assert repr(keys) == "<the testnet keys>"
+    assert keys.hidden("the-key-of-an-account the-secret-of-an-account") == (
+        "<the key> <the secret>"
+    )
+
+
 def filled(order: dict) -> Decimal:
     """What the exchange says it executed of an order the journal holds,
     which it filled whole."""
@@ -2547,11 +2714,13 @@ def test_a_testnet_session_of_a_python_strategy_places_an_order_and_closes_it(pl
     keys = keys_of_the_testnet()
     entry = "strategy.py:RoundTrip"
     open_before = status_on_the_testnet(place, tmp_path, keys, entry)["open_orders"]
-    ran = run_on_the_testnet(
-        place, tmp_path, keys, ENTERS_AND_LEAVES, "RoundTrip", "testnet", loops=8
-    )
-    printed = said(ran)
-    assert (printed["submitted_orders"], printed["closed_trades"]) == ("2", "1"), ran.stdout
+    # The run buys and sells: one that fails between the two is closed.
+    with sold_if_it_fails(place, tmp_path, keys, "testnet"):
+        ran = run_on_the_testnet(
+            place, tmp_path, keys, ENTERS_AND_LEAVES, "RoundTrip", "testnet", loops=8
+        )
+        printed = said(ran)
+        assert (printed["submitted_orders"], printed["closed_trades"]) == ("2", "1"), ran.stdout
     assert printed["strategy"] == entry
 
     # The journal holds the entry and the exit as the testnet answered
@@ -2605,26 +2774,31 @@ def test_a_testnet_position_a_python_strategy_left_is_sold_by_trade_close(place,
     entry = "strategy.py:Enters"
     named = [*ONE_SECOND, "--strategy-name", entry]
     open_before = status_on_the_testnet(place, tmp_path, keys, entry)["open_orders"]
-    ran = run_on_the_testnet(place, tmp_path, keys, ENTERS_AND_HOLDS, "Enters", "held", loops=4)
-    assert said(ran)["submitted_orders"] == "1", ran.stdout
-    # The run stopped holding what it bought.
-    held = journal(place, "held", made=("qf-entry-",))
-    (buy,) = held.orders
-    position = held.run["state"]["position"]
-    assert Decimal(0) < Decimal(position["qty"]) <= filled(buy)
-    assert position["entry_order_id"] == buy["order_id"]
+    # From its buy to the close below the run holds a position: a failure
+    # anywhere between the two closes it by its ID.
+    with sold_if_it_fails(place, tmp_path, keys, "held"):
+        ran = run_on_the_testnet(
+            place, tmp_path, keys, ENTERS_AND_HOLDS, "Enters", "held", loops=4
+        )
+        assert said(ran)["submitted_orders"] == "1", ran.stdout
+        # The run stopped holding what it bought.
+        held = journal(place, "held", made=("qf-entry-",))
+        (buy,) = held.orders
+        position = held.run["state"]["position"]
+        assert Decimal(0) < Decimal(position["qty"]) <= filled(buy)
+        assert position["entry_order_id"] == buy["order_id"]
 
-    # `trade close` finds the run by its strategy's entry: looked at
-    # first, then sold.
-    looked = on_the_testnet(place, tmp_path, keys, "trade", "close", *named)
-    assert looked.returncode == 0, keys.hidden(looked.stderr)
-    assert looked.stdout.splitlines()[0] == "run_id: held"
-    assert looked.stdout.splitlines()[2:] == [
-        "No order sent. Re-run with --yes to execute the market sell."
-    ]
-    assert len(journal(place, "held", made=("qf-entry-",)).orders) == 1
-    closed_run = on_the_testnet(place, tmp_path, keys, "trade", "close", *named, "--yes")
-    assert closed_run.returncode == 0, keys.hidden(closed_run.stdout + closed_run.stderr)
+        # `trade close` finds the run by its strategy's entry, of which it
+        # is the latest run here: looked at first, then sold.
+        looked = on_the_testnet(place, tmp_path, keys, "trade", "close", *named)
+        assert looked.returncode == 0, keys.hidden(looked.stderr)
+        assert looked.stdout.splitlines()[0] == "run_id: held"
+        assert looked.stdout.splitlines()[2:] == [
+            "No order sent. Re-run with --yes to execute the market sell."
+        ]
+        assert len(journal(place, "held", made=("qf-entry-",)).orders) == 1
+        closed_run = on_the_testnet(place, tmp_path, keys, "trade", "close", *named, "--yes")
+        assert closed_run.returncode == 0, keys.hidden(closed_run.stdout + closed_run.stderr)
 
     after = journal(place, "held", made=("qf-entry-", "manual-close-"))
     _, sell = after.orders
@@ -2662,7 +2836,8 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
     # for word, and so is how its preview names the strategy.
     for quoted in (
         f"`{UNGUARDED}`",
-        f"``{HOLDS}``",
+        f"`{UNGUARDED_NOTE}`",
+        f"``{holds('<run id>', '<symbol>')}``",
         "`would run strategy sma_cross.py:SmaCross on binance_spot BTCUSDT 1m`",
     ):
         assert quoted in said, quoted
@@ -2671,8 +2846,9 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
     for text in (said, configured):
         assert "dry-run only" not in text and "--mode live with --strategy" not in text
     # And the page's own run of the command line is one the command takes:
-    # every flag it names is a flag of `trade run`, and the close it shows
-    # of a failed run's position is one `trade close` takes.
+    # every flag it names is a flag of `trade run`, and the close the
+    # warning writes out of a failed run's position is one `trade close`
+    # takes.
     shown = (
         "quantforge trade run --symbol BTCUSDT --python .venv/bin/python \\ --strategy "
         "sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50"
@@ -2681,8 +2857,6 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
     helped = stores.quantforge("trade", "run", "--help", cwd=tmp_path).stdout
     for flag in ("--symbol", "--python", "--strategy", "--entry", "--params", "--mode"):
         assert f"{flag} <" in helped, flag
-    close = "quantforge trade close --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross --yes"
-    assert f"`{close}`" in said
     helped = stores.quantforge("trade", "close", "--help", cwd=tmp_path).stdout
-    for flag in ("--symbol <", "--strategy-name <", "--yes"):
+    for flag in ("--symbol <", "--run-id <", "--strategy-name <", "--yes"):
         assert flag in helped, flag

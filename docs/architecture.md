@@ -56,7 +56,9 @@ src/
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
 │   ├── signals.rs              Ctrl-C and SIGTERM, counted from before a command's first request into the Interrupts its engine checks
 │   ├── storage_args.rs         the global storage flags, where each value came from, their redaction, and tests
-│   ├── strategy.rs             --strategy, --entry and --params made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
+│   ├── strategy.rs             --strategy, --entry and --params read once and made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
+│   ├── strategy/               its unit tests, beside it for the line budget
+│   │   └── tests.rs            the manifest written from the flags, every value read back, and a strategy bundled as it was read, whatever becomes of its path
 │   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── data/                   market-data commands

@@ -353,17 +353,20 @@ fails naming the order, which its journal then does not hold: reconcile it with
 `monitor status` before resuming the run.
 
 A run that fails sends nothing more, and never an exit of its own. A live
-run that fails with a position open says so, naming the run and the
-quantity: the position stays at the exchange and in the run's record until
-`trade close` sells it or `--run-id` takes the run up again. For a Python
-strategy that is a callback that raises or a worker that stops, as much as
-an exchange that refuses; and a strategy that was mended is another bundle,
-which its old run refuses: close that run, and start a new one.
+run that fails with a position open says so, naming the run, the quantity
+and the command that sells it: the position stays at the exchange and in
+the run's record until `trade close --run-id` sells it, by the run's ID, or
+`trade run --run-id` takes the run up again. For a Python strategy that is
+a callback that raises or a worker that stops, as much as an exchange that
+refuses; and a strategy that was mended is another bundle, which its old
+run refuses: close that run, and start a new one.
 
-A Python strategy's worker is sandboxed on Linux. Where it is not, as on
-macOS and Windows, a live run warns that the strategy reaches what its user
-reaches, the exchange credentials among it: trade live there only with a
-strategy you trust with the account
+A Python strategy is read once, as the command starts: what a live run's
+confirmation names is what runs. Its worker is sandboxed on Linux. Where it
+is not, as on macOS and Windows, the preview and the question say so before
+you confirm, and the run warns again as it starts: the strategy reaches
+what its user reaches, the exchange credentials among it, so trade live
+there only with a strategy you trust with the account
 ([python-worker.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#live-mode)).
 
 ### 👀 Monitor and intervene

@@ -87,6 +87,15 @@ impl fmt::Display for Posture {
     }
 }
 
+/// Whether a worker's sandbox exists on this system at all: the guard of
+/// the network and the guard of the files are Linux's, where the kernel
+/// then decides, as a worker starts, whether each holds
+/// ([`Posture`]). Anywhere else no worker has either, whatever it is asked,
+/// which a host can say before it starts one.
+pub const fn sandbox_exists() -> bool {
+    cfg!(target_os = "linux")
+}
+
 /// The limits a worker puts on itself, where its operating system has them:
 /// each `None` where its job has no such limit.
 #[derive(Clone, Copy, Debug)]

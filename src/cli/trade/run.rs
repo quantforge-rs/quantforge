@@ -15,6 +15,7 @@ use crate::cli::signals;
 use crate::cli::strategy::{Draft, STRATEGY_HEADING, check_python, python_without_strategy};
 use anyhow::{Context, Result};
 use clap::{ArgMatches, Args};
+use quantforge::server::sandbox_exists;
 use quantforge::{
     LiveTradeConfig, LiveTradeEngine, RunStrategy, Strategy, exchange, ms_to_rfc3339,
 };
@@ -22,6 +23,15 @@ use std::time::Duration;
 use tracing::warn;
 
 use super::session;
+
+/// What the preview and the question of a live run add for a Python
+/// strategy on a system where its worker has no sandbox. That much is known
+/// before any worker starts, so it is said before the operator confirms;
+/// what a worker on Linux enforces is known once it has started, and warned
+/// of then (`session`).
+const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this system: the \
+     strategy reaches what its user reaches, which can include the exchange credentials; trade \
+     live only with a strategy you trust with the account";
 
 /// The strategy a run drives, settled before the store or the exchange is
 /// asked anything: the built-in one built, or a Python one read and
@@ -140,13 +150,14 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
             // strategy's own, or a Python strategy's entry.
             let strategy_name = match &chosen {
                 Chosen::BuiltIn(_) => builtin.strategy_name().to_string(),
-                Chosen::Python(draft) => draft.entry()?,
+                Chosen::Python(draft) => draft.entry().to_string(),
             };
             let url_note = if market_data.is_production() {
                 " (PRODUCTION)"
             } else {
                 ""
             };
+            let unguarded = matches!(chosen, Chosen::Python(_)) && !sandbox_exists();
             let interactive = context::is_interactive();
             if !interactive {
                 println!("refusing to start live trading without --yes");
@@ -157,6 +168,9 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
                 println!("with REAL orders via {}{}", display_url(base_url), url_note);
                 if args.bootstrap_enter {
                     println!("note: --bootstrap-enter may place an order on the first loop");
+                }
+                if unguarded {
+                    println!("{UNGUARDED}");
                 }
                 println!("re-run with --yes to confirm, or use --mode dry-run");
                 return Ok(());
@@ -169,6 +183,9 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
             println!("REAL orders via {}{}", display_url(base_url), url_note);
             if args.bootstrap_enter {
                 println!("note: --bootstrap-enter may place an order on the first loop");
+            }
+            if unguarded {
+                println!("{UNGUARDED}");
             }
             if !context::prompt_confirmation("type 'yes' to confirm, anything else aborts: ")? {
                 println!("aborted; no orders sent");
