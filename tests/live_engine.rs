@@ -2328,20 +2328,17 @@ async fn a_live_order_whose_position_the_store_refuses_fails_the_run_naming_the_
     assert_eq!(state.status, RunStatus::Running);
 }
 
-/// What this thread logs for as long as this lives, an event a line,
-/// without colour or time: what an engine warns of, in a test whose runtime
-/// keeps to the thread.
-struct Logged {
-    lines: Lines,
-    _logging: tracing::subscriber::DefaultGuard,
+thread_local! {
+    /// What this thread has logged since the process's subscriber was set.
+    static LINES: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-#[derive(Clone, Default)]
-struct Lines(std::sync::Arc<Mutex<Vec<u8>>>);
+/// Writes an event into the buffer of the thread that logged it.
+struct Lines;
 
 impl std::io::Write for Lines {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(bytes);
+        LINES.with(|lines| lines.borrow_mut().extend_from_slice(bytes));
         Ok(bytes.len())
     }
 
@@ -2350,30 +2347,43 @@ impl std::io::Write for Lines {
     }
 }
 
-impl tracing_subscriber::fmt::MakeWriter<'_> for Lines {
-    type Writer = Lines;
-
-    fn make_writer(&self) -> Lines {
-        self.clone()
-    }
+/// What this thread logs from here on, an event a line, without colour or
+/// time: what an engine warns of, in a test whose runtime keeps to the
+/// thread.
+///
+/// The subscriber is the process's, set once, and every thread writes into
+/// a buffer of its own. One set for this thread alone loses events:
+/// `tracing` asks once per callsite whether anybody listens, and while one
+/// subscriber is registered it asks the thread that reaches the callsite
+/// first, then keeps the answer for every thread. Where another test's
+/// thread got to a warning first, the answer was no, and this thread's
+/// warning was never written.
+struct Logged {
+    from: usize,
 }
 
 impl Logged {
     fn start() -> Self {
-        let lines = Lines::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(lines.clone())
-            .with_ansi(false)
-            .without_time()
-            .finish();
+        static SET: std::sync::Once = std::sync::Once::new();
+        SET.call_once(|| {
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(|| Lines)
+                .with_ansi(false)
+                .without_time()
+                .finish();
+            tracing::subscriber::set_global_default(subscriber).expect("the only subscriber");
+            // A callsite that another thread reached between the
+            // subscriber's making and its setting was answered no: ask
+            // again for every one, now that the answer is the process's.
+            tracing::callsite::rebuild_interest_cache();
+        });
         Self {
-            lines,
-            _logging: tracing::subscriber::set_default(subscriber),
+            from: LINES.with(|lines| lines.borrow().len()),
         }
     }
 
     fn text(&self) -> String {
-        String::from_utf8(self.lines.0.lock().expect("lock").clone()).expect("text")
+        LINES.with(|lines| String::from_utf8(lines.borrow()[self.from..].to_vec()).expect("text"))
     }
 }
 
