@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, RestrictionStatus, Ruleset, RulesetAttr, RulesetCreatedAttr,
-    RulesetError, RulesetStatus, Scope, path_beneath_rules,
+    ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, RestrictionStatus, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetError, RulesetStatus, Scope, path_beneath_rules,
 };
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use seccompiler::{
@@ -141,6 +141,22 @@ const UNREADABLE: &[Refused] = &[refused!(SYS_clone3, When::Always)];
 /// memory or environment under `/proc`.
 pub(super) fn close_to_others() -> rustix::io::Result<()> {
     set_dumpable_behavior(DumpableBehavior::NotDumpable)
+}
+
+/// Whether this kernel has Landlock and this build a seccomp filter for its
+/// CPU, asked before any worker starts and with nothing restricted: a
+/// ruleset that the kernel must take is made and let go, which a kernel
+/// without Landlock, or with it switched off, refuses. A worker that
+/// starts where this says no reports a guard that does not hold. Where it
+/// says yes the worker still has the last word: a kernel can refuse a
+/// guard only as it is put on.
+pub(super) fn exists() -> bool {
+    let landlock = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))
+        .and_then(Ruleset::create)
+        .is_ok();
+    landlock && TargetArch::try_from(std::env::consts::ARCH).is_ok()
 }
 
 /// Every right in `scratch`, the rights to read and run what is in each

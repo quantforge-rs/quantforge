@@ -87,7 +87,7 @@ mod synthetic;
 
 pub use child::{WorkerError, run_worker, run_worker_with};
 pub use config::{Execution, PoolConfig, RunningWorker, WorkerLimits, WorkerMode, WorkerProgram};
-pub use isolation::{Guard, Posture, protect_server};
+pub use isolation::{Guard, Posture, protect_server, sandbox_exists};
 pub use pool::WorkerPool;
 pub use report::Reporter;
 pub use runtime::{

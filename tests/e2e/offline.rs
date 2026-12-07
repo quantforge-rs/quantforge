@@ -17,7 +17,7 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use quantforge::{
     BotRunState, ExchangeId, ExecutionMode, Interval, KeyFingerprint, MarketId, PositionState,
-    RunIdentity, RunJournalStore, RunStatus, Symbol, VenueAccountId, VenueOrderId,
+    RunIdentity, RunJournalStore, RunStatus, RunStrategy, Symbol, VenueAccountId, VenueOrderId,
 };
 use rust_decimal::Decimal;
 use std::str::FromStr;
@@ -239,6 +239,181 @@ fn live_entry_rejected_with_a_binance_error_body_fails_the_run(bed: &TestBed) {
     assert_eq!(state.position.qty, Decimal::ZERO);
 }
 
+// A live run that fails once it holds a position sends nothing more, an
+// exit least of all: the position stays as the venue filled it, the run is
+// recorded as failed with it, and a warning names the run, the quantity and
+// what sells it. Loop 1 buys; loop 2 finds its exchange failing.
+fn a_live_run_that_fails_with_a_position_open_holds_it_and_says_so(bed: &TestBed) {
+    let anchor = anchor_ms();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.klines_page(vec![
+        kline_row(anchor, "100.00000000"),
+        kline_row(anchor + 60_000, "100.00000000"),
+    ]);
+    scenario.klines_page(vec![kline_row(anchor + 120_000, "110.00000000")]);
+    scenario.klines_page(vec![]);
+    scenario.order_response(order_full_response(
+        "BUY",
+        1_001,
+        "0.01000000",
+        "100.00000000",
+        "10000.00000000",
+        "0.00001000",
+    ));
+    scenario.enqueue(
+        "GET",
+        "/api/v3/klines",
+        CannedResponse::api_error(
+            503,
+            -1001,
+            "Internal error; unable to process your request.",
+        ),
+    );
+    let mock = MockBinance::start(scenario);
+
+    // Without colour, so that a field reads `name=value`.
+    let output = trade_run_live(&mock, bed, "e2e-held-1", "warn")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("a run");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unable to process your request"),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let warned: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("the run failed with a position open"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        "WARN",
+        "the run failed with a position open, and sends no further order: the position stays \
+         as it is until `trade close --symbol BTCUSDT --run-id e2e-held-1` sells it or the run \
+         is resumed",
+        "run_id=e2e-held-1",
+        "symbol=BTCUSDT",
+        "position_qty=0.00999000",
+    ] {
+        assert!(warned[0].contains(said), "{said}: {}", warned[0]);
+    }
+    // No summary: the run did not run to its end.
+    assert!(!stdout.contains("run_id: "), "{stdout}");
+
+    // One order went out, the entry, and none after the failure.
+    let orders: Vec<_> = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+        .collect();
+    assert_eq!(orders.len(), 1);
+    assert!(orders[0].has_param("side", "BUY"));
+    let store = bed.store();
+    let state = store
+        .load_run_state("e2e-held-1")
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.00999").expect("decimal")
+    );
+    assert_eq!(state.position.entry_order_id, Some(venue_id(1_001)));
+    assert_eq!(
+        store
+            .list_order_events("e2e-held-1", 10)
+            .expect("events")
+            .len(),
+        1
+    );
+}
+
+// A dry run that fails the same way holds a position no exchange knows of:
+// it is recorded with the failed run, and no warning sends the operator to
+// sell what is not there.
+fn a_dry_run_that_fails_with_a_position_open_warns_of_nothing_to_sell(bed: &TestBed) {
+    let anchor = anchor_ms();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.klines_page(vec![
+        kline_row(anchor, "100.00000000"),
+        kline_row(anchor + 60_000, "100.00000000"),
+    ]);
+    scenario.klines_page(vec![kline_row(anchor + 120_000, "110.00000000")]);
+    scenario.klines_page(vec![]);
+    scenario.enqueue(
+        "GET",
+        "/api/v3/klines",
+        CannedResponse::api_error(
+            503,
+            -1001,
+            "Internal error; unable to process your request.",
+        ),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = offline_cmd_with_log(bed, &mock, "warn");
+    cmd.env("NO_COLOR", "1").args([
+        "trade",
+        "run",
+        "--symbol",
+        "BTCUSDT",
+        "--fast",
+        "1",
+        "--slow",
+        "2",
+        "--bootstrap-bars",
+        "5",
+        "--poll-secs",
+        "1",
+        "--max-loops",
+        "2",
+        "--run-id",
+        "e2e-dry-held-1",
+    ]);
+    let output = cmd.output().expect("a run");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("position open"), "{stdout}");
+    let state = bed
+        .store()
+        .load_run_state("e2e-dry-held-1")
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(
+        (state.status, state.execution_mode),
+        (RunStatus::Failed, ExecutionMode::DryRun)
+    );
+    assert!(state.position.is_open(), "the dry run had entered");
+}
+
+// The same failure with nothing held is a failed run and no warning: there
+// is nothing to sell.
+fn a_live_run_that_fails_flat_warns_of_no_position(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.enqueue(
+        "GET",
+        "/api/v3/klines",
+        CannedResponse::api_error(
+            503,
+            -1001,
+            "Internal error; unable to process your request.",
+        ),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let output = trade_run_live(&mock, bed, "e2e-flat-1", "warn")
+        .output()
+        .expect("a run");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("position open"), "{stdout}");
+}
+
 fn rate_limited_klines_surface_the_http_status_as_an_api_error(bed: &TestBed) {
     let mut scenario = Scenario::new();
     scenario.exchange_info(exchange_info_btcusdt());
@@ -276,6 +451,88 @@ fn teapot_from_an_ip_ban_surfaces_the_binance_error_body() {
         .failure()
         .stderr(predicate::str::contains("code=Some(-1003)"))
         .stderr(predicate::str::contains("IP banned"));
+    // The run had begun: it is recorded as it ended, never left as starting.
+    let state = bed
+        .store()
+        .load_run_state("e2e-teapot-1")
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert!(
+        state
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("IP banned")),
+        "{:?}",
+        state.last_error
+    );
+}
+
+// A run that is taken up again and fails at its first request, the market's
+// rules, has failed as any run fails: it is recorded as failed, and a live
+// run that holds a position says so, with the command that sells it.
+fn a_resumed_live_run_that_fails_at_its_first_request_warns_of_what_it_holds(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.enqueue(
+        "GET",
+        "/api/v3/exchangeInfo",
+        CannedResponse::api_error(418, -1003, "Way too much request weight used; IP banned."),
+    );
+    let mock = MockBinance::start(scenario);
+    let seeded = seed_open_live_run(bed);
+
+    let mut cmd = offline_cmd_with_log(bed, &mock, "warn");
+    cmd.env("NO_COLOR", "1").args([
+        "trade",
+        "run",
+        "--symbol",
+        "BTCUSDT",
+        "--mode",
+        "live",
+        "--yes",
+        "--max-loops",
+        "1",
+        "--run-id",
+        CLOSE_RUN_ID,
+    ]);
+    let output = cmd.output().expect("a run");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let warned: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("the run failed with a position open"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        "until `trade close --symbol BTCUSDT --run-id e2e-close-guard` sells it or the run is \
+         resumed",
+        "run_id=e2e-close-guard",
+        "position_qty=0.01",
+    ] {
+        assert!(warned[0].contains(said), "{said}: {}", warned[0]);
+    }
+    // Nothing was sent, and the run holds what it held, recorded as failed.
+    assert!(
+        mock.requests()
+            .iter()
+            .all(|request| request.path == "/api/v3/exchangeInfo"),
+        "a request went out after the rules could not be read"
+    );
+    let state = bed
+        .store()
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(state.position, seeded.position);
+    assert!(
+        state
+            .last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("IP banned")),
+        "{:?}",
+        state.last_error
+    );
 }
 
 fn ack_only_order_response_aborts_the_entry_loudly(bed: &TestBed) {
@@ -842,7 +1099,22 @@ pub(crate) const CLOSE_RUN_ID: &str = "e2e-close-guard";
 /// the way `trade run` leaves an open position.
 pub(crate) fn seed_open_live_run(bed: &TestBed) -> BotRunState {
     let store = bed.store();
-    let state = BotRunState {
+    let state = seed_open_live_run_state();
+    // The identity a live `trade close` under the offline harness carries:
+    // an unbound store and the fake key's fingerprint.
+    let identity = RunIdentity::recorded(
+        None,
+        Some(VenueAccountId::KeyFingerprint(KeyFingerprint::of(
+            FAKE_API_KEY,
+        ))),
+    );
+    store.create_run(&state, &identity).expect("create run");
+    state
+}
+
+/// The run `seed_open_live_run` records, before it is recorded.
+fn seed_open_live_run_state() -> BotRunState {
+    BotRunState {
         run_id: CLOSE_RUN_ID.to_string(),
         market: MarketId::new(
             ExchangeId::BinanceSpot,
@@ -864,17 +1136,7 @@ pub(crate) fn seed_open_live_run(bed: &TestBed) -> BotRunState {
             entry_time_ms: Some(1_704_067_200_000),
             entry_order_id: Some(venue_id(1_001)),
         },
-    };
-    // The identity a live `trade close` under the offline harness carries:
-    // an unbound store and the fake key's fingerprint.
-    let identity = RunIdentity::recorded(
-        None,
-        Some(VenueAccountId::KeyFingerprint(KeyFingerprint::of(
-            FAKE_API_KEY,
-        ))),
-    );
-    store.create_run(&state, &identity).expect("create run");
-    state
+    }
 }
 
 /// A venue order ID from a number, as the mock Binance issues them.
@@ -992,6 +1254,159 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
     assert_eq!(trades.len(), 1);
     assert_eq!(trades[0].entry_price, Decimal::from(10_000));
     assert_eq!(trades[0].exit_price, Decimal::from(11_000));
+}
+
+// A Python strategy's run is recorded under its entry, and found by it:
+// `--strategy-name <entry>` names it to `trade close` and to `monitor
+// status`, as `sma_cross` names a run of the built-in strategy. The run
+// here is one its strategy failed with a position open, which is what
+// `trade close` is then for.
+
+const PYTHON_RUN_ID: &str = "e2e-python-close";
+const PYTHON_ENTRY: &str = "sma_cross.py:SmaCross";
+
+/// A live run of a Python bundle on BTCUSDT 1m, recorded as `trade run
+/// --strategy` records one, that failed holding 0.01 BTC bought at 10_000.
+fn seed_failed_python_run(bed: &TestBed) -> BotRunState {
+    let mut params = serde_json::Map::new();
+    params.insert("fast".to_string(), 20.into());
+    params.insert("slow".to_string(), 50.into());
+    let recorded =
+        RunStrategy::python_bundle(PYTHON_ENTRY, &format!("sha256:{}", "ab".repeat(32)), params);
+    let state = BotRunState {
+        run_id: PYTHON_RUN_ID.to_string(),
+        strategy_name: recorded.name,
+        strategy_config: recorded.config,
+        status: RunStatus::Failed,
+        stopped_at_ms: Some(1_704_067_260_000),
+        last_error: Some(
+            "the strategy \"SmaCross\" failed in on_bar, at the bar that opened at \
+             1704067260000: ZeroDivisionError: division by zero; its traceback is in the job's log"
+                .to_string(),
+        ),
+        ..seed_open_live_run_state()
+    };
+    let identity = RunIdentity::recorded(
+        None,
+        Some(VenueAccountId::KeyFingerprint(KeyFingerprint::of(
+            FAKE_API_KEY,
+        ))),
+    );
+    bed.store()
+        .create_run(&state, &identity)
+        .expect("create run");
+    state
+}
+
+fn trade_close_finds_a_python_strategys_run_by_its_entry_and_sells_what_it_holds(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    // The preview's two lookups, then the close's, then its sell.
+    for _ in 0..2 {
+        scenario.exchange_info(exchange_info_btcusdt());
+        scenario.account(account_response("BTC", "0.01000000"));
+    }
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    // What `monitor status` reads once the position is closed, twice.
+    for _ in 0..2 {
+        scenario.exchange_info(exchange_info_btcusdt());
+        scenario.account(account_response("BTC", "0.00000000"));
+        scenario.open_orders(serde_json::json!([]));
+        scenario.my_trades(serde_json::json!([]));
+    }
+    let mock = MockBinance::start(scenario);
+    let seeded = seed_failed_python_run(bed);
+    let close = |extra: &[&str]| {
+        let mut cmd = offline_cmd(bed, &mock);
+        cmd.args(["trade", "close", "--symbol", "BTCUSDT"])
+            .args(extra);
+        cmd.output().expect("a close")
+    };
+
+    // The default name is the built-in strategy's, which recorded no run
+    // here: refused before any request, saying how a run is named.
+    let unnamed = close(&["--yes"]);
+    assert_eq!(unnamed.status.code(), Some(1), "{unnamed:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&unnamed.stderr),
+        "Error: no run found for market=BTCUSDT interval=1m strategy=sma_cross; runs are \
+         selected by --interval and --strategy-name, so pass them explicitly if the bot used \
+         non-default values: a Python strategy's run is named by its entry, as in \
+         --strategy-name sma_cross.py:SmaCross\n"
+    );
+    assert!(mock.requests().is_empty(), "a refused close sent a request");
+
+    // Named by its entry, the run is found: looked at first, then sold.
+    let named = ["--strategy-name", PYTHON_ENTRY];
+    let preview = close(&named);
+    assert_eq!(preview.status.code(), Some(0), "{preview:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&preview.stdout),
+        "run_id: e2e-python-close\nsell_qty: 0.01000000\nNo order sent. Re-run with --yes to \
+         execute the market sell.\n"
+    );
+    let sold = close(&[named[0], named[1], "--yes"]);
+    assert_eq!(sold.status.code(), Some(0), "{sold:?}");
+    let orders: Vec<_> = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+        .collect();
+    assert_eq!(orders.len(), 1, "one sell");
+    assert!(orders[0].has_param("side", "SELL"));
+    assert!(orders[0].has_param("quantity", "0.01000000"));
+
+    // The run is flat and stopped, its failure answered, and still the
+    // bundle's: the close changed nothing of what names its strategy.
+    let store = bed.store();
+    let state = store
+        .load_run_state(PYTHON_RUN_ID)
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(
+        (state.status, &state.last_error),
+        (RunStatus::Stopped, &None)
+    );
+    assert_eq!(state.position, PositionState::flat());
+    assert_eq!(
+        (&state.strategy_name, &state.strategy_config),
+        (&seeded.strategy_name, &seeded.strategy_config)
+    );
+    let trades = store.list_closed_trades(PYTHON_RUN_ID, 10).expect("trades");
+    assert_eq!(trades.len(), 1);
+    assert_eq!(trades[0].entry_price, Decimal::from(10_000));
+    assert_eq!(trades[0].exit_price, Decimal::from(11_000));
+    assert_eq!(trades[0].exit_order_id, Some(venue_id(1_002)));
+
+    // And `monitor status` finds it by the same name.
+    let mut status = offline_cmd(bed, &mock);
+    status
+        .args(["monitor", "status", "--symbol", "BTCUSDT"])
+        .args(named);
+    let output = CliOutput::from_assert(&status.assert().success());
+    assert_eq!(output.get("latest_run_id"), Some(PYTHON_RUN_ID));
+    assert_eq!(output.get("run_status"), Some("stopped"));
+    assert_eq!(output.get("position_qty"), Some("0"));
+    assert_eq!(output.get("open_orders"), Some("0"));
+    // Unnamed, it finds none, and says how such a run is named.
+    let mut unnamed = offline_cmd(bed, &mock);
+    unnamed.args(["monitor", "status", "--symbol", "BTCUSDT"]);
+    let output = CliOutput::from_assert(&unnamed.assert().success());
+    assert_eq!(output.get("latest_run_id"), Some("none"));
+    assert_eq!(
+        output.get("hint"),
+        Some(
+            "runs are selected by --interval and --strategy-name; pass them explicitly if the \
+             bot used non-default values: a Python strategy's run is named by its entry, as in \
+             --strategy-name sma_cross.py:SmaCross"
+        )
+    );
 }
 
 // `--exchange binance` and `QF_EXCHANGE=binance` spell out the default
@@ -1189,6 +1604,10 @@ fn data_sync_packs_each_closed_day_into_a_segment_once(bed: &TestBed) {
 on_each_backend!(
     live_trade_run_completes_an_entry_exit_round_trip_fully_offline,
     live_entry_rejected_with_a_binance_error_body_fails_the_run,
+    a_live_run_that_fails_with_a_position_open_holds_it_and_says_so,
+    a_resumed_live_run_that_fails_at_its_first_request_warns_of_what_it_holds,
+    a_dry_run_that_fails_with_a_position_open_warns_of_nothing_to_sell,
+    a_live_run_that_fails_flat_warns_of_no_position,
     rate_limited_klines_surface_the_http_status_as_an_api_error,
     ack_only_order_response_aborts_the_entry_loudly,
     malformed_filters_degrade_loudly_and_the_run_still_completes,
@@ -1197,5 +1616,6 @@ on_each_backend!(
     trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request,
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
+    trade_close_finds_a_python_strategys_run_by_its_entry_and_sells_what_it_holds,
     data_sync_packs_each_closed_day_into_a_segment_once,
 );

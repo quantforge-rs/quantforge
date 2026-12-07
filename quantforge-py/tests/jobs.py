@@ -144,24 +144,26 @@ def here(
 
 
 def traded(
-    place, scratch: pathlib.Path, exchange, *arguments, python=None, variables=None
+    place, scratch: pathlib.Path, exchange, *arguments, python=None, variables=None, log="error"
 ) -> subprocess.CompletedProcess:
     """`quantforge trade run --symbol BTCUSDT` with `arguments`, run in the
-    place's directory on the place's store against `exchange`: a dry run by
-    the command line, its engine in the command and a Python strategy's
-    worker this interpreter, or the one `python` names, or none where
-    `python` is `False`. The worker's scratch directory is made in
-    `scratch`, and `variables` are more of the command's environment. It is
-    not held to succeeding."""
+    place's directory on the place's store against `exchange`: a run of
+    the bot by the command line, in dry-run unless the arguments say
+    otherwise, its engine in the command and a Python strategy's worker
+    this interpreter, or the one `python` names, or none where `python` is
+    `False`. The worker's scratch directory is made in `scratch`,
+    `variables` are more of the command's environment, and `log` is the
+    level it logs at, without colour. It is not held to succeeding."""
     environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
     environment.update(place.variables)
+    environment["NO_COLOR"] = "1"
     environment.update(variables or {})
     for variable in ("TMPDIR", "TMP", "TEMP"):
         environment[variable] = str(scratch)
     command = [
         str(stores.binary()),
         "--log-level",
-        "error",
+        log,
         "--base-url",
         exchange.base_url,
         "trade",
@@ -173,6 +175,30 @@ def traded(
         command += ["--python", str(python or sys.executable)]
     return subprocess.run(
         [*command, *arguments],
+        cwd=place.directory,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=PATIENCE,
+    )
+
+
+def commanded(
+    place, exchange, *arguments, variables=None, log="error"
+) -> subprocess.CompletedProcess:
+    """`quantforge` with `arguments`, run in the place's directory on the
+    place's store against `exchange`: a command that starts no worker, such
+    as `trade close` or `monitor status`. `variables` are more of its
+    environment, and `log` is the level it logs at, without colour. It is
+    not held to succeeding."""
+    environment = {name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ}
+    environment.update(place.variables)
+    environment["NO_COLOR"] = "1"
+    environment.update(variables or {})
+    return subprocess.run(
+        [str(stores.binary()), "--log-level", log, "--base-url", exchange.base_url, *arguments],
         cwd=place.directory,
         env=environment,
         stdin=subprocess.DEVNULL,

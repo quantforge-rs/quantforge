@@ -56,7 +56,9 @@ src/
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
 │   ├── signals.rs              Ctrl-C and SIGTERM, counted from before a command's first request into the Interrupts its engine checks
 │   ├── storage_args.rs         the global storage flags, where each value came from, their redaction, and tests
-│   ├── strategy.rs             --strategy, --entry and --params made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
+│   ├── strategy.rs             --strategy, --entry and --params read once and made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
+│   ├── strategy/               its unit tests, beside it for the line budget
+│   │   └── tests.rs            the manifest written from the flags, every value read back, and a strategy bundled as it was read, whatever becomes of its path
 │   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── data/                   market-data commands
@@ -74,8 +76,8 @@ src/
 │   │       └── status.rs       quantforge backtest jobs status: where a job stands, its log followed, its report
 │   ├── trade/                  strategy-bot commands
 │   │   ├── mod.rs              quantforge trade: subcommand enum and dispatch
-│   │   ├── run.rs              quantforge trade run: the polling bot, dry-run by default, on the built-in strategy or, in dry-run only, a Python one
-│   │   ├── session.rs          a Python strategy's dry run: the strategy in a worker that is the interpreter --python names, asked one callback at a time by the engine here, its lines printed, its run recorded under its bundle
+│   │   ├── run.rs              quantforge trade run: the polling bot, dry-run by default and live behind its gates, on the built-in strategy or a Python one
+│   │   ├── session.rs          a Python strategy's run, in dry-run or live: the strategy in a worker that is the interpreter --python names, asked one callback at a time by the engine here, which alone holds a live run's venue, its lines printed, its run recorded under its bundle
 │   │   └── close.rs            quantforge trade close: market-sell the bot's position
 │   ├── monitor/                account commands; every one needs credentials
 │   │   ├── mod.rs              quantforge monitor: subcommand enum and dispatch
@@ -502,9 +504,9 @@ src/
     │   │   ├── hostile.rs      the workloads that try what a job that means harm would: a way out of the scratch directory, and the processes around it
     │   │   └── talk.rs         the workload that writes to its log as much and as fast as it is asked
     │   └── isolation/          the limits and sandbox a worker puts on itself as it starts
-    │       ├── mod.rs          Posture and Guard: what held, and why not; the server closed to workers
+    │       ├── mod.rs          Posture and Guard: what held, and why not; whether a sandbox exists, known before a worker starts; the server closed to workers
     │       ├── unix.rs         rlimits: CPU time and address space, and no core dumps
-    │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; and not dumpable
+    │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; not dumpable; and the kernel asked whether it has Landlock, with nothing restricted
     ├── refusal.rs              every failed answer as an error envelope, and what a storage failure may say
     └── tests/                  the routes in process, over a real SQLite store
         ├── mod.rs              the fixtures, health, version, unknown paths and methods
@@ -571,12 +573,13 @@ with the command in the server's place: it reads the candles from the store
 the settings select, hands them to the worker with the bundle's files, and
 reads the report from the result files the run produced; the binary links
 no Python ([python-worker.md](python-worker.md#a-run-by-the-command-line)).
-`trade run --strategy --python` starts one for a dry run's strategy alone:
-the live engine stays in the command, with the store and the exchange, and
-asks the worker one callback at a time, each bar's state out and the
-strategy's decision back, through `server::StrategySession`, which is the
-engine's `Strategy` like any other
-([python-worker.md](python-worker.md#a-dry-run-by-the-command-line)).
+`trade run --strategy --python` starts one for the bot's strategy alone, in
+dry-run or in live mode: the live engine stays in the command, with the
+store, the exchange and a live run's credentials, and asks the worker one
+callback at a time, each bar's state out and the strategy's decision back,
+through `server::StrategySession`, which is the engine's `Strategy` like
+any other
+([python-worker.md](python-worker.md#a-trade-run-by-the-command-line)).
 What a job writes while it runs reaches the server as frames from its
 worker, is kept in a log bounded per job, followed by clients over a
 WebSocket or a page at a time, and stored with the job at its end. The engines reach the exchange
@@ -633,9 +636,10 @@ code.
   the test, its report held to the local one and to the goldens, `local.rs`
   for a Python strategy's run on this machine up to its worker's start,
   the interpreter named, the flags checked and the candles read on each
-  backend, `dry_run.rs` for `trade run --strategy` up to its worker's start,
-  live mode refused for a Python strategy before anything is opened and no
-  run recorded for a worker that does not start, `interrupts.rs` for
+  backend, `python_run.rs` for `trade run --strategy` up to its worker's
+  start, in dry-run and in live mode, the gates of a live run the built-in
+  strategy's own and no run recorded for a worker that does not start,
+  `interrupts.rs` for
   `trade run`, `data sync`, `monitor watch` and `trade close` stopped by
   Ctrl-C or SIGTERM outside a sleep, on Unix,
   `migrate.rs` for `data migrate` against its acceptance criteria, and
@@ -647,7 +651,9 @@ code.
   `tests/live_engine.rs`, and `tests/backtest_jobs/`: library
   integration tests; the live engine's dry runs and resume checks, a
   strategy of a test's own handed to it, one that answers from a worker
-  held to the journal of the same strategy run in process, a resumed run
+  held to the journal of the same strategy run in process, in dry-run and
+  trading live at a venue of the test's own, one that fails with a
+  position open, whose run holds it and sends nothing more, a resumed run
   that hands its strategy each bar that closed meanwhile once, a run its
   `Interrupts` stop at each of its checks and in a wait for its store, and
   the job queue's lifecycle with a scripted worker, a job's log followed,

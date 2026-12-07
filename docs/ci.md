@@ -208,6 +208,15 @@ the tests of that guard in `tests/workers/` in the crate's suite and in
 `test_hostile_bundles.py` in the package's, where each would otherwise
 skip, or hold a bundle to getting through, without having tested the guard.
 
+**No job places an order.** The package's suite holds a live session of a
+Python strategy on the Binance Spot testnet, and the `trade close` of a
+position one left (`test_cli_trade.py`). They trade only where
+`QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside an account's keys in
+`QF_API_KEY` and `QF_API_SECRET`; no job sets it or holds such keys, so
+both tests skip in every job, and are run by hand
+([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). Every other
+live test trades at an exchange of the test's own.
+
 What runs, on every leg:
 
 - **`tests/workers/`**, with this build's binary as the worker: each limit

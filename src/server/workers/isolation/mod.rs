@@ -87,6 +87,24 @@ impl fmt::Display for Posture {
     }
 }
 
+/// Whether a worker's sandbox exists on this system, as far as a host can
+/// know before it starts one. The guard of the network and the guard of the
+/// files are Linux's: there the kernel is asked for Landlock, with nothing
+/// restricted, and this build for a seccomp filter of its CPU, and a no
+/// from either is a no. Anywhere else no worker has either guard, whatever
+/// it is asked. A yes is no promise: a kernel can still refuse a guard as a
+/// worker puts it on, which only the worker's own word says ([`Posture`]).
+pub fn sandbox_exists() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// The limits a worker puts on itself, where its operating system has them:
 /// each `None` where its job has no such limit.
 #[derive(Clone, Copy, Debug)]

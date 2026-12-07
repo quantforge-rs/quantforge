@@ -93,7 +93,8 @@ pub(super) async fn render_status(
         println!("latest_run_id: none");
         println!(
             "hint: runs are selected by --interval and --strategy-name; pass them \
-             explicitly if the bot used non-default values"
+             explicitly if the bot used non-default values: a Python strategy's run is \
+             named by its entry, as in --strategy-name sma_cross.py:SmaCross"
         );
     }
 
