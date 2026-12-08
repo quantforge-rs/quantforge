@@ -489,7 +489,9 @@ strategy.
 - **A strategy that fails leaves its position where it is.** A callback
   that raises, a worker that stops, or Ctrl-C while a callback has not
   answered fails the run, as in dry-run: nothing more is sent, and the
-  engine sends no exit of its own. What the run holds stays at the
+  engine sends no exit of its own. A store that does not take the record
+  of a stop, after Ctrl-C while no callback waits or after `--max-loops`,
+  fails the run too, in the store's words. What the run holds stays at the
   exchange and in its record, and the engine says so: ``the run failed
   with a position open, and sends no further order: the position stays as
   it is until `trade close --symbol <symbol> --run-id <run id>` sells it
@@ -571,16 +573,19 @@ run of the built-in strategy, at its next check, wherever it came: in a
 sleep, or between a poll's requests
 ([configuration.md](configuration.md#stopping-a-command)). The strategy is
 asked to finish, the run is recorded as `stopped`, and the summary is
-printed. While a callback has not answered, it stops the worker, and the
-run fails: `the run was interrupted while its strategy ran on_bar, at the
-bar that opened at …, and the strategy's worker was stopped`. A strategy
-that never answers holds its run until then, and nothing but Ctrl-C ends
-the wait: a callback has no time limit. That holds for `on_finish` too: the
-Ctrl-C that stopped the run is not that callback's, and a strategy that
-does not answer it is ended by a second, and its run is recorded as
-`failed`. The command counts every Ctrl-C from before its worker starts,
-and the engine and the strategy's session check the same count, so they
-agree on which one stopped the run. SIGTERM does what Ctrl-C does.
+printed; where the store does not take that record, the run has failed,
+in the store's words, and a live run says what it holds
+([live mode](#live-mode)). While a callback has not answered, it stops the
+worker, and the run fails: `the run was interrupted while its strategy ran
+on_bar, at the bar that opened at …, and the strategy's worker was
+stopped`. A strategy that never answers holds its run until then, and
+nothing but Ctrl-C ends the wait: a callback has no time limit. That holds
+for `on_finish` too: the Ctrl-C that stopped the run is not that
+callback's, and a strategy that does not answer it is ended by a second,
+and its run is recorded as `failed`. The command counts every Ctrl-C from
+before its worker starts, and the engine and the strategy's session check
+the same count, so they agree on which one stopped the run. SIGTERM does
+what Ctrl-C does.
 
 **A command that is killed removes nothing,** as for a backtest: killed
 with SIGKILL, or by the loss of its machine, its worker exits as soon as it

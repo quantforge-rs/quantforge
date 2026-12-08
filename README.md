@@ -358,8 +358,9 @@ and the command that sells it: the position stays at the exchange and in
 the run's record until `trade close --run-id` sells it, by the run's ID, or
 `trade run --run-id` takes the run up again. For a Python strategy that is
 a callback that raises or a worker that stops, as much as an exchange that
-refuses; and a strategy that was mended is another bundle, which its old
-run refuses: close that run, and start a new one.
+refuses or a store that does not take the record of the run's stop; and a
+strategy that was mended is another bundle, which its old run refuses:
+close that run, and start a new one.
 
 A Python strategy is read once, as the command starts: what a live run's
 confirmation names is what runs. Its worker is sandboxed on Linux. Where it

@@ -3135,6 +3135,231 @@ async fn the_interrupt_that_stops_a_run_does_not_end_the_finish_of_its_strategy_
     assert_eq!((state.status, state.last_error), (RunStatus::Stopped, None));
 }
 
+// ── A stop the store does not record ─────────────────────────────────
+//
+// A run that stops, by an interrupt or after `max_loops` polls, is
+// recorded as stopped by one last save. Where the store refuses it, the
+// refusal is the run's failure, as any other is (QUA-570): the run is
+// recorded as failed where the store takes that, and a live run with a
+// position open warns of it as any failed live run does. Its record holds
+// every fill either way, each saved before the run went on.
+
+/// The journal of a store that refuses every save of a run's state whose
+/// status is among `refused`, the record of how the run ended, with what
+/// `refusal` makes. Every other call reaches the store.
+struct RefusingEnds<'a> {
+    inner: &'a SqliteStore,
+    refused: &'static [RunStatus],
+    refusal: fn() -> StorageError,
+}
+
+impl RunJournalStore for RefusingEnds<'_> {
+    fn init(&self) -> Result<(), StorageError> {
+        RunJournalStore::init(self.inner)
+    }
+
+    fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
+        self.inner.create_run(state, identity)
+    }
+
+    fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
+        if self.refused.contains(&state.status) {
+            return Err((self.refusal)());
+        }
+        self.inner.save_run_state(state)
+    }
+
+    fn run_identity(&self, run_id: &str) -> Result<Option<RunIdentity>, StorageError> {
+        self.inner.run_identity(run_id)
+    }
+
+    fn load_run_state(&self, run_id: &str) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.load_run_state(run_id)
+    }
+
+    fn latest_run_for_market(
+        &self,
+        market: &MarketId,
+        strategy_name: &str,
+    ) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.latest_run_for_market(market, strategy_name)
+    }
+
+    fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        self.inner.append_order_event(run_id, order)
+    }
+
+    fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
+        self.inner.append_closed_trade(run_id, trade)
+    }
+
+    fn list_order_events(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ExchangeOrder>, StorageError> {
+        self.inner.list_order_events(run_id, limit)
+    }
+
+    fn list_closed_trades(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ClosedTrade>, StorageError> {
+        self.inner.list_closed_trades(run_id, limit)
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_live_run_whose_stop_and_failure_the_store_refuses_names_its_status_by_its_id_and_no_close()
+ {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    // The store takes neither how the run ended, the stop or the failure,
+    // and never will.
+    let journal = RefusingEnds {
+        inner: &store,
+        refused: &[RunStatus::Stopped, RunStatus::Failed],
+        refusal: || StorageError::InvalidArgument("refused for good".to_string()),
+    };
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&poll_bar),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    // Its one poll buys, and the run stops after it, as `max_loops` says.
+    let logged = Logged::start();
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-stop-refused"),
+    )
+    .await
+    .expect_err("a stop the store refuses");
+    let logged = logged.text();
+
+    // The run fails in the store's words, and nothing more was sent.
+    assert_eq!(error.to_string(), "invalid argument: refused for good");
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
+    // The record is the one the last save the store took left: running,
+    // its bar decided on, and holding the fill.
+    let state = store
+        .load_run_state("run-stop-refused")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.stopped_at_ms, state.last_error.clone()),
+        (RunStatus::Running, None, None)
+    );
+    assert_eq!(
+        state.last_processed_open_time_ms,
+        Some(poll_bar.open_time_ms)
+    );
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    // It says what it holds as a failed run whose failure the store refused
+    // does: the status by the run's ID first, and no close.
+    assert!(
+        logged.contains("the store did not take the run's failure either"),
+        "{logged}"
+    );
+    assert!(
+        logged.contains(
+            "the run failed with a position open, and sends no further order, but the store \
+             did not take the run as it failed: its record may not hold this position, so \
+             reconcile the two with `monitor status --symbol BTCUSDT --run-id \
+             run-stop-refused` before `trade close` or a resume acts on the record"
+        ),
+        "{logged}"
+    );
+    let qty = format!("position_qty={}", state.position.qty);
+    for field in ["run_id=run-stop-refused", "symbol=BTCUSDT", qty.as_str()] {
+        assert!(logged.contains(field), "{field} is not in {logged}");
+    }
+    assert!(!logged.contains("trade close --"), "{logged}");
+}
+
+#[tokio::test]
+async fn a_stopped_live_run_whose_stop_the_store_cannot_take_is_recorded_as_failed_and_names_the_close_of_what_it_holds()
+ {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    let (_anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    store
+        .upsert_candles(&market(), &warmup)
+        .expect("seed warmup");
+    // The store cannot answer as the run is recorded as stopped, and
+    // answers again as it is recorded as failed.
+    let journal = RefusingEnds {
+        inner: &store,
+        refused: &[RunStatus::Stopped],
+        refusal: || StorageError::Unavailable("the store is out of reach".to_string()),
+    };
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![entry_bar.clone()]]);
+    let venue = ScriptedVenue {
+        submitted: Mutex::new(Vec::new()),
+        fill: live_fill(&entry_bar),
+    };
+    let interrupts = Interrupts::new();
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)))
+        .with_interrupts(&interrupts);
+    // Asked to stop as its strategy decides on the entry, which is bought
+    // and recorded before the run stops.
+    let mut strategy = Watched::new(&interrupts, Some(entry_bar.open_time_ms));
+    let logged = Logged::start();
+    let error = until_stopped(
+        &engine,
+        &polling_for_ever("run-stop-unrecorded"),
+        &mut strategy,
+    )
+    .await
+    .expect_err("a stop the store cannot take");
+    let logged = logged.text();
+
+    let said = "storage unavailable: the store is out of reach";
+    assert_eq!(error.to_string(), said);
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1);
+    assert_eq!(strategy.asked.last().map(String::as_str), Some("finish"));
+    // Recorded as failed, in the store's words, its entry's bar decided on
+    // and holding what the entry bought.
+    let state = store
+        .load_run_state("run-stop-unrecorded")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(state.last_error.as_deref(), Some(said));
+    assert!(state.stopped_at_ms.is_some());
+    assert_eq!(
+        state.last_processed_open_time_ms,
+        Some(entry_bar.open_time_ms)
+    );
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    // It says what it holds as any failed live run whose failure the store
+    // took: the close by the run's ID.
+    assert!(
+        logged.contains(
+            "the run failed with a position open, and sends no further order: the position \
+             stays as it is until `trade close --symbol BTCUSDT --run-id run-stop-unrecorded` \
+             sells it or the run is resumed"
+        ),
+        "{logged}"
+    );
+    let qty = format!("position_qty={}", state.position.qty);
+    for field in ["run_id=run-stop-unrecorded", "symbol=BTCUSDT", qty.as_str()] {
+        assert!(logged.contains(field), "{field} is not in {logged}");
+    }
+    assert!(
+        !logged.contains("the store did not take the run's failure either"),
+        "{logged}"
+    );
+}
+
 // ── A strategy in a worker, trading live ─────────────────────────────
 //
 // What a live run of a Python strategy is at the engine (QUA-460): the

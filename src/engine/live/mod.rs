@@ -99,12 +99,14 @@ impl<'a> LiveTradeEngine<'a> {
     /// before a poll's next request, and in its sleep, which they cut
     /// short. The bar in hand is finished first, with its order and its
     /// record; the strategy is then asked to finish, and the run is
-    /// recorded as stopped, as when `max_loops` polls have run. A run asked
-    /// before its first bar was decided enters nothing and records no bar.
-    /// The wait for a store that cannot take what a filled order left ends
-    /// on one asked while it waits, and the run then fails naming the
-    /// order ([`FillJournal::with_interrupts`]). Without them a run stops
-    /// only after `max_loops` polls, or on a failure.
+    /// recorded as stopped, as when `max_loops` polls have run: where the
+    /// store does not take that, the run has failed
+    /// ([`LiveTradeEngine::run_with_strategy`]). A run asked before its
+    /// first bar was decided enters nothing and records no bar. The wait
+    /// for a store that cannot take what a filled order left ends on one
+    /// asked while it waits, and the run then fails naming the order
+    /// ([`FillJournal::with_interrupts`]). Without them a run stops only
+    /// after `max_loops` polls, or on a failure.
     pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
         self.interrupts = interrupts.clone();
         self
@@ -138,6 +140,13 @@ impl<'a> LiveTradeEngine<'a> {
     /// operator to the run's own `monitor status --run-id` to reconcile the
     /// record first. A run that is refused before it is created or taken
     /// up, by a resume check, is left as it was.
+    ///
+    /// A run that stops, by its interrupts or after `cfg.max_loops` polls,
+    /// is recorded as stopped. Where the store does not take that record,
+    /// its refusal is the run's failure, and the run ends as a failed run
+    /// does: recorded as failed where the store takes that, and with the
+    /// same warning of what a live run holds. Either way its record holds
+    /// every fill it made, each recorded before the run went on.
     pub async fn run_with_strategy(
         &self,
         cfg: &LiveTradeConfig,
@@ -145,16 +154,22 @@ impl<'a> LiveTradeEngine<'a> {
     ) -> Result<LiveTradeSummary, EngineError> {
         let mut summary = LiveTradeSummary::default();
         let mut run_state = self.load_or_create_run_state(cfg)?;
-        let result = self
+        let ran = self
             .run_from_rules(cfg, &mut run_state, strategy, &mut summary)
             .await;
+        // The record of a stop is the run's last write: where the store
+        // does not take it, that is the run's failure, as any other is.
+        let result = ran.and_then(|()| {
+            run_state.status = RunStatus::Stopped;
+            run_state.updated_at_ms = now_utc_ms();
+            run_state.stopped_at_ms = Some(run_state.updated_at_ms);
+            self.journal_store
+                .save_run_state(&run_state)
+                .map_err(EngineError::from)
+        });
 
         match result {
             Ok(()) => {
-                run_state.status = RunStatus::Stopped;
-                run_state.updated_at_ms = now_utc_ms();
-                run_state.stopped_at_ms = Some(run_state.updated_at_ms);
-                self.journal_store.save_run_state(&run_state)?;
                 summary.run_id = run_state.run_id.clone();
                 summary.last_processed_open_time_ms = run_state.last_processed_open_time_ms;
                 Ok(summary)
