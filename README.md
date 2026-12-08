@@ -387,6 +387,9 @@ cargo run -- monitor status --symbol BTCUSDT --interval 5m --strategy-name sma_c
 # the run of a Python strategy is found by its entry
 cargo run -- monitor status --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross
 
+# one run by its ID, though a run of its strategy started since is the latest
+cargo run -- monitor status --symbol BTCUSDT --run-id btc-sma-dry
+
 cargo run -- monitor orders --symbol BTCUSDT
 cargo run -- monitor trades --symbol BTCUSDT --limit 50
 

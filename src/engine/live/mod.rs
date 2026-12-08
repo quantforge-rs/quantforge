@@ -134,10 +134,10 @@ impl<'a> LiveTradeEngine<'a> {
     /// the run's record, until it is sold (`trade close`) or the run is
     /// resumed. Where the store does not take the failure, the record is
     /// the one of before it, and of before a fill the store did not take:
-    /// the warning then names no command, and sends the operator to
-    /// `monitor status` to reconcile the record first. A run that is
-    /// refused before it is created or taken up, by a resume check, is
-    /// left as it was.
+    /// the warning then names neither a close nor a resume, and sends the
+    /// operator to the run's own `monitor status --run-id` to reconcile the
+    /// record first. A run that is refused before it is created or taken
+    /// up, by a resume check, is left as it was.
     pub async fn run_with_strategy(
         &self,
         cfg: &LiveTradeConfig,
@@ -194,15 +194,20 @@ impl<'a> LiveTradeEngine<'a> {
                     } else {
                         // `trade close` and a resume act on the record, which
                         // is the one of before the failure, and of before a
-                        // fill the store did not take: no command is named.
+                        // fill the store did not take: neither is named. The
+                        // status is, by the run's ID, which a run of the
+                        // strategy started since does not hide.
                         warn!(
                             run_id = %run_state.run_id,
                             symbol = %cfg.market.symbol,
                             position_qty = %run_state.position.qty,
                             "the run failed with a position open, and sends no further order, \
                              but the store did not take the run as it failed: its record may \
-                             not hold this position, so reconcile the two with `monitor \
-                             status` before `trade close` or a resume acts on the record"
+                             not hold this position, so reconcile the two with `monitor status \
+                             --symbol {} --run-id {}` before `trade close` or a resume acts on \
+                             the record",
+                            cfg.market.symbol,
+                            run_state.run_id
                         );
                     }
                 }

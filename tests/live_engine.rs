@@ -2388,7 +2388,7 @@ impl Logged {
 }
 
 #[tokio::test]
-async fn a_failed_live_run_whose_failure_the_store_refuses_names_no_close_of_what_it_does_not_record()
+async fn a_failed_live_run_whose_failure_the_store_refuses_names_its_status_by_its_id_and_no_close_of_what_it_does_not_record()
  {
     let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
     let tempdir = tempdir().expect("tempdir");
@@ -2407,7 +2407,9 @@ async fn a_failed_live_run_whose_failure_the_store_refuses_names_no_close_of_wha
     let logged = logged.text();
 
     // The store holds the run as it stood before the fill, flat: a close by
-    // the run's ID would find nothing to sell, so none is named.
+    // the run's ID would find nothing to sell, so none is named. The status
+    // of the run by its ID is, which shows that record beside the account,
+    // whatever run of the strategy started since.
     let state = store
         .load_run_state("run-refused")
         .expect("load state")
@@ -2421,15 +2423,15 @@ async fn a_failed_live_run_whose_failure_the_store_refuses_names_no_close_of_wha
         logged.contains(
             "the run failed with a position open, and sends no further order, but the store \
              did not take the run as it failed: its record may not hold this position, so \
-             reconcile the two with `monitor status` before `trade close` or a resume acts on \
-             the record"
+             reconcile the two with `monitor status --symbol BTCUSDT --run-id run-refused` \
+             before `trade close` or a resume acts on the record"
         ),
         "{logged}"
     );
     for field in ["run_id=run-refused", "symbol=BTCUSDT", "position_qty="] {
         assert!(logged.contains(field), "{field} is not in {logged}");
     }
-    assert!(!logged.contains("--run-id"), "{logged}");
+    assert!(!logged.contains("trade close --"), "{logged}");
     assert!(!logged.contains("sells it"), "{logged}");
 }
 

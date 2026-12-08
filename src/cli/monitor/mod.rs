@@ -22,7 +22,7 @@ use watch::{MonitorWatchArgs, handle_monitor_watch};
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum MonitorCommand {
-    /// Print balances, latest run state, open orders, and recent trades.
+    /// Print balances, a run's state, open orders, and recent trades.
     Status(MonitorStatusArgs),
 
     /// Poll status repeatedly.
