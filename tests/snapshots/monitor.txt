@@ -3,7 +3,7 @@ Observe exchange state and manage orders manually when needed
 Usage: quantforge monitor [OPTIONS] <COMMAND>
 
 Commands:
-  status          Print balances, latest run state, open orders, and recent trades
+  status          Print balances, a run's state, open orders, and recent trades
   watch           Poll status repeatedly
   orders          List current open orders on the symbol
   trades          List the account's recent trades on the symbol

@@ -827,7 +827,8 @@ They hold the installed package to the checkout they are in:
   quantity and the command that sells it; the exchange is sent nothing
   more; the strategy mended is refused its run; `trade close` by the
   strategy's entry finds the run while it is the latest, a dry run started
-  since takes that name and its close is refused, and by the run's ID the
+  since takes that name and its close is refused, the run's own `monitor
+  status --run-id` still reports what it holds, and by the run's ID the
   position is sold and the trade recorded, as `monitor status` then
   reports it. A live run is resumed only in live mode, under the key
   and by the bundle that recorded it. The worker of a live run holds no

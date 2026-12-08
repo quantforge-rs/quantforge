@@ -496,14 +496,16 @@ strategy.
   or the run is resumed``, with the run's ID, the symbol and the quantity
   as fields. Where the store did not take the failure either, the record
   is the one of before it, and of before a fill the store did not take,
-  and the warning names no command, since `trade close` and a resume act
-  on the record: ``the run failed with a position open, and sends no
-  further order, but the store did not take the run as it failed: its
-  record may not hold this position, so reconcile the two with `monitor
-  status` before `trade close` or a resume acts on the record``. The
-  command, as the first warning writes it out, shows what it would sell,
-  and with `--yes` sells it and records the trade. It names the run by its
-  ID: `--strategy-name sma_cross.py:SmaCross` finds the latest run of the
+  and the warning names neither a close nor a resume, since both act on
+  the record, but the status that reports the run beside the account:
+  ``the run failed with a position open, and sends no further order, but
+  the store did not take the run as it failed: its record may not hold
+  this position, so reconcile the two with `monitor status --symbol
+  <symbol> --run-id <run id>` before `trade close` or a resume acts on the
+  record``. The command, as the first warning writes it out, shows what it
+  would sell, and with `--yes` sells it and records the trade. It names the
+  run by its ID, as the status the second writes out does:
+  `--strategy-name sma_cross.py:SmaCross` finds the latest run of the
   strategy on the market, and a run started since, a dry run among them,
   is that one, not the run that failed. A run whose worker was killed is
   taken up again by `trade run --run-id`, under the same bundle; a

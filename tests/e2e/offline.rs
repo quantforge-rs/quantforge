@@ -1256,6 +1256,119 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
     assert_eq!(trades[0].exit_price, Decimal::from(11_000));
 }
 
+// `monitor status --run-id` and `monitor watch --run-id` report the run the
+// ID names, beside the account of the command's symbol. A run of the same
+// strategy on the market started since, a dry run among them, is the
+// latest, which `--strategy-name` reports: by its ID, the older run is
+// still reported. A run of another market, and an ID no run has, are
+// refused before any request.
+
+const NEWER_RUN_ID: &str = "e2e-newer-dry";
+
+/// The report by `--run-id`, of `monitor status` and of one loop of
+/// `monitor watch`.
+const REPORTS_BY_ID: [&[&str]; 2] = [
+    &["monitor", "status"],
+    &["monitor", "watch", "--max-loops", "1"],
+];
+
+/// A flat dry run of the strategy `seed_open_live_run` records, on its
+/// market, started and updated after it: the latest run of that strategy
+/// there.
+fn seed_newer_dry_run(bed: &TestBed) {
+    let older = seed_open_live_run_state();
+    let later_ms = older.updated_at_ms + 60_000;
+    let state = BotRunState {
+        run_id: NEWER_RUN_ID.to_string(),
+        execution_mode: ExecutionMode::DryRun,
+        status: RunStatus::Stopped,
+        started_at_ms: later_ms,
+        updated_at_ms: later_ms,
+        stopped_at_ms: Some(later_ms),
+        position: PositionState::flat(),
+        ..older
+    };
+    bed.store()
+        .create_run(&state, &RunIdentity::recorded(None, None))
+        .expect("create run");
+}
+
+fn monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides(bed: &TestBed) {
+    // A report by the strategy's name, then one by the run's ID of each
+    // command: the account holds what the run does, and nothing is open.
+    let mut scenario = Scenario::new();
+    for _ in 0..1 + REPORTS_BY_ID.len() {
+        scenario.exchange_info(exchange_info_btcusdt());
+        scenario.account(account_response("BTC", "0.01000000"));
+        scenario.open_orders(serde_json::json!([]));
+        scenario.my_trades(serde_json::json!([]));
+    }
+    let mock = MockBinance::start(scenario);
+    seed_open_live_run(bed);
+    seed_newer_dry_run(bed);
+
+    // By the strategy's name, the report is the newer run's.
+    let mut latest = offline_cmd(bed, &mock);
+    latest.args(["monitor", "status", "--symbol", "BTCUSDT"]);
+    let output = CliOutput::from_assert(&latest.assert().success());
+    assert_eq!(output.get("latest_run_id"), Some(NEWER_RUN_ID));
+    assert_eq!(output.get("position_qty"), Some("0"));
+
+    // By its ID, it is the run that holds the position, under the key that
+    // says how it was chosen. The symbol is compared as it is normalized,
+    // and the interval and the strategy's name are not compared.
+    for command in REPORTS_BY_ID {
+        let mut by_id = offline_cmd(bed, &mock);
+        by_id.args(command).args([
+            "--symbol",
+            "btcusdt",
+            "--interval",
+            "5m",
+            "--strategy-name",
+            "other",
+            "--run-id",
+            CLOSE_RUN_ID,
+        ]);
+        let output = CliOutput::from_assert(&by_id.assert().success());
+        assert_eq!(output.get("run_id"), Some(CLOSE_RUN_ID), "{command:?}");
+        assert_eq!(output.get("latest_run_id"), None, "{command:?}");
+        assert_eq!(output.get("run_identity"), Some("recorded"), "{command:?}");
+        assert_eq!(output.get("run_status"), Some("running"), "{command:?}");
+        assert_eq!(output.get("position_qty"), Some("0.01"), "{command:?}");
+        assert_eq!(output.get("entry_price"), Some("10000"), "{command:?}");
+        assert_eq!(output.get("open_orders"), Some("0"), "{command:?}");
+    }
+}
+
+fn monitor_refuses_a_run_id_of_another_market_or_of_no_run_before_any_request(bed: &TestBed) {
+    let mock = MockBinance::start(Scenario::new());
+    seed_open_live_run(bed);
+
+    for command in REPORTS_BY_ID {
+        let mut elsewhere = offline_cmd(bed, &mock);
+        elsewhere
+            .args(command)
+            .args(["--symbol", "ETHUSDT", "--run-id", CLOSE_RUN_ID]);
+        elsewhere.assert().code(1).stderr(predicate::str::contains(
+            "run e2e-close-guard was recorded for market binance_spot BTCUSDT, but this \
+             invocation targets binance_spot ETHUSDT; refusing to report it beside another \
+             market's balances and trades",
+        ));
+        let mut unknown = offline_cmd(bed, &mock);
+        unknown
+            .args(command)
+            .args(["--symbol", "BTCUSDT", "--run-id", "e2e-no-such-run"]);
+        unknown.assert().code(1).stderr(predicate::str::contains(
+            "no run found for run_id=e2e-no-such-run",
+        ));
+    }
+
+    assert!(
+        mock.requests().is_empty(),
+        "a refused report still sent a request"
+    );
+}
+
 // A Python strategy's run is recorded under its entry, and found by it:
 // `--strategy-name <entry>` names it to `trade close` and to `monitor
 // status`, as `sma_cross` names a run of the built-in strategy. The run
@@ -1616,6 +1729,8 @@ on_each_backend!(
     trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request,
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
+    monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides,
+    monitor_refuses_a_run_id_of_another_market_or_of_no_run_before_any_request,
     trade_close_finds_a_python_strategys_run_by_its_entry_and_sells_what_it_holds,
     data_sync_packs_each_closed_day_into_a_segment_once,
 );

@@ -86,7 +86,7 @@ Explanations belong in the Setting cell.
 | API key for the exchange's signed endpoints (`monitor`, `trade close`, `trade run --mode live`); set both credentials or neither, and prefer the variable, since command-line values can land in shell history and process listings | `--api-key <key>` | `QF_API_KEY` | none | global |
 | API secret paired with the key; same rules | `--api-secret <secret>` | `QF_API_SECRET` | none | global |
 | Trading pair such as `BTCUSDT`, trimmed and uppercased | `--symbol <symbol>` | — | required | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch`, `monitor orders`, `monitor trades`, `monitor cancel-order`, `monitor close-position` |
-| Candle interval: `1s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `8h`, `12h`, `1d`, `3d`, or `1w`; with `--strategy-name` it also selects the run that `trade close`, `monitor status`, and `monitor watch` act on | `--interval <interval>` | — | `1m` | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch` |
+| Candle interval: `1s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `8h`, `12h`, `1d`, `3d`, or `1w`; with `--strategy-name` it also selects the run that `trade close`, `monitor status`, and `monitor watch` act on, unless `--run-id` names one | `--interval <interval>` | — | `1m` | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch` |
 | RFC3339 time to start syncing from; omitted, syncing starts at the current time with no backfill | `--start <rfc3339>` | — | none | `data sync` |
 | RFC3339 time to stop syncing at; omitted, syncing runs until Ctrl-C or SIGTERM | `--end <rfc3339>` | — | none | `data sync` |
 | RFC3339 start of the window over stored candles; omitted, from the first one | `--start <rfc3339>` | — | none | `data validate`, `backtest` |
@@ -121,6 +121,7 @@ Explanations belong in the Setting cell.
 | Act on the warm-up signal in the first loop, which may place an order immediately | `--bootstrap-enter` | — | `false` | `trade run` |
 | Run to resume, under the market, strategy, parameters, mode, environment and account it started with, a Python strategy's under the bundle that started it; omitted, a new run starts with a flat position | `--run-id <id>` | — | none | `trade run` |
 | Run to close; omitted, the latest run for the market and `--strategy-name` | `--run-id <id>` | — | none | `trade close` |
+| Run to report; omitted, the latest run for the market and `--strategy-name`; a run recorded for another market than `--symbol` is refused before any request | `--run-id <id>` | — | none | `monitor status`, `monitor watch` |
 | Legacy run to adopt, as `store status` lists it | `--run-id <id>` | — | `required` | `store adopt-run` |
 | Execution mode of a legacy run that recorded none (QuantForge 0.2.0 wrote none); refused for a run that did | `--execution-mode <mode>` | — | none | `store adopt-run` |
 | Environment the store is bound to for life: `mainnet`, `testnet`, or `demo`; must agree with the endpoint `--base-url` reaches | `--environment <environment>` | — | `required` | `store bind` |
@@ -525,17 +526,19 @@ position, and answers what the strategy decided
   that refuses. Where the store does not take the failure either, its
   record of the run is the one of before, and of before a fill it did not
   take, and `trade close` and a resume act on the record: the warning then
-  names no command, ``the run failed with a position open, and sends no
-  further order, but the store did not take the run as it failed: its
-  record may not hold this position, so reconcile the two with `monitor
-  status` before `trade close` or a resume acts on the record``. The
-  command, as the first warning writes it out, shows what it would sell,
-  and with `--yes` sells it and records the trade. It names the run by its
-  ID on purpose: `--strategy-name <entry>` finds the latest run of the
-  strategy on the market, which a run started since, a dry run among them,
-  would be. `trade run --run-id` takes the run up again under the bundle
-  that started it, which a strategy that was mended no longer is: close
-  its run, and start a new one.
+  names neither, only the status that reports the run beside the account,
+  ``the run failed with a position open, and sends no further order, but
+  the store did not take the run as it failed: its record may not hold
+  this position, so reconcile the two with `monitor status --symbol
+  <symbol> --run-id <run id>` before `trade close` or a resume acts on the
+  record``. The command, as the first warning writes it out, shows what it
+  would sell, and with `--yes` sells it and records the trade. It names the
+  run by its ID on purpose, as the status the second writes out does:
+  `--strategy-name <entry>` finds the latest run of the strategy on the
+  market, which a run started since, a dry run among them, would be.
+  `trade run --run-id` takes the run up again under the bundle that
+  started it, which a strategy that was mended no longer is: close its
+  run, and start a new one.
 - **Ctrl-C**, or SIGTERM, that comes while no callback waits stops the run
   as it stops any ([above](#stopping-a-command)): the strategy is asked to
   finish, the run is recorded as `stopped`, and the summary is printed.

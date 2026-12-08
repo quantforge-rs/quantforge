@@ -1,19 +1,32 @@
 //! `quantforge monitor status` — one-shot report of balances, run state,
-//! open orders, and recent trades.
+//! open orders, and recent trades. The run is the latest of its strategy on
+//! the market, or the one `--run-id` names.
 
 use crate::cli::common::{MarketArgs, StrategyArgs, parse_market, venue_id};
-use anyhow::Result;
+use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    AnyStore, MarketDataConnector, RunJournalStore, SignedConnectors, ms_to_rfc3339, now_utc_ms,
+    AnyStore, BotRunState, MarketDataConnector, MarketId, RunJournalStore, SignedConnectors,
+    ms_to_rfc3339, now_utc_ms,
 };
+
+/// `--strategy-name` and `--run-id`: the run a report shows.
+#[derive(Args, Debug)]
+pub(super) struct ReportedRunArgs {
+    #[command(flatten)]
+    strategy: StrategyArgs,
+    /// Run to report; omitted, the latest run for the market and
+    /// --strategy-name
+    #[arg(long)]
+    run_id: Option<String>,
+}
 
 #[derive(Args, Debug)]
 pub(crate) struct MonitorStatusArgs {
     #[command(flatten)]
     market: MarketArgs,
     #[command(flatten)]
-    strategy: StrategyArgs,
+    run: ReportedRunArgs,
     #[arg(long, default_value_t = 10)]
     recent_trades: usize,
 }
@@ -29,7 +42,7 @@ pub(crate) async fn handle_monitor_status(
         market_data,
         signed,
         &args.market,
-        &args.strategy.strategy_name,
+        &args.run,
         args.recent_trades,
     )
     .await
@@ -42,7 +55,7 @@ pub(super) async fn render_status(
     market_data: &dyn MarketDataConnector,
     signed: SignedConnectors<'_>,
     market_args: &MarketArgs,
-    strategy_name: &str,
+    run_args: &ReportedRunArgs,
     recent_trades: usize,
 ) -> Result<()> {
     let market = parse_market(
@@ -50,6 +63,9 @@ pub(super) async fn render_status(
         market_args.symbol.clone(),
         market_args.interval.clone(),
     )?;
+    // Read before the first request, so that a run the report cannot show
+    // is refused with nothing asked of the exchange.
+    let run = reported_run(store, &market, run_args)?;
     let rules = market_data.fetch_symbol_rules(&market.symbol).await?;
     let balances = signed.account.account_balances().await?;
     let open_orders = signed.trading.open_orders(Some(&market.symbol)).await?;
@@ -57,7 +73,6 @@ pub(super) async fn render_status(
         .account
         .recent_trades(&market.symbol, recent_trades)
         .await?;
-    let run = store.latest_run_for_market(&market, strategy_name)?;
 
     println!("symbol: {}", market.symbol);
     println!("base_asset: {}", rules.base_asset);
@@ -65,7 +80,13 @@ pub(super) async fn render_status(
     println!("time_utc_ms: {}", now_utc_ms());
 
     if let Some(run) = run {
-        println!("latest_run_id: {}", run.run_id);
+        // The key says how the run was chosen: by its ID, or as the latest.
+        let key = if run_args.run_id.is_some() {
+            "run_id"
+        } else {
+            "latest_run_id"
+        };
+        println!("{key}: {}", run.run_id);
         let identity = store.run_identity(&run.run_id)?;
         println!(
             "run_identity: {}",
@@ -143,4 +164,35 @@ pub(super) async fn render_status(
     }
 
     Ok(())
+}
+
+/// The run a report shows: the one `--run-id` names, or else the latest
+/// run of `--strategy-name` on the market, if there is one. A run of the
+/// first kind is refused where the store holds none by that ID, and where
+/// it was recorded for another market than the report's: the report shows
+/// it beside this market's balances, orders and trades. The interval and
+/// the strategy are not compared: they change none of those.
+fn reported_run(
+    store: &AnyStore,
+    market: &MarketId,
+    args: &ReportedRunArgs,
+) -> Result<Option<BotRunState>> {
+    let Some(run_id) = &args.run_id else {
+        return Ok(store.latest_run_for_market(market, &args.strategy.strategy_name)?);
+    };
+    let run = store
+        .load_run_state(run_id)?
+        .ok_or_else(|| anyhow!("no run found for run_id={run_id}"))?;
+    if run.market.exchange != market.exchange || run.market.symbol != market.symbol {
+        bail!(
+            "run {} was recorded for market {} {}, but this invocation targets {} {}; \
+             refusing to report it beside another market's balances and trades",
+            run.run_id,
+            run.market.exchange,
+            run.market.symbol,
+            market.exchange,
+            market.symbol
+        );
+    }
+    Ok(Some(run))
 }

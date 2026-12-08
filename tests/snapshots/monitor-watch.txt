@@ -6,11 +6,12 @@ Options:
       --symbol <SYMBOL>                
       --interval <INTERVAL>            [default: 1m]
       --strategy-name <STRATEGY_NAME>  [default: sma_cross]
+      --run-id <RUN_ID>                Run to report; omitted, the latest run for the market and --strategy-name
       --recent-trades <RECENT_TRADES>  [default: 10]
-      --poll-secs <POLL_SECS>          [default: 5]
       --exchange <EXCHANGE>            Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
-      --max-loops <MAX_LOOPS>          
+      --poll-secs <POLL_SECS>          [default: 5]
       --base-url <BASE_URL>            Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
+      --max-loops <MAX_LOOPS>          
       --log-level <LOG_LEVEL>          Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
   -h, --help                           Print help
 

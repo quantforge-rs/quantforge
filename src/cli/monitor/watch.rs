@@ -2,8 +2,8 @@
 //! until Ctrl-C, SIGTERM or `--max-loops`; one that comes during a report
 //! stops the watch once that report is printed.
 
-use super::status;
-use crate::cli::common::{MarketArgs, PollArgs, StrategyArgs};
+use super::status::{self, ReportedRunArgs};
+use crate::cli::common::{MarketArgs, PollArgs};
 use crate::cli::signals;
 use anyhow::Result;
 use clap::Args;
@@ -15,7 +15,7 @@ pub(crate) struct MonitorWatchArgs {
     #[command(flatten)]
     market: MarketArgs,
     #[command(flatten)]
-    strategy: StrategyArgs,
+    run: ReportedRunArgs,
     #[arg(long, default_value_t = 10)]
     recent_trades: usize,
     #[command(flatten)]
@@ -39,7 +39,7 @@ pub(crate) async fn handle_monitor_watch(
             market_data,
             signed,
             &args.market,
-            &args.strategy.strategy_name,
+            &args.run,
             args.recent_trades,
         )
         .await?;

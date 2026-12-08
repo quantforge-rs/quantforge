@@ -1760,13 +1760,16 @@ def holds(run_id: str, symbol: str = "BTCUSDT") -> str:
         "is resumed"
     )
 
-# What it says where the store did not take the failure either: the record
-# is then the one of before, so no command is named.
-HELD_UNRECORDED = (
-    "the run failed with a position open, and sends no further order, but the store did not "
-    "take the run as it failed: its record may not hold this position, so reconcile the two "
-    "with `monitor status` before `trade close` or a resume acts on the record"
-)
+def held_unrecorded(run_id: str, symbol: str = "BTCUSDT") -> str:
+    """What it says where the store did not take the failure either: the
+    record is then the one of before, so no close and no resume is named,
+    but the status that reports the run by its ID."""
+    return (
+        "the run failed with a position open, and sends no further order, but the store did not "
+        "take the run as it failed: its record may not hold this position, so reconcile the two "
+        f"with `monitor status --symbol {symbol} --run-id {run_id}` before `trade close` or a "
+        "resume acts on the record"
+    )
 
 FLAT = dict(qty="0", entry_price=None, entry_time_ms=None, entry_order_id=None)
 
@@ -2352,6 +2355,35 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
             "is nothing to close on the exchange\n"
         )
         assert len(account.orders) == 1
+        # `monitor status` by the entry reports that later run as well. By
+        # its ID, as the warning of a failure the store did not take writes
+        # the command out, it reports the run that failed, with what it
+        # holds.
+        def monitor_status(*arguments):
+            return jobs.commanded(
+                place,
+                exchange,
+                "monitor",
+                "status",
+                "--symbol",
+                "BTCUSDT",
+                *arguments,
+                variables=CREDENTIALS,
+            )
+
+        latest = monitor_status("--strategy-name", entry)
+        assert latest.returncode == 0, latest.stderr
+        assert said(latest)["latest_run_id"] == "later"
+        named = monitor_status("--run-id", "fragile")
+        assert named.returncode == 0, named.stderr
+        reported = said(named)
+        assert "latest_run_id" not in reported
+        assert [reported[key] for key in ("run_id", "run_status", "position_qty")] == [
+            "fragile",
+            "failed",
+            text(held),
+        ]
+        assert len(account.orders) == 1
         # By its ID, as the warning wrote the command out, the run that
         # failed is the one closed: looked at first, then sold.
         by_id = ("--run-id", "fragile")
@@ -2368,17 +2400,7 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
 
         # And `monitor status` finds the run by its strategy's entry: the
         # close made it the latest again.
-        status = jobs.commanded(
-            place,
-            exchange,
-            "monitor",
-            "status",
-            "--symbol",
-            "BTCUSDT",
-            "--strategy-name",
-            entry,
-            variables=CREDENTIALS,
-        )
+        status = monitor_status("--strategy-name", entry)
         assert status.returncode == 0, status.stderr
         reported = said(status)
         assert [reported[key] for key in ("latest_run_id", "run_status", "position_qty")] == [
@@ -2873,7 +2895,7 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
         f"`{UNGUARDED}`",
         f"`{UNGUARDED_NOTE}`",
         f"``{holds('<run id>', '<symbol>')}``",
-        f"``{HELD_UNRECORDED}``",
+        f"``{held_unrecorded('<run id>', '<symbol>')}``",
         "`would run strategy sma_cross.py:SmaCross on binance_spot BTCUSDT 1m`",
     ):
         assert quoted in said, quoted
@@ -2882,8 +2904,9 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
     for text in (said, configured):
         assert "dry-run only" not in text and "--mode live with --strategy" not in text
     # And the page's own run of the command line is one the command takes:
-    # every flag it names is a flag of `trade run`, and the close the
+    # every flag it names is a flag of `trade run`, the close the first
     # warning writes out of a failed run's position is one `trade close`
+    # takes, and the status the second writes out one `monitor status`
     # takes.
     shown = (
         "quantforge trade run --symbol BTCUSDT --python .venv/bin/python \\ --strategy "
@@ -2895,4 +2918,7 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
         assert f"{flag} <" in helped, flag
     helped = stores.quantforge("trade", "close", "--help", cwd=tmp_path).stdout
     for flag in ("--symbol <", "--run-id <", "--strategy-name <", "--yes"):
+        assert flag in helped, flag
+    helped = stores.quantforge("monitor", "status", "--help", cwd=tmp_path).stdout
+    for flag in ("--symbol <", "--run-id <"):
         assert flag in helped, flag
