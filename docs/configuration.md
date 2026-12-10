@@ -306,9 +306,15 @@ next check, where nothing it began is under way:
   pages of the bars it fetches, and in its sleep, which ends at once. The
   bar in hand is finished first, with its order and its record. The
   strategy is then asked to finish, the run is recorded as `stopped`, and
-  the summary is printed, with exit status 0. A new run stopped before it
-  decided on its first bar enters nothing and records no bar, and starts
-  as a new run does when it is resumed.
+  the summary is printed, with exit status 0. Where the store does not
+  take the record of a stop, this one or one after `--max-loops`, its
+  refusal is the run's failure: the command exits with status 1 and the
+  store's error, the run is recorded as `failed` where the store takes
+  that, and a live run with a position open says what it holds, as any
+  failed live run does ([below](#python-strategies-in-trade-run)); the
+  run's record holds every fill it made either way. A new run stopped
+  before it decided on its first bar enters nothing and records no bar,
+  and starts as a new run does when it is resumed.
 - **A wait for the store** that cannot take what a filled order left, in
   `trade run` and `trade close`, ends on a signal that comes while it
   waits: the command then fails naming the order, which its journal does
@@ -523,10 +529,11 @@ position, and answers what the strategy decided
   run is resumed``. That holds for any failure of a live run from its
   first request on, the built-in strategy's too: a strategy that raises, a
   worker that stops, Ctrl-C while a callback has not answered, an exchange
-  that refuses. Where the store does not take the failure either, its
-  record of the run is the one of before, and of before a fill it did not
-  take, and `trade close` and a resume act on the record: the warning then
-  names neither, only the status that reports the run beside the account,
+  that refuses, a store that does not take the record of the run's stop.
+  Where the store does not take the failure either, its record of the run
+  is the one of before, and of before a fill it did not take, and
+  `trade close` and a resume act on the record: the warning then names
+  neither, only the status that reports the run beside the account,
   ``the run failed with a position open, and sends no further order, but
   the store did not take the run as it failed: its record may not hold
   this position, so reconcile the two with `monitor status --symbol

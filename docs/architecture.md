@@ -655,7 +655,8 @@ code.
   trading live at a venue of the test's own, one that fails with a
   position open, whose run holds it and sends nothing more, a resumed run
   that hands its strategy each bar that closed meanwhile once, a run its
-  `Interrupts` stop at each of its checks and in a wait for its store, and
+  `Interrupts` stop at each of its checks and in a wait for its store, a
+  stop the store does not record, which fails the run, and
   the job queue's lifecycle with a scripted worker, a job's log followed,
   replayed and flooded among it (`logs.rs`), run on SQLite and, with
   `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL

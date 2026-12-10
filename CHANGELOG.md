@@ -522,6 +522,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- a `trade run` that stops, on Ctrl-C, SIGTERM or `--max-loops`, and whose record as `stopped` the store refuses has failed with that refusal, and is recorded as `failed` with it if the store takes that, where its record was left as the last write that worked had left it, `running` most often; a live run that holds a position then warns of it as any failed live run does, where it said nothing of it, and the command still exits with status 1 and the store's error
 - a `trade run` whose first request fails, the exchange's rules for its market, is recorded as `failed` with the failure, where a new run was left as `starting` for good and a resumed one as it stood; a live run that holds a position then warns of it as any failed live run does
 - a backtest job's status could say it started before it was submitted, by as long as the claim that took it had waited for the store: `serve run` reads its clock before each store call, and a claim, such as the one a server makes as it starts, could wait while the job was submitted; a job now starts no earlier than its submission, on SQLite and on PostgreSQL
 - a job cancelled while a claim took it could say it ended before it started, its cancel stamped with the time it read before the claim; a job now ends no earlier than its start, or its submission when it never started, whether it is cancelled, ends or is failed as a server starts

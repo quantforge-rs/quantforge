@@ -316,10 +316,10 @@ Never weaken any of these.
 12. **A failed live run sends nothing more**, an exit least of all: what it
     holds stays recorded, from the run's first request on, with a warning
     that names the run, the quantity and the `trade close --run-id` that
-    sells it, or for a resumed run to take up. Where the store did not
-    take the failure, the warning names no close and no resume: the record
-    may not hold the position, and the run's `monitor status --run-id`
-    comes first.
+    sells it, or for a resumed run to take up. A stop the store does not
+    record is such a failure. Where the store did not take the failure,
+    the warning names no close and no resume: the record may not hold the
+    position, and the run's `monitor status --run-id` comes first.
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:
