@@ -7,7 +7,8 @@
 //! downloaded file by file from the server that ran it and from the next
 //! one on its store; and, in `logs`, a job's log, followed while the job
 //! runs, replayed once it has ended, and bounded whatever the job writes.
-//! Each scenario is one generic body, run once per backend.
+//! Each scenario is one generic body, run once per backend, and a test that
+//! fails shows what the server logged meanwhile.
 
 use quantforge::protocol::bundle::{Bundle, BundleLimits, Runtime};
 use quantforge::protocol::jobs::{JobResult, ResultRef};
@@ -36,6 +37,12 @@ use tokio::net::TcpListener;
 /// 2026-10-20T00:00:00Z.
 const T: TimestampMs = 1_792_454_400_000;
 const MINUTE: TimestampMs = 60_000;
+
+/// How long a test waits for the server to do what it should. CI's Windows
+/// runner has stalled whole test binaries for 9 to 36 seconds, and a stall
+/// of 11 seconds once failed a wait of ten (QUA-571): a minute outlasts
+/// every stall seen.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Why a job that ran when its server stopped failed.
 const STOPPED: &str = "the server stopped while the job ran; submit it again";
@@ -207,6 +214,7 @@ impl Scripted {
     }
 
     fn tell(&self, job: &str, outcome: WorkerOutcome) {
+        tracing::info!(job = %job, "the test tells a run how it ends");
         self.script().told.insert(job.to_string(), outcome);
     }
 
@@ -251,6 +259,7 @@ impl JobWorker for Scripted {
             script.running += 1;
             script.most = script.most.max(script.running);
         }
+        tracing::info!(job = %job, "a run began");
         let outcome = loop {
             if cancel.is_cancelled() || self.script().released {
                 break WorkerOutcome::Cancelled;
@@ -261,20 +270,21 @@ impl JobWorker for Scripted {
             cancel.wait(Duration::from_millis(10));
         };
         self.script().running -= 1;
+        tracing::info!(job = %job, "a run returned");
         outcome
     }
 }
 
-/// `check`'s answer once it has one, or a failed test after ten seconds.
+/// `check`'s answer once it has one, or a failed test after a minute.
 async fn until<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         if let Some(found) = check() {
             return found;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "no {what} within ten seconds"
+            "no {what} within a minute"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -389,7 +399,7 @@ async fn state(address: SocketAddr, job: &str) -> Value {
 
 /// The job's state once it is `kind`.
 async fn until_state(address: SocketAddr, job: &str, kind: &str) -> Value {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + PATIENCE;
     loop {
         let state = state(address, job).await;
         if state["kind"] == kind {
@@ -397,7 +407,7 @@ async fn until_state(address: SocketAddr, job: &str, kind: &str) -> Value {
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "job {job} is {state}, not {kind}, after ten seconds"
+            "job {job} is {state}, not {kind}, after a minute"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -911,9 +921,9 @@ async fn a_stop_fails_the_running_jobs_and_leaves_the_queued_ones<B: Backend>(ba
     worker.until_begun(1).await;
     let queued = submit(address, &hash, 9).await;
 
-    let stopped = tokio::time::timeout(Duration::from_secs(10), jobs.stop())
+    let stopped = tokio::time::timeout(PATIENCE, jobs.stop())
         .await
-        .expect("a stop within ten seconds");
+        .expect("a stop within a minute");
     assert_eq!(stopped, 1);
     let failed = state(address, &running).await;
     assert_eq!(failed["kind"], "failed");
@@ -958,19 +968,43 @@ async fn a_server_without_a_runtime_fails_each_job_as_it_starts<B: Backend>(back
     assert!(failed["started_at_ms"].as_i64().is_some(), "{failed}");
 }
 
+/// Writes what the server and the scripted worker log, each line with its
+/// time, into the output libtest keeps for the test, which it shows only
+/// when the test fails: a failure then says what the server did, and when.
+/// The threads a test's runtime starts write into that test's output too.
+///
+/// The subscriber is the process's, set once: one set for a thread alone
+/// loses events, since `tracing` asks once per callsite whether anybody
+/// listens and keeps the answer for every thread.
+fn logged() {
+    static SET: std::sync::Once = std::sync::Once::new();
+    SET.call_once(|| {
+        let subscriber = tracing_subscriber::fmt()
+            .with_test_writer()
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::set_global_default(subscriber).expect("the only subscriber");
+        // A callsite that another thread reached between the subscriber's
+        // making and its setting was answered no: ask again for every one.
+        tracing::callsite::rebuild_interest_cache();
+    });
+}
+
 /// Each scenario as a test per backend: `<scenario>::sqlite`, and
-/// `<scenario>::postgres` with the feature.
+/// `<scenario>::postgres` with the feature, each [`logged`].
 macro_rules! on_each_backend {
     ($($scenario:ident),* $(,)?) => {$(
         mod $scenario {
             #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
             async fn sqlite() {
+                crate::logged();
                 super::$scenario(&super::Sqlite::new()).await;
             }
 
             #[cfg(feature = "postgres")]
             #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
             async fn postgres() {
+                crate::logged();
                 if let Some(backend) = super::postgres::Postgres::new() {
                     super::$scenario(&backend).await;
                 }

@@ -33,12 +33,12 @@ enum Said {
     Closed(Option<CloseCode>),
 }
 
-/// The next thing the stream says, within ten seconds.
+/// The next thing the stream says, within a minute.
 async fn next(stream: &mut Stream) -> Said {
     loop {
-        let message = tokio::time::timeout(Duration::from_secs(10), stream.next())
+        let message = tokio::time::timeout(PATIENCE, stream.next())
             .await
-            .expect("the stream says something within ten seconds");
+            .expect("the stream says something within a minute");
         match message {
             None => return Said::Closed(None),
             Some(Ok(Message::Text(text))) => {
