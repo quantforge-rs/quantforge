@@ -154,7 +154,7 @@ fn capital_of(n: u32) -> PolicyChange {
 /// Writers that name no revision are each stored, one revision apiece.
 async fn writers_racing_on_one_profile_each_make_one_revision<B: Backend>(backend: &B) {
     let fixture = fixture();
-    let line = fixture.line("bybit inverse");
+    let line = fixture.line("binance inverse");
     let store = backend.open();
     store
         .create_profile(&ProfilePolicy::new(line.identity.clone()), T)

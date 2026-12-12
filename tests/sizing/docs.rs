@@ -250,13 +250,26 @@ fn the_worked_examples_are_the_cases_own_figures_one_for_each_cell() {
         assert_eq!(*margin, needed, "{id}");
         cells.insert(case.cell.clone());
     }
+    // On the venues QuantForge 0.3 trades on: Bybit's cases stay in the
+    // fixture, and its examples return with it (SC-3).
     let every: BTreeSet<String> = fixture
         .sizing
         .iter()
+        .filter(|case| {
+            case.inputs
+                .profile
+                .account_ref()
+                .venue()
+                .supported()
+                .is_ok()
+        })
         .map(|case| case.cell.clone())
         .collect();
-    assert_eq!(cells, every, "one example for each venue, family and side");
-    assert_eq!(cells.len(), 8);
+    assert_eq!(
+        cells, every,
+        "one example for each family and side on binance"
+    );
+    assert_eq!(cells.len(), 4);
 }
 
 #[test]

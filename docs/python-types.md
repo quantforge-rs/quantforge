@@ -260,17 +260,20 @@ True
 no text of its own, and is written as its `repr`.
 
 **A product line is a venue and a family together,** by the name its
-candles are stored under: `binance_spot`, `bybit_linear`. **A venue's name
-alone is not a product line.** `ExchangeId("binance")` is refused, and
+candles are stored under: `binance_spot`, `binance_linear`. **A venue's
+name alone is not a product line.** `ExchangeId("binance")` is refused, and
 nothing takes it for the venue's Spot line: a market's family is its
-product line's, and is never assumed.
+product line's, and is never assumed. Bybit's lines are names reserved for
+a release after 0.3 (scope change SC-3 in the
+[parity matrix](parity/README.md#keeping-the-matrix)): they are read and
+listed like any other line, and QuantForge 0.3 has no adapter behind them.
 
 ```python
->>> qf.ExchangeId("bybit_inverse") == qf.ExchangeId.BYBIT_INVERSE
+>>> qf.ExchangeId("binance_inverse") == qf.ExchangeId.BINANCE_INVERSE
 True
->>> qf.ExchangeId.BYBIT_INVERSE.category
+>>> qf.ExchangeId.BINANCE_INVERSE.category
 Category('inverse')
->>> qf.ExchangeId.BYBIT_INVERSE.category.is_futures
+>>> qf.ExchangeId.BINANCE_INVERSE.category.is_futures
 True
 >>> qf.ExchangeId("binance")
 Traceback (most recent call last):
@@ -673,10 +676,10 @@ ValueError: the candles are of binance_spot BTCUSDT 1m, and market names binance
 market before a callback is called:
 
 ```python
->>> qf.run_backtest(candles, EnterThenExit(), config, market=qf.MarketId("bybit_linear", "BTCUSDT", "1m"))
+>>> qf.run_backtest(candles, EnterThenExit(), config, market=qf.MarketId("binance_linear", "BTCUSDT", "1m"))
 Traceback (most recent call last):
     ...
-ValueError: candle strategies run on spot markets only, and bybit_linear trades linear futures
+ValueError: candle strategies run on spot markets only, and binance_linear trades linear futures
 ```
 
 **There is no futures backtest.** The run fills, charges and marks by
@@ -765,8 +768,8 @@ decimal holds, the same way on every run.
 | `qf.run_backtest(candles, strategy, {"initial_cash": 1000}, market=market)` | `TypeError: config must be a BacktestConfig, not dict` |
 | `qf.run_backtest(candles, strategy, config, market="binance_spot")` | `TypeError: market must be a MarketId, not str` |
 | `qf.run_backtest(candles, strategy, config)` | `TypeError: market is required: the candles name no market` |
-| `qf.run_backtest(named, strategy, config, market=qf.MarketId("bybit_spot", "BTCUSDT", "1m"))` | `ValueError: the candles are of binance_spot BTCUSDT 1m, and market names bybit_spot BTCUSDT 1m` |
-| `qf.run_backtest(qf.CandleBatch.from_candles(candles, market=qf.MarketId("bybit_linear", "BTCUSDT", "1m")), strategy, config)` | `ValueError: candle strategies run on spot markets only, and bybit_linear trades linear futures` |
+| `qf.run_backtest(named, strategy, config, market=qf.MarketId("binance_spot", "ETHUSDT", "1m"))` | `ValueError: the candles are of binance_spot BTCUSDT 1m, and market names binance_spot ETHUSDT 1m` |
+| `qf.run_backtest(qf.CandleBatch.from_candles(candles, market=qf.MarketId("binance_linear", "BTCUSDT", "1m")), strategy, config)` | `ValueError: candle strategies run on spot markets only, and binance_linear trades linear futures` |
 | `qf.run_backtest(candles, strategy, config, market=qf.MarketId("binance_inverse", "BTCUSD", "1m"))` | `ValueError: candle strategies run on spot markets only, and binance_inverse trades inverse futures` |
 | `qf.run_backtest([], strategy, config, market=market)` | `ValueError: no candles provided` |
 | `qf.run_backtest([minute(0, 1, 1), minute(1, Decimal("1E-28"), 1)], EnterThenExit(), config, market=market)` | `OverflowError: decimal overflow computing the entry` |

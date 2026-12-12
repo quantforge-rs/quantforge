@@ -107,7 +107,7 @@ fn worked(fixture: &Fixture) -> (&Case, &Line) {
     let case = fixture
         .cases
         .iter()
-        .find(|case| case.id == "inheritance/bybit_linear")
+        .find(|case| case.id == "inheritance/binance_linear")
         .expect("the worked example's case");
     (case, fixture.line(&case.line))
 }

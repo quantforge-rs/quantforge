@@ -18,11 +18,10 @@ use std::fmt;
 
 use thiserror::Error;
 
-use crate::model::futures::OwnerTag;
 use crate::model::futures::{
-    FuturesInstrument, NewAsset, PolicyChange, PolicyProblem, PolicyProblemKind, PolicyRefusal,
-    PolicyRevision, PolicySnapshot, PolicyStamp, ProfileId, ProfileIdentity, ProfilePolicy,
-    RiskPercent, StopFallback,
+    FuturesInstrument, NewAsset, OwnerTag, PolicyChange, PolicyProblem, PolicyProblemKind,
+    PolicyRefusal, PolicyRevision, PolicySnapshot, PolicyStamp, ProfileId, ProfileIdentity,
+    ProfilePolicy, RiskPercent, StopFallback,
 };
 use crate::model::{AccountRef, Category, Leverage, ModelError, Symbol};
 use crate::ports::futures::InstrumentConnector;
@@ -147,8 +146,8 @@ impl<'a> PolicyService<'a> {
 
     /// Creates a profile for `account`'s `category` contracts, with a fresh
     /// owner tag and an empty policy: no settings, no capital, nothing
-    /// enabled. The store refuses an ID it already holds, and an account of
-    /// another environment than its own.
+    /// enabled. A Bybit account is refused, and the store refuses an ID it
+    /// already holds and an account of another environment than its own.
     pub fn create_profile(
         &self,
         id: ProfileId,
@@ -156,7 +155,7 @@ impl<'a> PolicyService<'a> {
         category: Category,
     ) -> Result<ProfilePolicy, PolicyError> {
         let identity = ProfileIdentity::new(id, account, category, OwnerTag::generate())?;
-        let policy = ProfilePolicy::new(identity);
+        let policy = ProfilePolicy::new(identity).supported()?;
         self.store.create_profile(&policy, self.clock.now_ms())?;
         Ok(policy)
     }
@@ -208,8 +207,8 @@ impl<'a> PolicyService<'a> {
     /// revision, the one its caller read. Without, it is made to whatever
     /// is newest, again if another change gets in first.
     ///
-    /// Only the policy's own rules are checked here; a change that brings
-    /// in an asset or a leverage goes through
+    /// Only the policy's own rules and its venue are checked here; a change
+    /// that brings in an asset or a leverage goes through
     /// [`PolicyService::change_checked`], which asks the venue.
     pub fn change(
         &self,
@@ -233,7 +232,8 @@ impl<'a> PolicyService<'a> {
         change: &PolicyChange,
         venue: &dyn InstrumentConnector,
     ) -> Result<PolicyOutcome, PolicyError> {
-        let instruments = self.listed(&self.policy(profile)?, venue).await?;
+        let policy = self.policy(profile)?.supported()?;
+        let instruments = self.listed(&policy, venue).await?;
         self.change_against(profile, expected, change, &instruments)
     }
 
@@ -275,7 +275,7 @@ impl<'a> PolicyService<'a> {
         settings: AssetSettings,
         venue: &dyn InstrumentConnector,
     ) -> Result<PolicyOutcome, PolicyError> {
-        let policy = self.policy(profile)?;
+        let policy = self.policy(profile)?.supported()?;
         let instruments = self.listed(&policy, venue).await?;
         let line = policy.exchange();
         let listed = instruments
@@ -297,13 +297,13 @@ impl<'a> PolicyService<'a> {
     }
 
     /// Holds the profile's newest policy to the venue's instrument list:
-    /// what must be clean before the profile may execute.
+    /// what must be clean before the profile may execute. Bybit is refused.
     pub async fn check(
         &self,
         profile: &ProfileId,
         venue: &dyn InstrumentConnector,
     ) -> Result<PolicyCheck, PolicyError> {
-        let policy = self.policy(profile)?;
+        let policy = self.policy(profile)?.supported()?;
         let instruments = self.listed(&policy, venue).await?;
         Ok(PolicyCheck {
             revision: policy.revision(),
@@ -363,7 +363,7 @@ impl<'a> PolicyService<'a> {
         accept: impl Fn(&ProfilePolicy, &ProfilePolicy) -> Result<(), PolicyError>,
     ) -> Result<PolicyOutcome, PolicyError> {
         for _ in 0..ATTEMPTS {
-            let current = self.policy(profile)?;
+            let current = self.policy(profile)?.supported()?;
             let moved = |found: PolicyRevision| {
                 expected
                     .filter(|expected| *expected != found)

@@ -192,8 +192,8 @@ fn the_page_builds_an_id_and_a_canonical_payload_as_the_format_does() {
             signal.payload_hash().to_string()
         ]
     );
-    // It is the first Bybit entry of the shared cases, body and answers.
-    let case = fixture.payload("by-linear-long-entry");
+    // It is the first Binance entry of the shared cases, body and answers.
+    let case = fixture.payload("bn-linear-long-entry");
     assert_eq!(Some(&body), case.body.as_ref());
     let recorded = case.signal.as_ref().expect("a signal");
     assert_eq!(answers[0], recorded.signal_id);

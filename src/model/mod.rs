@@ -77,6 +77,15 @@ fn listed<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     names.into_iter().collect::<Vec<_>>().join(", ")
 }
 
+/// A venue's name as a sentence starts with it: `Bybit`.
+fn capitalized(venue: Venue) -> String {
+    let mut name = venue.as_str().to_string();
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    name
+}
+
 #[derive(Error, Debug)]
 pub enum ModelError {
     #[error("invalid symbol: {0}")]
@@ -96,6 +105,9 @@ pub enum ModelError {
         names = listed(ExchangeId::all().map(ExchangeId::as_str))
     )]
     InvalidExchange(String),
+
+    #[error("{} is not supported in QuantForge 0.3", capitalized(*.0))]
+    UnsupportedVenue(Venue),
 
     #[error("invalid side: {0}")]
     InvalidSide(String),

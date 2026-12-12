@@ -1958,16 +1958,14 @@ def cell(case):
     return "futures.sizing/{}/{}/{}".format(venue, family, case["side"])
 
 
-# The page's worked examples: one sized entry for each venue, family and side.
+# The page's worked examples: one sized entry for each family and side on
+# Binance, the venue of QuantForge 0.3. Bybit's cases stay in the fixture, and
+# its examples return with it after 0.3 (SC-3).
 EXAMPLES = [
     "prd-p9-binance-linear-long",
     "linear-short-percent-stop",
     "binance-inverse-long",
     "binance-inverse-short",
-    "prd-p9-bybit-linear-long",
-    "bybit-linear-short",
-    "bybit-inverse-long",
-    "bybit-inverse-short",
 ]
 
 

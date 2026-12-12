@@ -2,6 +2,12 @@
 
 - Status: Accepted
 - Date: 2026-10-22
+- Amended: 2026-12-04. Bybit is deferred after 0.3 (scope change SC-3 in
+  the [parity matrix](../parity/README.md#keeping-the-matrix)): QuantForge
+  0.3 ships with Binance only, and Bybit's names stay reserved without an
+  adapter. The decision below is unchanged. Where it names Bybit or two
+  venues, 0.3 holds Binance to it, and Bybit returns to it in a later
+  release.
 - Ticket: ALG-732.
 - Unblocks:
   - ALG-733, the typed instrument, account, position and execution ports;

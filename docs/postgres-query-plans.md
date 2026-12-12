@@ -75,6 +75,12 @@ A store some years in:
   incidents, 5 of them open; 200,000 events, 100 of them pending; and a
   lease row for each of 800 positions.
 
+Bybit's lines in this data are names reserved for a release after 0.3
+(scope change SC-3 in the
+[parity matrix](parity/README.md#keeping-the-matrix)). A store keeps every
+product line's rows alike, and the plans were read with two venues' rows in
+it.
+
 The data is written twice, each time to a database of its own: market by
 market, as a backfill writes candles, and minute by minute across the
 markets, as following them live does. The order decides where a market's

@@ -129,7 +129,7 @@ pub fn resolve(keyed: &Keyed, cell: &Cell) -> BTreeSet<String> {
         .collect()
 }
 
-/// The 12 base product cells, venue × store × family in axis order, each with
+/// The base product cells, venue × store × family in axis order, each with
 /// how many cells fall in it. A cell that names no venue or no store counts
 /// for each; cells that name no family are left out.
 pub fn rollup(matrix: &Matrix, cells: &[Cell]) -> Vec<(String, String, String, usize)> {

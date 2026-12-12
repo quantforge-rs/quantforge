@@ -1,15 +1,18 @@
 //! Sizing under a policy a store hands back, on each backend: every shared
-//! case set up through the policy service as an operator would, read by a
-//! process that starts on the store, and sized to the same answer the pure
-//! model gives. Then an admitted entry, which is sized from the snapshot
-//! it was admitted under whatever the profile's policy has become since.
+//! case set up through the policy service as an operator would (Bybit's,
+//! which it saves none of, written to the store), read by a process that
+//! starts on the store, and sized to the same answer the pure model gives.
+//! Then an admitted entry, which is sized from the snapshot it was admitted
+//! under whatever the profile's policy has become since.
 
+use quantforge::PolicyStore;
 use quantforge::automation::{PolicyError, PolicyService};
 use quantforge::model::futures::{
-    AssetEdit, Edit, EntryIntent, ExternalIntent, IntentKind, PolicyChange, PositionKey, ProfileId,
-    RiskPercent, SignalId,
+    AssetEdit, Edit, EntryIntent, ExternalIntent, IntentKind, OwnerTag, PolicyChange, PositionKey,
+    ProfileId, ProfileIdentity, ProfilePolicy, RiskPercent, SignalId,
 };
 use quantforge::model::{Asset, Leverage, Money, Refusal};
+use quantforge::ports::Clock;
 use serde_json::json;
 
 use crate::cases::{Given, answered, decimal, fixture, refused_by_policy};
@@ -28,12 +31,39 @@ async fn every_case_sizes_the_same_under_a_policy_read_from_the_store<B: Backend
     let clock = Ticking::default();
     {
         // The operator's session: a profile for each case, its capital,
-        // and its asset with settings of its own.
+        // and its asset with settings of its own. A case on a venue this
+        // release does not trade on is written to the store as its
+        // revisions stand: the service saves no Bybit profile (SC-3), and
+        // sizing's rules are every venue's.
         let store = backend.open();
         let service = PolicyService::new(&store, &clock);
         for (number, case) in fixture.sizing.iter().enumerate() {
             let identity = &case.inputs.profile;
             let id = profile_of(number);
+            if identity.account_ref().venue().supported().is_err() {
+                let identity = ProfileIdentity::new(
+                    id.clone(),
+                    identity.account_ref().clone(),
+                    identity.category(),
+                    OwnerTag::generate(),
+                )
+                .unwrap_or_else(|error| panic!("{}: {error}", case.id));
+                let mut policy = ProfilePolicy::new(identity);
+                store
+                    .create_profile(&policy, clock.now_ms())
+                    .unwrap_or_else(|error| panic!("{}: {error}", case.id));
+                for change in case.changes(&case.admitted_on(&fixture)) {
+                    policy = policy
+                        .apply(&change)
+                        .unwrap_or_else(|error| panic!("{}: {error}", case.id))
+                        .unwrap_or_else(|| panic!("{}: {change:?} changes nothing", case.id));
+                    let saved = store
+                        .save_policy(&policy, clock.now_ms())
+                        .unwrap_or_else(|error| panic!("{}: {error}", case.id));
+                    assert!(saved, "{}", case.id);
+                }
+                continue;
+            }
             service
                 .create_profile(
                     id.clone(),
@@ -97,8 +127,8 @@ async fn an_admitted_entry_is_sized_from_its_snapshot_whatever_the_policy_become
 ) {
     let fixture = fixture();
     let clock = Ticking::default();
-    // 1 % of 15,000 USDT on Bybit's SOLUSDT: 4.3 SOL at 5x.
-    let case = fixture.case("prd-p9-bybit-linear-long");
+    // 1 % of 15,000 USDT on Binance's SOLUSDT: 4.38 SOL at 5x.
+    let case = fixture.case("prd-p9-binance-linear-long");
     let listed = case.admitted_on(&fixture);
     let given = Given::of(&fixture, &case.inputs);
     let identity = &case.inputs.profile;
@@ -170,8 +200,8 @@ async fn an_admitted_entry_is_sized_from_its_snapshot_whatever_the_policy_become
 
     // No new entry while the asset is disabled; once it is enabled again,
     // one is sized from the settings as they stand: 2 % of 30,000 USDT is
-    // 600, which is 17.5 SOL at a 34.23 stop distance, and a tenth of its
-    // 4,099.025 USDT is its margin.
+    // 600, which is 17.52 SOL at a 34.23 stop distance, and a tenth of its
+    // 4,103.7096 USDT is its margin.
     match service.entry(&main, &listed) {
         Err(PolicyError::Refused(refusal)) => assert_eq!(refusal.refusal, Refusal::NotArmed),
         other => panic!("a disabled asset takes no entry: {other:?}"),
@@ -189,9 +219,9 @@ async fn an_admitted_entry_is_sized_from_its_snapshot_whatever_the_policy_become
     let (sized, _) = answered(&case.inputs, &given, &later);
     assert_eq!(sized["status"], "sized");
     assert_eq!(sized["budget"], "600");
-    assert_eq!(sized["qty"], "17.5");
-    assert_eq!(sized["notional"], "4099.025");
-    assert_eq!(sized["initial_margin"], "409.9025");
+    assert_eq!(sized["qty"], "17.52");
+    assert_eq!(sized["notional"], "4103.7096");
+    assert_eq!(sized["initial_margin"], "410.37096");
 }
 
 on_each_backend!(

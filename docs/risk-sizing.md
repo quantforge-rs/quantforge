@@ -18,8 +18,8 @@ It implements ADR 0002 §6 and the price checks of §9 for the requirements
 [automation-requirements.md](automation-requirements.md) lists as OBS-R018
 to OBS-R028 with the decisions D04, D07, D10, D13, D14 and D15 (the
 automation PRD (iteration 3), §2.1 on p.4 and §3 to §3.2 on pp.5–6). It is
-the parity matrix's capability `futures.sizing`, on both venues, both
-families and both sides. No command reaches it yet: the executor that sizes
+the parity matrix's capability `futures.sizing`, on Binance, in both
+families and on both sides. No command reaches it yet: the executor that sizes
 an admitted entry and sends it is ALG-745's.
 
 ## Contents
@@ -200,13 +200,13 @@ both, and nothing here mixes them.
 | One unit's loss at the stop | `\|E − S′\|` | `F × \|1/E − 1/S′\|` |
 
 The face value F is the venue's own, read from the instrument as its adapter
-lists it: on Binance the contract size in its metadata, 100 USD for BTC and
-10 USD for every other coin, and on Bybit 1 USD by a documented rule, since
-no metadata field carries it. The tick, the steps and the limits are the
-venue's too. So the same budget, entry and stop size differently on each:
-the two venues round on different grids and, for inverse, count in
-contracts of different worth. Equal risk rules do not make equal fills, or
-equal profits.
+lists it: on Binance, QuantForge 0.3's venue, the contract size in its
+metadata, 100 USD for BTC and 10 USD for every other coin. The tick, the
+steps and the limits are the venue's too. So the same budget, entry and stop
+size differently on each venue: venues round on different grids and, for
+inverse, count in contracts of different worth. Equal risk rules do not make
+equal fills, or equal profits. Bybit, reserved for a later release (SC-3),
+brings its own when it returns.
 
 ## Rounding
 
@@ -241,8 +241,6 @@ An account's margin is in pools, and the pools are the venue's own:
 | --- | --- |
 | Binance USDⓈ-M | the USDT pool, or the account's USD pool in multi-assets mode |
 | Binance COIN-M | each coin's own pool |
-| Bybit, isolated margin | each coin's own pool |
-| Bybit, cross margin | the account's USD pool |
 
 A venue's adapter reports the pools the account's margin mode gives it, so
 an entry finds exactly one: its settlement asset's own pool, or the
@@ -449,8 +447,9 @@ table:
 
 ## Worked examples
 
-One sized entry for each venue, family and side, from the shared cases. The
-risk is in the settlement asset, and so is the margin.
+One sized entry for each family and side on Binance, QuantForge 0.3's venue,
+from the shared cases. The risk is in the settlement asset, and so is the
+margin.
 
 <!-- begin: worked examples -->
 | Cell | Case | E | S′ | Quantity | Risk | Margin |
@@ -459,10 +458,6 @@ risk is in the settlement asset, and so is the margin.
 | `futures.sizing/binance/linear/short` | `linear-short-percent-stop` | 84123.45 | 86647.20 | 0.039 | 98.42625 USDT | 331.36226955 USDT |
 | `futures.sizing/binance/inverse/long` | `binance-inverse-long` | 84123.4 | 81599.6 | 135 | 0.004963452356 BTC | 0.032256185556 BTC |
 | `futures.sizing/binance/inverse/short` | `binance-inverse-short` | 3012.34 | 3105.56 | 100 | 0.009964721966 ETH | 0.06672553563 ETH |
-| `futures.sizing/bybit/linear/long` | `prd-p9-bybit-linear-long` | 234.23 | 200.000 | 4.3 | 147.189 USDT | 202.5457079 USDT |
-| `futures.sizing/bybit/linear/short` | `bybit-linear-short` | 234.23 | 243.600 | 16.0 | 149.92 USDT | 753.658448 USDT |
-| `futures.sizing/bybit/inverse/long` | `bybit-inverse-long` | 84123.4 | 81599.60 | 13599 | 0.004999851007 BTC | 0.032508896454 BTC |
-| `futures.sizing/bybit/inverse/short` | `bybit-inverse-short` | 187.45 | 191.20 | 1911 | 0.199948717147 SOL | 3.409453720992 SOL |
 <!-- end: worked examples -->
 
 ## The shared cases
@@ -488,6 +483,11 @@ venue's adapter makes of its instrument metadata, its leverage tiers and an
 account, and records the whole answer. Besides the cases the fixture holds
 the instruments and tiers they name, the fill reports, and the exact
 arithmetic a fraction helper must answer whatever it is built on.
+
+The cases on Bybit's instruments stay: they hold rules that are the same on
+every venue to the same arithmetic, and Bybit's own figures to its grids.
+Bybit itself is reserved for a later release (SC-3), and none of its cases
+is evidence for a 0.3 cell.
 
 <!-- begin: sizing cases -->
 - `prd-p9-binance-linear-long`: The PRD's p.9 trade with a 150 USDT budget,
@@ -818,12 +818,11 @@ And the reports after the fills:
   ([execution-store.md](execution-store.md#reservations)).
 - **The venues' own figures.** The rules, the brackets, the fee rates, the
   account's pools and the index prices come from each venue's adapter
-  (ALG-739 and ALG-740 for Bybit, ALG-759, ALG-760 and ALG-762 for
-  Binance). Until an adapter serves them, the cases are sized from values
+  (ALG-759, ALG-760 and ALG-762 for Binance). Until an adapter serves them, the cases are sized from values
   recorded from the venues' public metadata, with illustrative fees and,
   for Binance, illustrative brackets.
 - **Evidence on live venues.** The parity matrix's cells for
   `futures.sizing` take their evidence from the conformance story
-  (ALG-742).
+  (ALG-765).
 - **Messages.** Telling the operator what was sized and what filled is
   ALG-751's.

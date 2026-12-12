@@ -294,7 +294,7 @@ line, the symbol and the interval, which is the key a store keeps candles
 under.
 
 - **A product line names its venue and its family,** such as
-  `binance_spot` or `bybit_linear`, so Spot, linear and inverse candles of
+  `binance_spot` or `binance_linear`, so Spot, linear and inverse candles of
   one symbol are three markets, and so are one symbol's candles on two
   venues. Each is read alone, and nothing of one reaches another, on either
   backend.

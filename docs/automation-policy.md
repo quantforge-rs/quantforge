@@ -56,6 +56,12 @@ two profiles: `BTCUSDT` on one venue and `BTCUSDT` on the other share no
 risk setting, no capital and no switch, and neither does `BTCUSDT` in a
 linear profile with `BTCUSD` in an inverse one.
 
+QuantForge 0.3 trades on Binance. Bybit's names stay in the model, reserved
+for a later release with no adapter behind them (SC-3 in
+[the parity matrix](parity/README.md#keeping-the-matrix)), and a Bybit profile is
+refused wherever it would be saved or readied to execute:
+[the service](#the-service) says `Bybit is not supported in QuantForge 0.3`.
+
 ## What a policy holds
 
 A policy is one document. Every revision of it is whole: nothing of a
@@ -140,10 +146,10 @@ line of compact JSON, in this order of fields):
   "identity": {
     "id": "main",
     "account_ref": {
-      "venue": "Bybit",
+      "venue": "Binance",
       "environment": "Demo",
       "venue_account_id": {
-        "KeyFingerprint": "00000000000000a1"
+        "Venue": "9001234"
       }
     },
     "category": "Linear",
@@ -161,7 +167,7 @@ line of compact JSON, in this order of fields):
   "assets": [
     {
       "instrument": {
-        "exchange": "BybitLinear",
+        "exchange": "BinanceLinear",
         "symbol": "SOLUSDT",
         "settle": "USDT"
       },
@@ -307,15 +313,15 @@ The snapshot the policy above gives an entry on `SOLUSDT`:
   "format": 1,
   "profile": "main",
   "account": {
-    "venue": "Bybit",
+    "venue": "Binance",
     "environment": "Demo",
     "venue_account_id": {
-      "KeyFingerprint": "00000000000000a1"
+      "Venue": "9001234"
     }
   },
   "revision": 7,
   "instrument": {
-    "exchange": "BybitLinear",
+    "exchange": "BinanceLinear",
     "symbol": "SOLUSDT",
     "settle": "USDT"
   },
@@ -450,6 +456,12 @@ connection nor a credential of its own.
 | `check(profile, venue)` | The problems that keep the profile from executing, and the revision checked |
 | `entry(profile, instrument)` | The snapshot an entry is admitted under, or why the policy refuses the entry, for the listing its caller read from the venue: no venue is asked; the entry's stop is then the snapshot's to answer (`stop_for`) |
 
+Before anything is stored or asked of a venue, `create_profile`, `change`,
+`change_checked`, `add_asset` and `check` refuse a profile on a venue
+QuantForge 0.3 does not trade on, with `Bybit is not supported in QuantForge
+0.3`. That is the one venue check, `Venue::supported`, which the commands
+that save and arm a profile ask too (ALG-750, ALG-767).
+
 A change answers the policy it left and whether it made a revision. What a
 call refuses is a `PolicyError`: a profile or a revision the store does not
 hold, a profile that moved on (`Moved`, with the revision found), a
@@ -487,7 +499,10 @@ Every case runs once on each of the four product lines, two venues with a
 linear and an inverse family each, every line with a profile of its own and
 a small instrument list as its venue's adapter would normalize it, so the
 same operations are held to the same answers on both venues and in both
-families. A step is a change with the document it makes (or `unchanged`, or
+families. Bybit's lines keep their cases for the rules that are the same on
+every venue, and Bybit itself is reserved for a later release (SC-3): the
+service, which refuses a Bybit profile, runs every case on Binance's two
+lines. A step is a change with the document it makes (or `unchanged`, or
 the refusal), an instrument's effective settings, an entry with its
 snapshot or refusal and the stop it uses, or a check with its problems.
 

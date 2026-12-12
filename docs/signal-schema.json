@@ -83,7 +83,7 @@
       "pattern": "^([A-Z0-9._-]|[^\\u0000-\\u00A0\\u1680\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u206F\\u3000\\uFEFF])+$"
     },
     "exchange": {
-      "description": "Optional. \"{{exchange}}\" in a template: the exchange of the chart, such as BYBIT. When given it must be the profile's venue.",
+      "description": "Optional. \"{{exchange}}\" in a template: the exchange of the chart, such as BINANCE. When given it must be the profile's venue.",
       "type": "string",
       "pattern": "^[A-Z0-9_]{1,32}$"
     },

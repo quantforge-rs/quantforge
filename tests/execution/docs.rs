@@ -152,16 +152,16 @@ fn the_pages_example_is_a_record_of_the_shared_cases() {
         .collect();
     let shown: Value = serde_json::from_str(&block.join("\n")).expect("the example is JSON");
     let fixture = fixture();
-    let held = &fixture["records"]["reservation-1"];
+    let held = &fixture["records"]["reservation-16"];
     assert_eq!(held["kind"], "reservation");
     let text = held["stored"].as_str().expect("text");
     let stored: Value = serde_json::from_str(text).expect("a document");
-    assert_eq!(shown, stored, "the example is the fixture's reservation-1");
+    assert_eq!(shown, stored, "the example is the fixture's reservation-16");
     let record = Record::from_stored(RecordKind::Reservation, text).expect("a reservation");
     assert_eq!(record.to_stored().expect("stored"), text);
     // However the page wraps its lines, and whatever ends them.
     let prose = read(PAGE).split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(prose.contains("the fixture's `reservation-1`"));
+    assert!(prose.contains("the fixture's `reservation-16`"));
 }
 
 #[test]

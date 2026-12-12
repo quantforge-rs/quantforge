@@ -287,6 +287,30 @@ fn an_unregistered_exchange_fails_listing_the_registered_ones_before_anything_is
     }
 }
 
+/// Bybit's names are reserved for a later release (SC-3), with no adapter
+/// registered: `bybit` is refused from the flag and from the variable as
+/// any unregistered name is, before anything is created.
+#[test]
+fn bybit_is_refused_as_an_exchange_before_anything_is_created() {
+    for exported in [false, true] {
+        let bed = TestBed::new();
+        let mut cmd = exchange_cmd(&bed);
+        if exported {
+            cmd.env("QF_EXCHANGE", "bybit");
+        } else {
+            cmd.args(["--exchange", "bybit"]);
+        }
+        cmd.args(DATA_VALIDATE);
+        cmd.assert()
+            .code(2)
+            .stderr(predicate::str::contains(
+                "invalid value 'bybit' for '--exchange <EXCHANGE>'",
+            ))
+            .stderr(predicate::str::contains(registered_exchanges()));
+        assert!(!bed.db_path().exists(), "created a database");
+    }
+}
+
 // The released name of --base-url and its variable are refused with their
 // new names, before anything is created, so an exported testnet URL can
 // never leave the production default quietly in charge. The value is never

@@ -139,12 +139,12 @@ pub fn render(matrix: &Matrix) -> String {
 
     page.line("## Product cells");
     page.blank();
-    page.line("These are the work order's 12 base product cells. A cell counts in each product cell its venue, store and family fit; a cell that names no venue or no store counts for each.");
-    page.blank();
-    let rows = cells::rollup(matrix, &cells)
+    let rows: Vec<Vec<String>> = cells::rollup(matrix, &cells)
         .into_iter()
         .map(|(venue, backend, family, count)| vec![venue, backend, family, count.to_string()])
         .collect();
+    page.line(format!("These are the {} base product cells, venue × store × family. A cell counts in each product cell its venue, store and family fit; a cell that names no venue or no store counts for each.", rows.len()));
+    page.blank();
     page.table(&["Venue", "Store", "Family", "Cells"], rows);
     let familyless = cells
         .iter()
@@ -349,8 +349,11 @@ pub fn render(matrix: &Matrix) -> String {
         })
         .collect();
     page.table(&["Venue", "Family", "Selects"], rows);
-    let rows = listing
+    let (required, off_axis): (Vec<_>, Vec<_>) = listing
         .sources
+        .iter()
+        .partition(|source| matrix.axes.venue.contains(&source.venue));
+    let rows = required
         .iter()
         .map(|source| {
             vec![
@@ -362,6 +365,13 @@ pub fn render(matrix: &Matrix) -> String {
         })
         .collect();
     page.table(&["Venue", "Family", "Environment", "Perpetuals"], rows);
+    if !off_axis.is_empty() {
+        page.line(format!(
+            "The list also records {} sources of venues a scope change has since taken off the venue axis.",
+            off_axis.len()
+        ));
+        page.blank();
+    }
 
     page.line("## Artifacts");
     page.blank();

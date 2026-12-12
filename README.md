@@ -1099,12 +1099,12 @@ the CLI snapshots, and how to add a command or an exchange.
 
 ## 🧭 Roadmap
 
-- additional exchanges such as Bybit
+- Bybit, in a release after 0.3, and further exchanges
 - restart reconciliation between local bot state and exchange state
 - richer indicators
 - TradingView alerts executed as risk-sized trades in USDT-settled linear
-  and coin-settled inverse futures on Binance and Bybit, with stop losses
-  held by the exchange, monitoring, and Telegram notifications
+  and coin-settled inverse futures on Binance, with stop losses held by the
+  exchange, monitoring, and Telegram notifications
   ([ADR 0002](https://github.com/quantforge-rs/quantforge/blob/main/docs/adr/0002-automation-architecture.md))
 - research-oriented parameter sweeps and snapshot reports
 

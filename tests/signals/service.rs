@@ -9,10 +9,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
+use quantforge::PolicyStore;
 use quantforge::automation::{PolicyError, PolicyService, SignalError, SignalService};
 use quantforge::model::futures::{
     AssetEdit, FuturesInstrument, IntentKind, PolicyChange, PriceSnapshot, ProfileId,
-    SignalAgeLimit,
+    ProfilePolicy, SignalAgeLimit,
 };
 use quantforge::model::{Environment, ExchangeId, InstrumentId, Refusal, Symbol, TimestampMs};
 use quantforge::ports::futures::{FuturesCapabilities, FuturesConnector, InstrumentConnector};
@@ -89,13 +90,32 @@ impl InstrumentConnector for Counted {
 }
 
 /// The operator's session: each line's profile, and its policy change by
-/// change.
+/// change. A line on a venue this release does not trade on is written to
+/// the store as its revisions stand: the service saves no Bybit profile
+/// (SC-3), and a signal resolves by the same rules on every venue.
 fn set_up<B: Backend>(backend: &B, fixture: &Fixture) {
     let clock = Ticking::default();
     let store = backend.open();
     let service = PolicyService::new(&store, &clock);
     for line in &fixture.lines {
         let identity = &line.identity;
+        if identity.account_ref().venue().supported().is_err() {
+            let mut policy = ProfilePolicy::new(identity.clone());
+            store
+                .create_profile(&policy, clock.now_ms())
+                .unwrap_or_else(|error| panic!("{}: {error}", line.name));
+            for change in line.changes() {
+                policy = policy
+                    .apply(&change)
+                    .unwrap_or_else(|error| panic!("{}: {error}", line.name))
+                    .unwrap_or_else(|| panic!("{}: {change:?} changes nothing", line.name));
+                let saved = store
+                    .save_policy(&policy, clock.now_ms())
+                    .unwrap_or_else(|error| panic!("{}: {error}", line.name));
+                assert!(saved, "{}", line.name);
+            }
+            continue;
+        }
         service
             .create_profile(
                 identity.id().clone(),
@@ -220,8 +240,8 @@ async fn the_profile_and_its_venue_are_the_stores_never_the_signals<B: Backend>(
     let store = backend.open();
     let clock = At(DELIVERED_MS);
     let service = SignalService::new(&store, &clock);
-    let line = fixture.line("bybit linear");
-    let signal = fixture.signal("by-linear-long-entry");
+    let line = fixture.line("binance linear");
+    let signal = fixture.signal("bn-linear-long-entry");
     let limit = SignalAgeLimit::DEFAULT;
 
     let unknown = ProfileId::new("nobody").expect("a profile id");
@@ -234,7 +254,7 @@ async fn the_profile_and_its_venue_are_the_stores_never_the_signals<B: Backend>(
     );
 
     // The connector of the other family, and one of another environment.
-    let inverse = fixture.line("bybit inverse");
+    let inverse = fixture.line("binance inverse");
     let other_line = venue_of(&fixture, inverse);
     let mut other_environment = venue_of(&fixture, line);
     other_environment.environment = Environment::Mainnet;
@@ -318,11 +338,11 @@ async fn the_same_signal_id_under_two_profiles_never_crosses<B: Backend>(backend
 async fn the_newest_policy_answers_and_an_exit_needs_none<B: Backend>(backend: &B) {
     let fixture = fixture();
     set_up(backend, &fixture);
-    let line = fixture.line("bybit linear");
+    let line = fixture.line("binance linear");
     let venue = venue_of(&fixture, line);
     let limit = SignalAgeLimit::DEFAULT;
-    let entry = fixture.signal("by-linear-long-entry");
-    let exit = fixture.signal("by-linear-long-exit");
+    let entry = fixture.signal("bn-linear-long-entry");
+    let exit = fixture.signal("bn-linear-long-exit");
     let clock = At(DELIVERED_MS);
 
     let before = {

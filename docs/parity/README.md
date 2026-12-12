@@ -1,9 +1,14 @@
 # Parity matrix
 
-QuantForge 0.3 promises the same functions on Binance and Bybit, with SQLite
-and PostgreSQL, for every product family it claims. This directory makes that
-promise measurable. ALG-756 froze it on 2026-10-22, and ALG-769 holds the
+QuantForge 0.3 promises the same functions on Binance, with SQLite and
+PostgreSQL, for every product family it claims. This directory makes that
+promise measurable. ALG-756 froze it on 2026-10-22, and ALG-731 holds the
 release until every cell has passing evidence.
+
+**Bybit is reserved for a later release.** Scope change SC-3, which Marko
+decided on 2026-12-04, removed its 204 cells in revision 2
+([Keeping the matrix](#keeping-the-matrix)). Its names stay in the model and
+in stored data without an adapter, and every 0.3 entry point refuses them.
 
 | File | What it holds |
 | --- | --- |
@@ -30,7 +35,7 @@ dimensions it spans:
 | --- | --- |
 | `artifact` | `binary`, `image`, `wheel`, `sqlite-build` |
 | `surface` | `cli`, `server`, `python` |
-| `venue` | `binance`, `bybit` |
+| `venue` | `binance` (Bybit is reserved for a later release, SC-3) |
 | `backend` | `sqlite`, `postgres` |
 | `family` | `spot`, `linear`, `inverse` |
 | `side` | `long`, `short` |
@@ -46,9 +51,9 @@ them in the order above, for example
 - LONG and SHORT appear only where direction changes a price comparison, a sign
   or the reduce-only side.
 
-**The 12 base product cells** of the v0.3 work order are venue × store ×
-family. `matrix.md` counts how many cells fall in each. A cell that names no
-venue or no store counts for each of them.
+**The 6 base product cells** are venue × store × family: Binance on each
+store, for each family. `matrix.md` counts how many cells fall in each. A
+cell that names no venue or no store counts for each of them.
 
 **Owners.** Each capability names implementation and evidence stories.
 - They are keyed by `all`, by an axis value, or by values joined with dots,
@@ -56,7 +61,7 @@ venue or no store counts for each of them.
 - A cell is owned by the union of every key whose parts are all among its
   values.
 - Every cell has at least one implementation owner and one evidence owner.
-- ALG-769 is never a cell's only evidence owner.
+- No story deferred past 0.3 owns a cell.
 - The consumers (ALG-731, ALG-755, ALG-711, ALG-535 and ALG-719) read the
   evidence and never own it.
 
@@ -82,7 +87,7 @@ Capabilities name their flags under `flags`.
 **A value a venue genuinely lacks** is listed under `[[optional_value]]`, with
 when it is absent, how it is shown and the source that says so. Examples:
 - Binance's `liquidationPrice` of 0;
-- Bybit's candles without a trade count.
+- COIN-M instruments without a minimum notional.
 
 Anything else that is missing fails.
 
@@ -106,7 +111,7 @@ futures protection.
 - Futures market data is still available through the data capabilities.
 
 **Futures and automation capabilities** require linear and inverse together,
-on both venues and both stores.
+on every venue and both stores.
 
 ## Comparing results
 
@@ -122,7 +127,8 @@ Two rules hold throughout:
   results, byte for byte: rows, hashes and Decimal scale.
 - **Across venues,** economically matched fixtures give the same normalized
   states, transitions, refusals and errors. Live prices, fees and PnL are never
-  compared for equality.
+  compared for equality. With one venue in 0.3, `futures.venue_equivalence`
+  holds Binance to the shared contract a later venue is compared with.
 
 The state machines and vocabularies in code are pinned to it, so the two
 cannot drift apart:
@@ -140,7 +146,7 @@ cannot drift apart:
   and the universe rule's version.
 
 The rest are pinned by the stories that implement them: `spot_replace` by
-ALG-766, `notification` by ALG-749, `incident` by ALG-746, `profile` by
+ALG-689, `notification` by ALG-749, `incident` by ALG-746, `profile` by
 ALG-750, `service` by ALG-752, and the `storage` errors by ALG-404.
 
 ## Evidence
@@ -165,7 +171,6 @@ Each line of `evidence.jsonl` is one JSON record. Unknown fields are refused.
 **Which environments count** is set in `[policy.evidence]`:
 - Binance Spot: its testnet.
 - Binance futures: demo.
-- Bybit: demo, or testnet for what demo lacks.
 
 **Real-store evidence** for PostgreSQL runs on 16 and on 18.
 
@@ -201,9 +206,15 @@ The update turns the removed cells into tombstones, `<cell> removed SC-N`.
 **Splitting or renaming a cell** keeps its history: write
 `<old> replaced-by <new>,… rN` in `cells.txt` by hand.
 
-**Exclusions** record scope that never had cells:
-- SC-1: perpetuals only;
-- SC-2: no adoption.
+**Scope changes so far:**
+- SC-1, an exclusion: perpetuals only;
+- SC-2, an exclusion: no adoption;
+- SC-3, a reduction in revision 2: QuantForge 0.3 ships with Binance only, and
+  Bybit moves to a later release. Its 204 cells are tombstones in `cells.txt`,
+  and the stories that only Bybit needed own nothing until it returns.
+
+An exclusion records scope that never had cells; a reduction removes cells
+and lists them.
 
 **Owners may change** as Linear's stories change. Story roles here are
 paraphrased; Linear holds the briefs.
@@ -232,15 +243,13 @@ refused**, which `config.select` and `futures.routing` test.
     [futures-venues.md](../futures-venues.md#routes).
   - Binance Spot uses `api.binance.com`, and its testnet
     `testnet.binance.vision`.
-  - Bybit Spot uses the v5 hosts with `category=spot`: `api.bybit.com`,
-    `api-testnet.bybit.com` and `api-demo.bybit.com`.
 - **Rate budgets:** in the table below.
 
 ### Rate budgets
 
-These were read on 2026-10-22 from each venue's documentation, and for Binance
-also from the `rateLimits` of the live `exchangeInfo`. Adapters stay within
-them and report a 429, 418 or 10006 as `rate_limited`.
+These were read on 2026-10-22 from Binance's documentation and from the
+`rateLimits` of the live `exchangeInfo`. Adapters stay within them and report
+a 429 or 418 as `rate_limited`. A venue added later brings its own rows.
 
 | Venue | Product | Budget | Counted per |
 | --- | --- | --- | --- |
@@ -249,11 +258,6 @@ them and report a 429, 418 or 10006 as `rate_limited`.
 | Binance | Spot | 6,000 request weight a minute | IP |
 | Binance | Spot | 100 orders every 10 s and 200,000 a day, counting unfilled orders | account |
 | Binance | Spot | 300,000 raw requests every 5 minutes | IP |
-| Bybit | every product | 600 requests every 5 s | IP |
-| Bybit | linear and inverse | create, amend and cancel: 10 a second each | account (UID) |
-| Bybit | Spot | create and cancel 20 a second, amend 10 a second | account (UID) |
-| Bybit | every product | order and execution queries: 50 a second | account (UID) |
-| Bybit | demo | default limits, not upgradable; demo has its own UID | demo account |
 
 **Shared budgets and known gaps:**
 - **Binance futures:** since the 2026-06-30 integration, USDⓈ-M and COIN-M
@@ -262,16 +266,11 @@ them and report a 429, 418 or 10006 as `rate_limited`.
   never be added together.
 - **Binance COIN-M docs:** the definitions page still shows 6,000 weight a
   minute, which contradicts both the live value and the integration notice.
-- **Bybit:**
-  - The docs do not say whether linear and inverse share a bucket.
-  - They do not say what the IP limit is on the demo host.
 
 **Sources:**
 - [Binance USDⓈ-M general info](https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info)
 - [CM-UM integration notice](https://developers.binance.com/en/docs/products/derivatives-trading-coin-futures/Important-CM-UM-Integration-Notice)
 - [Binance Spot limits](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/limits)
-- [Bybit rate limits](https://bybit-exchange.github.io/docs/v5/rate-limit)
-- [Bybit demo trading](https://bybit-exchange.github.io/docs/v5/demo)
 
 ## Artifacts
 
@@ -280,7 +279,7 @@ them and report a 429, 418 or 10006 as `rate_limited`.
 - **The wheel** carries the Python SDK: local and remote candle-strategy
   workflows, with PostgreSQL pools held by the trusted host. It has no webhook
   or Telegram API.
-- **Every published artifact carries both venues and both stores.** A full
+- **Every published artifact carries Binance and both stores.** A full
   artifact built without the `postgres` feature fails.
 - **The SQLite-only build** (`--no-default-features`) is supported separately,
   labelled as such and never published as a full artifact.
@@ -294,27 +293,32 @@ and every command test on PostgreSQL ends by proving no file appeared.
 | Role | Stories |
 | --- | --- |
 | Implement the contracts | ALG-733, and the stories each capability names |
-| Produce evidence | ALG-742, ALG-765, ALG-702, ALG-703, ALG-748, ALG-530, ALG-411, ALG-754 and the others named per cell |
-| Gate the release on it | ALG-769, which generates its test cells from `cells.txt` and reads `evidence.jsonl` |
-| Consume the result | ALG-731, ALG-755, ALG-711 |
+| Produce evidence | ALG-765, ALG-703, ALG-748, ALG-530, ALG-411, ALG-754 and the others named per cell |
+| Gate the release on it | ALG-731, which generates its test cells from `cells.txt` and reads `evidence.jsonl` |
+| Consume the result | ALG-755, ALG-711 |
 
 ## Brief amendments
 
 Apply these in Linear:
 
-**Provisional owners**, assigned where no story covers a cell:
-- **ALG-744, ALG-747 and ALG-700** carry the Bybit side of what ALG-764 does
-  for Binance: private streams, restart reconciliation, closed PnL and the
-  transaction log. A dedicated Bybit story can take these cells over.
-- **ALG-693** carries Bybit environment routing, including demo, and Bybit's
-  rate budgets.
+**Owners moved by SC-3** (2026-12-04):
+- **ALG-765** takes the Binance evidence that ALG-742 (futures) and ALG-702
+  (Spot) held: one conformance gate for Spot and both futures families, on
+  both stores.
+- **ALG-689** takes ALG-766's Binance cancel-replace.
+- **ALG-769** merged into ALG-731, the release gate, which consumes evidence
+  and owns none.
+- The Bybit stories (ALG-693 to ALG-701, ALG-739 to ALG-741) and the
+  both-venue stories (ALG-702, ALG-742, ALG-766) own no cell until Bybit
+  returns.
 
 **New duties:**
 - **ALG-401 and ALG-728** stop `AppContext::init` from creating a SQLite file
   when PostgreSQL is selected (`release.no_hidden_sqlite`).
 - **ALG-411** owns the evidence for the SQLite-only build
   (`release.artifact/sqlite-build/…`).
-- **ALG-742** owns `futures.venue_equivalence` and `futures.backend_identity`:
-  matched fixtures across venues, and identical ledgers across stores.
-- **ALG-769** generates its cells from `cells.txt`, appends to `evidence.jsonl`,
-  and treats evidence older than a capability's `revised` as stale.
+- **ALG-765** owns `futures.venue_equivalence` and `futures.backend_identity`:
+  every venue held to the shared contract, and identical ledgers across
+  stores.
+- **ALG-731** generates its cells from `cells.txt`, reads `evidence.jsonl`, and
+  treats evidence older than a capability's `revised` as stale.
