@@ -23,9 +23,10 @@ the candles a store holds. The rest lands with the stories named below.
 Scope change SC-3, on 2026-12-04, moved Bybit to a release after 0.3
 ([the parity matrix](parity/README.md#keeping-the-matrix)). The model keeps
 Bybit's names, its venue and its three product lines, reserved with no
-adapter behind them, and `Venue::supported` refuses them wherever 0.3
-saves or arms an automation profile: `Bybit is not supported in QuantForge
-0.3`.
+adapter behind them. `Venue::supported` refuses them, `Bybit is not
+supported in QuantForge 0.3`, and the policy service asks it wherever it
+saves a profile or checks one for arming; a store keeps a profile of any
+venue.
 
 ## Changed in Rust by ALG-733
 

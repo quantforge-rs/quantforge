@@ -72,9 +72,10 @@ impl Venue {
 
     /// The venue, if QuantForge 0.3 trades on it. Bybit's names stay
     /// reserved, with no adapter behind them, until a later release (SC-3
-    /// in `docs/parity/matrix.toml`). This is the one check that every path
-    /// that saves or arms an automation profile asks. The match names every
-    /// venue, so that one added later is decided on here.
+    /// in `docs/parity/matrix.toml`). The policy service asks it wherever it
+    /// saves a profile or checks one for arming; a store keeps a profile of
+    /// any venue. The match names every venue, so that one added later is
+    /// decided on here.
     pub fn supported(self) -> Result<Self, ModelError> {
         match self {
             Self::Binance => Ok(self),

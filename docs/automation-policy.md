@@ -58,9 +58,10 @@ linear profile with `BTCUSD` in an inverse one.
 
 QuantForge 0.3 trades on Binance. Bybit's names stay in the model, reserved
 for a later release with no adapter behind them (SC-3 in
-[the parity matrix](parity/README.md#keeping-the-matrix)), and a Bybit profile is
-refused wherever it would be saved or readied to execute:
-[the service](#the-service) says `Bybit is not supported in QuantForge 0.3`.
+[the parity matrix](parity/README.md#keeping-the-matrix)).
+[The service](#the-service) refuses a Bybit profile wherever it would save
+it or ready it to execute, with `Bybit is not supported in QuantForge 0.3`,
+and still reads one that a store already holds.
 
 ## What a policy holds
 

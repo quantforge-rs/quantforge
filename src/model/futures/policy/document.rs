@@ -224,9 +224,9 @@ impl ProfilePolicy {
         )
     }
 
-    /// The policy, if QuantForge 0.3 trades on its venue: what every path
-    /// that saves or arms a profile asks of
-    /// [`Venue::supported`](crate::model::Venue::supported).
+    /// The policy, if QuantForge 0.3 trades on its venue: what the policy
+    /// service asks of [`Venue::supported`](crate::model::Venue::supported)
+    /// wherever it saves a profile or checks one for arming.
     pub(crate) fn supported(self) -> Result<Self, ModelError> {
         self.identity.account_ref().venue().supported()?;
         Ok(self)
