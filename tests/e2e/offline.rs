@@ -1654,7 +1654,8 @@ fn trade_close_finds_a_run_by_its_strategys_entry_and_sells_what_it_holds(bed: &
 
 // `--exchange binance` and `QF_EXCHANGE=binance` spell out the default
 // exchange, so every step must print and request exactly what the default
-// does. Each variant gets a fresh bed and a fresh mock with the same script.
+// does, but for the backtest's progress lines, which follow the clock. Each
+// variant gets a fresh bed and a fresh mock with the same script.
 #[test]
 fn naming_the_default_exchange_changes_no_output_and_no_request() {
     // Five closed 1m bars from 2024-01-01T00:00:00Z: fixed and long past,
@@ -1787,6 +1788,24 @@ fn naming_the_default_exchange_changes_no_output_and_no_request() {
         "the steps did not reach the exchange: {paths:?}"
     );
 
+    // How far the backtest was each time the command asked is up to the
+    // clock; that it was at its end is not.
+    let backtest = steps.len() - 1;
+    for (variant, outputs, _) in &runs {
+        let stdout = String::from_utf8_lossy(&outputs[backtest].stdout);
+        assert!(
+            stdout.lines().any(|line| line == "progress: 5 of 5 bars"),
+            "{variant}: the backtest did not reach its end: {stdout}"
+        );
+    }
+    let printed = |output: &std::process::Output| -> Vec<String> {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.starts_with("progress:"))
+            .map(str::to_string)
+            .collect()
+    };
+
     for (variant, outputs, requests) in &runs[1..] {
         for (step, (output, expected)) in outputs.iter().zip(expected_outputs).enumerate() {
             assert_eq!(
@@ -1795,8 +1814,8 @@ fn naming_the_default_exchange_changes_no_output_and_no_request() {
                 "{variant}, step {step}: exit status"
             );
             assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&expected.stdout),
+                printed(output),
+                printed(expected),
                 "{variant}, step {step}: stdout"
             );
             assert_eq!(
