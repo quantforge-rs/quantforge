@@ -8,7 +8,11 @@ release until every cell has passing evidence.
 **Bybit is reserved for a later release.** Scope change SC-3, which Marko
 decided on 2026-12-04, removed its 204 cells in revision 2
 ([Keeping the matrix](#keeping-the-matrix)). Its names stay in the model and
-in stored data without an adapter, and every 0.3 entry point refuses them.
+in stored data without an adapter. `--exchange` refuses `bybit`, and the
+policy service refuses a Bybit profile where it would be created, changed or
+checked before arming. A Bybit profile that a store already holds is still
+read, by signal resolution and entry admission too, and never passes that
+check.
 
 | File | What it holds |
 | --- | --- |

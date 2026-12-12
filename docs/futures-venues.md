@@ -273,8 +273,12 @@ their numbers are not reused.
 QuantForge 0.3 ships with Binance only: scope change SC-3, decided on
 2026-12-04, moved Bybit to a later release
 ([parity matrix](parity/README.md#keeping-the-matrix)). Its names stay
-reserved in the model and in stored data, without an adapter, and every 0.3
-entry point refuses them.
+reserved in the model and in stored data, without an adapter. `--exchange`
+refuses `bybit`, and the policy service refuses a Bybit profile where it
+would be created, changed or checked before arming
+([automation-policy.md](automation-policy.md#the-service)). A Bybit profile
+that a store already holds is still read, by signal resolution and entry
+admission too, and never passes that check.
 
 Its facts were checked on 2026-10-22 with Binance's: its universe rule and
 counts, units, routes, account modes, order identity and retention, stops

@@ -45,7 +45,7 @@ order. Requirements are paraphrased, not quoted.
 | 2026-10-22 | A profile owns only positions it opened; there is no adoption in v0.3 (ADR 0002 §10; parity scope change SC-2) | Marko |
 | 2026-10-22 | Stale entry alerts are refused by age and by price (ADR 0002 §9) | Marko |
 | 2026-10-22 | This matrix lives in the repository, citing the PRD by section and page | Marko |
-| 2026-12-04 | QuantForge 0.3 ships with Binance only; Bybit moves to a later release. Its names stay reserved without an adapter, every 0.3 entry point refuses them, and the parity matrix drops its 204 Bybit cells (ADR 0002, amended 2026-12-04; parity scope change SC-3) | Marko |
+| 2026-12-04 | QuantForge 0.3 ships with Binance only; Bybit moves to a later release. Its names stay reserved without an adapter: `--exchange` refuses them, and so does every path that saves a profile or checks it before arming; the parity matrix drops its 204 Bybit cells (ADR 0002, amended 2026-12-04; parity scope change SC-3) | Marko |
 
 ## Parity requirement
 
