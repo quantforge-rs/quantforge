@@ -20,12 +20,20 @@ arrays, with the market a batch names, QUA-473 (ALG-381) candles and a
 backtest's result as pandas DataFrames, and QUA-472 (ALG-382) the reader of
 the candles a store holds. The rest lands with the stories named below.
 
+Scope change SC-3, on 2026-12-04, moved Bybit to a release after 0.3
+([the parity matrix](parity/README.md#keeping-the-matrix)). The model keeps
+Bybit's names, its venue and its three product lines, reserved with no
+adapter behind them. `Venue::supported` refuses them, `Bybit is not
+supported in QuantForge 0.3`, and the policy service asks it wherever it
+saves a profile or checks one for arming; a store keeps a profile of any
+venue.
+
 ## Changed in Rust by ALG-733
 
 | Change | Where | Reaches the Python FFI |
 | --- | --- | --- |
-| `Venue` (`binance`, `bybit`) and `Category` (`spot`, `linear`, `inverse`) | `quantforge::{Venue, Category}` | `Category` only, and only as `spot` for candle strategies |
-| `ExchangeId` gains the product lines `BinanceLinear`, `BinanceInverse`, `BybitSpot`, `BybitLinear` and `BybitInverse`, spelled as in ADR 0002 §2, and becomes `#[non_exhaustive]` | `quantforge::ExchangeId` | Yes: it is the exchange a market names |
+| `Venue` (`binance`, and `bybit`, a name reserved for a release after 0.3) and `Category` (`spot`, `linear`, `inverse`) | `quantforge::{Venue, Category}` | `Category` only, and only as `spot` for candle strategies |
+| `ExchangeId` gains the product lines `BinanceLinear`, `BinanceInverse`, `BybitSpot`, `BybitLinear` and `BybitInverse`, spelled as in ADR 0002 §2, and becomes `#[non_exhaustive]`. Bybit's three are reserved names, with no adapter, until a release after 0.3 | `quantforge::ExchangeId` | Yes: it is the exchange a market names |
 | `MarketId::category()`. A market is ADR 0002's data-series key: product line, symbol and interval, with no settlement asset | `quantforge::MarketId` | Yes |
 | The registry selects a venue's Spot line by the venue's name, and `connect` refuses a line without an adapter | `quantforge::exchange` | No |
 | Execution identity:<ul><li>`Environment`, `InstrumentId`, `AccountRef` and `VenueAccountId`, an `IssuedAccountId` or a `KeyFingerprint`;</li><li>venue IDs as text: `VenueOrderId`, `VenueAlgoId` and `VenueTradeId`;</li><li>`OperationId`.</li></ul> | `quantforge::model` | No |
@@ -83,7 +91,7 @@ package has it ([python-types.md](python-types.md)):
 
 | What | In Python |
 | --- | --- |
-| `ExchangeId` with every product line | `ExchangeId`, read from a line's storage name such as `bybit_linear`. A venue's name alone is refused: nothing takes it for the venue's Spot line |
+| `ExchangeId` with every product line | `ExchangeId`, read from a line's storage name such as `binance_linear`. A venue's name alone is refused: nothing takes it for the venue's Spot line |
 | `Category`, and `MarketId::category()` | `Category`, and `MarketId.category`, which is its product line's. A market of any line can be named, as the key its candles are stored under; `run_backtest` is what refuses one that is not Spot ([below](#bound-to-python-by-qua-470)) |
 | Spot's venue order IDs as text | `ClosedTrade.entry_order_id` and `ClosedTrade.exit_order_id`: a `str`, or `None` where no order reached a venue |
 
@@ -281,5 +289,5 @@ Decided on 2026-10-22, when ALG-733 was planned:
 - **Stop ownership.** Deciding which stop covering a position is QuantForge's belongs to ALG-746: the ledger, the owner tag, the epoch, and a second writer. `CoveredStop` checks only the coverage.
 - **A profile's ports.** ALG-767 hands each profile the ports it may use: no entry port and no leverage port while the profile is not armed.
 - **Sizing.** ALG-736 refuses a stop on the wrong side, and converts USD margin pools at the venue's index price. It is handed that price with its source and time, and an adapter is where it is read.
-- **Registration.** ALG-759 registers Binance's futures lines and decides how `--exchange` selects a category. ALG-693 registers Bybit's lines.
+- **Registration.** ALG-759 registers Binance's futures lines and decides how `--exchange` selects a category. ALG-693 registers Bybit's lines; scope change SC-3 deferred it, with Bybit, to a release after 0.3.
 - **Exit attempts.** Once an exit has retried, its latest attempt decides whether it ended unfilled or rejected; an earlier attempt's order or refusal that executed nothing says nothing, and late evidence that an earlier attempt filled is reported as an invalid transition. ALG-745, which owns the retry loop, records per-attempt outcomes if it needs more than that.

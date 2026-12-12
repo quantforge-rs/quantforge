@@ -637,9 +637,10 @@ Python to them in `python`. Neither reads the candles from a store: the
 parity contract does, from Python, out of each store.
 
 **What the parity contract leaves open.** It runs on Binance's Spot line,
-the one the goldens name and the one a command stores candles of today. The
-Bybit cells of these capabilities have nothing to run on until a command
-stores Bybit's candles; the same test then takes that venue's line as well.
+the one the goldens name and the one a command stores candles of today.
+Bybit, reserved for a release after 0.3 (scope change SC-3 in the
+[parity matrix](parity/README.md#keeping-the-matrix)), has no cells here;
+when a command stores its candles, the same test takes its line as well.
 And the contract writes no record: turning its runs into records in
 `evidence.jsonl` is the release gate's, as for every row above.
 

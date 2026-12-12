@@ -1,7 +1,7 @@
 //! The parity matrix's files, parsed with serde.
 //!
 //! Nothing here uses the rest of this test target, so a later gate such as
-//! ALG-769 can include the file with `#[path]` and read the same structures.
+//! ALG-731 can include the file with `#[path]` and read the same structures.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

@@ -1,16 +1,21 @@
-//! Every shared case through the policy service, on each backend: each
-//! change is one stored revision, a policy read back from the store
-//! answers exactly as the model's, a store opened anew holds the same
-//! policy, and every revision ever made is still there, word for word.
-//! Then what the service adds of its own: profiles, the venue's say on a
-//! change, and two venues' profiles kept apart.
+//! Every shared case of the lines QuantForge 0.3 trades on through the
+//! policy service, on each backend: each change is one stored revision, a
+//! policy read back from the store answers exactly as the model's, a store
+//! opened anew holds the same policy, and every revision ever made is still
+//! there, word for word. Then what the service adds of its own: profiles,
+//! the venue's say on a change, two venues' profiles kept apart, and a
+//! Bybit profile refused, since Bybit's names are reserved for a later
+//! release (SC-3). The model replays Bybit's cases (`model.rs`): its rules
+//! are every venue's.
 
-use quantforge::automation::{AssetSettings, PolicyError, PolicyService};
+use quantforge::automation::{AssetSettings, PolicyError, PolicyOutcome, PolicyService};
 use quantforge::model::futures::{
-    DefaultsEdit, Edit, OwnerTag, PolicyChange, PolicyProblemKind, PolicyRevision, ProfileId,
-    ProfileIdentity, ProfilePolicy, StopFallback,
+    DefaultsEdit, Edit, FuturesInstrument, LeverageFilter, OwnerTag, PolicyChange,
+    PolicyProblemKind, PolicyRevision, ProfileId, ProfileIdentity, ProfilePolicy, StopFallback,
 };
-use quantforge::model::{AccountRef, Category, Environment, Leverage, Symbol, Venue as VenueName};
+use quantforge::model::{
+    AccountRef, Category, Environment, Leverage, ModelError, Symbol, Venue as VenueName,
+};
 use quantforge::ports::Clock;
 use quantforge::ports::futures::InstrumentConnector;
 use quantforge::{PolicyStore, StoreControl};
@@ -168,8 +173,6 @@ macro_rules! every_case_on {
 every_case_on!(
     every_case_through_the_service_on_binance_linear => "binance linear",
     every_case_through_the_service_on_binance_inverse => "binance inverse",
-    every_case_through_the_service_on_bybit_linear => "bybit linear",
-    every_case_through_the_service_on_bybit_inverse => "bybit inverse",
 );
 
 fn account(venue: VenueName, environment: Environment, id: &str) -> AccountRef {
@@ -187,7 +190,11 @@ async fn a_profile_is_created_once_empty_with_a_tag_of_its_own<B: Backend>(backe
     let demo = |venue| account(venue, Environment::Demo, "777");
 
     let first = service
-        .create_profile(id("bybit-main"), demo(VenueName::Bybit), Category::Linear)
+        .create_profile(
+            id("binance-main"),
+            demo(VenueName::Binance),
+            Category::Linear,
+        )
         .expect("a profile");
     assert_eq!(first.revision(), PolicyRevision::FIRST);
     assert!(first.assets().is_empty() && first.capital().is_empty());
@@ -214,7 +221,7 @@ async fn a_profile_is_created_once_empty_with_a_tag_of_its_own<B: Backend>(backe
     assert_eq!(service.policy(&id("alpha")).expect("the policy"), second);
 
     let again = service
-        .create_profile(id("alpha"), demo(VenueName::Bybit), Category::Linear)
+        .create_profile(id("alpha"), demo(VenueName::Binance), Category::Linear)
         .expect_err("created once");
     assert_eq!(
         again.to_string(),
@@ -223,7 +230,7 @@ async fn a_profile_is_created_once_empty_with_a_tag_of_its_own<B: Backend>(backe
     let elsewhere = service
         .create_profile(
             id("live"),
-            account(VenueName::Bybit, Environment::Mainnet, "777"),
+            account(VenueName::Binance, Environment::Mainnet, "777"),
             Category::Linear,
         )
         .expect_err("another environment");
@@ -238,7 +245,7 @@ async fn a_profile_is_created_once_empty_with_a_tag_of_its_own<B: Backend>(backe
     ));
     assert_eq!(
         service
-            .create_profile(id("spot"), demo(VenueName::Bybit), Category::Spot)
+            .create_profile(id("spot"), demo(VenueName::Binance), Category::Spot)
             .expect_err("no spot profile")
             .to_string(),
         "invalid profile category \"spot\": a profile trades linear or inverse futures"
@@ -253,7 +260,7 @@ async fn a_profile_is_created_once_empty_with_a_tag_of_its_own<B: Backend>(backe
 /// A change names the revision it was made from, or none.
 async fn a_change_names_the_revision_it_was_made_from_or_none<B: Backend>(backend: &B) {
     let fixture = fixture();
-    let line = fixture.line("bybit linear");
+    let line = fixture.line("binance linear");
     let store = backend.open();
     let clock = Ticking::default();
     let service = PolicyService::new(&store, &clock);
@@ -322,15 +329,39 @@ fn leverage(text: &str) -> Leverage {
     Leverage::new(Decimal::from_str_exact(text).expect("a decimal")).expect("a leverage")
 }
 
+/// `line`'s connector, with a leverage filter on each contract `caps`
+/// names: from 1 to its cap, in whole steps. Binance lists no filter with
+/// a contract, and the sizing cases cap BTCUSDT at 125 and SOLUSDT at 75 by
+/// their first brackets; listed here, the venue has its say on leverage
+/// too.
+fn capped(line: &Line, caps: &[(&str, &str)]) -> Venue {
+    let mut venue = Venue::of(line);
+    for listed in &mut venue.instruments {
+        let symbol = listed.id().symbol.as_str();
+        let Some((_, cap)) = caps.iter().find(|(capped, _)| *capped == symbol) else {
+            continue;
+        };
+        let mut spec = listed.spec().clone();
+        spec.leverage = Some(LeverageFilter {
+            min: leverage("1"),
+            max: leverage(cap),
+            step: Decimal::ONE,
+        });
+        *listed = FuturesInstrument::try_from(spec).expect("an instrument");
+    }
+    venue
+}
+
 /// The venue's adapter decides what an asset is: a change that would
 /// enable what the venue does not take is refused before it is stored.
 async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B) {
     let fixture = fixture();
-    let line = fixture.line("bybit linear");
+    let line = fixture.line("binance linear");
     let store = backend.open();
     let clock = Ticking::default();
     let service = PolicyService::new(&store, &clock);
-    let venue = Venue::of(line);
+    let caps = [("BTCUSDT", "125"), ("SOLUSDT", "75")];
+    let venue = capped(line, &caps);
     store
         .create_profile(&ProfilePolicy::new(line.identity.clone()), T)
         .expect("a profile");
@@ -371,32 +402,32 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
         .expect_err("not listed");
     assert_eq!(
         not_listed.to_string(),
-        "the venue lists no bybit linear contract GONEUSDT"
+        "the venue lists no binance linear contract GONEUSDT"
     );
     for (name, lever, kind, why) in [
         (
-            "BTC-26DEC26",
+            "BTCUSDT_261225",
             "5",
             PolicyProblemKind::OutsideUniverse,
-            "BTC-26DEC26: dated futures are outside the v0.3 universe",
+            "BTCUSDT_261225: dated futures are outside the v0.3 universe",
         ),
         (
-            "ETHPERP",
+            "ETHUSDC",
             "5",
             PolicyProblemKind::OutsideUniverse,
-            "ETHPERP: linear contracts settled in USDC are refused; only USDT is",
+            "ETHUSDC: linear contracts settled in USDC are refused; only USDT is",
         ),
         (
             "BTCUSDT",
-            "101",
+            "126",
             PolicyProblemKind::LeverageOutOfRange,
-            "BTCUSDT: the venue takes a leverage from 1 to 100.00 in steps of 0.01, not 101",
+            "BTCUSDT: the venue takes a leverage from 1 to 125 in steps of 1, not 126",
         ),
         (
             "BTCUSDT",
-            "3.333",
+            "3.5",
             PolicyProblemKind::LeverageOffStep,
-            "BTCUSDT: the venue takes a leverage from 1 to 100.00 in steps of 0.01, not 3.333",
+            "BTCUSDT: the venue takes a leverage from 1 to 125 in steps of 1, not 3.5",
         ),
     ] {
         let refused = service
@@ -427,7 +458,7 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
         .add_asset(
             &profile(),
             None,
-            &symbol("BTC-26DEC26"),
+            &symbol("BTCUSDT_261225"),
             settings(false, Some("5")),
             &venue,
         )
@@ -435,7 +466,7 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
         .expect("a disabled asset");
     let enable = change(
         line,
-        &json!({"edit_asset": {"symbol": "BTC-26DEC26", "enabled": true}}),
+        &json!({"edit_asset": {"symbol": "BTCUSDT_261225", "enabled": true}}),
     );
     let refused = service
         .change_checked(&profile(), None, &enable, &venue)
@@ -469,8 +500,8 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
         .expect_err("past what the venue takes for SOLUSDT");
     assert_eq!(
         refused.to_string(),
-        "the venue does not take the change: SOLUSDT: the venue takes a leverage from 1 to \
-         100.00 in steps of 0.01, not 125"
+        "the venue does not take the change: SOLUSDT: the venue takes a leverage from 1 to 75 \
+         in steps of 1, not 125"
     );
     // Capital is not the venue's to refuse: the check reports it.
     let check = service.check(&profile(), &venue).await.expect("a check");
@@ -482,7 +513,7 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
     // so; the problem the policy already has blocks neither an unrelated
     // change nor the one that parks the asset, and enabling it again is
     // where the venue has its say.
-    let mut delisted = Venue::of(line);
+    let mut delisted = capped(line, &caps);
     delisted
         .instruments
         .retain(|listed| listed.id().symbol.as_str() != "SOLUSDT");
@@ -511,8 +542,8 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
         .expect_err("no longer listed");
     assert_eq!(
         refused.to_string(),
-        "the venue does not take the change: SOLUSDT: the venue lists no bybit linear contract \
-         SOLUSDT"
+        "the venue does not take the change: SOLUSDT: the venue lists no binance linear \
+         contract SOLUSDT"
     );
     service
         .change_checked(&profile(), None, &switch(true), &venue)
@@ -520,28 +551,121 @@ async fn the_venue_has_its_say_before_a_change_is_stored<B: Backend>(backend: &B
         .expect("listed again");
 
     // Another line's connector, or another environment's, is no say at all.
-    let other_line = Venue::of(fixture.line("bybit inverse"));
+    let other_line = Venue::of(fixture.line("binance inverse"));
     let mut other_environment = Venue::of(line);
     other_environment.environment = Environment::Testnet;
     for (wrong, named) in [
         (
             &other_line as &dyn InstrumentConnector,
-            "a bybit inverse connector for demo",
+            "a binance inverse connector for demo",
         ),
-        (&other_environment, "a bybit linear connector for testnet"),
+        (&other_environment, "a binance linear connector for testnet"),
     ] {
         let refused = service.check(&profile(), wrong).await.expect_err("wrong");
         assert_eq!(
             refused.to_string(),
             format!(
-                "{named} is not the connector of profile main, which trades bybit linear on demo"
+                "{named} is not the connector of profile main, which trades binance linear on \
+                 demo"
             )
         );
     }
 }
 
+/// Bybit's names are reserved for a later release (SC-3): a Bybit profile
+/// is refused when it is created, when its policy is changed and when it
+/// is checked before it may execute, each with the same message, and
+/// nothing is stored.
+async fn a_bybit_profile_is_refused_when_saved_or_checked<B: Backend>(backend: &B) {
+    let fixture = fixture();
+    let store = backend.open();
+    let clock = Ticking::default();
+    let service = PolicyService::new(&store, &clock);
+    let refused = |result: Result<PolicyOutcome, PolicyError>, at: &str| {
+        let error = result.expect_err(at);
+        assert!(
+            matches!(
+                error,
+                PolicyError::Model(ModelError::UnsupportedVenue(VenueName::Bybit))
+            ),
+            "{at}: {error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "Bybit is not supported in QuantForge 0.3",
+            "{at}"
+        );
+    };
+    for (name, line) in [
+        ("on-linear", "bybit linear"),
+        ("on-inverse", "bybit inverse"),
+    ] {
+        let line = fixture.line(line);
+        let id = ProfileId::new(name).expect("a profile id");
+        let account = line.identity.account_ref().clone();
+        let category = line.identity.category();
+
+        let created = service.create_profile(id.clone(), account.clone(), category);
+        let error = created.expect_err("a bybit profile is never created");
+        assert_eq!(
+            error.to_string(),
+            "Bybit is not supported in QuantForge 0.3"
+        );
+        assert!(matches!(
+            service.policy(&id),
+            Err(PolicyError::UnknownProfile(_))
+        ));
+
+        // One the store holds, as stored data keeps the reserved names:
+        // no change to it is saved, and no check readies it to execute.
+        let identity = ProfileIdentity::new(id.clone(), account, category, OwnerTag::generate())
+            .expect("an identity");
+        let held = ProfilePolicy::new(identity);
+        store.create_profile(&held, T).expect("a profile");
+        let venue = Venue::of(line);
+        let main = &line.symbols.main;
+        let settle = line.listed(main).id().settle.as_str().to_string();
+        let asked = change(
+            line,
+            &json!({"add_asset": {"symbol": main, "settle": settle, "enabled": true}}),
+        );
+        refused(service.change(&id, None, &asked), "a change");
+        refused(
+            service.change(&id, Some(PolicyRevision::FIRST), &asked),
+            "a change from revision 1",
+        );
+        refused(
+            service.change_checked(&id, None, &asked, &venue).await,
+            "a change the venue has its say on",
+        );
+        let settings = AssetSettings {
+            enabled: true,
+            risk_percent: None,
+            stop: StopFallback::Inherit,
+            leverage: None,
+        };
+        let symbol = Symbol::new(main.as_str()).expect("a symbol");
+        refused(
+            service
+                .add_asset(&id, None, &symbol, settings, &venue)
+                .await,
+            "an asset",
+        );
+        let checked = service.check(&id, &venue).await;
+        let error = checked.expect_err("a bybit profile is never ready to execute");
+        assert_eq!(
+            error.to_string(),
+            "Bybit is not supported in QuantForge 0.3"
+        );
+        assert_eq!(service.policy(&id).expect("the policy"), held);
+        assert_eq!(service.history(&id).expect("history").len(), 1);
+    }
+}
+
 /// The same symbol on Binance and on Bybit shares nothing: each profile's
-/// settings, its switch and its revisions are its own.
+/// settings, its switch and its revisions are its own. Bybit's profile is
+/// written to the store as its revisions stand, since this release saves
+/// none (SC-3); only Binance's is changed through the service.
 async fn the_same_symbol_on_two_venues_shares_no_setting_and_no_switch<B: Backend>(backend: &B) {
     let fixture = fixture();
     let store = backend.open();
@@ -561,17 +685,24 @@ async fn the_same_symbol_on_two_venues_shares_no_setting_and_no_switch<B: Backen
             OwnerTag::generate(),
         )
         .expect("an identity");
-        store
-            .create_profile(&ProfilePolicy::new(identity), T)
-            .expect("a profile");
+        let mut policy = ProfilePolicy::new(identity);
+        store.create_profile(&policy, T).expect("a profile");
+        let saved = line.identity.account_ref().venue().supported().is_ok();
         for asked in [
             json!({"defaults": {"risk_percent": {"set": "1"}, "leverage": {"set": "5"}}}),
             json!({"add_asset": {"symbol": "SOLUSDT", "settle": "USDT", "enabled": true}}),
             json!({"set_capital": {"amount": "15000", "asset": "USDT"}}),
         ] {
-            service
-                .change(&id, None, &change(line, &asked))
-                .expect("a change");
+            let asked = change(line, &asked);
+            if saved {
+                service.change(&id, None, &asked).expect("a change");
+            } else {
+                policy = policy
+                    .apply(&asked)
+                    .expect("a change the policy takes")
+                    .expect("a change that changes it");
+                assert!(store.save_policy(&policy, clock.now_ms()).expect("stored"));
+            }
         }
         profiles.push((id, line));
     }
@@ -626,7 +757,7 @@ fn a_store_bound_to_no_environment_takes_no_profile() {
     let refused = service
         .create_profile(
             profile(),
-            account(VenueName::Bybit, Environment::Demo, "1"),
+            account(VenueName::Binance, Environment::Demo, "1"),
             Category::Linear,
         )
         .expect_err("unbound");
@@ -643,5 +774,6 @@ on_each_backend!(
     a_profile_is_created_once_empty_with_a_tag_of_its_own,
     a_change_names_the_revision_it_was_made_from_or_none,
     the_venue_has_its_say_before_a_change_is_stored,
+    a_bybit_profile_is_refused_when_saved_or_checked,
     the_same_symbol_on_two_venues_shares_no_setting_and_no_switch,
 );

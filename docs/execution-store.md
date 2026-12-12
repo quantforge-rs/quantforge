@@ -132,24 +132,24 @@ record. A row QuantForge wrote always agrees; one that does not was
 changed behind the store's back.
 
 The stored form of a reservation, as an example: the fixture's
-`reservation-1`, written here over several lines:
+`reservation-16`, written here over several lines:
 
 <!-- begin: record example -->
 ```json
 {
   "format": 1,
   "scope": {
-    "venue": "Bybit",
+    "venue": "Binance",
     "category": "Linear",
     "environment": "Demo",
     "account": {
-      "Venue": "71002233"
+      "KeyFingerprint": "00000000000000a1"
     },
     "profile": "main"
   },
-  "operation": 1,
+  "operation": 2,
   "instrument": {
-    "exchange": "BybitLinear",
+    "exchange": "BinanceLinear",
     "symbol": "SOLUSDT",
     "settle": "USDT"
   },
@@ -164,7 +164,7 @@ The stored form of a reservation, as an example: the fixture's
     "amount": "149.9274",
     "asset": "USDT"
   },
-  "reserved_at_ms": 1792454400000,
+  "reserved_at_ms": 1792454404000,
   "released": null
 }
 ```

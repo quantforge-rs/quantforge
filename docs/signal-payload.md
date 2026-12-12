@@ -83,7 +83,7 @@ A payload is one JSON object, in UTF-8.
   characters, its letters uppercase, with no exchange before it and no
   space, seen or unseen
 - `exchange`: optional; the chart's exchange as TradingView renders
-  `{{exchange}}`, 1 to 32 of `A-Z`, `0-9` and `_`, such as `BYBIT`
+  `{{exchange}}`, 1 to 32 of `A-Z`, `0-9` and `_`, such as `BINANCE`
 - `category`: optional; `linear` or `inverse`
 - `side`: `long` or `short`: the side an entry opens, or an exit closes
 - `bar_time`: the time of the bar the alert fired on, as TradingView
@@ -231,7 +231,7 @@ members and JSON escapes are not part of a signal either.
 {
   "version": 1,
   "kind": "entry",
-  "profile": "by-linear",
+  "profile": "bn-linear",
   "source": "trend",
   "ticker": "SOLUSDT.P",
   "side": "long",
@@ -244,8 +244,8 @@ members and JSON escapes are not part of a signal either.
 
 ```text
 trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z
-{"version":1,"kind":"entry","profile":"by-linear","source":"trend","ticker":"SOLUSDT.P","side":"long","bar_time":"2026-10-20T00:00:00Z","price":"234.23","stop":"200.00"}
-sha256:f0745f29b39829e8f09f7c37237b6b96f015f9854799cf2fcc3a9d4f1d18e537
+{"version":1,"kind":"entry","profile":"bn-linear","source":"trend","ticker":"SOLUSDT.P","side":"long","bar_time":"2026-10-20T00:00:00Z","price":"234.23","stop":"200.00"}
+sha256:3212aecb56f253dea2184ed32a44dd5d97889bd8a296445786b583633102e184
 ```
 <!-- end: worked example -->
 
@@ -406,9 +406,9 @@ an order. Every later state needs one, and no receipt gives it.
 ```json
 {"version":1,"signal_id":"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"received"}
 {"version":1,"signal_id":"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"admitted"}
-{"version":1,"signal_id":"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"rejected","refusal":"stale","message":"the alert fired 75 s ago, and profile by-linear takes entries up to 60 s old"}
+{"version":1,"signal_id":"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"rejected","refusal":"stale","message":"the alert fired 75 s ago, and profile bn-linear takes entries up to 60 s old"}
 {"version":1,"signal_id":"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"duplicate"}
-{"version":1,"signal_id":"trend:exit:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"noop","message":"profile by-linear holds no long position on SOLUSDT that this exit is for"}
+{"version":1,"signal_id":"trend:exit:long:SOLUSDT.P:2026-10-20T00:00:00Z","state":"noop","message":"profile bn-linear holds no long position on SOLUSDT that this exit is for"}
 ```
 <!-- end: receipt examples -->
 
@@ -606,6 +606,12 @@ Each product line of the cases has one profile, with a policy made to show
 every outcome: an asset with settings of its own, one that is disabled, one
 left to the defaults, one the venue no longer trades, a profile whose
 defaults are off, and one without capital in a contract's coin.
+
+QuantForge 0.3 trades on Binance. The cases keep Bybit's lines, its profiles
+`by-linear` and `by-inverse`, and payloads that name it: a signal is read and
+resolved by the same rules on every venue, and a payload that asserts Bybit
+on a Binance profile is refused. Bybit itself is reserved for a later release
+(SC-3), and none of its cases is evidence for a 0.3 cell.
 
 ### Valid payloads
 

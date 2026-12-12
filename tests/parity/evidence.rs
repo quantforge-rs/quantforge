@@ -158,14 +158,14 @@ fn the_evidence_ledger_holds_only_valid_records() {
 #[test]
 fn the_evidence_check_refuses_skips_strangers_and_loose_records() {
     let matrix = model::load_matrix();
-    let valid = r#"{"cell":"futures.entry/binance/postgres/linear/long","result":"pass","story":"ALG-742","matrix_revision":1,"commit":"0123456789abcdef0123456789abcdef01234567","kind":"live","environment":"demo","date":"2026-10-22"}"#;
+    let valid = r#"{"cell":"futures.entry/binance/postgres/linear/long","result":"pass","story":"ALG-765","matrix_revision":1,"commit":"0123456789abcdef0123456789abcdef01234567","kind":"live","environment":"demo","date":"2026-10-22"}"#;
     assert_eq!(evidence_problems(&matrix, valid), Vec::<String>::new());
-    let artifact = r#"{"cell":"release.artifact/wheel/python/bybit/postgres","result":"fail","story":"ALG-384","matrix_revision":1,"commit":"0123456789abcdef0123456789abcdef01234567","kind":"artifact","platform":"linux","digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","date":"2026-10-22","note":"the smoke run found no PostgreSQL"}"#;
+    let artifact = r#"{"cell":"release.artifact/wheel/python/binance/postgres","result":"fail","story":"ALG-384","matrix_revision":1,"commit":"0123456789abcdef0123456789abcdef01234567","kind":"artifact","platform":"linux","digest":"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","date":"2026-10-22","note":"the smoke run found no PostgreSQL"}"#;
     assert_eq!(evidence_problems(&matrix, artifact), Vec::<String>::new());
     let broken = [
         ("a skip", valid.replace(r#""result":"pass""#, r#""result":"skipped""#)),
         ("an unknown cell", valid.replace("futures.entry/", "futures.entries/")),
-        ("a consumer as owner", valid.replace("ALG-742", "ALG-731")),
+        ("a consumer as owner", valid.replace("ALG-765", "ALG-731")),
         ("a short commit", valid.replace("0123456789abcdef0123456789abcdef01234567", "0123456")),
         ("no live environment", valid.replace(r#","environment":"demo""#, "")),
         ("a testnet Binance futures run", valid.replace(r#""demo""#, r#""testnet""#)),

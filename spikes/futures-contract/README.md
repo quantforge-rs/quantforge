@@ -11,6 +11,12 @@ current directory, from the repository root.
 No script here is built, tested or shipped by the crate: `Cargo.toml`
 excludes `spikes/` from the package.
 
+QuantForge 0.3 trades on Binance only: scope change SC-3 in the
+[parity matrix](../../docs/parity/README.md#keeping-the-matrix) moved Bybit
+to a later release. The scripts keep Bybit's sources and cases, for rules
+that are the same on every venue and for Bybit's return; none of them is
+evidence for a 0.3 cell.
+
 ## `universe.py`: the product universe
 
 ```bash

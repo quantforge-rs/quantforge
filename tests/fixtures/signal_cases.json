@@ -132,7 +132,7 @@
     "policy",
     "stop"
   ],
-  "schema_sha256": "e9cc984fb5689436124f57780db0cfff40281ac64d583f934b66cb2353e6a9b4",
+  "schema_sha256": "5bb7584c3cfca7a695d9c6c14bb98077fcb39b400277d11e9a51318bcd02f4de",
   "rendered_with": {
     "{{ticker}}": "SOLUSDT.P",
     "{{exchange}}": "BYBIT",
@@ -7567,7 +7567,7 @@
         "signal_id": "trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
         "state": "rejected",
         "refusal": "stale",
-        "message": "the alert fired 75 s ago, and profile by-linear takes entries up to 60 s old"
+        "message": "the alert fired 75 s ago, and profile bn-linear takes entries up to 60 s old"
       },
       "valid": true
     },
@@ -7588,7 +7588,7 @@
         "version": 1,
         "signal_id": "trend:exit:long:SOLUSDT.P:2026-10-20T00:00:00Z",
         "state": "noop",
-        "message": "profile by-linear holds no long position on SOLUSDT that this exit is for"
+        "message": "profile bn-linear holds no long position on SOLUSDT that this exit is for"
       },
       "valid": true
     },

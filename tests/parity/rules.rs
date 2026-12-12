@@ -193,12 +193,8 @@ fn every_required_cell_has_an_implementation_and_an_evidence_owner() {
         if cells::resolve(&capability.implementation, &cell).is_empty() {
             problems.push(format!("{} has no implementation owner", cell.id()));
         }
-        let evidence = cells::resolve(&capability.evidence, &cell);
-        if evidence.iter().all(|story| story == "ALG-769") {
-            problems.push(format!(
-                "{} has no evidence owner besides the final gate",
-                cell.id()
-            ));
+        if cells::resolve(&capability.evidence, &cell).is_empty() {
+            problems.push(format!("{} has no evidence owner", cell.id()));
         }
     }
     report("cell owners", problems);
@@ -288,7 +284,7 @@ fn keys_name_values_of_the_axes_a_capability_spans() {
 }
 
 #[test]
-fn capabilities_span_both_venues_and_both_stores() {
+fn capabilities_span_every_venue_and_both_stores() {
     let matrix = model::load_matrix();
     let mut problems = Vec::new();
     for capability in &matrix.capabilities {

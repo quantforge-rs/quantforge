@@ -206,7 +206,12 @@ fn the_refusals_are_the_matrix_refusal_vocabulary_in_its_order() {
 #[test]
 fn the_venue_family_and_side_axes_are_the_code_enums() {
     let matrix = model::load_matrix();
-    let venues: Vec<&str> = Venue::ALL.iter().map(|venue| venue.as_str()).collect();
+    // Bybit's names stay in the code, reserved; SC-3 took it off the axis.
+    let venues: Vec<&str> = Venue::ALL
+        .iter()
+        .filter(|venue| venue.supported().is_ok())
+        .map(|venue| venue.as_str())
+        .collect();
     let families: Vec<&str> = Category::ALL.iter().map(|family| family.as_str()).collect();
     let sides: Vec<&str> = PositionSide::ALL.iter().map(|side| side.as_str()).collect();
     assert_eq!(matrix.axes.venue, venues);

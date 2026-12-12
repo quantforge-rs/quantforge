@@ -39,7 +39,7 @@ operator's side of the same contract.
 
 **A market** is three columns, never a joined string: `exchange` holds the
 product line's storage name, `<venue>_<category>` such as `binance_spot` or
-`bybit_linear` (`ExchangeId::as_str`); `symbol` the exchange's symbol in
+`binance_linear` (`ExchangeId::as_str`); `symbol` the exchange's symbol in
 uppercase; `interval` the interval token, such as `1m`. The same symbol on
 two venues, or in two product families of one venue, is two keys. On the
 wire the product line is `exchange`, the venue's registry name, with

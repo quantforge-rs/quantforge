@@ -1,9 +1,20 @@
 //! The dated universe list: what rule 1 selected on its date, recorded once.
-//! It is a record, never an allowlist, and its counts are never pinned.
+//! It is a record, never an allowlist, and its counts are never pinned. It
+//! also records venues a reduction has since taken off the venue axis
+//! (Bybit, SC-3): only the axis's venues are held to the matrix.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model;
+use crate::model::{self, Listing, Matrix, Source};
+
+/// The list's sources on the matrix's venue axis.
+fn required<'a>(matrix: &Matrix, listing: &'a Listing) -> Vec<&'a Source> {
+    listing
+        .sources
+        .iter()
+        .filter(|source| matrix.axes.venue.contains(&source.venue))
+        .collect()
+}
 
 #[test]
 fn the_universe_list_was_selected_by_the_frozen_rule() {
@@ -41,10 +52,19 @@ fn the_universe_list_was_selected_by_the_frozen_rule() {
     if rules.len() != universe.rule.len() {
         problems.push("a venue and family has two rules".to_string());
     }
-    if rules != listing.rule {
+    let recorded: BTreeMap<String, String> = listing
+        .rule
+        .iter()
+        .filter(|(key, _)| {
+            key.split(' ')
+                .next()
+                .is_some_and(|venue| matrix.axes.venue.iter().any(|axis| axis == venue))
+        })
+        .map(|(key, selects)| (key.clone(), selects.clone()))
+        .collect();
+    if rules != recorded {
         problems.push(format!(
-            "the list's rule {:?} is not the matrix's {rules:?}",
-            listing.rule
+            "the list's rule {recorded:?} is not the matrix's {rules:?}"
         ));
     }
     for venue in &matrix.axes.venue {
@@ -79,8 +99,8 @@ fn every_required_family_has_trading_perpetuals_in_every_environment() {
             }
         }
     }
-    let listed: BTreeSet<(&str, &str, &str)> = listing
-        .sources
+    let required = required(&matrix, &listing);
+    let listed: BTreeSet<(&str, &str, &str)> = required
         .iter()
         .map(|source| {
             (
@@ -94,7 +114,7 @@ fn every_required_family_has_trading_perpetuals_in_every_environment() {
         listed, expected,
         "the list covers exactly the required venue, family and environment"
     );
-    for source in &listing.sources {
+    for source in required {
         assert!(
             !source.symbols.is_empty(),
             "{} {} {}: a required family without trading perpetuals blocks the release",

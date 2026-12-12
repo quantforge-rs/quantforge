@@ -33,7 +33,7 @@ const FORBIDDEN: [&str; 4] = [
 /// The only code outside `src/exchange/binance/` that may name Binance, as
 /// `(file, trimmed line)`. Each entry must match exactly once, so a stale
 /// entry fails as well as a new line.
-const NAMES_BINANCE: [(&str, &str); 20] = [
+const NAMES_BINANCE: [(&str, &str); 21] = [
     // The registry: the adapter module, its entry, the lines still waiting
     // for an adapter, and the default exchange.
     ("src/exchange/mod.rs", "pub mod binance;"),
@@ -54,14 +54,15 @@ const NAMES_BINANCE: [(&str, &str); 20] = [
         "src/exchange/registry.rs",
         "const EXCHANGES: [ExchangeId; 1] = [ExchangeId::BinanceSpot];",
     ),
-    // The venue, its name, and its product lines with the venue, category
-    // and storage name of each.
+    // The venue, its name, that QuantForge 0.3 trades on it, and its
+    // product lines with the venue, category and storage name of each.
     ("src/model/market.rs", "Binance,"),
     (
         "src/model/market.rs",
         "pub const ALL: [Self; 2] = [Self::Binance, Self::Bybit];",
     ),
     ("src/model/market.rs", "Self::Binance => \"binance\","),
+    ("src/model/market.rs", "Self::Binance => Ok(self),"),
     ("src/model/market.rs", "BinanceSpot,"),
     ("src/model/market.rs", "BinanceLinear,"),
     ("src/model/market.rs", "BinanceInverse,"),

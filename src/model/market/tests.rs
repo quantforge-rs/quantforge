@@ -158,6 +158,23 @@ fn venues_and_categories_have_their_wire_names() {
 }
 
 #[test]
+fn only_binance_is_supported_and_bybit_is_refused_by_name() {
+    assert_eq!(
+        Venue::Binance.supported().expect("supported"),
+        Venue::Binance
+    );
+    let refused = Venue::Bybit.supported().expect_err("reserved for later");
+    assert!(matches!(
+        refused,
+        ModelError::UnsupportedVenue(Venue::Bybit)
+    ));
+    assert_eq!(
+        refused.to_string(),
+        "Bybit is not supported in QuantForge 0.3"
+    );
+}
+
+#[test]
 fn all_names_every_product_line_once_venue_by_venue() {
     let lines: Vec<ExchangeId> = ExchangeId::all().collect();
     assert_eq!(lines, PRODUCT_LINES.map(|(exchange, ..)| exchange));

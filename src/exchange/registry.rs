@@ -77,8 +77,9 @@ const EXCHANGES: [ExchangeId; 1] = [ExchangeId::BinanceSpot];
 const fn registration(exchange: ExchangeId) -> Option<Registration> {
     match exchange {
         ExchangeId::BinanceSpot => Some(binance::REGISTRATION),
-        // The futures lines of the first venue register with ALG-759, and
-        // the second venue's lines with ALG-693.
+        // The futures lines of the first venue register with ALG-759. The
+        // second venue's lines are names reserved for a release after 0.3
+        // (SC-3 in `docs/parity/matrix.toml`), and register with its adapter.
         ExchangeId::BinanceLinear | ExchangeId::BinanceInverse => None,
         ExchangeId::BybitSpot | ExchangeId::BybitLinear | ExchangeId::BybitInverse => None,
     }

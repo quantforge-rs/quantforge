@@ -136,7 +136,7 @@ pub struct PolicyStamp {
 }
 
 /// A product line as messages name it: its venue and its family, such as
-/// `bybit linear`.
+/// `binance linear`.
 pub(super) fn line_name(line: ExchangeId) -> String {
     format!("{} {}", line.venue(), line.category())
 }

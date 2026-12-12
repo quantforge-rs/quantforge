@@ -18,12 +18,16 @@ An exchange is a `Venue` in `src/model/market.rs`, and each product it
 sells is a product line in `ExchangeId`: the venue with a category, `spot`,
 `linear` or `inverse`. The venue's `as_str` is the name operators select it
 by, and each line's `as_str` is the storage name its candles and runs are
-kept under, such as `bybit_spot`. Neither changes once released.
+kept under, such as `binance_spot`. Neither changes once released.
 
-Bybit's lines already exist, waiting for their adapter. A new venue adds a
-`Venue` variant and its lines to the one table in `ExchangeId::parts`; the
-compiler then lists every exhaustive match that needs them, the registry's
-among them.
+Bybit's lines already exist as names reserved for a release after 0.3
+(scope change SC-3 in the
+[parity matrix](parity/README.md#keeping-the-matrix)), with no adapter
+behind them. A new venue adds a `Venue` variant and its lines to the one
+table in `ExchangeId::parts`; the compiler then lists every exhaustive match
+that needs them, the registry's among them, and `Venue::supported`, which
+decides whether the release trades on the venue: a venue it refuses has no
+automation profile saved or armed on it.
 
 ## 2. Write the adapter
 

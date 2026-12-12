@@ -74,7 +74,7 @@ fn configured(store: &impl PolicyStore, service: &PolicyService<'_>, line: &Line
 async fn an_admitted_entry_keeps_the_exact_policy_it_was_admitted_under<B: Backend>(backend: &B) {
     let fixture = fixture();
     for line in &fixture.lines {
-        if line.name != "bybit linear" && line.name != "binance inverse" {
+        if line.name != "binance linear" && line.name != "binance inverse" {
             continue;
         }
         let Some(fresh) = backend.another() else {
@@ -143,7 +143,7 @@ async fn an_admitted_entry_keeps_the_exact_policy_it_was_admitted_under<B: Backe
 /// risk, the leverage, the capital or the asset's switch.
 async fn nothing_a_signal_says_reaches_the_policy_but_its_own_stop<B: Backend>(backend: &B) {
     let fixture = fixture();
-    let line = fixture.line("bybit linear");
+    let line = fixture.line("binance linear");
     let store = backend.open();
     let clock = Ticking::default();
     let service = PolicyService::new(&store, &clock);
@@ -279,7 +279,7 @@ async fn an_exit_takes_no_policy_and_no_switch_holds_it_back<B: Backend>(backend
             .move_to(IntentState::Admitted)
             .is_err()
     );
-    let other = fixture.line("bybit inverse");
+    let other = fixture.line("binance linear");
     // The other store's backend lives until its snapshot is taken: a
     // store's files go with it.
     let foreign = backend.another().map(|fresh| {
@@ -324,10 +324,15 @@ fn settings(snapshot: &PolicySnapshot) -> impl PartialEq + std::fmt::Debug + '_ 
 }
 
 /// An asset's switch is its own. Disabled, its entries stop and no other
-/// asset's; enabled again, it trades on the settings it had.
+/// asset's; enabled again, it trades on the settings it had. On every line
+/// the service saves: none of Bybit's (SC-3).
 async fn an_assets_switch_stops_its_own_entries_and_no_other_assets<B: Backend>(backend: &B) {
     let fixture = fixture();
-    for line in &fixture.lines {
+    let saved = fixture
+        .lines
+        .iter()
+        .filter(|line| line.identity.account_ref().venue().supported().is_ok());
+    for line in saved {
         let Some(fresh) = backend.another() else {
             continue;
         };

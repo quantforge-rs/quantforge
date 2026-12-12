@@ -48,6 +48,8 @@ impl FromStr for Symbol {
 
 /// An exchange, by the name operators select it with: `binance` or `bybit`.
 /// A venue sells several products; an [`ExchangeId`] names one of them.
+/// Bybit's names are reserved for a later release: [`Venue::supported`]
+/// says which venues QuantForge 0.3 trades on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Venue {
@@ -65,6 +67,19 @@ impl Venue {
         match self {
             Self::Binance => "binance",
             Self::Bybit => "bybit",
+        }
+    }
+
+    /// The venue, if QuantForge 0.3 trades on it. Bybit's names stay
+    /// reserved, with no adapter behind them, until a later release (SC-3
+    /// in `docs/parity/matrix.toml`). The policy service asks it wherever it
+    /// saves a profile or checks one for arming; a store keeps a profile of
+    /// any venue. The match names every venue, so that one added later is
+    /// decided on here.
+    pub fn supported(self) -> Result<Self, ModelError> {
+        match self {
+            Self::Binance => Ok(self),
+            Self::Bybit => Err(ModelError::UnsupportedVenue(self)),
         }
     }
 }

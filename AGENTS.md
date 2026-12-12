@@ -237,7 +237,8 @@ boundary below is held by a test.
 - Candle strategies are Spot-only. Futures automation is driven by alerts
   through an executor of its own (`docs/adr/0002-automation-architecture.md`),
   never through `on_bar`. An accepted ADR is never edited: later facts go to
-  the living docs.
+  the living docs. A scope decision that narrows one adds only a dated
+  `Amended` line to its header (`docs/adr/README.md`).
 
 ## Invariants
 
