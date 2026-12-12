@@ -9,7 +9,11 @@
 //! How a server keeps and serves them is `tests/backtest_jobs.rs` and
 //! `tests/e2e/jobs.rs`.
 
+use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPosition};
+
 mod cases;
 mod docs;
+#[path = "../../src/sdk/double.rs"]
+mod double;
 mod engine;
 mod measure;

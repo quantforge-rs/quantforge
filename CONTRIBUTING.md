@@ -89,6 +89,16 @@ otherwise they skip with a `SKIP (testnet tier)` marker on stderr. Run one
 tier alone with `cargo test --test e2e offline::` or
 `cargo test --test e2e testnet::`.
 
+No tier needs Python. A command of theirs that runs a strategy names a
+program of the crate's own in `--python`, which stands in for an interpreter
+that holds `quantforge-py` (`tests/e2e/stand_in/`,
+[docs/architecture.md](docs/architecture.md#tests)). A whole `cargo test`
+builds it; before one target alone, build it yourself:
+
+```bash
+cargo build --example stand-in-worker
+```
+
 Those tests only read. The Python package's suite has a testnet session
 that trades: a Python strategy's live `trade run` that buys and sells
 about 20 USDT of BTCUSDT, and one whose position `trade close` sells
@@ -168,8 +178,8 @@ and exchange-id lines it lists.
    - an args struct, `<Group><Name>Args`, deriving `Args` and `Debug`. Take
      shared flags from `src/cli/common.rs` with `#[command(flatten)]` instead
      of declaring them again: `SymbolArgs` (`--symbol`), `MarketArgs`
-     (`--symbol`, `--interval`), `ConfirmArgs` (`--yes`), `PollArgs`
-     (`--poll-secs`, `--max-loops`), and `StrategyArgs` (`--strategy-name`).
+     (`--symbol`, `--interval`), `ConfirmArgs` (`--yes`), and `PollArgs`
+     (`--poll-secs`, `--max-loops`).
      Flattened flags appear in `--help` where their field sits, so field
      order is help order. The global flags (`--db`, `--exchange`,
      `--base-url`, `--log-level`, and the credentials) are applied once by
@@ -229,7 +239,7 @@ UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::
 ## The goldens
 
 `tests/fixtures/golden/` holds one frozen backtest: a day of candles, and
-what the built-in SMA cross made of them. The engine and a strategy written
+what an SMA cross in Rust made of them. The engine and a strategy written
 in Python are both held to it, digit for digit
 ([docs/golden-parity.md](docs/golden-parity.md)).
 
@@ -252,8 +262,9 @@ in Python, by the command line's own `backtest --strategy` and as a
 server's job, over candles read out of a SQLite store and out of a
 PostgreSQL one, has to bring the goldens every time; and it holds the bot's
 dry run of that strategy, `trade run --strategy`, to the goldens' decisions
-and to the built-in strategy's journal on both stores, and a live run of a
-Python strategy to what an exchange of the test's own answered. So a change to a
+on both stores, a live run of a Python strategy to what an exchange of the
+test's own answered, and the README's quickstart to what it shows, command
+by command. So a change to a
 store, to the candle reader, to `backtest`, to `trade run` or the live
 engine, to a server's jobs, to their workers or to the Python client needs
 the check too, with

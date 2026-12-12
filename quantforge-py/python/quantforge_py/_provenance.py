@@ -108,7 +108,7 @@ class Provenance(_Record):
       settings and runtime have the same identity on every server and
       every store.
     - `entry` and `params`: the bundle's entry, such as
-      `"sma_cross.py:SmaCross"`, and the parameters its class was built
+      `"strategy.py:MyStrategy"`, and the parameters its class was built
       with, as the bundle's manifest gives them: what the code hash fixes
       already. `params` is a dict of the values JSON holds, new each time
       it is read.

@@ -1,11 +1,13 @@
 # The goldens
 
-**One frozen day of candles, and what QuantForge's Rust SMA cross made of
-it, digit for digit.** A strategy written in Python and run through the
-same engine has to make the same trades, the same final equity and the same
-drawdown, each compared as the text of its decimal: with no tolerance, and
-never as a float. That is what the Python package promises, and these
-files are what it is held to.
+**One frozen day of candles, and what an SMA cross in Rust made of it,
+digit for digit.** QuantForge shipped that strategy until Python became
+the one way to write a candle strategy, and these files are what is left
+of it. The same strategy written in Python and run through the same engine
+has to make the same trades, the same final equity and the same drawdown,
+each compared as the text of its decimal: with no tolerance, and never as a
+float. That is what the Python package promises, and these files are what
+it is held to.
 
 They are in [`tests/fixtures/golden/`](../tests/fixtures/golden/):
 
@@ -18,7 +20,7 @@ They are in [`tests/fixtures/golden/`](../tests/fixtures/golden/):
 <!-- end: files -->
 
 **The two data files are frozen.** They were written once, from the Rust
-strategy, and are never edited or written again:
+strategy while it existed, and are never edited or written again:
 [the goldens are frozen](#the-goldens-are-frozen).
 
 **Where the strategy runs changes nothing.** Run where it was written, by
@@ -40,11 +42,10 @@ digit: [the parity contract](#the-parity-contract).
 - [The parity contract](#the-parity-contract)
 - [What holds them](#what-holds-them)
 - [Running it yourself](#running-it-yourself)
-- [What comes next](#what-comes-next)
 
 ## The run
 
-One backtest, at the defaults of the `quantforge backtest` command:
+One backtest, with the cash and the fee `quantforge backtest` starts from:
 
 <!-- begin: run -->
 | What | Value |
@@ -290,7 +291,8 @@ It is a strategy as anyone writes one: a class derived from `Strategy`
 that defines `on_bar` ([python-types.md](python-types.md#strategies)). It
 is one file that needs nothing but the package, and takes its two windows
 by name, which is how a [strategy bundle](bundle-spec.md) carries a
-strategy and hands it its parameters.
+strategy and hands it its parameters. The file is kept as it was written,
+so it speaks of the Rust strategy as one QuantForge has.
 
 ## Decimals in the strategy
 
@@ -300,7 +302,8 @@ decide alike on every bar bring the same result, digit for digit. What has
 to match between the Rust strategy and the Python one is the comparison of
 two averages, on each of 1,440 bars.
 
-**The two compute an average in different arithmetic:**
+**The two compute an average in different arithmetic,** the Rust one as it
+was when it wrote the files:
 
 | Strategy | An average is | Rounded to |
 | --- | --- | --- |
@@ -317,9 +320,10 @@ one part in 10²³ of a unit. Equal averages are equal in both arithmetics,
 since each rounds the same exact value.
 
 With windows of 20 and 50 no average is rounded at all: both divide a sum
-of cents evenly. The tests therefore run both strategies at windows that do
-not, 7 and 30, and 3 and 13, and hold each to what exact arithmetic
-decides on every bar.
+of cents evenly. The tests therefore run the Python strategy at windows
+that do not as well, 7 and 30, and 3 and 13, and hold it to what exact
+arithmetic decides on every bar, as they held the Rust one while it was
+there.
 
 **A run neither sets nor reads the thread's decimal context**
 ([python-types.md](python-types.md#strategies)), so the context a strategy
@@ -414,17 +418,17 @@ one entry for every candle, in the candles' order.
 | Written on | `2026-11-16` |
 <!-- end: oracle -->
 
-**The Rust strategy is a one-time oracle.** QuantForge's built-in
-strategies are removed before 0.3.0, when Python becomes the one way to
-write a candle strategy (QUA-459). The results were written from the
-built-in SMA cross while it exists, and stand on their own once it is
-gone.
+**The Rust strategy was a one-time oracle.** It was the one strategy
+QuantForge shipped, and it was removed when Python became the one way to
+write a candle strategy (QUA-459). The results were written from it before
+that, and stand on their own. The commit above still holds it, in
+`src/sdk/builtin/sma_cross.rs`.
 
-Until then [`tests/golden/oracle.rs`](../tests/golden/oracle.rs) shows on
-every run that the file is that strategy's output and nothing else: the
-document it makes from the strategy and the engine, as they are in the
-build under test, is the file byte for byte. That module is deleted with
-the built-in strategies, and the files are not.
+As long as the strategy was there, a test showed on every run that
+`sma_cross.json` was its output and nothing else: the document the test
+made from the strategy and the engine of the build under test was the file
+byte for byte. That test went with the strategy, and the files stayed as
+they were.
 
 ## The goldens are frozen
 
@@ -455,9 +459,9 @@ what does not change.
 **Replacing them takes the maintainer's explicit decision,** as reducing
 the [parity matrix](parity/README.md#keeping-the-matrix) does. It is
 recorded on this page with its reason, and the pinned hash changes in the
-same commit, where a review sees it. Once the built-in strategy is gone no
-Rust strategy is left to write new results from, so the decision would
-also have to say what the new ones are held to.
+same commit, where a review sees it. No Rust strategy is left to write new
+results from, so the decision would also have to say what the new ones are
+held to.
 
 ## The parity contract
 
@@ -579,11 +583,10 @@ SQLite-only build opens no PostgreSQL store, so `postgres local` is no leg
 of its run; `postgres cli` and `postgres remote` are, since a worker and a
 client open no store: the binary reads the candles, and hands them over.
 
-**The contract outlives the Rust strategy.** It names nothing of the
-engine's built-in strategies: the strategy is the Python file, and the
-oracle is the frozen files. When the built-in strategies are removed
-(QUA-459) the test stays as it is, and has to pass before that change and
-after it.
+**The contract outlived the Rust strategy.** It names nothing that was
+built in: the strategy is the Python file, and the oracle is the frozen
+files. The test passed before the built-in strategies were removed
+(QUA-459) and passes after it, held to the same files.
 
 **It is the goldens' own market, and every way a Python strategy runs.**
 The legs are on Binance's Spot line, the one the files name and the one a
@@ -595,16 +598,16 @@ the command line's worker, and a server's.
 <!-- begin: held by -->
 | Test | Runs in | What it holds |
 | --- | --- | --- |
-| `tests/golden/oracle.rs` | `checks`, on Linux, macOS and Windows | The Rust `SmaCrossStrategy` to `sma_cross.json`, byte for byte, and its averages to exact arithmetic. Deleted with the built-in strategies |
-| `tests/golden/main.rs` | `checks` | The engine alone: the recorded decisions, played back, give the recorded result, on each Spot product line. And the pinned hash |
+| `tests/golden/main.rs` | `checks`, on Linux, macOS and Windows | The engine alone: the recorded decisions, played back, give the recorded result, on each Spot product line. And the pinned hash |
 | `tests/golden/dataset.rs` | `checks` | The generator to `candles.csv`, and the dataset to what this page says of it |
 | `tests/golden/docs.rs` | `checks` | This page to the files |
-| `tests/workers/frozen.rs` | `checks`, and each `postgres` leg | A server's job over the day, in a real worker, on candles the server read from a SQLite store and from a PostgreSQL one: its summary, its trades and its equity curve, digit for digit, as the job's result files hold them, between the day read back over the history routes and a rerun that comes out the same; and every answer of the two stores alike. Its worker runs the built-in strategy, and takes another when that goes |
+| `tests/workers/frozen.rs` | `checks`, and each `postgres` leg | A server's job over the day, in a real worker, on candles the server read from a SQLite store and from a PostgreSQL one: its summary, its trades and its equity curve, digit for digit, as the job's result files hold them, between the day read back over the history routes and a rerun that comes out the same; and every answer of the two stores alike. Its worker, which needs no Python, plays the recorded decisions back |
 | `quantforge-py/tests/test_golden_parity.py` | `python` | The strategy written in Python, through `run_backtest` and as a host that embeds Python runs one: every decision, and the result digit for digit. The strategies that differ, the decimal contexts, and this page's example |
 | `quantforge-py/tests/test_parity.py` | `python`, every `wheel` leg | [The parity contract](#the-parity-contract): the strategy run in Python over candles a `CandleReader` read from a SQLite store and from a PostgreSQL one, by the command line itself over each store, and as a server's job on each, all six held to these results digit for digit, their candles to the dataset, and what a job ran on to the frozen files |
-| `quantforge-py/tests/test_cli_backtest.py` | `python`, every `wheel` leg | The strategy's file run by the command line itself, `quantforge backtest --strategy --python`, over candles it read from a SQLite store and from a PostgreSQL one: the report of these results, digit for digit, the built-in strategy's own report line for line, and the same again from a directory that holds the file beside its manifest |
+| `quantforge-py/tests/test_cli_backtest.py` | `python`, every `wheel` leg | The strategy's file run by the command line itself, `quantforge backtest --strategy --python`, over candles it read from a SQLite store and from a PostgreSQL one: the report of these results, digit for digit, and the same again from a directory that holds the file beside its manifest |
 | `quantforge-py/tests/test_worker_jobs.py` | `python`, every `wheel` leg | The strategy as a bundle, run by a server's worker on candles the server read from SQLite and from PostgreSQL: its trades, its equity curve and its summary, digit for digit, as the job's result files hold them |
-| `quantforge-py/tests/test_cli_trade.py` | `python`, every `wheel` leg | The strategy's file driving the bot's dry run, `quantforge trade run --strategy --python`, over two and a half hours of the day on a SQLite store and on a PostgreSQL one: its decision on every bar it is handed, as recorded here, and the orders and closed trades those decisions make as a dry run fills them, which are the built-in strategy's own journal of the same bars |
+| `quantforge-py/tests/test_cli_trade.py` | `python`, every `wheel` leg | The strategy's file driving the bot's dry run, `quantforge trade run --strategy --python`, over two and a half hours of the day on a SQLite store and on a PostgreSQL one: its decision on every bar it is handed, as recorded here, and the orders and closed trades those decisions make as a dry run fills them |
+| `quantforge-py/tests/test_quickstart.py` | `python`, every `wheel` leg | The strategy of the README's quickstart, `examples/crossover.py`, which trades by the same rule under a name of its own: its run of the day through `run_backtest`, digit for digit |
 <!-- end: held by -->
 
 `checks` and `python` are required of every pull request
@@ -672,14 +675,6 @@ True
 `format(amount, "f")` writes a `Decimal` with every digit it has and no
 exponent, which is the text the engine writes. `str()` is not that for every
 amount: it writes a volume of `0.00000000` as `0E-8`.
-
-## What comes next
-
-The same files, held to more of QuantForge:
-
-| What | Story |
-| --- | --- |
-| The Rust built-in strategies removed, and `tests/golden/oracle.rs` with them | QUA-459 |
 
 The [parity matrix](parity/README.md) names these files, as ALG-383, among
 the evidence for `strategy.backtest_local`: the frozen goldens reproduced

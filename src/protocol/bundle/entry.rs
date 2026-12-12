@@ -23,12 +23,12 @@ pub(super) const PYTHON_KEYWORDS: [&str; 35] = [
 /// ```
 /// use quantforge::protocol::bundle::Entry;
 ///
-/// let entry: Entry = "pkg/sma.py:SmaCross".parse()?;
-/// assert_eq!(entry.file().as_str(), "pkg/sma.py");
-/// assert_eq!(entry.module(), "pkg.sma");
-/// assert_eq!(entry.class(), "SmaCross");
+/// let entry: Entry = "pkg/trend.py:Trend".parse()?;
+/// assert_eq!(entry.file().as_str(), "pkg/trend.py");
+/// assert_eq!(entry.module(), "pkg.trend");
+/// assert_eq!(entry.class(), "Trend");
 ///
-/// let package: Entry = "pkg/__init__.py:SmaCross".parse()?;
+/// let package: Entry = "pkg/__init__.py:Trend".parse()?;
 /// assert_eq!(package.module(), "pkg");
 /// # Ok::<(), quantforge::protocol::ProtocolError>(())
 /// ```

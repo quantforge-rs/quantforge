@@ -1,8 +1,8 @@
 """The repository's Spot fixtures, taken through frames: the ones that were
 there before a market got its product line, and the ones written since.
 
-- `tests/fixtures/golden/`: the frozen day of Spot candles and what the
-  engine's SMA cross made of them.
+- `tests/fixtures/golden/`: the frozen day of Spot candles and what an SMA
+  cross in Rust made of them.
 - `tests/fixtures/strategy_cases.json`: the candles and the results of the
   strategy boundary's shared cases.
 - `tests/fixtures/storage_identity_cases.json`: every product line as a

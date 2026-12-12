@@ -5,6 +5,10 @@
 - replace repository placeholders in `Cargo.toml`
 - verify the package name is available on crates.io
 - update `CHANGELOG.md`
+- after bumping the version, run `scripts/python-package-check.sh`: the
+  manifests `README.md` and `docs/python-bundles.md` show name the version,
+  the bundle hashes in `README.md` follow from it, and the failing tests
+  print what each has become
 - ensure CI is green
 
 ## Local release check

@@ -2,7 +2,7 @@
 the Rust one made, digit for digit.
 
 `tests/fixtures/golden/` holds one frozen day of candles (`candles.csv`),
-what QuantForge's built-in Rust `SmaCrossStrategy` made of them
+what the `SmaCrossStrategy` QuantForge had built in, in Rust, made of them
 (`sma_cross.json`), and the same strategy written in Python
 (`sma_cross.py`). Here the Python one is run over the candles through
 `run_backtest`, and as a host that embeds Python runs one. It has to decide
@@ -11,11 +11,11 @@ the equity at every bar, the final equity and the drawdown, each compared
 as the text of its decimal. Nothing is compared within a tolerance, and
 nothing as a float.
 
-The two data files are frozen (`docs/golden-parity.md`). The crate's own
-tests hold them to the Rust strategy for as long as it exists, and to the
-engine alone (`tests/golden/`). A failure here is a change in the engine,
-in what crosses the strategy boundary, or in the strategy written in
-Python, and is never mended by changing the files.
+The two data files are frozen (`docs/golden-parity.md`), and have outlived
+the Rust strategy that wrote them, which is gone. The crate's own tests
+hold them to the engine alone (`tests/golden/`). A failure here is a change
+in the engine, in what crosses the strategy boundary, or in the strategy
+written in Python, and is never mended by changing the files.
 
 The fixture is then shown to tell apart what it should: a strategy that
 differs from the Rust one in a small way trades differently on it, whether
@@ -179,8 +179,8 @@ def test_the_frozen_files_are_a_day_of_candles_and_the_rust_strategys_results(ca
         assert str(candle.trades) == row["trades"]
     assert rows()[0]["open"] == "82499.72000000"
     assert any(row["volume"] == "0.00000000" for row in rows())
-    # They are the run of the built-in Rust strategy, at the command line's
-    # defaults.
+    # They are the run of the Rust strategy that was built in, with the cash
+    # and the fee a backtest by the command line still starts from.
     assert EXPECTED["oracle"]["strategy"] == "quantforge::SmaCrossStrategy"
     assert EXPECTED["strategy"] == dict(name="sma_cross", params=dict(fast=20, slow=50))
     assert EXPECTED["config"] == dict(initial_cash="10000", fee_bps="10", close_out_at_end=True)
@@ -190,7 +190,7 @@ def test_the_frozen_files_are_a_day_of_candles_and_the_rust_strategys_results(ca
 
 def test_the_strategy_is_one_file_with_one_class_as_a_bundle_enters_it():
     assert issubclass(SmaCross, qf.Strategy)
-    # It is named as the Rust one is, and takes its two windows by name, as
+    # It is named as the Rust one was, and takes its two windows by name, as
     # a bundle's parameters reach a strategy.
     assert SmaCross.name == EXPECTED["strategy"]["name"]
     taken = inspect.signature(SmaCross).parameters
@@ -253,10 +253,10 @@ def exactly(fast: int, slow: int) -> list:
 
 # The windows of the goldens, 20 and 50, divide a sum of prices evenly: no
 # average of theirs is rounded at all. The other two pairs do not, so their
-# averages are rounded, to 28 digits here and to the 28 or 29 the engine's
-# decimal holds in the Rust strategy. Both still compare as exact arithmetic
-# does, which the crate's tests show of the Rust one over the same windows
-# (`tests/golden/oracle.rs`).
+# averages are rounded: to 28 digits here, where the Rust strategy rounded
+# them to the 28 or 29 that the engine's decimal holds. They still compare
+# as exact arithmetic does, as the Rust one's did over the same windows
+# while it was there to ask.
 @pytest.mark.parametrize("fast, slow, even", [(20, 50, True), (7, 30, False), (3, 13, False)])
 def test_its_averages_compare_as_exact_arithmetic_would(ran, fast, slow, even):
     with decimal.localcontext(decimal.Context()) as context:

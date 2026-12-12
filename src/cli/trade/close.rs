@@ -1,17 +1,20 @@
 //! `quantforge trade close` — manual position exit with the confirmation
-//! flow, journal-deferral ordering, and dust write-off rules. Ctrl-C or
+//! flow, journal-deferral ordering, and dust write-off rules. The run is
+//! the latest of the strategy `--entry` names on the market, or the one
+//! `--run-id` does, and one of the two is always given. Ctrl-C or
 //! SIGTERM before the sell is sent stops it with nothing sent; one after it
 //! waits until the sell is recorded.
 
 use crate::cli::common::{
-    ConfirmArgs, MarketArgs, StrategyArgs, parse_market, print_order, round_quantity_for_rules,
+    ConfirmArgs, MarketArgs, parse_market, print_order, round_quantity_for_rules,
 };
 use crate::cli::context::AppContext;
 use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    ClosedTrade, ExecutionMode, FillJournal, PositionState, RunJournalStore, Side, now_utc_ms,
+    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, MarketId, PositionState,
+    RunJournalStore, Side, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use tracing::warn;
@@ -21,11 +24,23 @@ pub(crate) struct TradeCloseArgs {
     #[command(flatten)]
     market: MarketArgs,
     #[command(flatten)]
-    strategy: StrategyArgs,
-    #[arg(long)]
-    run_id: Option<String>,
+    run: ClosedRunArgs,
     #[command(flatten)]
     confirm: ConfirmArgs,
+}
+
+/// `--entry` or `--run-id`, and exactly one of them: the run whose position
+/// is sold is named, never assumed.
+#[derive(Args, Debug)]
+#[group(required = true, multiple = false)]
+struct ClosedRunArgs {
+    /// Strategy whose latest run on the market is closed: its entry, as
+    /// `trade run` prints it after `strategy:`
+    #[arg(long)]
+    entry: Option<String>,
+    /// Run to close
+    #[arg(long)]
+    run_id: Option<String>,
 }
 
 pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -> Result<()> {
@@ -36,25 +51,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
     let market = parse_market(ctx.exchange_id(), args.market.symbol, args.market.interval)?;
     // The run is settled before the first request, so every refusal below
     // leaves the exchange untouched.
-    let mut run_state = if let Some(run_id) = args.run_id {
-        store
-            .load_run_state(&run_id)?
-            .ok_or_else(|| anyhow!("no run found for run_id={run_id}"))?
-    } else {
-        store
-            .latest_run_for_market(&market, &args.strategy.strategy_name)?
-            .ok_or_else(|| {
-                anyhow!(
-                    "no run found for market={} interval={} strategy={}; runs are selected \
-                     by --interval and --strategy-name, so pass them explicitly if the bot \
-                     used non-default values: a Python strategy's run is named by its entry, \
-                     as in --strategy-name sma_cross.py:SmaCross",
-                    market.symbol,
-                    market.interval,
-                    args.strategy.strategy_name
-                )
-            })?
-    };
+    let mut run_state = closed_run(store, &market, &args.run)?;
 
     // A run picked by --run-id may belong to another market, and selling
     // this command's symbol would then rewrite that run's position. The
@@ -231,4 +228,25 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
 
     print_order(&order);
     Ok(())
+}
+
+/// The run the command closes: the one `--run-id` names, or the latest run
+/// on the market of the strategy `--entry` names.
+fn closed_run(store: &AnyStore, market: &MarketId, args: &ClosedRunArgs) -> Result<BotRunState> {
+    match (&args.run_id, &args.entry) {
+        (Some(run_id), _) => store
+            .load_run_state(run_id)?
+            .ok_or_else(|| anyhow!("no run found for run_id={run_id}")),
+        (None, Some(entry)) => store.latest_run_for_market(market, entry)?.ok_or_else(|| {
+            anyhow!(
+                "no run found for market={} interval={} entry={entry}; runs are found by \
+                 --interval and --entry, so pass the interval the bot traded on and the entry \
+                 its `strategy:` line named, or name the run with --run-id",
+                market.symbol,
+                market.interval
+            )
+        }),
+        // clap refuses such a command before it gets here.
+        (None, None) => bail!("no run was named; pass --entry or --run-id"),
+    }
 }

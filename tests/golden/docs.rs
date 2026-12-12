@@ -331,7 +331,6 @@ fn the_page_names_the_tests_that_hold_the_goldens() {
     assert_eq!(
         tests,
         [
-            "tests/golden/oracle.rs",
             "tests/golden/main.rs",
             "tests/golden/dataset.rs",
             "tests/golden/docs.rs",
@@ -341,6 +340,7 @@ fn the_page_names_the_tests_that_hold_the_goldens() {
             "quantforge-py/tests/test_cli_backtest.py",
             "quantforge-py/tests/test_worker_jobs.py",
             "quantforge-py/tests/test_cli_trade.py",
+            "quantforge-py/tests/test_quickstart.py",
         ]
     );
     for row in &held_by {

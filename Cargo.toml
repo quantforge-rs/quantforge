@@ -36,6 +36,13 @@ path = "src/lib.rs"
 name = "quantforge"
 path = "src/main.rs"
 
+# No example of anything: the program the end-to-end tests name in --python,
+# in the place of an interpreter that holds quantforge-py. `cargo test` builds
+# an example beside the tests, and `cargo install` installs none.
+[[example]]
+name = "stand-in-worker"
+path = "tests/e2e/stand_in/worker.rs"
+
 [features]
 default = ["postgres"]
 # PostgreSQL storage (docs/adr/0001-postgres-client-strategy.md): the bridge,

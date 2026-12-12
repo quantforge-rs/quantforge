@@ -81,8 +81,8 @@ gh api --method POST \
 SMA cross written in Python has to make the trades, the final equity and
 the drawdown of the Rust one's frozen run, digit for digit
 ([golden-parity.md](golden-parity.md)). The crate's half of the goldens,
-the engine and the Rust strategy held to the same files, runs in the three
-`checks` legs.
+the engine held to the same files by the decisions they record, runs in the
+three `checks` legs.
 
 **`python` and the `wheel` legs are required for the parity contract too,**
 which runs in each of them: the goldens, a run made in Python and a run a
@@ -631,10 +631,10 @@ read from the server's store.
 ALG-383, for `strategy.backtest_local`: the frozen SMA-cross results
 reproduced from candles stored for each venue in each store, from the
 command line and from Python ([golden-parity.md](golden-parity.md)).
-`tests/golden/` holds the engine to them in every `checks` leg, and the
-Rust strategy for as long as it exists; `test_golden_parity.py` holds a
-strategy written in Python to them in `python`. Neither reads the candles
-from a store: the parity contract does, from Python, out of each store.
+`tests/golden/` holds the engine to them in every `checks` leg, by the
+decisions they record; `test_golden_parity.py` holds a strategy written in
+Python to them in `python`. Neither reads the candles from a store: the
+parity contract does, from Python, out of each store.
 
 **What the parity contract leaves open.** It runs on Binance's Spot line,
 the one the goldens name and the one a command stores candles of today. The
@@ -645,8 +645,10 @@ And the contract writes no record: turning its runs into records in
 
 **The command line's own run needs a Python that holds the package,** which
 only `python` and the `wheel` legs have. `checks` and the `postgres` legs
-build no wheel: there `tests/e2e/local.rs` holds the command up to its
-worker's start, and `tests/workers/own.rs` the worker's side with this
-build's binary in a worker's place, so a run from the command line is
-whole only in the jobs that test the package, each of them
+build no wheel: there a program of the crate's own stands in for the
+interpreter ([architecture.md](architecture.md#tests)), so `backtest` and
+`trade run` are held from their flags to what they leave in each store, with
+the library's own worker between them and the strategy the tests share,
+and no line of Python runs. A strategy's file runs from the command line
+only in the jobs that test the package, each of them
 [required](#required-checks).

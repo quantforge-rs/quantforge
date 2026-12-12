@@ -23,6 +23,7 @@ use crate::mock_binance::{
     MockBinance, Scenario, account_response, exchange_info_btcusdt, kline_row, order_full_response,
 };
 use crate::offline::{CLOSE_RUN_ID, anchor_ms, seed_open_live_run};
+use crate::stand_in;
 
 const MINUTE: i64 = 60_000;
 
@@ -137,12 +138,12 @@ fn run_to_end(mut cmd: Command, target: &Target) -> Ended {
     }
 }
 
-/// A run of the built-in strategy that would poll every hour, signalled
-/// with `signal` as the exchange serves its first request, the symbol's
-/// rules, in dry-run or, `live`, in live mode. It stops as one stopped in
-/// its sleep does: its process is not ended by the signal, its run is
-/// recorded as stopped, and its summary is printed. Its warm-up decides
-/// nothing, so no order is due whenever it stops.
+/// A run that would poll every hour, signalled with `signal` as the
+/// exchange serves its first request, the symbol's rules, in dry-run or,
+/// `live`, in live mode. It stops as one stopped in its sleep does: its
+/// process is not ended by the signal, its run is recorded as stopped, and
+/// its summary is printed. Its warm-up decides nothing, so no order is due
+/// whenever it stops.
 fn a_run_signalled_at_its_first_request(signal: &'static str, live: bool) {
     let bed = TestBed::new();
     let anchor = anchor_ms();
@@ -162,8 +163,9 @@ fn a_run_signalled_at_its_first_request(signal: &'static str, live: bool) {
 
     let mut cmd = command(&bed, &mock);
     cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
-        .args(["--fast", "1", "--slow", "2", "--bootstrap-bars", "5"])
-        .args(["--poll-secs", "3600", "--run-id", "e2e-signalled"]);
+        .args(["--bootstrap-bars", "5", "--poll-secs", "3600"])
+        .args(["--run-id", "e2e-signalled"])
+        .args(stand_in::strategy(&[3], &[4]));
     if live {
         cmd.args(["--mode", "live", "--yes"]);
     }
@@ -222,8 +224,9 @@ fn ctrl_c_during_a_polls_requests_stops_a_run_in_the_sleep_that_follows_at_once(
 
     let mut cmd = command(&bed, &mock);
     cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
-        .args(["--fast", "1", "--slow", "2", "--bootstrap-bars", "5"])
-        .args(["--poll-secs", "3600", "--run-id", "e2e-polled"]);
+        .args(["--bootstrap-bars", "5", "--poll-secs", "3600"])
+        .args(["--run-id", "e2e-polled"])
+        .args(stand_in::strategy(&[3], &[4]));
     let ended = run_to_end(cmd, &target);
     assert_eq!(ended.status.code(), Some(0), "{}", ended.stderr);
     // The run had recorded its warm-up when the poll was interrupted.

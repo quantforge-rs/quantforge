@@ -21,9 +21,9 @@ use quantforge::server::{
     Jobs, LogLimits, NoRuntime, ResultFile, ServedStore, ServerStore, StoreLimits, WorkerOutcome,
 };
 use quantforge::{
-    BacktestConfig, BacktestEngine, BacktestResult, BuiltInStrategyConfig, BundleHash, Candle,
-    CandleQuery, CandleStore, ExchangeId, Interval, JobId, JobStore, MarketId, NewJob, SqliteStore,
-    Symbol, TimestampMs,
+    BacktestConfig, BacktestEngine, BacktestResult, BundleHash, Candle, CandleQuery, CandleStore,
+    ExchangeId, Interval, JobId, JobStore, MarketId, NewJob, SqliteStore, Strategy,
+    StrategyContext, StrategyError, Symbol, TargetPosition, TimestampMs,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -33,6 +33,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+
+#[path = "../../src/sdk/double.rs"]
+mod double;
+
+use double::OnBars;
 
 /// 2026-10-20T00:00:00Z.
 const T: TimestampMs = 1_792_454_400_000;
@@ -107,9 +112,8 @@ fn candles(count: i64) -> Vec<Candle> {
         .collect()
 }
 
-/// `count` `1m` candles from `T` whose closes rise and fall in waves, so
-/// that an SMA cross trades them several times, every close with two
-/// decimal places.
+/// `count` `1m` candles from `T` whose closes rise and fall in waves of 24
+/// bars, every close with two decimal places.
 fn waves(count: i64) -> Vec<Candle> {
     let close = |i: i64| {
         let phase = i % 24;
@@ -133,18 +137,18 @@ fn waves(count: i64) -> Vec<Candle> {
         .collect()
 }
 
-/// What the engine answers on `candles` here, in this process: the SMA
-/// cross built into QuantForge, under the settings every job here submits.
+/// What the engine answers on `candles` here, in this process: a strategy
+/// that is in for the rise of each wave of `waves`, under the settings every
+/// job here submits.
 fn local_run(candles: &[Candle]) -> BacktestResult {
-    let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 2, slow: 3 }
-        .build()
-        .expect("a strategy");
+    let bars = candles.len();
+    let mut strategy = OnBars::new((3..=bars).step_by(24), (15..=bars).step_by(24));
     BacktestEngine::new(BacktestConfig {
         initial_cash: Decimal::from(10_000),
         fee_bps: Decimal::from(10),
         close_out_at_end: true,
     })
-    .run(&market(), candles, strategy.as_mut())
+    .run(&market(), candles, &mut strategy)
     .expect("a backtest")
 }
 

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 
 use crate::backends::{Backend, Sqlite, client, ended, market, upload};
+use crate::results::{backtest, local_files, twelve_trades};
 use crate::support::{MINUTE, Pool, T, bundle, candles, roomy};
 
 const DAY: i64 = 86_400_000;
@@ -96,7 +97,7 @@ pub(crate) fn served<B: Backend>(backend: &B) -> ServerStore {
 /// Runs the `backtest` workload over the range to its end, and answers
 /// the job's ID once it has succeeded.
 async fn ran(address: SocketAddr) -> String {
-    let hash: ContentHash = upload(address, &bundle(r#"workload = "backtest""#)).await;
+    let hash: ContentHash = upload(address, &bundle(&backtest(&twelve_trades()))).await;
     let body = json!({
         "bundle": hash.to_string(),
         "data": {"exchange": "binance", "category": "spot", "symbol": "BTCUSDT",
@@ -195,7 +196,7 @@ async fn a_job_records_what_it_ran_on_and_reruns_to_the_same_result<B: Backend>(
     let mut bars = candles(3 * 1440);
     bars[1440 + 600] = correction();
     bars.retain(|bar| (START..=END).contains(&bar.open_time_ms));
-    let local: Vec<ContentHash> = crate::results::local_files(&bars, 2, 3)
+    let local: Vec<ContentHash> = local_files(&bars, &twelve_trades())
         .iter()
         .map(|file| file.reference.hash)
         .collect();

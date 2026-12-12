@@ -27,7 +27,8 @@ at the address `serve run` listens on unless it is told otherwise, whose
 workers run Python bundles, and which stores a day of one-minute candles of
 `BTCUSDT` on Binance Spot, from noon on the first day of 2026, UTC. And
 they submit `my_strategy`, a directory beside them that holds one file,
-`sma_cross.py`: the SMA cross of [the goldens](golden-parity.md).
+`crossover.py`: the strategy of
+[the README's quickstart](../README.md#4-write-a-strategy).
 
 ## Contents
 
@@ -74,7 +75,7 @@ Client.backtest.submit_class(strategy, *, imports='import quantforge_py as qf', 
 ```python
 >>> job = client.backtest.submit(
 ...     "my_strategy",
-...     entry="sma_cross.py:SmaCross",
+...     entry="crossover.py:Crossover",
 ...     params={"fast": 20, "slow": 50},
 ...     market=market,
 ...     config=config,
@@ -150,7 +151,7 @@ that runs Python 3.12, with `deps={"numpy": "2.4.6"}` beside them:
 <!-- begin: written manifest -->
 ```toml
 format = 1
-entry = "sma_cross.py:SmaCross"
+entry = "crossover.py:Crossover"
 engine = "==0.2.0"
 python = "3.12"
 
@@ -187,7 +188,7 @@ numpy = "2.4.6"
 ## Parameters
 
 **`params` is the strategy's parameters: the class is built from them, as
-keyword arguments,** `SmaCross(fast=20, slow=50)` for
+keyword arguments,** `Crossover(fast=20, slow=50)` for
 `params={"fast": 20, "slow": 50}`. A parameter is a value JSON holds, of
 exactly one of these types:
 
@@ -243,7 +244,7 @@ packages its manifest declares, and nothing else
 >>> try:
 ...     client.backtest.submit(
 ...         "my_strategy",
-...         entry="sma_cross.py:SmaCross",
+...         entry="crossover.py:Crossover",
 ...         deps=["scipy"],
 ...         market=market,
 ...         config=config,
@@ -279,8 +280,8 @@ the bars the server stores between them.
 
 ```python
 >>> again = client.backtest.submit(
-...     "my_strategy/sma_cross.py",
-...     entry="sma_cross.py:SmaCross",
+...     "my_strategy/crossover.py",
+...     entry="crossover.py:Crossover",
 ...     params={"slow": 50, "fast": 20},
 ...     market=market,
 ...     start="2026-01-01T18:00:00Z",
@@ -293,7 +294,7 @@ the bars the server stores between them.
 True
 >>> client.backtest.submit(
 ...     "my_strategy",
-...     entry="sma_cross.py:SmaCross",
+...     entry="crossover.py:Crossover",
 ...     market=market,
 ...     start="2027-01-01T00:00:00Z",
 ...     config=config,
@@ -635,26 +636,26 @@ Each row is what Python raises for the call, where `client`, `market` and
 | Call | Raises |
 | --- | --- |
 | `client.backtest.submit("my_strategy", market=market, config=config)` | `ValueError: entry must name the strategy, such as entry="strategy.py:MyStrategy": my_strategy holds no quantforge.toml that names it` |
-| `client.backtest.submit("my_strategy", entry="sma_cross:SmaCross", market=market, config=config)` | `ValueError: entry 'sma_cross:SmaCross' names a module: name the strategy's file and its class, as a bundle's manifest does, such as 'sma_cross.py:SmaCross'` |
-| `client.backtest.submit("my_strategy", entry="SmaCross", market=market, config=config)` | `ValueError: entry 'SmaCross' names no .py file and class: write the strategy's file, a colon and its class, such as 'strategy.py:MyStrategy'` |
-| `client.backtest.submit("my_strategy", entry="other.py:SmaCross", market=market, config=config)` | `BundleError: the bundle is refused: the entry names "other.py", which the bundle does not hold; its Python files are sma_cross.py` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:Sma-Cross", market=market, config=config)` | `BundleError: the bundle is refused: invalid entry "sma_cross.py:Sma-Cross": the class "Sma-Cross" is not a Python identifier: letters, digits, and _, not starting with a digit` |
+| `client.backtest.submit("my_strategy", entry="crossover:Crossover", market=market, config=config)` | `ValueError: entry 'crossover:Crossover' names a module: name the strategy's file and its class, as a bundle's manifest does, such as 'crossover.py:Crossover'` |
+| `client.backtest.submit("my_strategy", entry="Crossover", market=market, config=config)` | `ValueError: entry 'Crossover' names no .py file and class: write the strategy's file, a colon and its class, such as 'strategy.py:MyStrategy'` |
+| `client.backtest.submit("my_strategy", entry="other.py:Crossover", market=market, config=config)` | `BundleError: the bundle is refused: the entry names "other.py", which the bundle does not hold; its Python files are crossover.py` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Cross-over", market=market, config=config)` | `BundleError: the bundle is refused: invalid entry "crossover.py:Cross-over": the class "Cross-over" is not a Python identifier: letters, digits, and _, not starting with a digit` |
 | `client.backtest.submit("nowhere", entry="strategy.py:MyStrategy", market=market, config=config)` | `FileNotFoundError: there is no file or directory at nowhere: strategy names a strategy's .py file, or the directory its files are in` |
 | `client.backtest.submit(7, entry="strategy.py:MyStrategy", market=market, config=config)` | `TypeError: strategy must be a str or an os.PathLike, not int` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", params=[20, 50], market=market, config=config)` | `TypeError: params must be a dict or None, not list` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", params={"cash": Decimal("10.5")}, market=market, config=config)` | `TypeError: params.cash must be a str, a bool, an int, a float, a list or a dict, not Decimal: a strategy's parameters reach it as JSON, and an amount that must stay exact goes in a str` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", params={"levels": [1, (2, 3)]}, market=market, config=config)` | `TypeError: params.levels[1] must be a str, a bool, an int, a float, a list or a dict, not tuple: a strategy's parameters reach it as JSON, and an amount that must stay exact goes in a str` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", params={"big": 2**53}, market=market, config=config)` | `ValueError: params.big is an integer beyond 2^53 - 1, which not every JSON reader holds exactly; write it as a str` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", params={"ratio": float("nan")}, market=market, config=config)` | `ValueError: params.ratio is not a finite number` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", params={"$ref": 1}, market=market, config=config)` | `ValueError: params."$ref" starts with $, which is reserved` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", deps="numpy", market=market, config=config)` | `TypeError: deps must be a dict of each package's version, a list or a tuple of package names, or None, not str` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", deps={"numpy": 2.4}, market=market, config=config)` | `TypeError: deps['numpy'] must be a str, the version to pin, not float` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", deps=["NumPy"], market=market, config=config)` | `BundleError: the bundle is refused: deps.NumPy: invalid package name "NumPy": names are compared in their normalized form, so write it as "numpy"` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", deps={"numpy": ">=2.0"}, market=market, config=config)` | `BundleError: the bundle is refused: deps.numpy: invalid package version ">=2.0": expected a canonical version such as "2.1.3", "1.0rc1", or "2.0.post1"` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", market="BTCUSDT", config=config)` | `TypeError: market must be a MarketId, not str` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", market=market, config=None)` | `TypeError: config must be a BacktestConfig, not NoneType` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", market=market, start=1.5, config=config)` | `TypeError: start must be an int of milliseconds, a datetime.datetime with a time zone, a str or None, not float` |
-| `client.backtest.submit("my_strategy", entry="sma_cross.py:SmaCross", market=market, start="2026-01-02T00:00:00Z", end="2026-01-01T00:00:00Z", config=config)` | `ValueError: the window ends before it starts: start is 2026-01-02T00:00:00Z and end 2026-01-01T00:00:00Z, each the whole millisecond it bounds the window at` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", params=[20, 50], market=market, config=config)` | `TypeError: params must be a dict or None, not list` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", params={"cash": Decimal("10.5")}, market=market, config=config)` | `TypeError: params.cash must be a str, a bool, an int, a float, a list or a dict, not Decimal: a strategy's parameters reach it as JSON, and an amount that must stay exact goes in a str` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", params={"levels": [1, (2, 3)]}, market=market, config=config)` | `TypeError: params.levels[1] must be a str, a bool, an int, a float, a list or a dict, not tuple: a strategy's parameters reach it as JSON, and an amount that must stay exact goes in a str` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", params={"big": 2**53}, market=market, config=config)` | `ValueError: params.big is an integer beyond 2^53 - 1, which not every JSON reader holds exactly; write it as a str` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", params={"ratio": float("nan")}, market=market, config=config)` | `ValueError: params.ratio is not a finite number` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", params={"$ref": 1}, market=market, config=config)` | `ValueError: params."$ref" starts with $, which is reserved` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", deps="numpy", market=market, config=config)` | `TypeError: deps must be a dict of each package's version, a list or a tuple of package names, or None, not str` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", deps={"numpy": 2.4}, market=market, config=config)` | `TypeError: deps['numpy'] must be a str, the version to pin, not float` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", deps=["NumPy"], market=market, config=config)` | `BundleError: the bundle is refused: deps.NumPy: invalid package name "NumPy": names are compared in their normalized form, so write it as "numpy"` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", deps={"numpy": ">=2.0"}, market=market, config=config)` | `BundleError: the bundle is refused: deps.numpy: invalid package version ">=2.0": expected a canonical version such as "2.1.3", "1.0rc1", or "2.0.post1"` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", market="BTCUSDT", config=config)` | `TypeError: market must be a MarketId, not str` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", market=market, config=None)` | `TypeError: config must be a BacktestConfig, not NoneType` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", market=market, start=1.5, config=config)` | `TypeError: start must be an int of milliseconds, a datetime.datetime with a time zone, a str or None, not float` |
+| `client.backtest.submit("my_strategy", entry="crossover.py:Crossover", market=market, start="2026-01-02T00:00:00Z", end="2026-01-01T00:00:00Z", config=config)` | `ValueError: the window ends before it starts: start is 2026-01-02T00:00:00Z and end 2026-01-01T00:00:00Z, each the whole millisecond it bounds the window at` |
 | `client.backtest.submit_class(Momentum, market=market, config=config, source_only=1)` | `TypeError: source_only must be a bool, not int` |
 | `client.backtest.submit_class(lambda ctx, bar: None, market=market, config=config, source_only=True)` | `TypeError: strategy must be a class derived from quantforge_py.Strategy, not function` |
 | `client.backtest.submit_class(Momentum(5), market=market, config=config, source_only=True)` | `TypeError: strategy must be a class derived from quantforge_py.Strategy, not an object of one: pass Momentum itself, and what it is built from as params` |

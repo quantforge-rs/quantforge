@@ -1,11 +1,10 @@
 //! Remote backtests, over HTTP.
 //!
 //! A job backtests a Python strategy bundle on candles the server stores.
-//! It is the only kind of job: the strategies built into QuantForge are not
-//! offered remotely. A client uploads its bundle, which is named by its
-//! [`ContentHash`](super::ContentHash); submits a [`JobSubmission`]; reads
-//! the job's [`JobStatus`] until the job has finished, or follows its log
-//! as it runs; and then fetches what it produced: a [`JobResult`], and the
+//! It is the only kind of job. A client uploads its bundle, which is named
+//! by its [`ContentHash`](super::ContentHash); submits a [`JobSubmission`];
+//! reads the job's [`JobStatus`] until the job has finished, or follows its
+//! log as it runs; and then fetches what it produced: a [`JobResult`], and the
 //! files it lists, which [`results`](super::results) specifies. Every job
 //! that starts has its [`Provenance`]: what it ran on, recorded before it
 //! ran, from which the server runs a succeeded job again and checks that

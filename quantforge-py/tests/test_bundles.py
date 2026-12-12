@@ -181,7 +181,7 @@ def test_the_specs_worked_example_hashes_through_the_package_as_the_spec_says(pa
     assert f"`{passed['code_hash']}`" == stated
     assert len(passed["tar"]) == 3072
     assert (passed["entry"], passed["engine"], passed["python"]) == (
-        "strategy.py:SmaCross",
+        "strategy.py:Crossover",
         ">=0.3.0, <0.4.0",
         "3.12",
     )
@@ -551,9 +551,9 @@ def test_a_file_whose_name_is_no_text_is_refused_by_the_path_rules(tmp_path):
             "as a bundle's manifest does, such as 'strategy.py:MyStrategy'",
         ),
         (
-            "pkg.sma:SmaCross",
-            "entry 'pkg.sma:SmaCross' names a module: name the strategy's file and its class, as "
-            "a bundle's manifest does, such as 'pkg/sma.py:SmaCross'",
+            "pkg.sma:Sma",
+            "entry 'pkg.sma:Sma' names a module: name the strategy's file and its class, as "
+            "a bundle's manifest does, such as 'pkg/sma.py:Sma'",
         ),
         (
             "strategy.py",

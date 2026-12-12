@@ -17,16 +17,16 @@ library too.
 > recommends no trades and promises no profit.
 
 - 📥 **Sync** settled candles into SQLite or PostgreSQL, and validate them
-- 🧪 **Backtest** bar by bar in decimal arithmetic, the built-in strategy
-  or one written in Python: the same inputs give the same result on every
-  run and every machine
-- 🤖 **Trade** the same strategy on live bars: dry-run by default, real
-  orders only after an explicit confirmation
+- 🐍 **Write** a strategy in Python: one class that answers each closed bar
+  with the position it wants
+- 🧪 **Backtest** it bar by bar in decimal arithmetic: the same inputs give
+  the same result on every run and every machine
+- 🤖 **Trade** it on live bars: dry-run by default, real orders only after
+  an explicit confirmation
 - 👀 **Monitor** balances, orders and trades, and cancel or close by hand
 - 🌐 **Serve** candle history to other instances over HTTP, and run
-  strategies written in Python as backtest jobs, each in a worker of its own
-- 🦀 **Embed** it: the engines are plain Rust APIs, and a strategy is one
-  trait
+  strategies as backtest jobs, each in a worker of its own
+- 🦀 **Embed** it: the engines are plain Rust APIs
 
 [Quickstart](#-quickstart) ·
 [Cookbook](#-cookbook) ·
@@ -37,8 +37,9 @@ library too.
 
 ## 🚀 Quickstart
 
-You need Rust 1.85 or newer. There is no account and no API key to set up:
-market data is public, and the bot starts in dry-run.
+You need Rust 1.85 or newer, and Python 3.11 or newer for the strategies.
+There is no account and no API key to set up: market data is public, and the
+bot starts in dry-run.
 
 ```bash
 git clone https://github.com/quantforge-rs/quantforge
@@ -72,14 +73,70 @@ candles: 2881
 issues: 0
 ```
 
-### 3. Backtest the built-in SMA crossover
+### 3. Set up the Python that runs your strategies
+
+A strategy runs in a worker process: the interpreter of an environment that
+holds QuantForge's Python package, built from the same checkout. pip
+compiles the package, which takes a few minutes:
 
 ```bash
-cargo run -- backtest --symbol BTCUSDT --interval 1m
+python3 -m venv .venv
+.venv/bin/pip install ./quantforge-py
+export QF_PYTHON=.venv/bin/python
+```
+
+On Windows the two programs are `.venv\Scripts\pip` and
+`.venv\Scripts\python.exe`.
+
+### 4. Write a strategy
+
+A strategy is one class. It is handed each closed bar once and answers with
+the position it wants, or with `None` to keep what it holds. This one is in
+the checkout, as
+[`examples/crossover.py`](https://github.com/quantforge-rs/quantforge/blob/main/examples/crossover.py):
+
+```python
+"""A moving-average crossover, the strategy of the README's quickstart: long
+while the fast average of closes is above the slow one, and flat while it is
+below."""
+
+from collections import deque
+
+import quantforge_py as qf
+
+
+class Crossover(qf.Strategy):
+    def __init__(self, fast, slow):
+        if not 0 < fast < slow:
+            raise ValueError("fast must be at least 1 and smaller than slow")
+        self.fast, self.slow = fast, slow
+        # The closes of the last `slow` bars, the newest last.
+        self.closes = deque(maxlen=slow)
+
+    def on_bar(self, ctx, bar):
+        self.closes.append(bar.close)
+        if len(self.closes) < self.slow:
+            return None  # still warming up
+        closes = list(self.closes)
+        fast = sum(closes[-self.fast :]) / self.fast
+        slow = sum(closes) / self.slow
+        if fast > slow:
+            return qf.TargetPosition.LONG_ALL_IN
+        if fast < slow:
+            return qf.TargetPosition.FLAT
+        return None  # equal: keep the position held
+```
+
+### 5. Backtest it
+
+```bash
+cargo run -- backtest --symbol BTCUSDT --interval 1m \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
 ```
 
 ```text
-strategy: sma_cross
+strategy: crossover.py:Crossover
 final_equity: 9023.052458195077526031947817
 total_return_pct: -9.769475418049224739680521830
 max_drawdown_pct: 9.938864734276031155165049330
@@ -88,10 +145,12 @@ trade_count: 35
 
 The last five trades follow. Run it again: every digit is the same.
 
-### 4. Let the bot watch live bars, in dry-run
+### 6. Let the bot watch live bars, in dry-run
 
 ```bash
-cargo run -- trade run --symbol BTCUSDT --interval 1m
+cargo run -- trade run --symbol BTCUSDT --interval 1m \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
 ```
 
 It downloads the bars it needs, warms the strategy up on them, then acts on
@@ -106,7 +165,9 @@ closed_trades: 0
 last_processed_open_time: 2026-11-12T13:25:00Z
 ```
 
-The outputs above leave out the log lines; `--log-level warn` hides them.
+The outputs above leave out the log lines, which `--log-level warn` hides,
+and what the last two commands first say of the worker and the strategy's
+bundle ([below](#-python-strategies)).
 
 ## 📚 Cookbook
 
@@ -116,7 +177,8 @@ arguments. The examples follow `main`, which can be ahead of the release on
 crates.io.
 
 Data goes to `data/market.sqlite` unless `--db` or `QF_DB` names another
-file.
+file. A strategy runs in the Python that `QF_PYTHON` names, as the
+quickstart exports it, or `--python`.
 
 ### 📥 Market data
 
@@ -185,29 +247,36 @@ cargo run -- data sync --symbol BTCUSDT --interval 1m \
 ### 🧪 Backtests
 
 ```bash
-# the defaults: --fast 20 --slow 50 --cash 10000 --fee-bps 10
-cargo run -- backtest --symbol BTCUSDT --interval 1m
+# the defaults: --cash 10000 --fee-bps 10, over every bar the store holds
+cargo run -- backtest --symbol BTCUSDT --interval 1m \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
 
 # other averages, starting cash and fee
 cargo run -- backtest --symbol BTCUSDT --interval 1m \
-  --fast 10 --slow 30 --cash 5000 --fee-bps 7.5
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=10,slow=30 --cash 5000 --fee-bps 7.5
 
 # one slice of the stored history
 cargo run -- backtest --symbol BTCUSDT --interval 1m \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50 \
   --start 2026-11-11T00:00:00Z --end 2026-11-11T12:00:00Z
 
-# no fees
-cargo run -- backtest --symbol BTCUSDT --interval 1m --fee-bps 0
+# a directory whose quantforge.toml names its entry and parameters, without fees
+cargo run -- backtest --symbol BTCUSDT --interval 1m --strategy ./my-strategy --fee-bps 0
 
-# hourly bars of another market
-cargo run -- backtest --symbol ETHUSDT --interval 1h --fast 12 --slow 48
+# hourly bars of another market, in an interpreter named by its flag
+cargo run -- backtest --symbol ETHUSDT --interval 1h --strategy ./my-strategy \
+  --python .venv/bin/python
 ```
 
 - A decision made on one bar fills at the **next bar's open**, a price the
   strategy had not seen when it decided: there is no look-ahead.
 - Every fill pays `--fee-bps` basis points, and a position still open at the
   end is sold at the last close.
-- The strategy needs more than `--slow` candles before it can trade.
+- A strategy starts with no history: the crossover decides nothing before
+  its `slow` window is full.
 - A backtest replays what the store holds and does not check it: run
   `data validate` first.
 
@@ -217,41 +286,51 @@ states the whole execution model.
 
 ### 🐍 Python strategies
 
-`--strategy` runs a strategy written in Python in place of the built-in
-one, over the same stored candles, in the same engine:
+A strategy derives from `quantforge_py.Strategy` and defines `on_bar`, as
+[the quickstart's](#4-write-a-strategy) does. `bar` is one closed candle,
+its prices and volume exact decimals; `ctx` holds the market, the time, the
+cash and the position. `on_start` and `on_finish` are there to define as
+well.
 
-```bash
-# a file and its class, in the Python of an environment that holds quantforge-py
-cargo run -- backtest --symbol BTCUSDT --interval 1m \
-  --strategy tests/fixtures/golden/sma_cross.py \
-  --entry sma_cross.py:SmaCross --params fast=20,slow=50 \
-  --python quantforge-py/.venv/bin/python
+`--strategy` names its file, `--entry` the file and the class in it, and
+`--params` what the class is built from, as keyword arguments. Or it names a
+directory, whose own `quantforge.toml` says the same:
 
-# the interpreter from its variable, and a directory with its own quantforge.toml
-export QF_PYTHON=quantforge-py/.venv/bin/python
-cargo run -- backtest --symbol BTCUSDT --interval 1m --strategy ./my-strategy
+```toml
+format = 1
+entry = "crossover.py:Crossover"
+engine = "==0.2.0"
+python = "3.11"
+
+[params]
+fast = 20
+slow = 50
 ```
 
+What the quickstart's backtest prints in full:
+
 ```text
-runtime: python 3.11, engine 0.2.0, numpy 2.4.6, pandas 3.1.1
+runtime: python 3.11, engine 0.2.0
 worker_isolation: cpu none, memory none, network seccomp, files landlock
-range: 2026-01-01T12:00:00Z to 2026-01-02T11:59:00Z
-bundle: sha256:f5fbfb3f673fa6a1c42f3614c7a5399c9a9f443891c6c00449dfc06beeb17d59 (5120 bytes)
-progress: 1440 of 1440 bars
-strategy: sma_cross.py:SmaCross
-final_equity: 9921.202457428483046329087897
-total_return_pct: -0.7879754257151695367091210300
-max_drawdown_pct: 1.8091109103945370264444945700
-trade_count: 15
-trade: entry=1767324360000 @ 81355.01000000 exit=1767326400000 @ 81092.88000000 qty=0.1213563908368800491954741441 gross_pnl=-51.525240359537865470510609
+range: 2026-11-10T00:00:00Z to 2026-11-12T00:00:00Z
+bundle: sha256:5ce68ffe9df243c8736d88c68fbdd672051f5361e6fc6e097bb3fa17b5250260 (3584 bytes)
+progress: 2881 of 2881 bars
+strategy: crossover.py:Crossover
+final_equity: 9023.052458195077526031947817
+total_return_pct: -9.769475418049224739680521830
+max_drawdown_pct: 9.938864734276031155165049330
+trade_count: 35
+trade: entry=1794417480000 @ 74413.34000000 exit=1794420360000 @ 74425.19000000 qty=0.1221191771778627645027697883 gross_pnl=-16.728926566404968650970614
 …
 ```
 
 - The strategy runs in a worker process: the interpreter `--python` names,
-  or `QF_PYTHON`, with `quantforge-py` of this release installed beside it
-  ([building it](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-package.md#building-it)).
+  or `QF_PYTHON`, with `quantforge-py` of this release installed beside it.
   The `quantforge` binary links no Python, and nothing is looked for on
   `PATH`.
+- A strategy that imports NumPy or pandas declares it in the `[deps]` of its
+  `quantforge.toml`, and has it installed in that environment:
+  `.venv/bin/pip install "./quantforge-py[numpy,pandas]"`.
 - It is the bundle `--remote` uploads and the worker a server runs a job
   in: the same rules for what a strategy imports, the same sandbox, and the
   same trades. A run here has no limit on its CPU time, its memory or how
@@ -270,43 +349,40 @@ what a strategy may import.
 
 ```bash
 # dry-run is the default: real candles, and no order can be sent
-cargo run -- trade run --symbol BTCUSDT --interval 1m
+cargo run -- trade run --symbol BTCUSDT --interval 1m \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
 
 # other averages on 5-minute bars, 250 of the quote currency per entry
 cargo run -- trade run --symbol BTCUSDT --interval 5m \
-  --fast 10 --slow 30 --quote-order-qty 250
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=10,slow=30 --quote-order-qty 250
 
 # stop by itself after 12 polls, 10 seconds apart
-cargo run -- trade run --symbol BTCUSDT --interval 1m --poll-secs 10 --max-loops 12
+cargo run -- trade run --symbol BTCUSDT --interval 1m --strategy ./my-strategy \
+  --poll-secs 10 --max-loops 12
 
 # name a run; the same command later picks it up where it stopped
-cargo run -- trade run --symbol BTCUSDT --interval 1m --run-id btc-sma-dry
+cargo run -- trade run --symbol BTCUSDT --interval 1m --strategy ./my-strategy \
+  --run-id btc-dry
 
 # act at once on what the warm-up decided, instead of waiting for the next signal
-cargo run -- trade run --symbol BTCUSDT --interval 1m --bootstrap-enter
-
-# a Python strategy in place of the built-in one, in dry-run
-cargo run -- trade run --symbol BTCUSDT --interval 1m \
-  --strategy tests/fixtures/golden/sma_cross.py \
-  --entry sma_cross.py:SmaCross --params fast=20,slow=50 \
-  --python quantforge-py/.venv/bin/python
+cargo run -- trade run --symbol BTCUSDT --interval 1m --strategy ./my-strategy \
+  --bootstrap-enter
 ```
 
 - A new run downloads the last `--bootstrap-bars` (300) closed bars and
   replays them through the strategy before it acts.
+- The bot's engine stays in the command, and asks the strategy, in its
+  worker, for a decision on each closed bar. The strategy answers a position
+  or nothing: the engine sends a live run's orders, and the worker is handed
+  no credential.
 - Without `--run-id` every command starts a new run with a flat position.
-- A run resumes only under the market, strategy, parameters, mode,
-  environment and account it started with. It replays the last bars it had
-  decided on, then decides once on each bar that closed while it was
+- A run is recorded under its strategy's entry, its parameters and its
+  bundle's code hash. It resumes only under those, and under the market,
+  mode, environment and account it started with. It replays the last bars it
+  had decided on, then decides once on each bar that closed while it was
   stopped.
-- A Python strategy (`--strategy`, as for [`backtest`](#-python-strategies))
-  runs in dry-run and, behind the gates below, in live mode: the bot's
-  engine stays in the command and asks the strategy, in a worker that is
-  the interpreter `--python` names, for a decision on each closed bar. The
-  strategy answers a position or nothing: the engine sends a live run's
-  orders, and the worker is handed no credential. The run is recorded
-  under the strategy's entry and its bundle's code hash, and resumes only
-  under that bundle.
 
 Live trading, on the Binance Spot testnet first:
 
@@ -320,28 +396,25 @@ export QF_API_SECRET="$(cat ~/.config/quantforge/testnet-api-secret)"
 cargo run -- store bind --environment testnet --yes
 
 # without --yes a terminal asks for a typed yes, and a script only gets a preview
-cargo run -- trade run --symbol BTCUSDT --interval 1m --mode live
+cargo run -- trade run --symbol BTCUSDT --interval 1m --mode live \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
 
 # with --yes: real orders
-cargo run -- trade run --symbol BTCUSDT --interval 1m --mode live --yes
-
-# sell what the bot holds: look first, then confirm
-cargo run -- trade close --symbol BTCUSDT
-cargo run -- trade close --symbol BTCUSDT --yes
-
-# a Python strategy, live: the same gates, and its run found by its entry
 cargo run -- trade run --symbol BTCUSDT --interval 1m --mode live --yes \
-  --strategy tests/fixtures/golden/sma_cross.py \
-  --entry sma_cross.py:SmaCross --params fast=20,slow=50 \
-  --python quantforge-py/.venv/bin/python
-cargo run -- trade close --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross --yes
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
+
+# sell what the latest run of the strategy holds: look first, then confirm
+cargo run -- trade close --symbol BTCUSDT --entry crossover.py:Crossover
+cargo run -- trade close --symbol BTCUSDT --entry crossover.py:Crossover --yes
 ```
 
 The preview a script gets, with exit status 0 and nothing sent:
 
 ```text
 refusing to start live trading without --yes
-would run strategy sma_cross on binance_spot BTCUSDT 1m
+would run strategy crossover.py:Crossover on binance_spot BTCUSDT 1m
 with REAL orders via https://testnet.binance.vision/
 re-run with --yes to confirm, or use --mode dry-run
 ```
@@ -356,16 +429,16 @@ A run that fails sends nothing more, and never an exit of its own. A live
 run that fails with a position open says so, naming the run, the quantity
 and the command that sells it: the position stays at the exchange and in
 the run's record until `trade close --run-id` sells it, by the run's ID, or
-`trade run --run-id` takes the run up again. For a Python strategy that is
-a callback that raises or a worker that stops, as much as an exchange that
-refuses or a store that does not take the record of the run's stop. Where
+`trade run --run-id` takes the run up again. A run fails where a callback of
+its strategy raises or its worker stops, as much as where the exchange
+refuses or the store does not take the record of the run's stop. Where
 the store does not take the failure either, the run's record may not hold
 the position: the warning then names `monitor status --run-id` in place of
 the close, to reconcile the two before a close or a resume acts on the
 record. A strategy that was mended is another bundle, which its old run
 refuses: close that run, and start a new one.
 
-A Python strategy is read once, as the command starts: what a live run's
+A strategy is read once, as the command starts: what a live run's
 confirmation names is what runs. Its worker is sandboxed on Linux. Where it
 is not, as on macOS and Windows, the preview and the question say so before
 you confirm, and the run warns again as it starts: the strategy reaches
@@ -379,20 +452,22 @@ Every `monitor` command signs its requests, so it needs
 [credentials](#-credentials).
 
 ```bash
-# balances, the latest run, open orders and recent trades
-cargo run -- monitor status --symbol BTCUSDT
+# balances, the latest run of a strategy, open orders and recent trades
+cargo run -- monitor status --symbol BTCUSDT --entry crossover.py:Crossover
 
 # the same report every 10 seconds, until Ctrl-C
-cargo run -- monitor watch --symbol BTCUSDT --poll-secs 10
+cargo run -- monitor watch --symbol BTCUSDT --entry crossover.py:Crossover \
+  --poll-secs 10
 
-# a bot that ran with other settings is found by them
-cargo run -- monitor status --symbol BTCUSDT --interval 5m --strategy-name sma_cross
-
-# the run of a Python strategy is found by its entry
-cargo run -- monitor status --symbol BTCUSDT --strategy-name sma_cross.py:SmaCross
+# a run on another interval than 1m is found by it
+cargo run -- monitor status --symbol BTCUSDT --interval 5m \
+  --entry crossover.py:Crossover
 
 # one run by its ID, though a run of its strategy started since is the latest
-cargo run -- monitor status --symbol BTCUSDT --run-id btc-sma-dry
+cargo run -- monitor status --symbol BTCUSDT --run-id btc-dry
+
+# the account alone
+cargo run -- monitor status --symbol BTCUSDT
 
 cargo run -- monitor orders --symbol BTCUSDT
 cargo run -- monitor trades --symbol BTCUSDT --limit 50
@@ -410,7 +485,7 @@ cargo run -- monitor close-position --symbol BTCUSDT --yes
 `monitor close-position` sells the account's whole free balance of the base
 asset and records nothing.
 
-The same report with every setting as a flag and no `QF_*` variable set:
+The first report with every setting as a flag and no `QF_*` variable set:
 
 ```bash
 cargo run -- \
@@ -418,7 +493,7 @@ cargo run -- \
   --base-url https://testnet.binance.vision/ \
   --api-key "$(cat ~/.config/quantforge/testnet-api-key)" \
   --api-secret "$(cat ~/.config/quantforge/testnet-api-secret)" \
-  monitor status --symbol BTCUSDT
+  monitor status --symbol BTCUSDT --entry crossover.py:Crossover
 ```
 
 ### 💾 The store
@@ -484,7 +559,7 @@ cargo run -- data migrate --from data/market.sqlite --verify
 cargo run -- store status
 cargo run -- data sync --symbol BTCUSDT --interval 1m \
   --start 2026-11-01T00:00:00Z --end 2026-11-08T00:00:00Z
-cargo run -- backtest --symbol BTCUSDT --interval 1m
+cargo run -- backtest --symbol BTCUSDT --interval 1m --strategy ./my-strategy
 ```
 
 - The password lives only in the URL: keep it in `QF_POSTGRES_URL`, not on
@@ -629,15 +704,15 @@ specs cover what a job takes and gives back.
 
 ### 🛰️ Remote backtests
 
-`--remote` runs a Python strategy on a server's candles and prints the
-report a local backtest prints:
+`--remote` runs a strategy on a server's candles, in the server's Python,
+and prints the report a local backtest prints:
 
 ```bash
 # a file and its class; the manifest is written from --entry and --params
 cargo run -- backtest --symbol BTCUSDT --interval 1m \
   --remote http://127.0.0.1:9600 \
-  --strategy tests/fixtures/golden/sma_cross.py \
-  --entry sma_cross.py:SmaCross --params fast=20,slow=50
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
 
 # a directory with its own quantforge.toml, over one day of the stored bars
 cargo run -- backtest --symbol BTCUSDT --interval 1m \
@@ -656,20 +731,20 @@ export QF_REMOTE_TOKEN=my-token
 
 ```text
 remote: http://127.0.0.1:9600/ (QuantForge 0.2.0, protocol v1)
-range: 2026-01-01T12:00:00Z to 2026-01-02T11:59:00Z
-bundle: sha256:f5fbfb3f673fa6a1c42f3614c7a5399c9a9f443891c6c00449dfc06beeb17d59 (5120 bytes, stored)
+range: 2026-11-10T00:00:00Z to 2026-11-12T00:00:00Z
+bundle: sha256:5ce68ffe9df243c8736d88c68fbdd672051f5361e6fc6e097bb3fa17b5250260 (3584 bytes, stored)
 job_id: 57917a9825f44d75ad4a2e6329d00ec7
-progress: 0 of 1440 bars
-progress: 154 of 1440 bars
+progress: 56 of 2881 bars
+progress: 308 of 2881 bars
 …
-progress: 1440 of 1440 bars
+progress: 2881 of 2881 bars
 state: succeeded
-strategy: sma_cross.py:SmaCross
-final_equity: 9921.202457428483046329087897
-total_return_pct: -0.7879754257151695367091210300
-max_drawdown_pct: 1.8091109103945370264444945700
-trade_count: 15
-trade: entry=1767324360000 @ 81355.01000000 exit=1767326400000 @ 81092.88000000 qty=0.1213563908368800491954741441 gross_pnl=-51.525240359537865470510609
+strategy: crossover.py:Crossover
+final_equity: 9023.052458195077526031947817
+total_return_pct: -9.769475418049224739680521830
+max_drawdown_pct: 9.938864734276031155165049330
+trade_count: 35
+trade: entry=1794417480000 @ 74413.34000000 exit=1794420360000 @ 74425.19000000 qty=0.1221191771778627645027697883 gross_pnl=-16.728926566404968650970614
 …
 ```
 
@@ -683,8 +758,7 @@ trade: entry=1767324360000 @ 81355.01000000 exit=1767326400000 @ 81092.88000000 
 - The job's log prints as it runs. **Ctrl-C stops following and leaves the
   job running**; `backtest jobs status <job id> --remote <url>` reports
   it, and `--follow` follows it again.
-- The report is a local run's, line for line, but the first: it names the
-  strategy by its entry.
+- The report is a local run's, line for line.
 - A refusal prints the server's own message.
 
 [configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#remote-backtests)
@@ -692,9 +766,9 @@ has the details.
 
 ### 🔧 Configuration
 
-Every setting is a flag. The global ones, those of `serve run`, and
-`--remote-token` and `--python` of `backtest` also read a `QF_*` variable;
-a flag wins over its variable, which wins over the default.
+Every setting is a flag. The global ones, those of `serve run`,
+`--remote-token` and `--python` also read a `QF_*` variable; a flag wins
+over its variable, which wins over the default.
 
 | Flag | Variable | Default |
 | --- | --- | --- |
@@ -731,9 +805,10 @@ renamed from their earlier `--binance-*` and `QF_BINANCE_*` names.
 
 ### 🦀 Use it as a library
 
-The CLI runs the built-in strategy; your own runs through the library. The
-strategy API changed after `0.2.0`, so depend on the repository until the
-next release:
+A strategy of yours is written [in Python](#-python-strategies), and the
+command line runs it. The library is for a program that embeds an engine:
+it hands the engine candles and something that decides. The API changed
+after `0.2.0`, so depend on the repository until the next release:
 
 ```toml
 [dependencies]
@@ -741,8 +816,8 @@ quantforge = { git = "https://github.com/quantforge-rs/quantforge" }
 rust_decimal = "1"
 ```
 
-A strategy is one trait. It sees closed bars and answers with the position
-it wants:
+What decides is behind one trait, as the Python package's strategies are. It
+sees closed bars and answers with the position it wants:
 
 ```rust
 use quantforge::{
@@ -820,16 +895,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Backtest on the candles `data sync` stored:
+Run one over the candles `data sync` stored:
 
 ```rust,no_run
 use quantforge::{
     BacktestConfig, BacktestEngine, CandleQuery, CandleStore, ExchangeId, Interval, MarketId,
-    SmaCrossStrategy, SqliteStore, Symbol, validate_candles,
+    SqliteStore, Strategy, Symbol, validate_candles,
 };
 use rust_decimal::Decimal;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn over_the_store(strategy: &mut dyn Strategy) -> Result<(), Box<dyn std::error::Error>> {
     let market = MarketId::new(ExchangeId::BinanceSpot, Symbol::new("BTCUSDT")?, Interval::M1);
 
     let store = SqliteStore::new("data/market.sqlite");
@@ -844,7 +919,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fee_bps: Decimal::from(10),
         close_out_at_end: true,
     });
-    let result = engine.run(&market, &candles, &mut SmaCrossStrategy::new(20, 50)?)?;
+    let result = engine.run(&market, &candles, strategy)?;
 
     println!("return: {} %", result.total_return_pct);
     println!("max drawdown: {} %", result.max_drawdown_pct);
@@ -889,7 +964,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | --- | --- | --- |
 | Candles | real | real |
 | Orders | none: the engine is built without a trading connector | real spot market orders |
-| Strategy | the built-in one, or a Python one with `--strategy` | the built-in one, or a Python one with `--strategy` |
 | Needs | nothing | `--mode live`, credentials, and a confirmation |
 
 - **Confirmation** is `--yes`, or a typed `yes` at the prompt an interactive
@@ -956,7 +1030,7 @@ One Cargo package, layered as modules, innermost first:
 | `ports` | the connector and storage traits every adapter implements |
 | `exchange` | the registry behind `--exchange`, one adapter per exchange (`binance` today), and the conformance checks every adapter passes ([feature matrix](https://github.com/quantforge-rs/quantforge/blob/main/docs/exchange-feature-matrix.md)) |
 | `storage` | the `sqlite` and `postgres` backends, and the [segment format](https://github.com/quantforge-rs/quantforge/blob/main/docs/segment-spec.md) both pack candles into |
-| `sdk` | the `Strategy` trait, indicator math, and the built-in SMA crossover |
+| `sdk` | the `Strategy` trait a Python strategy is run behind, and indicator math |
 | `engine` | the drivers: `backtest`, `data_sync` and `live` |
 | `automation` | execution on external signals; so far the [policy service](https://github.com/quantforge-rs/quantforge/blob/main/docs/automation-policy.md), the [signal service](https://github.com/quantforge-rs/quantforge/blob/main/docs/signal-payload.md) and the ledger over the [execution store](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md), which no command reaches yet |
 | `protocol` | the versioned wire types between instances; it uses nothing else in the crate, so that it can become a crate of its own |
@@ -998,7 +1072,9 @@ and every decimal's exact text stay as they were. Back the file up first,
 then follow the
 [upgrade guide](https://github.com/quantforge-rs/quantforge/blob/main/docs/upgrading.md),
 which also says how `store status` and `store adopt-run` bring a run an
-earlier release wrote back under a verified environment and account.
+earlier release wrote back under a verified environment and account, and
+how a run of the strategy that those releases had built in is closed: no
+later release resumes one.
 
 ## 🧰 Development
 
@@ -1025,7 +1101,7 @@ the CLI snapshots, and how to add a command or an exchange.
 
 - additional exchanges such as Bybit
 - restart reconciliation between local bot state and exchange state
-- richer indicators and more built-in strategies
+- richer indicators
 - TradingView alerts executed as risk-sized trades in USDT-settled linear
   and coin-settled inverse futures on Binance and Bybit, with stop losses
   held by the exchange, monitoring, and Telegram notifications

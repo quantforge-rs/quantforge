@@ -357,7 +357,7 @@ A bundle of two files. Its manifest:
 ```toml
 # What to run, and on what.
 format = 1
-entry = "strategy.py:SmaCross"
+entry = "strategy.py:Crossover"
 engine = ">=0.3.0, <0.4.0"
 python = "3.12"
 
@@ -376,7 +376,7 @@ and `strategy.py`:
 
 <!-- begin: example strategy.py -->
 ```python
-class SmaCross:
+class Crossover:
     """A moving-average crossover. The Python SDK defines the interface."""
 
     def __init__(self, fast: int, slow: int) -> None:
@@ -389,7 +389,7 @@ Its canonical tar is 2048 bytes of headers and data, then the two closing
 blocks, 3072 bytes in all, and its code hash is
 
 <!-- begin: example code hash -->
-`sha256:2bc0e7f2cd5aa061e07ceebc97999a2d01cdb25998026965255aee87eeb2754d`
+`sha256:8fe88ec99312f33983bdb6582b8c00b49c7d183fbc057987b5e0889ecb7bfc81`
 <!-- end: example code hash -->
 
 Each file's bytes are the text of its block above, with LF line endings and

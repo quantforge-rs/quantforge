@@ -3,20 +3,19 @@
 //! the worker of the `quantforge_py` installed beside it, and the engine
 //! here, with the store and the exchange. The engine asks the worker for
 //! one callback at a time and acts on what the strategy decides, exactly as
-//! it acts on the built-in strategy's decisions; the strategy keeps its own
-//! state in the worker for as long as the run lasts, and is handed nothing
-//! but each callback's state and bar. The worker sees no store, no URL and
-//! no credential of this process.
+//! it acts on the decisions of a strategy in its own process; the strategy
+//! keeps its own state in the worker for as long as the run lasts, and is
+//! handed nothing but each callback's state and bar. The worker sees no
+//! store, no URL and no credential of this process.
 //!
 //! The run trades in the mode its command was given, behind the gates the
 //! command passed before it came here (`run`). A dry run's engine is
 //! handed no signed connectors, so that whatever it were asked it could
-//! reach no order endpoint. A live run's is handed the ones a run of the
-//! built-in strategy is handed, and sends every order itself: the strategy
-//! answers a position or nothing in either mode, sends no order, sizes none
-//! and is handed no credential. Where the worker's sandbox does not hold, a
-//! live run says so before it trades: nothing then keeps the strategy from
-//! what its user reaches.
+//! reach no order endpoint. A live run's is handed them, and sends every
+//! order itself: the strategy answers a position or nothing in either mode,
+//! sends no order, sizes none and is handed no credential. Where the
+//! worker's sandbox does not hold, a live run says so before it trades:
+//! nothing then keeps the strategy from what its user reaches.
 //!
 //! A strategy that fails, or whose worker stops, fails its run where it
 //! stands: the engine sends nothing more, and a position the run holds
@@ -73,10 +72,10 @@ pub(super) async fn run(
     interrupts: &Interrupts,
     config: impl FnOnce(RunStrategy) -> LiveTradeConfig,
 ) -> Result<LiveTradeSummary> {
-    // Dry-run is structural here as for the built-in strategy: without
-    // `signed` the engine can reach no order endpoint, whatever mode its
-    // configuration names. With it, the connectors stay with the engine, in
-    // this process: the worker is handed nothing of them.
+    // Dry-run is structural: without `signed` the engine can reach no order
+    // endpoint, whatever mode its configuration names. With it, the
+    // connectors stay with the engine, in this process: the worker is
+    // handed nothing of them.
     let live = signed.is_some();
     let engine = LiveTradeEngine::new(
         ctx.exchange.market_data.as_ref(),
@@ -160,8 +159,7 @@ async fn in_worker(
     }
 
     // A line that cannot be written is left out, as a log line of the
-    // engine's own is: the run goes on, as a run of the built-in strategy
-    // does when its output is gone.
+    // engine's own is: a run whose output is gone goes on.
     let lines: SessionLines = Box::new(|line| {
         let cut = (line.dropped_bytes > 0).then_some(line.dropped_bytes);
         let _ = writeln!(

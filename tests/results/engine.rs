@@ -5,11 +5,12 @@
 use quantforge::protocol::results::{Metrics, decode_equity, decode_trades};
 use quantforge::server::BacktestOutput;
 use quantforge::{
-    BacktestConfig, BacktestEngine, BacktestResult, BuiltInStrategyConfig, Candle, ExchangeId,
-    Interval, MarketId, Symbol,
+    BacktestConfig, BacktestEngine, BacktestResult, Candle, ExchangeId, Interval, MarketId, Symbol,
 };
 use rust_decimal::Decimal;
 use std::str::FromStr;
+
+use crate::double::OnBars;
 
 fn market() -> MarketId {
     MarketId::new(
@@ -53,16 +54,15 @@ fn waves(count: i64) -> Vec<Candle> {
         .collect()
 }
 
+/// A backtest of a strategy that is in for the rise of each wave.
 fn run(candles: &[Candle], cash: &str, fee_bps: &str, close_out_at_end: bool) -> BacktestResult {
-    let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 2, slow: 3 }
-        .build()
-        .expect("a strategy");
+    let mut strategy = OnBars::new((3..1_500).step_by(24), (15..1_500).step_by(24));
     BacktestEngine::new(BacktestConfig {
         initial_cash: dec(cash),
         fee_bps: dec(fee_bps),
         close_out_at_end,
     })
-    .run(&market(), candles, strategy.as_mut())
+    .run(&market(), candles, &mut strategy)
     .expect("a backtest")
 }
 

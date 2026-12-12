@@ -1,21 +1,17 @@
-//! `trade run --strategy`: a Python strategy's run, in dry-run and in live
-//! mode, its engine in the command and the strategy in a worker that is the
-//! interpreter `--python` names. No leg of the crate's own tests has a
-//! Python that holds `quantforge-py`, so what is held here is everything up
-//! to the worker's start: the interpreter named by its flag or by
-//! `QF_PYTHON` before the store is opened, the flag refused for a run of
-//! the built-in strategy and the variable left unread there, every other
-//! flag checked and the strategy read before the exchange is asked
-//! anything, and, on each backend and in each mode, an interpreter that is
-//! no worker of this build named with what to install before any run is
-//! recorded. And the gates of a live run, which are the built-in
-//! strategy's own: without `--yes` the same preview, naming the strategy by
-//! its entry, with nothing started; with it the credentials, asked for
-//! before a worker starts; and a store that can keep its commits. The run
-//! itself, held to the goldens' decisions and to the built-in strategy's
-//! journal, and a live session against an exchange of the test's own, are
-//! the Python package's suite's (`test_cli_trade.py`), and the library's
-//! part of it `tests/workers/session.rs` and `tests/live_engine.rs`.
+//! `trade run` before its strategy starts, in dry-run and in live mode: the
+//! engine is in the command and the strategy in a worker that is the
+//! interpreter `--python` names. The interpreter is named by its flag or by
+//! `QF_PYTHON` before the store is opened; every other flag is checked and
+//! the strategy read before the exchange is asked anything; and, on each
+//! backend and in each mode, an interpreter that is no worker of this build
+//! is named with what to install before any run is recorded. And the gates
+//! of a live run: without `--yes` a preview that names the strategy by its
+//! entry, with nothing started; with it the credentials, asked for before a
+//! worker starts; and a store that can keep its commits. What a run then
+//! does, its strategy in the crate's stand-in for an interpreter, is
+//! [`crate::offline`]'s and [`crate::backends`]'. With a real one it is the
+//! Python package's suite's (`test_cli_trade.py`), and the library's part of
+//! it `tests/workers/session.rs`'s and `tests/live_engine.rs`'s.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -29,10 +25,8 @@ use quantforge::{
 use crate::harness::{
     FAKE_API_KEY, FAKE_API_SECRET, TestBed, cli_cmd, isolated_cmd, on_each_backend,
 };
-use crate::remote::{golden_path, stdout_lines};
-
-/// The name a run of the goldens' strategy is recorded under: its entry.
-const ENTRY: &str = "sma_cross.py:SmaCross";
+use crate::remote::stdout_lines;
+use crate::stand_in::{self, ENTRY};
 
 /// What a live run asks for once it is confirmed, where it has none.
 const NO_CREDENTIALS: &str = "trade run --mode live requires exchange credentials: pass \
@@ -44,8 +38,8 @@ const NO_CREDENTIALS: &str = "trade run --mode live requires exchange credential
 /// at once, where it would otherwise poll a real exchange for good.
 const NOWHERE: &str = "http://127.0.0.1:9/";
 
-/// A run of the built-in strategy on BTCUSDT, bounded and sent nowhere.
-const BUILT_IN: [&str; 8] = [
+/// A run on BTCUSDT, bounded and sent nowhere, its strategy yet to be named.
+const RUN: [&str; 8] = [
     "--base-url",
     NOWHERE,
     "trade",
@@ -56,26 +50,17 @@ const BUILT_IN: [&str; 8] = [
     "1",
 ];
 
-/// The flags of a run of the goldens' strategy on BTCUSDT, in dry-run
-/// unless a test adds a mode.
+/// The strategy's own flags, which name no interpreter.
+fn bundle() -> Vec<String> {
+    stand_in::bundle(&stand_in::params(&[3], &[4]))
+}
+
+/// The flags of a run of that strategy on BTCUSDT, in dry-run unless a test
+/// adds a mode.
 fn strategy_args() -> Vec<String> {
-    let strategy = golden_path("sma_cross.py");
-    [
-        "trade",
-        "run",
-        "--symbol",
-        "BTCUSDT",
-        "--max-loops",
-        "1",
-        "--strategy",
-        strategy.to_str().expect("a path"),
-        "--entry",
-        ENTRY,
-        "--params",
-        "fast=20,slow=50",
-    ]
-    .map(String::from)
-    .to_vec()
+    let mut args = RUN[2..].iter().map(ToString::to_string).collect::<Vec<_>>();
+    args.extend(bundle());
+    args
 }
 
 /// Why a worker says a guard does not hold, where a host can know it before
@@ -85,10 +70,10 @@ const KNOWN_BEFORE: [&str; 2] = [
     "this build has no seccomp filter for",
 ];
 
-/// What the preview of a Python strategy's live run adds on a system where
-/// its worker has no sandbox, which is every system but Linux, and a Linux
-/// whose kernel lacks a guard: known before a worker starts, and so said
-/// before the operator confirms.
+/// What the preview of a live run adds on a system where the strategy's
+/// worker has no sandbox, which is every system but Linux, and a Linux whose
+/// kernel lacks a guard: known before a worker starts, and so said before
+/// the operator confirms.
 const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this system: the \
      strategy reaches what its user reaches, which can include the exchange credentials; trade \
      live only with a strategy you trust with the account";
@@ -127,16 +112,15 @@ fn no_sandbox_is_known() -> bool {
 
 /// What `trade run --mode live` prints without `--yes` where no terminal
 /// asks: the run it would start, of the strategy `named`, sent to `url`,
-/// with the notes of the flags given and, for a Python strategy, of a
-/// system without a sandbox.
-fn preview(named: &str, url: &str, note: &[&str], python: bool) -> Vec<String> {
+/// with the notes of the flags given and of a system without a sandbox.
+fn preview(named: &str, url: &str, note: &[&str]) -> Vec<String> {
     let mut lines = vec![
         "refusing to start live trading without --yes".to_string(),
         format!("would run strategy {named} on binance_spot BTCUSDT 1m"),
         format!("with REAL orders via {url}"),
     ];
     lines.extend(note.iter().map(ToString::to_string));
-    if python && no_sandbox_is_known() {
+    if no_sandbox_is_known() {
         lines.push(UNGUARDED.to_string());
     }
     lines.push("re-run with --yes to confirm, or use --mode dry-run".to_string());
@@ -162,15 +146,14 @@ fn market() -> MarketId {
     )
 }
 
-/// The confirmation of a live run is the one the built-in strategy's run
-/// passes, line for line but for the strategy's name, which is the entry
-/// its run would be recorded under, and for one note more where the
-/// strategy's worker has no sandbox, which the built-in strategy has no
-/// need of. Without `--yes`, where no terminal asks, it is the preview and
-/// exit status 0: no worker is started, nothing is asked of the exchange,
-/// and no run is recorded.
+/// Without `--yes`, where no terminal asks, a live run is previewed and
+/// the command exits 0: the strategy by its entry, the name its run would
+/// be recorded under, whether a flag names it or its directory's own
+/// manifest; the endpoint, marked where it is a production one; and a note
+/// for each thing the operator has to know first. No worker is started,
+/// nothing is asked of the exchange, and no run is recorded.
 #[test]
-fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategys_is() {
+fn a_live_run_without_yes_is_previewed_by_its_strategys_entry_and_starts_nothing() {
     const PRODUCTION: &str = "https://api.binance.com/";
     const NOTE: &str = "note: --bootstrap-enter may place an order on the first loop";
     let bed = TestBed::new();
@@ -184,8 +167,8 @@ fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategy
     )
     .expect("a manifest");
     let bundled = bundled.path().to_str().expect("a path");
-    let of_the_goldens = strategy_args();
-    let of_the_goldens: Vec<&str> = of_the_goldens[6..].iter().map(String::as_str).collect();
+    let of_a_file = bundle();
+    let of_a_file: Vec<&str> = of_a_file.iter().map(String::as_str).collect();
     let run = |url: &str, strategy: &[&str], extra: &[&str], credentials: bool| {
         let mut cmd = cli_cmd(&bed, "error");
         for variable in ["TMPDIR", "TMP", "TEMP"] {
@@ -198,10 +181,8 @@ fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategy
         cmd.args(["--base-url", url, "trade", "run", "--symbol", "BTCUSDT"])
             .args(["--max-loops", "1", "--mode", "live"])
             .args(strategy)
+            .args(["--python", no_python()])
             .args(extra);
-        if !strategy.is_empty() {
-            cmd.args(["--python", no_python()]);
-        }
         let output = cmd.output().expect("a run");
         assert_eq!(output.status.code(), Some(0), "{strategy:?}: {output:?}");
         assert!(output.stderr.is_empty(), "{strategy:?}: {output:?}");
@@ -209,46 +190,30 @@ fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategy
     };
 
     for credentials in [false, true] {
-        // The built-in strategy's preview, and a Python strategy's: the
-        // same lines, the one naming `sma_cross` and the other the entry.
         assert_eq!(
-            run(NOWHERE, &[], &[], credentials),
-            preview("sma_cross", NOWHERE, &[], false)
-        );
-        assert_eq!(
-            run(NOWHERE, &of_the_goldens, &[], credentials),
-            preview(ENTRY, NOWHERE, &[], true)
+            run(NOWHERE, &of_a_file, &[], credentials),
+            preview(ENTRY, NOWHERE, &[])
         );
     }
     assert_eq!(
         run(NOWHERE, &["--strategy", bundled], &[], false),
-        preview("mine.py:Mine", NOWHERE, &[], true)
+        preview("mine.py:Mine", NOWHERE, &[])
     );
-    // What the built-in strategy's preview adds, a Python strategy's adds,
-    // before its own note: the note of an order on the first loop, and the
-    // mark of a production endpoint, which is never contacted.
+    // The note of an order on the first loop comes before the sandbox's. A
+    // production endpoint is marked, and never contacted.
     assert_eq!(
-        run(NOWHERE, &of_the_goldens, &["--bootstrap-enter"], false),
-        preview(ENTRY, NOWHERE, &[NOTE], true)
-    );
-    assert_eq!(
-        run(PRODUCTION, &of_the_goldens, &[], false),
-        preview(ENTRY, &format!("{PRODUCTION} (PRODUCTION)"), &[], true)
+        run(NOWHERE, &of_a_file, &["--bootstrap-enter"], false),
+        preview(ENTRY, NOWHERE, &[NOTE])
     );
     assert_eq!(
-        run(PRODUCTION, &[], &[], false),
-        preview(
-            "sma_cross",
-            &format!("{PRODUCTION} (PRODUCTION)"),
-            &[],
-            false
-        )
+        run(PRODUCTION, &of_a_file, &[], false),
+        preview(ENTRY, &format!("{PRODUCTION} (PRODUCTION)"), &[])
     );
 
     // Nothing was started and nothing recorded.
     assert_eq!(held(scratch.path()), 0, "a worker's scratch directory");
     let store = bed.store();
-    for named in ["sma_cross", ENTRY, "mine.py:Mine"] {
+    for named in [ENTRY, "mine.py:Mine"] {
         assert!(
             store
                 .latest_run_for_market(&market(), named)
@@ -259,12 +224,11 @@ fn a_python_strategys_live_run_without_yes_is_previewed_as_the_built_in_strategy
     }
 }
 
-/// Confirmed, a live run of a Python strategy asks for the credentials a
-/// live run of the built-in strategy asks for, in the same words, before
-/// its worker is started: the interpreter named here is no worker, and a
-/// run that reached it would say so.
+/// Confirmed, a live run asks for its credentials before its worker is
+/// started: the interpreter named here is no worker, and a run that reached
+/// it would say so.
 #[test]
-fn a_python_strategys_live_run_with_yes_needs_credentials_before_its_worker_starts() {
+fn a_live_run_with_yes_needs_credentials_before_its_worker_starts() {
     let bed = TestBed::new();
     let scratch = tempfile::tempdir().expect("a directory");
     for (key, secret) in [
@@ -307,13 +271,12 @@ fn a_python_strategys_live_run_with_yes_needs_credentials_before_its_worker_star
     );
 }
 
-/// A live run records what must survive, whichever strategy drives it: a
-/// store that cannot keep its commits is refused as the context is built,
-/// before the confirmation is looked at, while a dry run of the same
-/// strategy goes on to its worker.
+/// A live run records what must survive: a store that cannot keep its
+/// commits is refused as the context is built, before the confirmation is
+/// looked at, while a dry run of the same strategy goes on to its worker.
 #[cfg(unix)]
 #[test]
-fn a_python_strategys_live_run_refuses_a_store_that_cannot_keep_its_commits() {
+fn a_live_run_refuses_a_store_that_cannot_keep_its_commits_and_a_dry_run_goes_on() {
     // A database whose VFS has no shared memory: asking for WAL there
     // leaves the journal as it was, and no error says so.
     const WEAK_DB: &str = "file:market.sqlite?vfs=unix-dotfile";
@@ -350,13 +313,12 @@ fn a_python_strategys_live_run_refuses_a_store_that_cannot_keep_its_commits() {
     );
 }
 
-/// Each mode a run of a Python strategy is asked for: dry-run, live mode
-/// as a script asks for it, and live mode confirmed, the credentials in
-/// hand for all three.
+/// Each mode a run is asked for: dry-run, live mode as a script asks for
+/// it, and live mode confirmed, the credentials in hand for all three.
 const MODES: [&[&str]; 3] = [&[], &["--mode", "live"], &["--mode", "live", "--yes"]];
 
 #[test]
-fn a_python_strategys_run_names_its_interpreter_before_anything_is_opened() {
+fn a_run_names_its_strategys_interpreter_before_anything_is_opened() {
     let dir = tempfile::tempdir().expect("a directory");
     // In live mode too, where it comes before the preview and the
     // credentials: a run that could not start is not previewed.
@@ -426,76 +388,52 @@ fn a_python_strategys_run_names_its_interpreter_before_anything_is_opened() {
 
 /// An exported variable that is empty is still set: it names no
 /// interpreter, and is no way to say there is none. Every `trade run` reads
-/// it where its flag is absent, whichever strategy it runs.
+/// it where its flag is absent.
 #[test]
-fn an_empty_python_variable_is_a_usage_error_for_every_trade_run() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let mut of_a_strategy = vec!["--base-url".to_string(), NOWHERE.to_string()];
-    of_a_strategy.extend(strategy_args());
-    for args in [of_a_strategy, BUILT_IN.map(String::from).to_vec()] {
-        let output = isolated_cmd()
-            .current_dir(dir.path())
-            .env("QF_PYTHON", "")
-            .args(&args)
-            .output()
-            .expect("a run");
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("a value is required for '--python <PATH>' but none was supplied"),
-            "{args:?}: {stderr}"
-        );
-    }
-    assert_eq!(held(dir.path()), 0);
-}
-
-/// An exported `QF_PYTHON` names the interpreter for the runs that read
-/// one. A run of the built-in strategy reads none, and goes on as if it
-/// were not set: to its exchange, which is not there.
-#[test]
-fn an_exported_python_is_left_unread_by_a_run_of_the_built_in_strategy() {
+fn an_empty_python_variable_is_a_usage_error_and_never_no_interpreter() {
     let dir = tempfile::tempdir().expect("a directory");
     let output = isolated_cmd()
         .current_dir(dir.path())
-        .env("QF_PYTHON", dir.path().join("no-such-python"))
-        .args(["--log-level", "error", "--db", "market.sqlite"])
-        .args(BUILT_IN)
+        .env("QF_PYTHON", "")
+        .args(RUN)
+        .args(bundle())
         .output()
         .expect("a run");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!stderr.contains("interpreter"), "{stderr}");
-    assert!(stderr.contains("127.0.0.1:9"), "{stderr}");
+    assert!(
+        stderr.contains("a value is required for '--python <PATH>' but none was supplied"),
+        "{stderr}"
+    );
+    assert_eq!(held(dir.path()), 0);
 }
 
+/// There is no strategy but the one a run names, whatever else it is given,
+/// and the flags of the one the binary once had are no flags any more: a
+/// script that still passes them is told so, in either mode, and trades
+/// nothing in its place.
 #[test]
-fn the_strategy_flags_are_refused_where_a_trade_run_does_not_read_them() {
+fn a_trade_run_names_its_strategy_and_takes_none_of_the_released_windows() {
+    const NO_STRATEGY: &str =
+        "the following required arguments were not provided:\n  --strategy <STRATEGY>";
     let dir = tempfile::tempdir().expect("a directory");
-    let strategy = golden_path("sma_cross.py");
-    let strategy = strategy.to_str().expect("a path");
     for (extra, said) in [
-        // Without a strategy the built-in one would run in its place.
+        (vec![], NO_STRATEGY),
+        (vec!["--python", "python3"], NO_STRATEGY),
+        (vec!["--entry", ENTRY], NO_STRATEGY),
+        (vec!["--mode", "live", "--yes"], NO_STRATEGY),
         (
-            vec!["--python", "python3"],
-            "the following required arguments were not provided:\n  --strategy <STRATEGY>",
+            vec!["--fast", "5", "--slow", "9"],
+            "unexpected argument '--fast' found",
         ),
         (
-            vec!["--entry", "sma_cross.py:SmaCross"],
-            "the following required arguments were not provided:\n  --strategy <STRATEGY>",
-        ),
-        // The built-in strategy's windows are not a Python strategy's.
-        (
-            vec!["--strategy", strategy, "--fast", "5"],
-            "the argument '--strategy <STRATEGY>' cannot be used with '--fast <FAST>'",
-        ),
-        (
-            vec!["--strategy", strategy, "--slow", "9"],
-            "the argument '--strategy <STRATEGY>' cannot be used with '--slow <SLOW>'",
+            vec!["--strategy", stand_in::FILE, "--slow", "9"],
+            "unexpected argument '--slow' found",
         ),
     ] {
         let output = isolated_cmd()
             .current_dir(dir.path())
-            .args(BUILT_IN)
+            .args(RUN)
             .args(&extra)
             .output()
             .expect("a run");
@@ -516,60 +454,45 @@ fn the_strategy_flags_are_refused_where_a_trade_run_does_not_read_them() {
 /// In live mode the checks come before the confirmation as well: a run
 /// whose flags are refused is not previewed, and asks for no credential.
 #[test]
-fn every_flag_of_a_python_run_is_checked_before_the_exchange_is_asked_or_a_worker_starts() {
+fn every_flag_of_a_run_is_checked_before_the_exchange_is_asked_or_a_worker_starts() {
     let bed = TestBed::new();
-    let strategy = golden_path("sma_cross.py");
-    let strategy = strategy.to_str().expect("a path");
+    let strategy = stand_in::FILE;
     for (args, said) in [
         (
             vec![
                 "--strategy",
                 strategy,
                 "--entry",
-                "sma_cross.py:SmaCross",
+                ENTRY,
                 "--quote-order-qty",
                 "0",
             ],
             "--quote-order-qty must be greater than 0",
         ),
         (
-            vec![
-                "--strategy",
-                strategy,
-                "--entry",
-                "sma_cross.py:SmaCross",
-                "--params",
-                "fast",
-            ],
+            vec!["--strategy", strategy, "--entry", ENTRY, "--params", "long"],
             "--params must be TOML key = value pairs",
         ),
         (
-            vec!["--strategy", strategy, "--entry", "sma_cross:SmaCross"],
+            vec!["--strategy", strategy, "--entry", "on_bars:OnBars"],
             "--entry: invalid entry",
         ),
         (
             vec!["--strategy", strategy],
-            "--entry must name the strategy, as in --entry sma_cross.py:MyStrategy",
+            "--entry must name the strategy, as in --entry on_bars.py:MyStrategy",
         ),
         (
             vec!["--strategy", "no-such.py", "--entry", "no-such.py:X"],
             "cannot read --strategy no-such.py",
         ),
         (
-            vec![
-                "--strategy",
-                strategy,
-                "--entry",
-                "sma_cross.py:SmaCross",
-                "--interval",
-                "7m",
-            ],
+            vec!["--strategy", strategy, "--entry", ENTRY, "--interval", "7m"],
             "invalid interval",
         ),
     ] {
         for mode in MODES {
             let mut cmd = cli_cmd(&bed, "error");
-            cmd.args(BUILT_IN)
+            cmd.args(RUN)
                 .args(["--python", no_python()])
                 .args(&args)
                 .args(mode);
@@ -601,35 +524,36 @@ fn every_flag_of_a_python_run_is_checked_before_the_exchange_is_asked_or_a_worke
     );
 }
 
-/// The built-in strategy is built before the store or the exchange is
-/// asked anything: windows that cannot cross are refused there, and no run
-/// is left behind recorded as starting.
-#[test]
-fn trade_run_rejects_windows_that_cannot_cross_before_any_network_and_records_no_run() {
-    let bed = TestBed::new();
-    for (fast, slow, said) in [
-        ("50", "20", "fast window must be smaller than slow window"),
-        ("0", "20", "fast and slow windows must be greater than zero"),
-    ] {
-        let output = cli_cmd(&bed, "error")
-            .args(BUILT_IN)
-            .args(["--fast", fast, "--slow", slow, "--run-id", "never-started"])
+/// The strategy is built in its worker before the engine starts, so one
+/// that cannot be built is refused in its own words before the exchange is
+/// asked anything, in either mode, and no run is left behind recorded as
+/// starting.
+fn a_strategy_that_cannot_be_built_is_refused_before_any_request_and_records_no_run(bed: &TestBed) {
+    for mode in [&[][..], &["--mode", "live", "--yes"][..]] {
+        let output = cli_cmd(bed, "error")
+            .env("QF_API_KEY", FAKE_API_KEY)
+            .env("QF_API_SECRET", FAKE_API_SECRET)
+            .args(RUN)
+            .args(stand_in::with_params("fast=20"))
+            .args(["--run-id", "never-started"])
+            .args(mode)
             .output()
             .expect("a run");
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            format!("Error: {said}\n")
+        assert_eq!(output.status.code(), Some(1), "{mode:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("the strategy takes no fast=20"),
+            "{mode:?}: {stderr}"
         );
-        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(!stderr.contains("127.0.0.1:9"), "{mode:?}: {stderr}");
+        assert!(
+            bed.store()
+                .load_run_state("never-started")
+                .expect("lookup")
+                .is_none(),
+            "{mode:?}: a run that never started was recorded"
+        );
     }
-    assert!(
-        bed.store()
-            .load_run_state("never-started")
-            .expect("lookup")
-            .is_none(),
-        "a run that never started was recorded"
-    );
 }
 
 /// The worker is started, and the strategy built in it, before the engine
@@ -685,4 +609,7 @@ fn an_interpreter_that_is_no_worker_of_this_build_is_named_before_a_run_is_recor
     }
 }
 
-on_each_backend!(an_interpreter_that_is_no_worker_of_this_build_is_named_before_a_run_is_recorded);
+on_each_backend!(
+    a_strategy_that_cannot_be_built_is_refused_before_any_request_and_records_no_run,
+    an_interpreter_that_is_no_worker_of_this_build_is_named_before_a_run_is_recorded,
+);

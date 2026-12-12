@@ -15,7 +15,7 @@ use quantforge::server::{
     Cancel, Execution, Guard, JobLog, LogLimits, WorkerLimits, WorkerOutcome,
 };
 
-use crate::results::local_files;
+use crate::results::{backtest, local_files, twelve_trades};
 use crate::support::{Pool, candles, failure, input, roomy, try_kill, unread, until};
 
 /// How long a test waits for a job without limits, which nothing else ends.
@@ -134,7 +134,8 @@ fn a_job_without_limits_runs_under_none_and_its_worker_says_so() {
     assert_eq!(posture.files, limited.pool.posture().files);
 
     let stored = candles(300);
-    let job = input(r#"workload = "backtest""#, stored.clone());
+    let bars = twelve_trades();
+    let job = input(&backtest(&bars), stored.clone());
     let ran = bounded(
         &pool,
         |cancel| pool.pool.execute(job, cancel, &unread()),
@@ -143,7 +144,7 @@ fn a_job_without_limits_runs_under_none_and_its_worker_says_so() {
     let WorkerOutcome::Succeeded(files) = ran.outcome else {
         panic!("a succeeded job, not {:?}", ran.outcome);
     };
-    assert!(files == local_files(&stored, 2, 3));
+    assert!(files == local_files(&stored, &bars));
 }
 
 #[test]
@@ -152,7 +153,8 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     let kept = Pool::start(1, WorkerLimits::NONE);
     assert_eq!(workers(&kept), 1);
     let stored = candles(300);
-    let job = input(r#"workload = "backtest""#, stored.clone());
+    let bars = twelve_trades();
+    let job = input(&backtest(&bars), stored.clone());
     let ran = bounded(
         &kept,
         |cancel| kept.pool.execute(job, cancel, &unread()),
@@ -166,7 +168,7 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     // The last job leaves none: its own worker goes, and none comes.
     let pool = Pool::start(1, WorkerLimits::NONE);
     let log = JobLog::new(LogLimits::default());
-    let job = input(r#"workload = "backtest""#, stored.clone());
+    let job = input(&backtest(&bars), stored.clone());
     let job_id = job.job_id.clone();
     let ran = bounded(
         &pool,
@@ -180,7 +182,7 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     };
     // The report a command prints is read from the files a server would
     // keep of the run.
-    assert!(files == local_files(&stored, 2, 3));
+    assert!(files == local_files(&stored, &bars));
     let metrics = Metrics::decode(&files[0].bytes).expect("the metrics");
     let trades = decode_trades(&files[1].bytes).expect("the trades");
     assert_eq!(

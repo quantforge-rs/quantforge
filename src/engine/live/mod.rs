@@ -7,10 +7,10 @@
 //! `trade close` writes through too, leave this namespace.
 //!
 //! The engine drives whatever [`Strategy`] its caller hands it
-//! ([`LiveTradeEngine::run_with_strategy`]): one built into the crate, or
-//! one that answers from a worker process, as a Python strategy does. It
-//! asks the strategy for a decision on each closed bar and acts on what it
-//! answers, and nothing else of the strategy reaches it: what a run
+//! ([`LiveTradeEngine::run_with_strategy`]), such as the one that answers
+//! from a worker process, as a Python strategy does. It asks the strategy
+//! for a decision on each closed bar and acts on what it answers, and
+//! nothing else of the strategy reaches it: what a run
 //! records of its strategy is the caller's to say
 //! ([`LiveTradeConfig::strategy`]).
 //!

@@ -1,40 +1,36 @@
-//! `backtest --strategy` without `--remote`: a Python strategy run on this
-//! machine, in a worker that is the interpreter `--python` names. No leg of
-//! the crate's own tests has a Python that holds `quantforge-py`, so what
-//! is held here is everything up to the worker's start: the interpreter
-//! named by its flag or by `QF_PYTHON` before anything is opened, the flag
-//! refused where no run reads it and the variable left unread there, every
-//! other flag checked and the strategy read before the store is asked
-//! anything, a range that holds no candles refused before a worker starts,
-//! and, on each backend, an interpreter that is no worker of this build
-//! named with what to install, with nothing left behind. The run itself,
-//! held to the goldens, is the Python package's suite's
-//! (`test_cli_backtest.py`), and the library's part of it
-//! `tests/workers/own.rs`.
+//! `backtest --strategy` without `--remote`: a strategy run on this
+//! machine, in a worker that is the interpreter `--python` names. Before the
+//! worker starts: the interpreter named by its flag or by `QF_PYTHON` before
+//! anything is opened, the flag refused where no run reads it and the
+//! variable left unread there, every other flag checked and the strategy
+//! read before the store is asked anything, and a range that holds no
+//! candles refused. Then, on each backend, the run: its report the goldens'
+//! for a strategy that trades on their bars, the text of a small fixture's
+//! report to the last zero, a strategy's failure in its own words, and an
+//! interpreter that is no worker of this build named with what to install,
+//! with nothing left behind. The interpreter is the crate's stand-in
+//! ([`stand_in`]). A real one runs the goldens' own strategy from these
+//! commands in the Python package's suite (`test_cli_backtest.py`), and the
+//! library's part of a run is `tests/workers/own.rs`'s.
 
 use std::path::Path;
 
-use quantforge::ENGINE_VERSION;
+use quantforge::{
+    Candle, CandleStore, ENGINE_VERSION, ExchangeId, Interval, MarketId, Symbol, validate_candles,
+};
+use rust_decimal::Decimal;
 
-use crate::harness::{TestBed, cli_cmd, isolated_cmd, on_each_backend};
-use crate::remote::{golden_path, seed, stdout_lines};
+use crate::harness::{CliOutput, TestBed, cli_cmd, isolated_cmd, on_each_backend};
+use crate::remote::{golden_report, golden_trades, report, seed, stdout_lines, value};
+use crate::stand_in;
 
-/// The flags of a run of the goldens' strategy on BTCUSDT.
+/// The flags of a run on BTCUSDT that names no interpreter.
 fn strategy_args() -> Vec<String> {
-    let strategy = golden_path("sma_cross.py");
-    [
-        "backtest",
-        "--symbol",
-        "BTCUSDT",
-        "--strategy",
-        strategy.to_str().expect("a path"),
-        "--entry",
-        "sma_cross.py:SmaCross",
-        "--params",
-        "fast=20,slow=50",
-    ]
-    .map(String::from)
-    .to_vec()
+    let mut args = ["backtest", "--symbol", "BTCUSDT"]
+        .map(String::from)
+        .to_vec();
+    args.extend(stand_in::bundle(&stand_in::params(&[3], &[5])));
+    args
 }
 
 /// What `dir` holds.
@@ -143,17 +139,14 @@ fn python_flag_beats_its_variable_and_an_interpreter_that_is_no_file_is_refused_
 
 /// An exported variable that is empty is still set: it names no
 /// interpreter, and is no way to say there is none. Every `backtest` reads
-/// it where its flag is absent, whichever strategy it runs and `jobs`
-/// among them; beside the flag it is not read at all.
+/// it where its flag is absent, `jobs` among them; beside the flag it is
+/// not read at all.
 #[test]
 fn an_empty_python_variable_is_a_usage_error_and_never_no_interpreter() {
     let job = "0123456789abcdef0123456789abcdef";
     let dir = tempfile::tempdir().expect("a directory");
     for args in [
         strategy_args(),
-        ["backtest", "--symbol", "BTCUSDT"]
-            .map(String::from)
-            .to_vec(),
         [
             "backtest",
             "jobs",
@@ -196,29 +189,17 @@ fn an_empty_python_variable_is_a_usage_error_and_never_no_interpreter() {
 }
 
 /// An exported `QF_PYTHON` names the interpreter for the runs that read
-/// one. A run of the built-in strategy, a run on a server and a look at a
-/// server's job read none, and go on as if it were not set: to the store,
-/// which holds no candles, and to the server, which is not there.
+/// one. A run on a server and a look at a server's job read none, and go on
+/// as if it were not set: to the server, which is not there.
 #[test]
 fn an_exported_python_is_left_unread_by_the_runs_that_take_none() {
     let job = "0123456789abcdef0123456789abcdef";
     let remote = ["--remote", "http://127.0.0.1:9"];
     let dir = tempfile::tempdir().expect("a directory");
-    let built_in = ["backtest", "--symbol", "BTCUSDT"];
     let mut on_a_server: Vec<String> = strategy_args();
     on_a_server.extend(remote.map(String::from));
     let looked_at = ["backtest", "jobs", "status", job, remote[0], remote[1]];
-    for (args, said) in [
-        (built_in.map(String::from).to_vec(), "no candles provided"),
-        (
-            on_a_server,
-            "could not reach the server at http://127.0.0.1:9/",
-        ),
-        (
-            looked_at.map(String::from).to_vec(),
-            "could not reach the server at http://127.0.0.1:9/",
-        ),
-    ] {
+    for args in [on_a_server, looked_at.map(String::from).to_vec()] {
         let output = isolated_cmd()
             .current_dir(dir.path())
             .env("QF_PYTHON", dir.path().join("no-such-python"))
@@ -228,7 +209,10 @@ fn an_exported_python_is_left_unread_by_the_runs_that_take_none() {
             .expect("a run");
         assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(said), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("could not reach the server at http://127.0.0.1:9/"),
+            "{args:?}: {stderr}"
+        );
         assert!(!stderr.contains("interpreter"), "{args:?}: {stderr}");
     }
 }
@@ -244,13 +228,6 @@ fn the_python_flag_is_refused_where_no_run_reads_it() {
         (
             on_a_server,
             "the argument '--python <PATH>' cannot be used with '--remote <REMOTE>'",
-        ),
-        // Without a strategy the built-in one would run in its place.
-        (
-            ["backtest", "--symbol", "BTCUSDT", "--python", "python3"]
-                .map(String::from)
-                .to_vec(),
-            "the following required arguments were not provided:\n  --strategy <STRATEGY>",
         ),
         // Before `jobs` it is a run's flag, as every other.
         (
@@ -288,31 +265,23 @@ fn the_python_flag_is_refused_where_no_run_reads_it() {
 #[test]
 fn every_flag_of_a_python_run_here_is_checked_before_the_store_is_asked_or_a_worker_starts() {
     let bed = TestBed::new();
-    let strategy = golden_path("sma_cross.py");
-    let strategy = strategy.to_str().expect("a path");
+    let (strategy, entry) = (stand_in::FILE, stand_in::ENTRY);
     for (args, said) in [
         (
-            vec!["--strategy", strategy, "--entry", "sma_cross.py:SmaCross"],
+            vec!["--strategy", strategy, "--entry", entry],
             Some("--cash must be greater than 0"),
         ),
         (
-            vec![
-                "--strategy",
-                strategy,
-                "--entry",
-                "sma_cross.py:SmaCross",
-                "--params",
-                "fast",
-            ],
+            vec!["--strategy", strategy, "--entry", entry, "--params", "long"],
             Some("--params must be TOML key = value pairs"),
         ),
         (
-            vec!["--strategy", strategy, "--entry", "sma_cross:SmaCross"],
+            vec!["--strategy", strategy, "--entry", "on_bars:OnBars"],
             Some("--entry: invalid entry"),
         ),
         (
             vec!["--strategy", strategy],
-            Some("--entry must name the strategy, as in --entry sma_cross.py:MyStrategy"),
+            Some("--entry must name the strategy, as in --entry on_bars.py:MyStrategy"),
         ),
         (
             vec!["--strategy", "no-such.py", "--entry", "no-such.py:X"],
@@ -323,7 +292,7 @@ fn every_flag_of_a_python_run_here_is_checked_before_the_store_is_asked_or_a_wor
                 "--strategy",
                 strategy,
                 "--entry",
-                "sma_cross.py:SmaCross",
+                entry,
                 "--start",
                 "yesterday",
             ],
@@ -331,10 +300,7 @@ fn every_flag_of_a_python_run_here_is_checked_before_the_store_is_asked_or_a_wor
         ),
         // Then the store, which holds no candles: no worker starts for a
         // range of none.
-        (
-            vec!["--strategy", strategy, "--entry", "sma_cross.py:SmaCross"],
-            None,
-        ),
+        (vec!["--strategy", strategy, "--entry", entry], None),
     ] {
         let mut cmd = cli_cmd(&bed, "error");
         cmd.args(["backtest", "--symbol", "BTCUSDT", "--python", no_python()])
@@ -390,4 +356,151 @@ fn an_interpreter_that_is_no_worker_of_this_build_is_named_with_what_to_install(
     assert_eq!(held(scratch.path()), 0, "a scratch directory was left");
 }
 
-on_each_backend!(an_interpreter_that_is_no_worker_of_this_build_is_named_with_what_to_install);
+/// The whole of what a run prints: the runtime and the sandbox its worker
+/// says, the candles it read, the bundle, and the report. The strategy
+/// trades on the bars the goldens trade on, so its report over the goldens'
+/// day is theirs, every digit of it, from each backend.
+fn a_runs_report_is_the_goldens_for_a_strategy_that_trades_on_their_bars(bed: &TestBed) {
+    seed(bed);
+    let output = cli_cmd(bed, "error")
+        .args(["backtest", "--symbol", "BTCUSDT"])
+        .args(stand_in::with_params(&golden_trades()))
+        .output()
+        .expect("a run");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let lines = stdout_lines(&output);
+    // How far the run was each time the command asked is up to the clock;
+    // that it was at its end is not.
+    let keys: Vec<&str> = lines
+        .iter()
+        .filter_map(|line| line.split_once(": ").map(|(key, _)| key))
+        .filter(|key| *key != "progress")
+        .collect();
+    assert_eq!(
+        keys[..5],
+        ["runtime", "worker_isolation", "range", "bundle", "strategy"],
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"progress: 1440 of 1440 bars".to_string()),
+        "{lines:#?}"
+    );
+    assert_eq!(
+        value(&lines, "runtime"),
+        format!("python 3.12, engine {ENGINE_VERSION}")
+    );
+    assert_eq!(
+        value(&lines, "range"),
+        "2026-01-01T12:00:00Z to 2026-01-02T11:59:00Z"
+    );
+    let printed = report(&lines);
+    assert_eq!(printed[0], format!("strategy: {}", stand_in::ENTRY));
+    assert_eq!(printed[1..], golden_report());
+}
+
+/// The regression fixture of `tests/backtest_engine.rs` (`pinned_fixture`
+/// there), through the binary: with 10,010 in cash and a fee of 10 bps every
+/// division behind the report is exact, and the strategy makes one losing
+/// trade, whose loss is its fees, one winning trade closed out at the end,
+/// and a drawdown of 10%. The lines are pinned whole: a decimal's trailing
+/// zeros are what the engine's arithmetic leaves it with, and part of what
+/// is printed.
+fn a_runs_report_over_the_pinned_fixture_is_its_text_to_the_last_zero(bed: &TestBed) {
+    let market = MarketId::new(
+        ExchangeId::BinanceSpot,
+        Symbol::new("BTCUSDT").expect("a symbol"),
+        Interval::M1,
+    );
+    let bars = [
+        ("96", "97"),
+        ("97", "99"),
+        ("99", "101"),
+        ("100", "103"),
+        ("103", "105"),
+        ("105", "110"),
+        ("110", "103"),
+        ("103", "99"),
+        ("100.1", "98"),
+        ("98", "97"),
+        ("97", "99"),
+        ("99", "101"),
+        ("99.9", "103"),
+        ("103", "105"),
+        ("105", "110.11"),
+    ];
+    let candles: Vec<Candle> = (0i64..)
+        .zip(bars)
+        .map(|(index, (open, close))| {
+            let (open, close): (Decimal, Decimal) = (
+                open.parse().expect("a decimal"),
+                close.parse().expect("a decimal"),
+            );
+            Candle {
+                open_time_ms: index * 60_000,
+                close_time_ms: index * 60_000 + 59_999,
+                open,
+                high: open.max(close),
+                low: open.min(close),
+                close,
+                volume: Decimal::ONE,
+                trades: Some(1),
+            }
+        })
+        .collect();
+    assert!(validate_candles(&market, &candles).is_ok());
+    bed.store()
+        .upsert_candles(&market, &candles)
+        .expect("the candles");
+
+    let output = cli_cmd(bed, "error")
+        .args(["backtest", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(stand_in::strategy(&[3, 12], &[8]))
+        .args(["--cash", "10010", "--fee-bps", "10"])
+        .output()
+        .expect("a run");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        report(&stdout_lines(&output)),
+        [
+            "strategy: on_bars.py:OnBars",
+            "final_equity: 10999.98900",
+            "total_return_pct: 9.89000",
+            "max_drawdown_pct: 10.00",
+            "trade_count: 2",
+            "trade: entry=180000 @ 100 exit=480000 @ 100.1 qty=100 gross_pnl=-10.0100",
+            "trade: entry=720000 @ 99.9 exit=899999 @ 110.11 qty=100 gross_pnl=999.99900",
+        ]
+    );
+}
+
+/// A strategy that fails ends the command as an error, in the strategy's
+/// own words, with no report of what it did before and nothing left where
+/// workers keep their scratch directories.
+fn a_strategy_that_fails_ends_its_run_in_its_own_words_and_with_no_report(bed: &TestBed) {
+    seed(bed);
+    let scratch = tempfile::tempdir().expect("a directory");
+    let mut cmd = cli_cmd(bed, "error");
+    for variable in ["TMPDIR", "TMP", "TEMP"] {
+        cmd.env(variable, scratch.path());
+    }
+    let output = cmd
+        .args(["backtest", "--symbol", "BTCUSDT"])
+        .args(stand_in::with_params("long=[3], fails_on=9"))
+        .output()
+        .expect("a run");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("failed on bar 9"), "{stderr}");
+    let printed = CliOutput::parse(&output.stdout);
+    assert!(printed.get("bundle").is_some(), "{output:?}");
+    assert_eq!(printed.get("strategy"), None, "{output:?}");
+    assert_eq!(held(scratch.path()), 0, "a scratch directory was left");
+}
+
+on_each_backend!(
+    an_interpreter_that_is_no_worker_of_this_build_is_named_with_what_to_install,
+    a_runs_report_is_the_goldens_for_a_strategy_that_trades_on_their_bars,
+    a_runs_report_over_the_pinned_fixture_is_its_text_to_the_last_zero,
+    a_strategy_that_fails_ends_its_run_in_its_own_words_and_with_no_report,
+);

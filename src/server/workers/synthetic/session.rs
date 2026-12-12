@@ -1,14 +1,18 @@
-//! The strategies the tests open a session with, in place of a bundle's
-//! own: the bundle's parameters say what one decides and where it stops
-//! answering, so that the tests can drive a session through an engine and
-//! run into each way one ends.
+//! The strategy the tests open a session with, and run a `backtest` job
+//! of, in place of a bundle's own: the bundle's parameters list what it
+//! decides and where it stops answering, so that the tests can drive a
+//! session through an engine and run into each way one ends. It has no rule
+//! of its own, and reads no price.
 //!
-//! - `fast` and `slow`: it decides as the SMA cross built into QuantForge
-//!   does over those windows; without them it decides nothing;
+//! - `long` and `flat`: the bars it asks to be long on and the bars it asks
+//!   to be flat on, each a list of their numbers, counted from 1 as it is
+//!   handed them; on any other bar it decides nothing;
+//! - `unbuilt`: it cannot be built, for the reason this gives, as a class
+//!   whose `__init__` raises cannot;
 //! - `say`: it writes what each callback was handed to its log, every
 //!   decimal with its scale;
-//! - `fail_at`: its `on_bar` fails at the bar of that number, counted from
-//!   1, with `message`;
+//! - `fail_at`: its `on_bar` fails at the bar of that number, with
+//!   `message`;
 //! - `hold_at`: its `on_bar` never answers at that bar;
 //! - `exit_at`: the worker exits at that bar, with status `code`;
 //! - `forge_at`: at that bar it writes an answer of its own to the worker's
@@ -19,7 +23,7 @@
 
 use std::io::Stdout;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::super::frames::{self, FromWorker};
 use super::super::report::Reporter;
@@ -28,7 +32,7 @@ use super::sleep;
 use crate::model::{Candle, TargetPosition};
 use crate::protocol::ErrorCode;
 use crate::protocol::jobs::LogLevel;
-use crate::sdk::{BuiltInStrategyConfig, Strategy, StrategyContext, StrategyError};
+use crate::sdk::{Strategy, StrategyContext, StrategyError};
 
 /// Opens the session with the strategy its bundle's parameters describe,
 /// and answers its callbacks until its host stops the worker.
@@ -36,56 +40,16 @@ pub(in crate::server::workers) fn session(
     session: &mut WorkerSession<'_>,
     reporter: &mut Reporter<'_>,
 ) -> JobEnd {
-    let number = |name: &str| session.params().get(name).and_then(Value::as_u64);
-    let flag = |name: &str| session.params().get(name).and_then(Value::as_bool) == Some(true);
-    let decides = match (number("fast"), number("slow")) {
-        (Some(fast), Some(slow)) => {
-            let periods = |bars: u64| usize::try_from(bars).unwrap_or(usize::MAX);
-            let built = BuiltInStrategyConfig::SmaCross {
-                fast: periods(fast),
-                slow: periods(slow),
-            }
-            .build();
-            match built {
-                Ok(strategy) => Some(strategy),
-                Err(error) => {
-                    return JobEnd::failed(
-                        ErrorCode::InvalidRequest,
-                        format!("the strategy cannot be built: {error}"),
-                    );
-                }
-            }
-        }
-        _ => None,
-    };
-    let mut scripted = Scripted {
-        decides,
-        // The worker's own output, which this process alone writes: a line
-        // is a frame of its own, whole, before the answer of the callback
-        // that wrote it.
-        says: flag("say").then(std::io::stdout),
-        bars: 0,
-        fail_at: number("fail_at"),
-        message: session
-            .params()
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("the strategy failed")
-            .to_string(),
-        hold_at: number("hold_at"),
-        exit_at: number("exit_at"),
-        forge_at: number("forge_at"),
-        code: number("code")
-            .and_then(|code| i32::try_from(code).ok())
-            .unwrap_or(3),
-        hold_start: flag("hold_start"),
-    };
-    run_session(session, &mut scripted, reporter)
+    match Scripted::told(session.params()) {
+        Ok(mut strategy) => run_session(session, &mut strategy, reporter),
+        Err(unbuilt) => unbuilt,
+    }
 }
 
 /// A strategy whose bundle's parameters say what it does.
-struct Scripted {
-    decides: Option<Box<dyn Strategy>>,
+pub(super) struct Scripted {
+    long: Vec<u64>,
+    flat: Vec<u64>,
     /// Where it writes what each callback was handed, if it does.
     says: Option<Stdout>,
     bars: u64,
@@ -99,7 +63,48 @@ struct Scripted {
 }
 
 impl Scripted {
-    /// Writes what `callback` was handed to the session's log.
+    /// The strategy `params`, a bundle's, describe, or how a job or a
+    /// session of one that cannot be built ends.
+    pub(super) fn told(params: &Map<String, Value>) -> Result<Self, JobEnd> {
+        if let Some(why) = params.get("unbuilt").and_then(Value::as_str) {
+            return Err(JobEnd::failed(
+                ErrorCode::InvalidRequest,
+                format!("the strategy cannot be built: {why}"),
+            ));
+        }
+        let number = |name: &str| params.get(name).and_then(Value::as_u64);
+        let flag = |name: &str| params.get(name).and_then(Value::as_bool) == Some(true);
+        let bars = |name: &str| {
+            let listed = params.get(name).and_then(Value::as_array);
+            listed.map_or_else(Vec::new, |bars| {
+                bars.iter().filter_map(Value::as_u64).collect()
+            })
+        };
+        Ok(Self {
+            long: bars("long"),
+            flat: bars("flat"),
+            // The worker's own output, which this process alone writes: a
+            // line is a frame of its own, whole, before the answer of the
+            // callback that wrote it.
+            says: flag("say").then(std::io::stdout),
+            bars: 0,
+            fail_at: number("fail_at"),
+            message: params
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the strategy failed")
+                .to_string(),
+            hold_at: number("hold_at"),
+            exit_at: number("exit_at"),
+            forge_at: number("forge_at"),
+            code: number("code")
+                .and_then(|code| i32::try_from(code).ok())
+                .unwrap_or(3),
+            hold_start: flag("hold_start"),
+        })
+    }
+
+    /// Writes what `callback` was handed to the worker's log.
     fn note(&mut self, callback: &str, ctx: &StrategyContext, bar: Option<&Candle>) {
         let Some(output) = &mut self.says else {
             return;
@@ -140,10 +145,7 @@ impl Strategy for Scripted {
             sleep()
         }
         self.note("on_start", ctx, None);
-        match &mut self.decides {
-            Some(strategy) => strategy.on_start(ctx),
-            None => Ok(()),
-        }
+        Ok(())
     }
 
     fn on_bar(
@@ -173,17 +175,17 @@ impl Strategy for Scripted {
         if self.fail_at == Some(self.bars) {
             return Err(StrategyError::msg(self.message.clone()));
         }
-        match &mut self.decides {
-            Some(strategy) => strategy.on_bar(ctx, bar),
-            None => Ok(None),
+        if self.long.contains(&self.bars) {
+            return Ok(Some(TargetPosition::LongAllIn));
         }
+        if self.flat.contains(&self.bars) {
+            return Ok(Some(TargetPosition::Flat));
+        }
+        Ok(None)
     }
 
     fn on_finish(&mut self, ctx: &StrategyContext) -> Result<(), StrategyError> {
         self.note("on_finish", ctx, None);
-        match &mut self.decides {
-            Some(strategy) => strategy.on_finish(ctx),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }

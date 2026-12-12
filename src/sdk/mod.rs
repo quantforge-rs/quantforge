@@ -1,22 +1,21 @@
-//! Strategy SDK: the boundary third-party strategies are written against.
-//! The work is split across sibling modules — [`strategy`] owns the
-//! [`Strategy`] trait and the plain-data [`StrategyContext`] snapshot it is
-//! called with, [`indicators`] holds the reusable indicator math, and
-//! [`builtin`] ships the SMA crossover example the CLI runs.
-//! [`StrategyError`] stays here: all three report failures through it.
+//! Strategy SDK: the boundary a strategy is written against. The work is
+//! split across sibling modules: [`strategy`] owns the [`Strategy`] trait
+//! and the plain-data [`StrategyContext`] snapshot it is called with, and
+//! [`indicators`] holds the reusable indicator math. No strategy ships
+//! with the crate: the command line runs the ones its users write in
+//! Python, which answer through the same trait from a worker process.
+//! [`StrategyError`] stays here: both report failures through it.
 
-pub mod builtin;
 pub mod indicators;
 pub mod strategy;
 
 use thiserror::Error;
 
-pub use builtin::{BuiltInStrategyConfig, SmaCrossStrategy};
 pub use indicators::{Indicator, Sma};
 pub use strategy::{Strategy, StrategyContext};
 
 /// Error reported across the strategy boundary: by a [`Strategy`] callback,
-/// and by the indicator and strategy constructors a strategy is built from.
+/// and by the indicator constructors a strategy is built from.
 ///
 /// Deliberately a plain message string: a foreign strategy implementation
 /// (for example a Python strategy behind an FFI boundary) can produce it
@@ -32,3 +31,6 @@ impl StrategyError {
         Self::Message(message.into())
     }
 }
+
+#[cfg(test)]
+pub(crate) mod double;

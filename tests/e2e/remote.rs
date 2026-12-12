@@ -1,14 +1,15 @@
 //! `backtest --remote` against a real server, hosted in this process on a
-//! loopback port over the bed's store, on each backend. Its worker runs the
-//! engine's own SMA cross with the bundle's parameters in place of Python,
-//! so that every leg of CI holds the client to what matters here: the
-//! goldens' bundle, uploaded under the hash the client computed, runs on
-//! the candles a local run reads, its log shows as it runs, and its report
-//! is the local report and the goldens' result, line for line but the one
-//! that names the strategy. `--no-wait` and `backtest jobs status` pick a
-//! job up later, Ctrl-C leaves it running, a refusal is passed on word for
-//! word, and a remote run opens no store of its own. The Python suite runs
-//! the same bundle on a real Python worker (`test_worker_jobs.py`).
+//! loopback port over the bed's store, on each backend. Its worker drives
+//! the crate's test double on the bars the bundle's parameters number, in
+//! place of the bundle's Python, so that every leg of CI holds the client to
+//! what matters here: a bundle, uploaded under the hash a local run gives
+//! it too, runs on the candles that run reads, its log shows as it runs, and
+//! its report is the local report and, for the bars the goldens trade on,
+//! the goldens' result, line for line. `--no-wait` and `backtest jobs
+//! status` pick a job up later, Ctrl-C leaves it running, a refusal is
+//! passed on word for word, and a remote run opens no store of its own. The
+//! Python suite runs the goldens' own bundle on a real Python worker
+//! (`test_worker_jobs.py`).
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -20,26 +21,28 @@ use quantforge::server::{
     Jobs, LogLimits, ServerStore, StoreLimits, WorkerOutcome,
 };
 use quantforge::{
-    BacktestConfig, BacktestEngine, BuiltInStrategyConfig, BundleHash, Candle, CandleStore,
-    ENGINE_VERSION, ExchangeId, Interval, JobStore, MarketId, Symbol,
+    BacktestConfig, BacktestEngine, BundleHash, Candle, CandleStore, ENGINE_VERSION, ExchangeId,
+    Interval, JobStore, MarketId, Symbol,
 };
 use rust_decimal::Decimal;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::double::OnBars;
 use crate::harness::{TestBed, cli_cmd, isolated_cmd, on_each_backend};
+use crate::stand_in;
 
 /// The goldens, from the repository's root.
 const GOLDEN: &str = "tests/fixtures/golden";
 
-/// What the goldens' strategy writes to its log, here.
-const SAID: &str = "sma cross over the frozen day";
+/// What the bundle's strategy writes to its log, here.
+const SAID: &str = "on the goldens' bars";
 
 /// A line a job that means harm writes: it clears the screen, then writes
 /// over its own line and starts another, each in the command's own voice.
 const DRAWN: &str = "\u{1b}[2Jcleared\rstate: succeeded\nstate: succeeded";
 
-pub(crate) fn golden_path(name: &str) -> PathBuf {
+fn golden_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(GOLDEN)
         .join(name)
@@ -75,12 +78,40 @@ fn golden_candles() -> Vec<Candle> {
         .collect()
 }
 
-/// What the goldens say the SMA cross made of the day: the report a run of
-/// it prints, after its `strategy:` line.
-fn golden_report() -> Vec<String> {
+/// The goldens' result of the day.
+fn golden_result() -> Value {
     let text = std::fs::read_to_string(golden_path("sma_cross.json")).expect("the goldens");
-    let golden: Value = serde_json::from_str(&text).expect("json");
-    let result = &golden["result"];
+    let mut golden: Value = serde_json::from_str(&text).expect("json");
+    golden["result"].take()
+}
+
+/// The parameters of a strategy that trades on the bars the goldens' result
+/// has its trades on, whose report over the day is therefore the goldens'. A
+/// fill is at the open of the bar after the one it was decided on, so a
+/// trade's place among the candles, counted from 0, is the number of that
+/// one, counted from 1. The last trade has no such bar: the run ends in it.
+pub(crate) fn golden_trades() -> String {
+    let opens: Vec<i64> = golden_candles()
+        .iter()
+        .map(|candle| candle.open_time_ms)
+        .collect();
+    let bars = |of: &str| -> Vec<usize> {
+        let result = golden_result();
+        let trades = result["trades"].as_array().expect("trades");
+        let times = trades.iter().filter_map(|trade| trade[of].as_i64());
+        times
+            .filter_map(|time| opens.iter().position(|open| *open == time))
+            .collect()
+    };
+    let (entries, exits) = (bars("entry_time_ms"), bars("exit_time_ms"));
+    assert_eq!((entries.len(), exits.len()), (15, 14));
+    stand_in::params(&entries, &exits)
+}
+
+/// What the goldens say of the day: the report a run of their strategy
+/// prints, after its `strategy:` line.
+pub(crate) fn golden_report() -> Vec<String> {
+    let result = golden_result();
     let text_of = |value: &Value| match value {
         Value::String(text) => text.clone(),
         other => other.to_string(),
@@ -106,15 +137,17 @@ fn golden_report() -> Vec<String> {
     report
 }
 
+/// The stand-in's own runtime, so that a bundle written for either is the
+/// same one.
 fn runtime() -> Runtime {
     serde_json::from_str(&format!(
-        r#"{{"engine":"{ENGINE_VERSION}","python":"3.11","packages":{{}}}}"#
+        r#"{{"engine":"{ENGINE_VERSION}","python":"3.12","packages":{{}}}}"#
     ))
     .expect("a runtime")
 }
 
-/// A worker that runs the engine's own SMA cross, with the windows the
-/// bundle's parameters name, where a server runs the bundle's Python.
+/// A worker that drives the test double on the bars the bundle's parameters
+/// number, where a server runs the bundle's Python.
 struct Engine;
 
 impl JobWorker for Engine {
@@ -124,19 +157,10 @@ impl JobWorker for Engine {
 
     fn run(&self, input: JobInput, _cancel: &Cancel, log: &JobLog) -> WorkerOutcome {
         let params = input.bundle.manifest().params().as_map();
-        let window = |name: &str| {
-            params
-                .get(name)
-                .and_then(Value::as_u64)
-                .and_then(|bars| usize::try_from(bars).ok())
-                .expect("a window")
+        let numbered = |name: &str| -> Vec<usize> {
+            serde_json::from_value(params[name].clone()).expect("the bars' numbers")
         };
-        let mut strategy = BuiltInStrategyConfig::SmaCross {
-            fast: window("fast"),
-            slow: window("slow"),
-        }
-        .build()
-        .expect("a strategy");
+        let mut strategy = OnBars::new(numbered("long"), numbered("flat"));
         log.line(LogLevel::Info, SAID);
         log.line(LogLevel::Warning, "a warning, too");
         log.line(LogLevel::Error, DRAWN);
@@ -148,7 +172,7 @@ impl JobWorker for Engine {
             fee_bps: backtest.fee_bps.get(),
             close_out_at_end: backtest.close_out_at_end,
         })
-        .run(&market(), &input.candles, strategy.as_mut())
+        .run(&market(), &input.candles, &mut strategy)
         .expect("a backtest");
         log.progress(bars, bars);
         WorkerOutcome::Succeeded(BacktestOutput::of(&result).files().expect("the files"))
@@ -242,27 +266,21 @@ impl Drop for Remote {
     }
 }
 
+/// The goldens' day, in the bed's store.
 pub(crate) fn seed(bed: &TestBed) {
     bed.store()
         .upsert_candles(&market(), &golden_candles())
         .expect("the candles");
 }
 
-/// `backtest --remote` of the goldens' bundle, run in `dir`, with `extra`
-/// flags after the bundle's.
+/// `backtest --remote` of a bundle that trades where the goldens do, run in
+/// `dir`, with `extra` flags after the bundle's.
 fn remote_cmd(remote: &Remote, dir: &Path, extra: &[&str]) -> assert_cmd::Command {
     let mut cmd = isolated_cmd();
     cmd.current_dir(dir)
         .args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
         .args(["--remote", &remote.url()])
-        .arg("--strategy")
-        .arg(golden_path("sma_cross.py"))
-        .args([
-            "--entry",
-            "sma_cross.py:SmaCross",
-            "--params",
-            "fast=20,slow=50",
-        ])
+        .args(stand_in::bundle(&golden_trades()))
         .args(extra);
     cmd
 }
@@ -275,7 +293,7 @@ pub(crate) fn stdout_lines(output: &std::process::Output) -> Vec<String> {
 }
 
 /// The report's lines: from `strategy:` on.
-fn report(lines: &[String]) -> Vec<String> {
+pub(crate) fn report(lines: &[String]) -> Vec<String> {
     let start = lines
         .iter()
         .position(|line| line.starts_with("strategy: "))
@@ -283,7 +301,7 @@ fn report(lines: &[String]) -> Vec<String> {
     lines[start..].to_vec()
 }
 
-fn value<'a>(lines: &'a [String], key: &str) -> &'a str {
+pub(crate) fn value<'a>(lines: &'a [String], key: &str) -> &'a str {
     let prefix = format!("{key}: ");
     lines
         .iter()
@@ -291,14 +309,15 @@ fn value<'a>(lines: &'a [String], key: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no {key}: in {lines:#?}"))
 }
 
-fn the_goldens_bundle_runs_remotely_and_prints_the_local_report(bed: &TestBed) {
+fn a_bundle_runs_remotely_and_prints_the_local_report_and_the_goldens(bed: &TestBed) {
     seed(bed);
     let local = cli_cmd(bed, "error")
         .args(["backtest", "--symbol", "BTCUSDT"])
+        .args(stand_in::with_params(&golden_trades()))
         .output()
         .expect("a local run");
     assert!(local.status.success(), "{local:?}");
-    let local = report(&stdout_lines(&local));
+    let local = stdout_lines(&local);
 
     let remote = Remote::start(bed, Engine, server::DEFAULT_MAX_SPAN_BARS);
     let elsewhere = tempfile::tempdir().expect("a directory");
@@ -308,15 +327,15 @@ fn the_goldens_bundle_runs_remotely_and_prints_the_local_report(bed: &TestBed) {
     assert!(output.status.success(), "{output:?}");
     let lines = stdout_lines(&output);
 
-    // The report: the local one's but the strategy's name, and the goldens'.
+    // The report: the local one, and the goldens'.
     let printed = report(&lines);
-    assert_eq!(printed[0], "strategy: sma_cross.py:SmaCross");
-    assert_eq!(local[0], "strategy: sma_cross");
-    assert_eq!(printed[1..], local[1..]);
+    assert_eq!(printed[0], format!("strategy: {}", stand_in::ENTRY));
+    assert_eq!(printed, report(&local));
     assert_eq!(printed[1..], golden_report());
 
-    // What came before it: the server, the bundle under the client's hash,
-    // the range a local run reads, the job, and its log as it ran.
+    // What came before it: the server, the bundle under the hash the local
+    // run gave it, the range a local run reads, the job, and its log as it
+    // ran.
     assert_eq!(
         value(&lines, "remote"),
         format!(
@@ -330,7 +349,10 @@ fn the_goldens_bundle_runs_remotely_and_prints_the_local_report(bed: &TestBed) {
     );
     let bundle = value(&lines, "bundle");
     let hash = bundle.split(' ').next().expect("a hash");
-    assert!(bundle.ends_with(" bytes, stored)"), "{bundle}");
+    assert_eq!(
+        bundle,
+        value(&local, "bundle").replace(" bytes)", " bytes, stored)")
+    );
     let job = value(&lines, "job_id");
     let status = remote.get(&format!("/v1/backtests/{job}"));
     assert_eq!(status["submission"]["bundle"], hash);
@@ -472,7 +494,7 @@ fn a_refusal_is_the_servers_message_word_for_word(bed: &TestBed) {
 }
 
 on_each_backend!(
-    the_goldens_bundle_runs_remotely_and_prints_the_local_report,
+    a_bundle_runs_remotely_and_prints_the_local_report_and_the_goldens,
     a_job_left_with_no_wait_is_reported_by_jobs_status,
     a_refusal_is_the_servers_message_word_for_word,
 );
@@ -480,8 +502,7 @@ on_each_backend!(
 #[test]
 fn every_flag_is_checked_before_any_server_is_asked() {
     let dir = tempfile::tempdir().expect("a directory");
-    let strategy = golden_path("sma_cross.py");
-    let strategy = strategy.to_str().expect("a path");
+    let strategy = stand_in::FILE;
     for (args, said) in [
         (
             vec![
@@ -490,7 +511,7 @@ fn every_flag_is_checked_before_any_server_is_asked() {
                 "--strategy",
                 strategy,
                 "--entry",
-                "sma_cross.py:SmaCross",
+                stand_in::ENTRY,
             ],
             "--remote: invalid server URL",
         ),
@@ -501,9 +522,9 @@ fn every_flag_is_checked_before_any_server_is_asked() {
                 "--strategy",
                 strategy,
                 "--entry",
-                "sma_cross.py:SmaCross",
+                stand_in::ENTRY,
                 "--params",
-                "fast",
+                "long",
             ],
             "--params must be TOML key = value pairs",
         ),
@@ -514,13 +535,13 @@ fn every_flag_is_checked_before_any_server_is_asked() {
                 "--strategy",
                 strategy,
                 "--entry",
-                "sma_cross:SmaCross",
+                "on_bars:OnBars",
             ],
             "--entry: invalid entry",
         ),
         (
             vec!["--remote", "http://127.0.0.1:9", "--strategy", strategy],
-            "--entry must name the strategy, as in --entry sma_cross.py:MyStrategy",
+            "--entry must name the strategy, as in --entry on_bars.py:MyStrategy",
         ),
         (
             vec![
@@ -529,7 +550,7 @@ fn every_flag_is_checked_before_any_server_is_asked() {
                 "--strategy",
                 strategy,
                 "--entry",
-                "sma_cross.py:SmaCross",
+                stand_in::ENTRY,
                 "--cash",
                 "0",
             ],
@@ -563,7 +584,7 @@ fn every_flag_is_checked_before_any_server_is_asked() {
         .current_dir(dir.path())
         .args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
         .args(["--remote", "http://127.0.0.1:9", "--strategy", strategy])
-        .args(["--entry", "sma_cross.py:SmaCross"])
+        .args(["--entry", stand_in::ENTRY])
         .output()
         .expect("a run");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -589,8 +610,6 @@ fn every_flag_is_checked_before_any_server_is_asked() {
 #[test]
 fn a_command_that_runs_on_a_server_reads_no_storage_setting_and_opens_no_store() {
     let job = "0123456789abcdef0123456789abcdef";
-    let strategy = golden_path("sma_cross.py");
-    let strategy = strategy.to_str().expect("a path");
     let run = [
         "backtest",
         "--symbol",
@@ -598,9 +617,9 @@ fn a_command_that_runs_on_a_server_reads_no_storage_setting_and_opens_no_store()
         "--remote",
         "http://127.0.0.1:9",
         "--strategy",
-        strategy,
+        stand_in::FILE,
         "--entry",
-        "sma_cross.py:SmaCross",
+        stand_in::ENTRY,
     ];
     let look = [
         "backtest",
@@ -637,29 +656,27 @@ fn a_command_that_runs_on_a_server_reads_no_storage_setting_and_opens_no_store()
     );
 }
 
+/// There is no strategy but the one a run names, here or on a server, and
+/// the flags of the one the binary once had are no flags any more: a script
+/// that still passes them is told so, and runs nothing else in its place.
 #[test]
-fn the_built_in_strategy_and_a_python_one_do_not_mix() {
+fn a_backtest_names_its_strategy_and_takes_none_of_the_released_windows() {
     for (args, said) in [
-        // The built-in strategy's periods beside a Python strategy, which
-        // takes its own from --params, wherever it runs.
         (
-            vec!["--strategy", "s.py", "--fast", "5"],
-            "the argument '--strategy <STRATEGY>' cannot be used with '--fast <FAST>'",
-        ),
-        (
-            vec![
-                "--remote",
-                "http://127.0.0.1:9",
-                "--strategy",
-                "s.py",
-                "--slow",
-                "5",
-            ],
-            "the argument '--strategy <STRATEGY>' cannot be used with '--slow <SLOW>'",
+            vec![],
+            "the following required arguments were not provided:\n  --strategy <STRATEGY>",
         ),
         (
             vec!["--remote", "http://127.0.0.1:9"],
-            "--strategy <STRATEGY>",
+            "the following required arguments were not provided:\n  --strategy <STRATEGY>",
+        ),
+        (
+            vec!["--fast", "5", "--slow", "9"],
+            "unexpected argument '--fast' found",
+        ),
+        (
+            vec!["--strategy", "s.py", "--slow", "9"],
+            "unexpected argument '--slow' found",
         ),
     ] {
         let output = isolated_cmd()
@@ -736,14 +753,7 @@ fn ctrl_c_leaves_the_job_running_and_says_how_to_pick_it_up() {
     cmd.current_dir(dir.path())
         .args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
         .args(["--remote", &remote.url()])
-        .arg("--strategy")
-        .arg(golden_path("sma_cross.py"))
-        .args([
-            "--entry",
-            "sma_cross.py:SmaCross",
-            "--params",
-            "fast=20,slow=50",
-        ])
+        .args(stand_in::bundle(&golden_trades()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().expect("a remote run");
@@ -789,9 +799,7 @@ fn a_server_that_runs_no_bundles_is_refused_before_anything_is_uploaded() {
         .current_dir(dir.path())
         .args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
         .args(["--remote", &format!("http://{}", served.address)])
-        .arg("--strategy")
-        .arg(golden_path("sma_cross.py"))
-        .args(["--entry", "sma_cross.py:SmaCross"])
+        .args(["--strategy", stand_in::FILE, "--entry", stand_in::ENTRY])
         .output()
         .expect("a remote run");
     assert_eq!(output.status.code(), Some(1), "{output:?}");

@@ -5,8 +5,8 @@ Usage: quantforge monitor status [OPTIONS] --symbol <SYMBOL>
 Options:
       --symbol <SYMBOL>                
       --interval <INTERVAL>            [default: 1m]
-      --strategy-name <STRATEGY_NAME>  [default: sma_cross]
-      --run-id <RUN_ID>                Run to report; omitted, the latest run for the market and --strategy-name
+      --entry <ENTRY>                  Strategy whose latest run on the market is reported: its entry, as `trade run` prints it after `strategy:`. With neither --entry nor --run-id the report shows the account alone
+      --run-id <RUN_ID>                Run to report
       --recent-trades <RECENT_TRADES>  [default: 10]
       --exchange <EXCHANGE>            Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --base-url <BASE_URL>            Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]

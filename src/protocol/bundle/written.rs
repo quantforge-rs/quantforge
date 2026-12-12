@@ -30,10 +30,10 @@ use super::BUNDLE_FORMAT;
 ///
 /// let params: toml::Table = "slow = 50\nfast = 20\nlevels = [1, 2.5]".parse()?;
 /// let deps = BTreeMap::from([("numpy".to_string(), "2.1.3".to_string())]);
-/// let text = written_manifest("strategy.py:SmaCross", "==0.3.0", "3.12", &params, &deps);
+/// let text = written_manifest("strategy.py:MyStrategy", "==0.3.0", "3.12", &params, &deps);
 /// assert_eq!(
 ///     text,
-///     "format = 1\nentry = \"strategy.py:SmaCross\"\nengine = \"==0.3.0\"\npython = \"3.12\"\n\n\
+///     "format = 1\nentry = \"strategy.py:MyStrategy\"\nengine = \"==0.3.0\"\npython = \"3.12\"\n\n\
 ///      [params]\nfast = 20\nlevels = [1, 2.5]\nslow = 50\n\n[deps]\nnumpy = \"2.1.3\"\n"
 /// );
 /// # Ok::<(), toml::de::Error>(())

@@ -21,6 +21,7 @@ use crate::harness::{
     CliOutput, TestBed, assert_testnet_success, cli_cmd, skip_unless_testnet, testnet_cmd,
     testnet_flag_cmd,
 };
+use crate::stand_in;
 use quantforge::ms_to_rfc3339;
 
 #[test]
@@ -95,7 +96,7 @@ fn testnet_monitor_status_authenticates_with_credential_flags_and_an_empty_envir
     let output = CliOutput::parse(&assert_testnet_success(&mut status).stdout);
 
     assert_eq!(output.get("symbol"), Some("BTCUSDT"));
-    assert_eq!(output.get("latest_run_id"), Some("none"));
+    assert_eq!(output.get("latest_run_id"), None, "no run was named");
     assert!(output.get("open_orders").is_some(), "missing open_orders");
 }
 
@@ -105,7 +106,9 @@ fn testnet_monitor_status_authenticates_with_env_credentials() {
     let bed = TestBed::new();
 
     let mut status = testnet_cmd(&bed, &testnet);
-    status.args(["monitor", "status", "--symbol", "BTCUSDT"]);
+    status
+        .args(["monitor", "status", "--symbol", "BTCUSDT"])
+        .args(stand_in::NAMED);
     let output = CliOutput::parse(&assert_testnet_success(&mut status).stdout);
 
     assert_eq!(output.get("symbol"), Some("BTCUSDT"));

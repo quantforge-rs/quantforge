@@ -399,9 +399,9 @@ def named(raw):
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
-# The engine's pinned run (tests/backtest_engine.rs): SMA cross, 10010 cash,
-# a 10 bps fee, closed out at the end.
-SMA_TRADES = [
+# The engine's pinned run (tests/backtest_engine.rs): 10010 cash, a 10 bps
+# fee, closed out at the end.
+PINNED_TRADES = [
     {
         "symbol": "BTCUSDT",
         "entry_time_ms": 180000,
@@ -422,7 +422,7 @@ SMA_TRADES = [
     },
 ]
 
-SMA_EQUITY = [
+PINNED_EQUITY = [
     {"open_time_ms": 60000 * bar, "equity": equity}
     for bar, equity in enumerate(
         [
@@ -488,7 +488,7 @@ def metrics_case(name, metrics, doc):
 def cases():
     return [
         metrics_case(
-            "metrics.sma_cross",
+            "metrics.pinned_run",
             {
                 "initial_cash": "10010",
                 "final_equity": "10999.989",
@@ -496,7 +496,7 @@ def cases():
                 "max_drawdown_pct": "10",
                 "trade_count": 2,
             },
-            "The pinned SMA-cross run's summary.",
+            "The pinned run's summary.",
         ),
         metrics_case(
             "metrics.scales",
@@ -510,7 +510,7 @@ def cases():
             "Every amount keeps its scale; a run that lost everything and never traded.",
         ),
         table_case("trades.none", "trades", [], "A run that closed no trade: one empty record batch."),
-        table_case("trades.sma_cross", "trades", SMA_TRADES, "The pinned SMA-cross run's two trades."),
+        table_case("trades.pinned_run", "trades", PINNED_TRADES, "The pinned run's two trades."),
         table_case(
             "trades.extremes",
             "trades",
@@ -547,7 +547,7 @@ def cases():
             ],
             "The spec's worked example.",
         ),
-        table_case("equity.sma_cross", "equity", SMA_EQUITY, "The pinned SMA-cross run's curve."),
+        table_case("equity.pinned_run", "equity", PINNED_EQUITY, "The pinned run's curve."),
         table_case(
             "equity.extremes",
             "equity",

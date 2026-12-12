@@ -3,11 +3,11 @@
 //! only when the server starts them in the synthetic mode, which `serve run`
 //! never does. A job's bundle names its workload in its `workload`
 //! parameter; each answers a report, holds its worker until it is killed,
-//! runs into a limit, or stops the worker. One, `backtest`, runs the engine
-//! on a strategy built into QuantForge, so that the tests have a job that
-//! ends as a real one will, one, `log`, writes to the job's log, and two,
-//! `escape` and `others`, try what a job that means harm would (`hostile`).
-//! A session is opened with a strategy its bundle's parameters describe
+//! runs into a limit, or stops the worker. One, `backtest`, runs the engine,
+//! so that the tests have a job that ends as a real one will, one, `log`,
+//! writes to the job's log, and two, `escape` and `others`, try what a job
+//! that means harm would (`hostile`). A `backtest` runs, and a session is
+//! opened with, a strategy that only does what its bundle's parameters list
 //! (`session`).
 
 use std::io::Write;
@@ -26,13 +26,13 @@ mod talk;
 pub(super) use self::session::session;
 
 use self::given::{digest, expect};
+use self::session::Scripted;
 use super::backtest::{self, Ended};
 use super::frames::{Finished, JobFrame, ResultText};
 use super::isolation::{self, Posture};
 use super::report::Reporter;
 use crate::model::Candle;
 use crate::protocol::{ErrorBody, ErrorCode};
-use crate::sdk::BuiltInStrategyConfig;
 
 /// Set by `plant` in the process that ran it, which a worker that went on
 /// to another job would still have.
@@ -80,43 +80,13 @@ pub(super) fn run(
     posture: &Posture,
     reporter: &mut Reporter<'_>,
 ) -> Ended {
-    let number = |name: &str| job.params.get(name).and_then(Value::as_u64);
     match job.params.get("workload").and_then(Value::as_str) {
-        Some("backtest") => {
-            let periods = |name: &str, default: u64| {
-                usize::try_from(number(name).unwrap_or(default)).unwrap_or(usize::MAX)
-            };
-            sma_cross(
-                job,
-                candles,
-                periods("fast", 2),
-                periods("slow", 3),
-                reporter,
-            )
-        }
+        Some("backtest") => match Scripted::told(&job.params) {
+            Ok(mut strategy) => backtest::run(job, candles, &mut strategy, reporter),
+            Err(unbuilt) => unbuilt.0,
+        },
         Some("log") => Ended::Said(talk::write(job, candles, reporter)),
         _ => Ended::Said(workload(job, candles, seen, posture)),
-    }
-}
-
-/// A backtest of the SMA cross built into QuantForge, of `fast` and `slow`
-/// bars, under the job's settings.
-fn sma_cross(
-    job: &JobFrame,
-    candles: &[Candle],
-    fast: usize,
-    slow: usize,
-    reporter: &mut Reporter<'_>,
-) -> Ended {
-    match (BuiltInStrategyConfig::SmaCross { fast, slow }).build() {
-        Ok(mut strategy) => backtest::run(job, candles, strategy.as_mut(), reporter),
-        Err(error) => Ended::Said(Finished::Failed {
-            error: ErrorBody {
-                code: ErrorCode::InvalidRequest,
-                message: format!("the strategy cannot be built: {error}"),
-                supported: None,
-            },
-        }),
     }
 }
 

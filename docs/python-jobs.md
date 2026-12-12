@@ -25,7 +25,7 @@ how a decimal becomes a float there is the
 >>> config = qf.BacktestConfig(initial_cash=10000, fee_bps=10, close_out_at_end=True)
 >>> job = client.backtest.submit(
 ...     "my_strategy",
-...     entry="sma_cross.py:SmaCross",
+...     entry="crossover.py:Crossover",
 ...     params={"fast": 20, "slow": 50},
 ...     market=market,
 ...     config=config,
@@ -35,9 +35,10 @@ how a decimal becomes a float there is the
 `qf`, `client` and `job` are what the examples use. They ask a server that
 runs on this machine and stores a day of one-minute candles of `BTCUSDT`,
 1,440 of them, and they run in a directory that holds `my_strategy`, with
-one file, `sma_cross.py`: the SMA cross of
-[the goldens](golden-parity.md). `job` is a backtest of it over the whole
-day ([submitting a backtest from Python](python-bundles.md)).
+one file, `crossover.py`: the strategy of
+[the README's quickstart](../README.md#4-write-a-strategy). `job` is a
+backtest of it over the whole day
+([submitting a backtest from Python](python-bundles.md)).
 
 ## Contents
 
@@ -528,7 +529,7 @@ True
 >>> provenance.config == config, provenance.engine == qf.ENGINE_VERSION, provenance.deps
 (True, True, {})
 >>> provenance.entry, provenance.params
-('sma_cross.py:SmaCross', {'fast': 20, 'slow': 50})
+('crossover.py:Crossover', {'fast': 20, 'slow': 50})
 >>> provenance.results == result.files
 True
 ```
@@ -605,7 +606,7 @@ part of it, and neither is the job.
 ```python
 >>> again = client.backtest.submit(
 ...     "my_strategy",
-...     entry="sma_cross.py:SmaCross",
+...     entry="crossover.py:Crossover",
 ...     params={"fast": 20, "slow": 50},
 ...     market=market,
 ...     config=config,

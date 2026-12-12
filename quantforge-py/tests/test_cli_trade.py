@@ -13,17 +13,14 @@ The stream is the goldens' frozen day, `tests/fixtures/golden/`. A sync
 stores its first `STORED` minutes, as `data sync` leaves them; the run then
 finds the `POLLED` minutes after them at an exchange that answers on this
 machine, warms the strategy up on the stored ones, and decides on each of
-the others. Three things hold what it journals, on SQLite and on
-PostgreSQL:
+the others. Two things hold what it journals, on SQLite and on PostgreSQL:
 
-- **The goldens' decisions,** `sma_cross.json`, which the built-in Rust
-  strategy recorded for every bar of the day: the orders and the closed
-  trades a dry run makes of them are worked out here, from the frozen
-  files alone, and the run has to have journaled those, every amount as
-  the text of its decimal.
-- **The built-in strategy's own dry run** of the same stream, on a store
-  of its own: its journal is the Python strategy's, row for row, but for
-  what names the strategy.
+- **The goldens' decisions,** `sma_cross.json`, recorded for every bar of
+  the day from the Rust strategy QuantForge had built in: the orders and
+  the closed trades a dry run makes of them are worked out here, from the
+  frozen files alone, and the run has to have journaled those, every amount
+  as the text of its decimal. The built-in strategy's own dry run of the
+  stream made the same journal, row for row, while it was there to run.
 - **The other store:** both backends hold the same journal.
 
 Then what a dry run of a Python strategy is held to beside its journal: a
@@ -36,10 +33,10 @@ not answered and between two polls.
 
 Then live mode, at an exchange that answers on this machine and holds an
 account (`stores.Account`), which fills the orders it is sent and holds
-each signed request to its key and its signature. The gates of a live run
-are the built-in strategy's, by the script's preview and by the terminal's
-question; a session places an order and closes it, journaled as the
-exchange answered it, on both stores; a strategy that raises with a
+each signed request to its key and its signature. A live run passes its
+gates before anything of its strategy starts, by the script's preview and by
+the terminal's question; a session places an order and closes it, journaled
+as the exchange answered it, on both stores; a strategy that raises with a
 position open ends its run with the position recorded and nothing more
 sent, which `trade close` then sells, found by the strategy's entry; a run
 is resumed only as what recorded it; and the worker of a live run holds no
@@ -89,12 +86,10 @@ SHOWN = STORED + POLLED
 MARKET = ("BTCUSDT", "1m")
 PYTHON = "%d.%d" % sys.version_info[:2]
 
-# The goldens' strategy, as the command line is given it, and the built-in
-# one over the same windows.
+# The goldens' strategy, as the command line is given it.
 STRATEGY = jobs.GOLDEN / "sma_cross.py"
 ENTRY = "sma_cross.py:SmaCross"
 GOLDEN = ["--strategy", str(STRATEGY), "--entry", ENTRY, "--params", "fast=20,slow=50"]
-BUILT_IN = ["--fast", "20", "--slow", "50"]
 
 # The bundle the command line makes of the strategy's file, written here by
 # hand: the file as it is, beside the manifest in its one form. Its code
@@ -399,8 +394,7 @@ def journal_of_the_decisions(first: int = STORED, last: int = SHOWN) -> Journal:
     return Journal(orders, trades, run, None)
 
 
-# The dry runs every test of the journal reads: on each backend the
-# built-in strategy's and the Python one's, each on a store of its own.
+# The dry runs every test of the journal reads: one on each backend.
 
 
 @dataclasses.dataclass
@@ -418,15 +412,6 @@ class Leg:
     # What the run asked its exchange, and what its worker left behind.
     asked: list
     left: list
-
-
-@dataclasses.dataclass
-class Reference:
-    """The built-in strategy's dry run of the stream, on a store of its
-    own on the same backend."""
-
-    printed: list
-    journal: Journal
 
 
 @contextlib.contextmanager
@@ -467,26 +452,6 @@ def the_stream_on(place, hidden, workers) -> Leg:
     )
 
 
-def the_reference_on(place, workers) -> Reference:
-    """The built-in strategy's dry run of the stream, over the same
-    windows, on a store of its own given the same minutes."""
-    stored(place)
-    with stores.Exchange({MARKET: DAY[:SHOWN]}, rules=True) as exchange:
-        ran = jobs.traded(
-            place,
-            workers,
-            exchange,
-            *BUILT_IN,
-            "--max-loops",
-            "1",
-            "--run-id",
-            "built-in",
-            python=False,
-        )
-    assert ran.returncode == 0, ran.stderr
-    return Reference(ran.stdout.splitlines(), journal(place, "built-in"))
-
-
 @pytest.fixture(scope="module")
 def sqlite_leg(tmp_path_factory) -> Leg:
     """The stream on a SQLite file, in a directory whose name no line could
@@ -497,15 +462,6 @@ def sqlite_leg(tmp_path_factory) -> Leg:
         return the_stream_on(
             stores.Place.sqlite(directory),
             (directory.name,),
-            tmp_path_factory.mktemp("dry-run-workers"),
-        )
-
-
-@pytest.fixture(scope="module")
-def sqlite_reference(tmp_path_factory) -> Reference:
-    with no_setting_from_outside():
-        return the_reference_on(
-            stores.Place.sqlite(tmp_path_factory.mktemp("dry-run-reference")),
             tmp_path_factory.mktemp("dry-run-workers"),
         )
 
@@ -558,27 +514,10 @@ def postgres_leg(tmp_path_factory) -> Leg:
             return the_stream_on(place, hidden, tmp_path_factory.mktemp("dry-run-workers"))
 
 
-@pytest.fixture(scope="module")
-def postgres_reference(tmp_path_factory) -> Reference:
-    directory = tmp_path_factory.mktemp("dry-run-postgres-reference")
-    with stores.Database(the_server()) as database:
-        with no_setting_from_outside():
-            return the_reference_on(
-                stores.Place.postgres(database, directory),
-                tmp_path_factory.mktemp("dry-run-workers"),
-            )
-
-
 @pytest.fixture(params=["sqlite", "postgres"])
 def leg(request) -> Leg:
     """The stream on each backend in turn."""
     return request.getfixturevalue(f"{request.param}_leg")
-
-
-@pytest.fixture
-def reference(request, leg) -> Reference:
-    """The built-in strategy's run on the backend of the leg at hand."""
-    return request.getfixturevalue(f"{leg.backend}_reference")
 
 
 def test_a_python_strategy_completes_a_dry_run_over_the_bars_its_run_synced(leg):
@@ -630,32 +569,19 @@ def test_the_run_decided_on_the_bars_it_synced_which_are_the_datasets(leg):
     assert set(leg.asked) == {"/api/v3/exchangeInfo", "/api/v3/klines"}, leg.asked
 
 
-def test_its_journal_is_the_one_the_goldens_decisions_make(leg, reference):
+def test_its_journal_is_the_one_the_goldens_decisions_make(leg):
     expected = journal_of_the_decisions()
     # The frozen decisions make the run this test was written for.
     assert len(expected.orders) >= 8 and len(expected.trades) >= 4
     assert leg.journal.orders == expected.orders
     assert leg.journal.trades == expected.trades
     assert leg.journal.run == expected.run
-    # And the built-in strategy, which recorded those decisions, makes it
-    # of them too: the oracle above is no reading of this build's alone.
-    assert reference.journal.orders == expected.orders
-    assert reference.journal.trades == expected.trades
 
 
-def test_its_journal_is_the_built_in_strategys_but_for_what_names_the_strategy(leg, reference):
-    ours, theirs = leg.journal, reference.journal
-    assert ours.orders == theirs.orders
-    assert ours.trades == theirs.trades
-    assert ours.run == theirs.run
-    # The built-in strategy's run prints what the Python one's prints of the
-    # same stream, from its summary on.
-    assert reference.printed == ["run_id: built-in", *leg.printed[5:]]
-    # The run is recorded under the bundle that drove it: its entry as the
-    # strategy's name, and its entry, its parameters and its code hash as
-    # the configuration a resumed run has to match.
-    assert theirs.strategy == ("sma_cross", {"kind": "sma_cross", "fast": 20, "slow": 50})
-    assert ours.strategy == (
+def test_the_run_is_recorded_under_the_bundle_that_drove_it(leg):
+    # Its entry as the strategy's name, and its entry, its parameters and
+    # its code hash as the configuration a resumed run has to match.
+    assert leg.journal.strategy == (
         ENTRY,
         {
             "kind": "python",
@@ -666,17 +592,12 @@ def test_its_journal_is_the_built_in_strategys_but_for_what_names_the_strategy(l
     )
 
 
-def test_the_two_stores_hold_the_same_journal(
-    sqlite_leg, postgres_leg, sqlite_reference, postgres_reference
-):
-    for ours, theirs in (
-        (sqlite_leg.journal, postgres_leg.journal),
-        (sqlite_reference.journal, postgres_reference.journal),
-    ):
-        assert ours.orders == theirs.orders
-        assert ours.trades == theirs.trades
-        assert ours.run == theirs.run
-        assert ours.strategy == theirs.strategy
+def test_the_two_stores_hold_the_same_journal(sqlite_leg, postgres_leg):
+    ours, theirs = sqlite_leg.journal, postgres_leg.journal
+    assert ours.orders == theirs.orders
+    assert ours.trades == theirs.trades
+    assert ours.run == theirs.run
+    assert ours.strategy == theirs.strategy
     assert sqlite_leg.candles == postgres_leg.candles
     # Each run printed the same, line for line: neither names its store.
     assert sqlite_leg.printed == postgres_leg.printed
@@ -756,7 +677,7 @@ def test_the_strategy_is_handed_each_bar_once_and_decides_as_the_goldens_record(
             assert Decimal(qty) == Decimal(position) and qty == position, (index, qty)
             position = held.get(closed(index), position)
         # The strategy's averages are full fifty bars into the warm-up, and
-        # from there on it decides what the Rust strategy recorded.
+        # from there on it decides what the goldens record.
         if index >= warm + 49:
             assert decided == SPELLED[DECISIONS[index]], (index, decided)
     # The position the run ends with is what its finish is handed: the one
@@ -765,6 +686,30 @@ def test_the_strategy_is_handed_each_bar_once_and_decides_as_the_goldens_record(
     assert bars[-1][3] != ended_with, "the last bar changed the position"
     assert lines[-1] == f"finish 0 {ended_with}"
     assert said(ran)["submitted_orders"] == str(len(expected.orders))
+
+
+def test_the_strategy_the_crates_own_tests_name_is_run_here_as_its_double_is_there(tmp_path):
+    # The crate's end-to-end tests have no interpreter that holds the
+    # package: they name this file in `--strategy`, and a program of the
+    # crate's own stands in for `--python` and drives a double of it. Here
+    # the file itself runs (`test_cli_backtest.py` runs it over the goldens'
+    # day). It numbers the bars it is handed, the warm-up's two among them,
+    # as those tests count them.
+    place = stored(stores.Place.sqlite(tmp_path), 60)
+    strategy = stores.REPOSITORY / "tests" / "e2e" / "stand_in" / "on_bars.py"
+    flags = ["--strategy", str(strategy), "--entry", "on_bars.py:OnBars"]
+    flags += ["--params", "long=[3], flat=[4]", "--bootstrap-bars", "2"]
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        ran = jobs.traded(
+            place, scratch(tmp_path), exchange, *flags, "--max-loops", "1", "--run-id", "numbered"
+        )
+    assert ran.returncode == 0, ran.stderr
+    numbered = journal(place, "numbered")
+    assert [(order["side"], order["transact_time_ms"]) for order in numbered.orders] == [
+        ("BUY", closed(60)),
+        ("SELL", closed(61)),
+    ]
+    assert numbered.strategy[0] == "on_bars.py:OnBars"
 
 
 def test_a_dry_run_polls_as_bars_close_and_a_resumed_one_takes_up_where_it_stopped(
@@ -807,7 +752,7 @@ def test_a_resumed_dry_run_is_held_to_the_bundle_that_started_it(tmp_path):
     flags = written(tmp_path, HOLD)
     strategy = pathlib.Path(flags[1])
 
-    def run(*arguments, python=None):
+    def run(*arguments):
         with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
             return jobs.traded(
                 place,
@@ -818,7 +763,6 @@ def test_a_resumed_dry_run_is_held_to_the_bundle_that_started_it(tmp_path):
                 "kept",
                 "--max-loops",
                 "1",
-                python=python,
             )
 
     began = run(*flags, "--params", "window=3")
@@ -852,11 +796,11 @@ def test_a_resumed_dry_run_is_held_to_the_bundle_that_started_it(tmp_path):
     edited = run(*flags, "--params", "window=3")
     line = refused(edited, f'"code_hash":"{recorded}"', "different code or parameters")
     assert f'"code_hash":"{said(edited)["bundle"].split()[0]}"' in line
-    # And the built-in strategy is another strategy altogether.
+    # And a class of another name is another strategy altogether.
     refused(
-        run(python=False),
+        run(*written(tmp_path, HOLD, name="other.py")),
         "Error: invalid configuration: run kept was recorded with strategy strategy.py:Hold, "
-        "but this invocation uses sma_cross; refusing to resume",
+        "but this invocation uses other.py:Hold; refusing to resume",
     )
     # Nothing a refused run did reached the journal.
     kept = journal(place, "kept")
@@ -1675,10 +1619,8 @@ def test_a_dry_run_whose_output_can_no_longer_be_written_goes_on(tmp_path):
             process.wait(WITHIN)
     # The run went on: both bars that closed after its output had gone are
     # decided on and recorded, and the run stopped as its loops ran out. A
-    # bot does not stop trading for want of a reader, as it does not when
-    # it runs the built-in strategy. How the command then ends is not held
-    # here: its summary has nowhere to go either, as the built-in
-    # strategy's has none.
+    # bot does not stop trading for want of a reader. How the command then
+    # ends is not held here: its summary has nowhere to go either.
     state = journal(place, "unread").run["state"]
     assert state["last_processed_open_time_ms"] == opened(61)
     assert (state["status"], state["last_error"]) == ("Stopped", None)
@@ -1790,51 +1732,35 @@ def warned(ran, of: str) -> list[str]:
     return [line for line in ran.stdout.splitlines() if " WARN " in line and of in line]
 
 
-def test_the_gates_of_a_live_run_are_the_built_in_strategys_for_a_python_strategy(
-    place, tmp_path
-):
+def test_a_live_run_passes_its_gates_before_anything_of_its_strategy_starts(place, tmp_path):
     flags = written(tmp_path, HOLD)
     with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
         # Without `--yes`, where no terminal asks: the preview, exit status
         # 0, and nothing started, with the credentials in hand or without.
+        # It names the strategy by the entry its run would be recorded
+        # under, and, where a worker has no sandbox, says so in a note
+        # before the last line.
+        expected = [
+            "refusing to start live trading without --yes",
+            "would run strategy strategy.py:Hold on binance_spot BTCUSDT 1m",
+            f"with REAL orders via {exchange.base_url}",
+            "re-run with --yes to confirm, or use --mode dry-run",
+        ]
+        if no_sandbox_known():
+            expected.insert(-1, UNGUARDED_NOTE)
         for variables in ({}, CREDENTIALS):
-            ours = jobs.traded(
+            ran = jobs.traded(
                 place, scratch(tmp_path), exchange, *flags, "--mode", "live", variables=variables
             )
-            theirs = jobs.traded(
-                place,
-                scratch(tmp_path),
-                exchange,
-                "--mode",
-                "live",
-                python=False,
-                variables=variables,
-            )
-            assert (ours.returncode, ours.stderr) == (theirs.returncode, theirs.stderr) == (0, "")
-            assert theirs.stdout.splitlines() == [
-                "refusing to start live trading without --yes",
-                "would run strategy sma_cross on binance_spot BTCUSDT 1m",
-                f"with REAL orders via {exchange.base_url}",
-                "re-run with --yes to confirm, or use --mode dry-run",
-            ]
-            # The same lines, the strategy named by the entry its run would
-            # be recorded under; and, where a worker has no sandbox, one
-            # note more before the last, which the built-in strategy, with
-            # no worker, has no need of.
-            expected = theirs.stdout.replace(
-                "strategy sma_cross on", "strategy strategy.py:Hold on"
-            ).splitlines()
-            if no_sandbox_known():
-                expected.insert(-1, UNGUARDED_NOTE)
-            assert ours.stdout.splitlines() == expected
-        # Confirmed, and without credentials: the built-in strategy's
-        # refusal, word for word, before a worker is started.
-        for arguments, python in ((flags, None), ([], False)):
-            ran = jobs.traded(place, scratch(tmp_path), exchange, *arguments, *LIVE, python=python)
-            assert (ran.returncode, ran.stdout) == (1, "")
-            assert ran.stderr == f"Error: {NO_CREDENTIALS}\n"
-        # Neither asked the exchange anything, started a worker or recorded
-        # a run.
+            assert (ran.returncode, ran.stderr) == (0, "")
+            assert ran.stdout.splitlines() == expected
+        # Confirmed, and without credentials: refused, before a worker is
+        # started.
+        ran = jobs.traded(place, scratch(tmp_path), exchange, *flags, *LIVE)
+        assert (ran.returncode, ran.stdout) == (1, "")
+        assert ran.stderr == f"Error: {NO_CREDENTIALS}\n"
+        # None of them asked the exchange anything, started a worker or
+        # recorded a run.
         assert exchange.requests == []
     assert list(scratch(tmp_path).iterdir()) == []
     assert place.sql("SELECT count(*) FROM bot_runs") == [["0"]]
@@ -1917,53 +1843,44 @@ def at_a_terminal(place, tmp_path, exchange, arguments, answer: str, meanwhile=N
 
 
 @pytest.mark.skipif(os.name != "posix", reason="a terminal of the test's own is a POSIX pty")
-def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_of_the_built_in(
-    tmp_path,
-):
+def test_a_terminal_is_asked_to_confirm_a_live_run_which_a_typed_yes_alone_starts(tmp_path):
     place = stored(stores.Place.sqlite(tmp_path), 60)
     python = [*written(tmp_path, HOLD), "--python", sys.executable]
     asks = "type 'yes' to confirm, anything else aborts: "
     with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        # The strategy is named by its file and class; where its worker has
+        # no sandbox, the question says so before it asks.
+        asked = [
+            "about to start live trading:",
+            "strategy strategy.py:Hold on binance_spot BTCUSDT 1m",
+            f"REAL orders via {exchange.base_url}",
+        ]
+        if no_sandbox_known():
+            asked.append(UNGUARDED_NOTE)
 
-        def question(name: str) -> list[str]:
-            asked = [
-                "about to start live trading:",
-                f"strategy {name} on binance_spot BTCUSDT 1m",
-                f"REAL orders via {exchange.base_url}",
-            ]
-            # A Python strategy is named by its file and class; where its
-            # worker has no sandbox, the question says so before it asks.
-            if ":" in name and no_sandbox_known():
-                asked.append(UNGUARDED_NOTE)
-            return asked
-
-        # Anything but a typed yes aborts, for either strategy alike, with
-        # nothing sent and nothing started.
-        for name, strategy in (("sma_cross", []), ("strategy.py:Hold", python)):
-            for answer in ("no", "y", ""):
-                lines, status, errors = at_a_terminal(
-                    place, tmp_path, exchange, [*strategy, "--mode", "live"], answer
-                )
-                assert (status, errors) == (0, ""), (name, answer)
-                assert lines == [*question(name), asks + "aborted; no orders sent"], (name, answer)
+        # Anything but a typed yes aborts, with nothing sent and nothing
+        # started.
+        for answer in ("no", "y", ""):
+            lines, status, errors = at_a_terminal(
+                place, tmp_path, exchange, [*python, "--mode", "live"], answer
+            )
+            assert (status, errors) == (0, ""), answer
+            assert lines == [*asked, asks + "aborted; no orders sent"], answer
         assert exchange.requests == []
         assert list(scratch(tmp_path).iterdir()) == []
         assert place.sql("SELECT count(*) FROM bot_runs") == [["0"]]
 
-        # A typed yes starts the run: the built-in strategy's, and the
-        # Python strategy's, whose worker starts only now.
+        # A typed yes, however it is cased, starts the run, whose worker
+        # starts only now.
         ran = ["--mode", "live", "--max-loops", "1", "--run-id"]
-        lines, status, errors = at_a_terminal(place, tmp_path, exchange, [*ran, "built-in"], "YES")
-        assert (status, errors) == (0, "")
-        assert lines[:4] == [*question("sma_cross"), asks + "run_id: built-in"]
-        lines, status, errors = at_a_terminal(
-            place, tmp_path, exchange, [*python, *ran, "asked"], "yes"
-        )
-        assert (status, errors) == (0, "")
-        asked = question("strategy.py:Hold")
-        assert lines[: len(asked)] == asked
-        assert lines[len(asked)].startswith(asks + "runtime: python "), lines
-        assert "strategy: strategy.py:Hold" in lines and "run_id: asked" in lines, lines
+        for answer, run_id in (("yes", "asked"), ("YES", "shouted")):
+            lines, status, errors = at_a_terminal(
+                place, tmp_path, exchange, [*python, *ran, run_id], answer
+            )
+            assert (status, errors) == (0, ""), answer
+            assert lines[: len(asked)] == asked
+            assert lines[len(asked)].startswith(asks + "runtime: python "), lines
+            assert "strategy: strategy.py:Hold" in lines and f"run_id: {run_id}" in lines, lines
 
         # What is confirmed is what runs. A directory is read before the
         # question is asked, its own manifest with it; while the question
@@ -1999,7 +1916,7 @@ def test_a_terminal_is_asked_to_confirm_a_live_run_of_a_python_strategy_as_one_o
         assert "strategy: strategy.py:Hold" in lines and "run_id: confirmed" in lines, lines
         (bundle,) = [line for line in lines if line.startswith("bundle: ")]
         assert bundle.split()[1] == confirmed
-    for run_id in ("built-in", "asked", "confirmed"):
+    for run_id in ("asked", "shouted", "confirmed"):
         state = journal(place, run_id).run["state"]
         assert (state["execution_mode"], state["status"]) == ("Live", "Stopped")
     assert journal(place, "confirmed").strategy == (
@@ -2310,8 +2227,8 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
 
         # `trade close` sells what the run holds. Named by its strategy's
         # entry, the name it was recorded under, the run is found while it
-        # is the latest of that strategy on the market: the built-in
-        # strategy's name, which is the default, finds none.
+        # is the latest of that strategy on the market: the entry of another
+        # strategy finds none.
         def close(*arguments):
             return jobs.commanded(
                 place,
@@ -2324,16 +2241,15 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
                 variables=CREDENTIALS,
             )
 
-        unnamed = close("--yes")
-        assert unnamed.returncode == 1 and unnamed.stderr == (
-            "Error: no run found for market=BTCUSDT interval=1m strategy=sma_cross; runs are "
-            "selected by --interval and --strategy-name, so pass them explicitly if the bot used "
-            "non-default values: a Python strategy's run is named by its entry, as in "
-            "--strategy-name sma_cross.py:SmaCross\n"
+        other = close("--entry", "strategy.py:Other", "--yes")
+        assert other.returncode == 1 and other.stderr == (
+            "Error: no run found for market=BTCUSDT interval=1m entry=strategy.py:Other; runs "
+            "are found by --interval and --entry, so pass the interval the bot traded on and "
+            "the entry its `strategy:` line named, or name the run with --run-id\n"
         )
         assert len(account.orders) == 1
         sold = (held / STEP).to_integral_value(rounding=ROUND_DOWN) * STEP
-        looked = close("--strategy-name", entry)
+        looked = close("--entry", entry)
         assert looked.returncode == 0, looked.stderr
         assert looked.stdout.splitlines() == [
             "run_id: fragile",
@@ -2349,7 +2265,7 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
             place, scratch(tmp_path), exchange, *flags, "--max-loops", "1", "--run-id", "later"
         )
         assert later.returncode == 0, later.stderr
-        shadowed = close("--strategy-name", entry, "--yes")
+        shadowed = close("--entry", entry, "--yes")
         assert shadowed.returncode == 1 and shadowed.stderr == (
             "Error: run later was recorded in dry-run mode; its position is synthetic and there "
             "is nothing to close on the exchange\n"
@@ -2371,7 +2287,7 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
                 variables=CREDENTIALS,
             )
 
-        latest = monitor_status("--strategy-name", entry)
+        latest = monitor_status("--entry", entry)
         assert latest.returncode == 0, latest.stderr
         assert said(latest)["latest_run_id"] == "later"
         named = monitor_status("--run-id", "fragile")
@@ -2400,7 +2316,7 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
 
         # And `monitor status` finds the run by its strategy's entry: the
         # close made it the latest again.
-        status = monitor_status("--strategy-name", entry)
+        status = monitor_status("--entry", entry)
         assert status.returncode == 0, status.stderr
         reported = said(status)
         assert [reported[key] for key in ("latest_run_id", "run_status", "position_qty")] == [
@@ -2502,20 +2418,20 @@ def test_a_live_run_of_a_python_strategy_is_resumed_only_as_what_recorded_it(pla
             '"params":{"window":4}',
             "refusing to resume so its position is not driven by different code or parameters",
         )
-        # Not by the built-in strategy.
+        # Not by a strategy of another name.
         refused(
             jobs.traded(
                 place,
                 scratch(tmp_path),
                 exchange,
+                *written(tmp_path, HOLD, name="other.py"),
                 *LIVE,
                 "--run-id",
                 "kept",
-                python=False,
                 variables=CREDENTIALS,
             ),
             "Error: invalid configuration: run kept was recorded with strategy "
-            "strategy.py:Enters, but this invocation uses sma_cross; refusing to resume",
+            "strategy.py:Enters, but this invocation uses other.py:Hold; refusing to resume",
         )
         # None of them asked the exchange anything, and the run is as it
         # was recorded.
@@ -2646,7 +2562,7 @@ def status_on_the_testnet(place, tmp_path, keys: Keys, entry: str) -> dict:
     """What `monitor status` reports of the one-second market and of the
     latest run of the strategy `entry` on it."""
     ran = on_the_testnet(
-        place, tmp_path, keys, "monitor", "status", *ONE_SECOND, "--strategy-name", entry
+        place, tmp_path, keys, "monitor", "status", *ONE_SECOND, "--entry", entry
     )
     assert ran.returncode == 0, keys.hidden(ran.stderr)
     return said(ran)
@@ -2829,7 +2745,7 @@ class Enters(qf.Strategy):
 def test_a_testnet_position_a_python_strategy_left_is_sold_by_trade_close(place, tmp_path):
     keys = keys_of_the_testnet()
     entry = "strategy.py:Enters"
-    named = [*ONE_SECOND, "--strategy-name", entry]
+    named = [*ONE_SECOND, "--entry", entry]
     open_before = status_on_the_testnet(place, tmp_path, keys, entry)["open_orders"]
     # From its buy to the close below the run holds a position: a failure
     # anywhere between the two closes it by its ID.
@@ -2896,7 +2812,7 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
         f"`{UNGUARDED_NOTE}`",
         f"``{holds('<run id>', '<symbol>')}``",
         f"``{held_unrecorded('<run id>', '<symbol>')}``",
-        "`would run strategy sma_cross.py:SmaCross on binance_spot BTCUSDT 1m`",
+        "`would run strategy crossover.py:Crossover on binance_spot BTCUSDT 1m`",
     ):
         assert quoted in said, quoted
         assert quoted in configured, quoted
@@ -2910,14 +2826,14 @@ def test_the_pages_say_what_a_trade_run_of_a_python_strategy_is_held_to(page, tm
     # takes.
     shown = (
         "quantforge trade run --symbol BTCUSDT --python .venv/bin/python \\ --strategy "
-        "sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50"
+        "crossover.py --entry crossover.py:Crossover --params fast=20,slow=50"
     )
     assert shown in said
     helped = stores.quantforge("trade", "run", "--help", cwd=tmp_path).stdout
     for flag in ("--symbol", "--python", "--strategy", "--entry", "--params", "--mode"):
         assert f"{flag} <" in helped, flag
     helped = stores.quantforge("trade", "close", "--help", cwd=tmp_path).stdout
-    for flag in ("--symbol <", "--run-id <", "--strategy-name <", "--yes"):
+    for flag in ("--symbol <", "--entry <", "--run-id <", "--yes"):
         assert flag in helped, flag
     helped = stores.quantforge("monitor", "status", "--help", cwd=tmp_path).stdout
     for flag in ("--symbol <", "--run-id <"):

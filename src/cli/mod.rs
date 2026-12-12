@@ -39,8 +39,8 @@ use trade::TradeCommand;
 
 /// Parse the process arguments exactly like clap's `Parser::parse()`, then
 /// refuse a renamed setting, a run's flags before `backtest jobs` and a
-/// `--python` no run reads, and record whether a credential arrived on the
-/// command line rather than through its env fallback, and where each
+/// `--python` beside `--remote`, and record whether a credential arrived on
+/// the command line rather than through its env fallback, and where each
 /// storage setting came from — facts the derived struct cannot carry.
 pub(crate) fn parse() -> Cli {
     let matches = command().get_matches();
@@ -51,9 +51,6 @@ pub(crate) fn parse() -> Cli {
         error.exit();
     }
     if let Some(error) = backtest::refuse_stray_python(&mut command(), &matches) {
-        error.exit();
-    }
-    if let Some(error) = trade::refuse_stray_python(&mut command(), &matches) {
         error.exit();
     }
     let mut cli =
@@ -261,7 +258,7 @@ pub(crate) enum Command {
         command: DataCommand,
     },
 
-    /// Deterministic backtest over stored candles: the built-in strategy, or a Python strategy, run here in the interpreter --python names or on a --remote server.
+    /// Deterministic backtest of a Python strategy over stored candles, run here in the interpreter --python names or on a --remote server.
     Backtest(Box<BacktestArgs>),
 
     /// Run or manually close the strategy bot.

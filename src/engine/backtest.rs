@@ -3,10 +3,9 @@
 //! strategy had not seen when it decided.
 //!
 //! [`BacktestEngine::run`] is the whole API. It takes the market, the
-//! candles, and any [`Strategy`]: the built-in
-//! [`SmaCrossStrategy`](crate::SmaCrossStrategy) or one the caller writes
-//! (see the example on [`BacktestEngine`]). It touches no CLI code,
-//! database, network, or clock.
+//! candles, and any [`Strategy`] its caller wrote (see the example on
+//! [`BacktestEngine`]). It touches no CLI code, database, network, or
+//! clock.
 //!
 //! # Execution model
 //!

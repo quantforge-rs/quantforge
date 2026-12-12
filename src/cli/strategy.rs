@@ -16,9 +16,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use clap::ArgMatches;
-use clap::error::{ContextKind, ContextValue, ErrorKind};
-use clap::parser::ValueSource;
 use quantforge::ENGINE_VERSION;
 use quantforge::protocol::bundle::{Bundle, BundleLimits, Entry, MANIFEST_FILE, written_manifest};
 
@@ -55,41 +52,6 @@ pub(crate) fn not_a_worker(named: &str) -> String {
          quantforge-py of this release, {ENGINE_VERSION}, in its environment, or name the \
          interpreter of an environment that holds it with --python or QF_PYTHON"
     )
-}
-
-/// The refusal of `--python` given to `command`, a subcommand of `root`
-/// by the path `path`, without the `--strategy` it runs, worded as clap
-/// words a missing argument: the built-in strategy would run in the
-/// strategy's place unasked. Only the flag is held to this: `QF_PYTHON`,
-/// exported for the runs that read it, is left unread by the others.
-/// `matches` are `command`'s own.
-pub(crate) fn python_without_strategy(
-    root: &mut clap::Command,
-    path: &[&str],
-    matches: &ArgMatches,
-) -> Option<clap::Error> {
-    if matches.value_source("python") != Some(ValueSource::CommandLine)
-        || matches.contains_id("strategy")
-    {
-        return None;
-    }
-    root.build();
-    let mut command = root;
-    for name in path {
-        command = command.find_subcommand_mut(name)?;
-    }
-    let usage = command.render_usage();
-    let strategy = command
-        .get_arguments()
-        .find(|arg| arg.get_id() == "strategy")
-        .map(ToString::to_string)?;
-    let mut error = clap::Error::new(ErrorKind::MissingRequiredArgument).with_cmd(command);
-    error.insert(
-        ContextKind::InvalidArg,
-        ContextValue::Strings(vec![strategy]),
-    );
-    error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
-    Some(error)
 }
 
 /// The Python version a written manifest is checked with before the
@@ -204,7 +166,7 @@ impl Draft {
         })
     }
 
-    /// The strategy's entry, as `sma_cross.py:SmaCross`: the one the flags
+    /// The strategy's entry, as `strategy.py:MyStrategy`: the one the flags
     /// gave, or the one a directory's own manifest named when it was read.
     /// It is the name a run of the strategy is recorded under, known before
     /// any runtime is.

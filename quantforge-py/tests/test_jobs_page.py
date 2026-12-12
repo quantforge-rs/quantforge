@@ -58,7 +58,7 @@ def session(page, tmp_path_factory, without_pandas):
         place.sync(exchange)
     strategy = directory / "work" / "my_strategy"
     strategy.mkdir()
-    shutil.copy(jobs.GOLDEN / "sma_cross.py", strategy / "sma_cross.py")
+    shutil.copy(jobs.EXAMPLE, strategy / "crossover.py")
     examples = [example for example in page(PAGE).fences("python") if ">>> " in example]
     assert len(examples) >= 10
     of_the_frames = [example for example in examples if any(call in example for call in FRAMES)]
@@ -123,7 +123,7 @@ def test_every_example_on_the_page_runs_as_written(session, without_pandas):
 def test_the_page_says_where_its_examples_run_and_what_they_submit(page):
     said = " ".join(page(PAGE).text.split())
     assert "stores a day of one-minute candles of `BTCUSDT`, 1,440 of them" in said
-    assert "`my_strategy`, with one file, `sma_cross.py`: the SMA cross of" in said
+    assert "`my_strategy`, with one file, `crossover.py`: the strategy of" in said
     assert len(jobs.golden_klines()) == 1440
 
 

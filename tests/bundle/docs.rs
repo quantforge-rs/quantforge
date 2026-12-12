@@ -146,7 +146,7 @@ fn the_worked_example_hashes_as_the_spec_says() {
         3072,
         "the size the spec gives"
     );
-    assert_eq!(bundle.manifest().entry().class(), "SmaCross");
+    assert_eq!(bundle.manifest().entry().class(), "Crossover");
 }
 
 #[test]

@@ -15,7 +15,7 @@ use crate::ports::JobStore;
 use crate::protocol::bundle::Runtime;
 use crate::protocol::bundle::{Bundle, BundleLimits};
 use crate::protocol::{ErrorBody, ErrorCode};
-use crate::sdk::BuiltInStrategyConfig;
+use crate::sdk::double::OnBars;
 use crate::server::results::{BacktestOutput, ResultFile};
 
 /// The first bar of the job's range: a hundred minutes into the first day.
@@ -23,7 +23,7 @@ pub(super) const START: TimestampMs = T + 100 * MINUTE;
 /// The last bar of the job's range: 700 minutes into the third day.
 pub(super) const END: TimestampMs = T + 2 * DAY + 700 * MINUTE;
 
-/// A close that rises and falls, with its scale, so the SMA cross trades.
+/// A close that rises and falls, with its scale, so that trades win and lose.
 fn close(i: i64) -> String {
     format!("{}.{:02}", 100 + (i * 7) % 50, (i * 13) % 100)
 }
@@ -91,8 +91,8 @@ pub(super) fn notes() -> ResultFile {
     ResultFile::new("notes", "text/plain", b"one file more\n".to_vec())
 }
 
-/// A worker that backtests the built-in SMA cross on the candles it is
-/// handed, and keeps them, run by run.
+/// A worker that backtests the tests' strategy on the candles it is handed,
+/// and keeps them, run by run.
 pub(super) struct Backtesting {
     pub(super) runtime: Runtime,
     pub(super) later: Later,
@@ -133,15 +133,15 @@ impl JobWorker for Backtesting {
             Later::Quitting if !first => return WorkerOutcome::Cancelled,
             _ => {}
         }
-        let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 2, slow: 3 }
-            .build()
-            .expect("a strategy");
+        // In for ten bars of every twenty, from the first on.
+        let bars = input.candles.len();
+        let mut strategy = OnBars::new((1..=bars).step_by(20), (11..=bars).step_by(20));
         let mut result = BacktestEngine::new(BacktestConfig {
             initial_cash: input.submission.backtest.initial_cash.get(),
             fee_bps,
             close_out_at_end: input.submission.backtest.close_out_at_end,
         })
-        .run(&market(Category::Spot), &input.candles, strategy.as_mut())
+        .run(&market(Category::Spot), &input.candles, &mut strategy)
         .expect("a backtest");
         if let (Later::Rescaled, false) = (self.later, first) {
             let point = &mut result.equity_curve[0];

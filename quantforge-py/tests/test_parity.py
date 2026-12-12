@@ -48,8 +48,9 @@ The SQLite-only build opens no PostgreSQL store, so `postgres local` is no
 leg of its run; `postgres cli` and `postgres remote` are, since a worker and
 a client open no store: the binary does.
 
-Nothing here names the engine's built-in Rust strategies: the contract
-holds as long as the frozen files do.
+Nothing here names the Rust strategy that wrote the frozen files, which
+QuantForge had built in: the contract held before it was removed, and holds
+as long as the files do.
 """
 
 import contextlib

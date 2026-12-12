@@ -12,10 +12,10 @@ INSERT INTO candles VALUES
   ('bybit_inverse', 'BTCUSD', '1m', 9223372036854775807, 9223372036854775807,
    '1.10', '1.10', '1.10', '1.10', '0.0000000000000000000000000001', NULL);
 INSERT INTO bot_runs VALUES
-  ('run-recorded', 'bybit_spot', 'BTCUSDT', '1m', 'sma_cross', 'running', '{"run_id":"run-recorded"}',
+  ('run-recorded', 'bybit_spot', 'BTCUSDT', '1m', 'strategy.py:MyStrategy', 'running', '{"run_id":"run-recorded"}',
    1792454400000, 1792454460000, NULL, NULL, 'testnet', 'key_fingerprint', '0123456789abcdef', -- gitleaks:allow
    'recorded', 1792454400000, NULL),
-  ('run-legacy', 'bybit_spot', 'BTCUSDT', '1m', 'sma_cross', 'stopped', '{"run_id":"run-legacy"}',
+  ('run-legacy', 'bybit_spot', 'BTCUSDT', '1m', 'breakout', 'stopped', '{"run_id":"run-legacy"}',
    1700000000000, 1700000060000, 1700000060000, 'stopped by hand', NULL, NULL, NULL,
    'legacy', NULL, '{"run_id":"run-legacy","old":true}');
 INSERT INTO order_events(run_id, symbol, side, order_type, status, order_id, client_order_id,

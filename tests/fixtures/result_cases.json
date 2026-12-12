@@ -3,9 +3,9 @@
   "note": "Shared test cases of the QuantForge result spec (docs/result-spec.md), for every implementation. Each case lists a metrics object, or a table's rows with every decimal as its exact text, and the file they are written as, as hex, with its hash and size. The files and hashes were computed by spikes/result-format/result_cases.py, an independent Python implementation of the spec, not by the Rust code under test.",
   "cases": [
     {
-      "name": "metrics.sma_cross",
+      "name": "metrics.pinned_run",
       "result": "metrics",
-      "doc": "The pinned SMA-cross run's summary.",
+      "doc": "The pinned run's summary.",
       "metrics": {
         "initial_cash": "10010",
         "final_equity": "10999.989",
@@ -42,9 +42,9 @@
       "size_bytes": 1738
     },
     {
-      "name": "trades.sma_cross",
+      "name": "trades.pinned_run",
       "result": "trades",
-      "doc": "The pinned SMA-cross run's two trades.",
+      "doc": "The pinned run's two trades.",
       "rows": [
         {
           "symbol": "BTCUSDT",
@@ -125,9 +125,9 @@
       "size_bytes": 954
     },
     {
-      "name": "equity.sma_cross",
+      "name": "equity.pinned_run",
       "result": "equity",
-      "doc": "The pinned SMA-cross run's curve.",
+      "doc": "The pinned run's curve.",
       "rows": [
         {
           "open_time_ms": 0,

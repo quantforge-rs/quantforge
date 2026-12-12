@@ -180,7 +180,7 @@ src/automation/        policy, signal and ledger services: use model and ports o
 src/ports/             async exchange connectors, sync storage ports, the clock
 src/exchange/          the registry, the Binance adapter, the conformance contract
 src/storage/           sqlite/ and postgres/ behind the same ports; AnyStore and the factory
-src/model/, src/sdk/   domain types; Strategy, indicators, the built-in SMA cross
+src/model/, src/sdk/   domain types; the Strategy trait, indicators, the tests' double
 src/protocol/          wire types: imports nothing else from the crate
 src/net/client/        the client of a server's routes: uses protocol only
 src/server/            axum routes, jobs and their sandboxed workers
@@ -198,9 +198,10 @@ boundary below is held by a test.
   `src/exchange/binance/` names Binance beyond the lines the test lists.
   Callers branch on `ExchangeCapabilities`, never on `ExchangeId`. The scan
   reads a file's code up to its test module: a file holds one
-  `#[cfg(test)]`, which opens `mod … {` or `mod …;`. It reads the files
-  beside a `tests.rs` as code too, so a literal venue name in test support
-  belongs in the file that the `mod` line names.
+  `#[cfg(test)]`, which opens `mod … {` or `mod …;`, `pub(crate)` where the
+  tests of other modules use it. It reads the files beside a `tests.rs` as
+  code too, so a literal venue name in test support belongs in the file that
+  the `mod` line names.
 - **Protocol** (`tests/protocol_boundary.rs`): `src/protocol/` compiles as a
   crate of its own. No `crate::` path, even in a comment (use `super::`), no
   dependency beyond the ones the test lists, and tests stay in-file. Its
@@ -220,6 +221,10 @@ boundary below is held by a test.
   candles: never a store, a URL or a credential (`docs/python-worker.md`).
   `trade run` keeps the live engine in the binary, and asks its worker one
   callback at a time (`server::StrategySession`).
+- **Strategies are the users', in Python, and the crate ships none**
+  (QUA-459). The `Strategy` trait is what a worker answers through, and
+  `OnBars` (`src/sdk/double.rs`) the tests' double. Never add a built-in
+  strategy, nor a flag that names or configures one.
 - `#![forbid(unsafe_code)]` and `#![deny(missing_debug_implementations)]`:
   every public type has `Debug`, and a struct that holds `&dyn` ports
   implements it by hand with `finish_non_exhaustive()`.
@@ -306,8 +311,8 @@ Never weaken any of these.
 9. Client order IDs stay at 36 characters or fewer.
 10. Missing exchange rules degrade loudly, with a warning, never silently.
 11. **A Python strategy's worker answers a position or nothing, and is
-    never handed a credential.** `--mode live` beside `--strategy` passes
-    the gates of rail 2 before anything of the strategy starts, and the
+    never handed a credential.** `--mode live` passes the gates of rail 2
+    before anything of the strategy starts, and the
     engine in the command sends every order; a dry run's engine is handed
     no signed connectors. The strategy is read once, so what the gate
     names is what runs. Where the worker has no sandbox, the gate says so
@@ -413,6 +418,10 @@ the logic lives in both engines and in `trade close`.
   arguments and environment. Exported keys alone never place an order: the
   Python suite's testnet session trades only with
   `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through `on_the_testnet`.
+- A command of the crate's tests that runs a strategy names
+  `stand_in::python()` in `--python`: the example `stand-in-worker`, which
+  plays `OnBars` in a Python worker's place. A whole `cargo test` builds it;
+  before one target alone, `cargo build --locked --example stand-in-worker`.
 - Fakes are hand-written trait implementations: no mocking crate. Fixtures
   are deterministic: nothing depends on `now()`.
 - Whatever only Unix tests or only PostgreSQL tests use is `cfg`-gated, or
@@ -445,8 +454,9 @@ imports as `quantforge_py`; `docs/python-package.md` is its page.
   codes and job states, a server's start lines and the wording of its
   routes' refusals, what `backtest --strategy` and `trade run --strategy`
   print, warn and refuse with, the journal a dry run and a live run leave,
-  what `trade close` prints, the result, segment and bundle formats, and
-  several pages under `docs/`. After a change to
+  what `trade close` prints, the result, segment and bundle formats,
+  `README.md`'s quickstart, which it runs word for word, with its strategy,
+  `examples/crossover.py`, and several pages under `docs/`. After a change to
   any of those, run `scripts/python-package-check.sh`.
 - Values cross exactly: amounts are `decimal.Decimal` both ways, a `float`
   is a `TypeError`, and nothing is rounded.

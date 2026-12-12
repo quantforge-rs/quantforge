@@ -31,3 +31,6 @@ docs/result-spec.md text eol=lf
 docs/signal-schema.json text eol=lf
 # The goldens' page shows the Python strategy as its file has it.
 docs/golden-parity.md text eol=lf
+# The README shows its strategy as the file has it, and the hash of its
+# bundle.
+examples/*.py text eol=lf

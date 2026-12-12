@@ -14,15 +14,15 @@ use quantforge::protocol::bundle::{Bundle, BundleLimits};
 use quantforge::protocol::jobs::{LogLevel, ResultRef};
 use quantforge::server::{BacktestOutput, JobLog, LogLimits, ResultFile};
 use quantforge::{
-    BacktestConfig, BacktestEngine, BuiltInStrategyConfig, BundleHash, Candle, CandleQuery,
-    CandleStore, ExchangeId, Interval, JobId, JobOutcome, JobStore, MarketId, NewJob, StoredResult,
-    Symbol,
+    BacktestConfig, BacktestEngine, BundleHash, Candle, CandleQuery, CandleStore, ExchangeId,
+    Interval, JobId, JobOutcome, JobStore, MarketId, NewJob, StoredResult, Symbol,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use tungstenite::Message;
 use tungstenite::stream::MaybeTlsStream;
 
+use crate::double::OnBars;
 use crate::harness::{TestBed, on_each_backend};
 use crate::history::{Fetched, request};
 use crate::serve::Served;
@@ -223,8 +223,8 @@ fn serve_run_fails_the_jobs_left_running_and_runs_the_queued_ones_as_it_starts(b
     assert_eq!(next["state"]["error"]["message"], NO_RUNTIME);
 }
 
-/// The three files of an SMA cross over the bed's ten bars, as a server
-/// that ran the job would have written them.
+/// The three files of a strategy that is long from the third of the bed's
+/// ten bars on, as a server that ran the job would have written them.
 fn result_files(bed: &TestBed) -> Vec<ResultFile> {
     let candles = bed
         .store()
@@ -237,20 +237,14 @@ fn result_files(bed: &TestBed) -> Vec<ResultFile> {
             },
         )
         .expect("the candles");
-    let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 2, slow: 3 }
-        .build()
-        .expect("a strategy");
     let result = BacktestEngine::new(BacktestConfig {
         initial_cash: Decimal::from(10_000),
         fee_bps: Decimal::from(10),
         close_out_at_end: true,
     })
-    .run(&market(), &candles, strategy.as_mut())
+    .run(&market(), &candles, &mut OnBars::new([3], []))
     .expect("a backtest");
-    assert_eq!(
-        result.trade_count, 1,
-        "the bars rise: one trade, closed out"
-    );
+    assert_eq!(result.trade_count, 1, "one trade, closed out");
     BacktestOutput::of(&result).files().expect("the files")
 }
 

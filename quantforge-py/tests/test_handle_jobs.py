@@ -647,7 +647,7 @@ def test_the_readmes_example_of_a_job_followed_runs_against_a_real_server(
     with stores.Exchange({("BTCUSDT", "1m"): jobs.golden_klines()}) as exchange:
         place.sync(exchange)
     (tmp_path / "my_strategy").mkdir()
-    shutil.copy(jobs.GOLDEN / "sma_cross.py", tmp_path / "my_strategy" / "sma_cross.py")
+    shutil.copy(jobs.EXAMPLE, tmp_path / "my_strategy" / "crossover.py")
     monkeypatch.chdir(tmp_path)
     with jobs.served(place, scratch(tmp_path)) as server:
         names = {
@@ -665,7 +665,7 @@ def test_the_readmes_example_of_a_job_followed_runs_against_a_real_server(
         else:
             exec(compile(example, readme.name, "exec"), names)
         job, remote, provenance = names["job"], names["remote"], names["provenance"]
-        # The golden strategy writes nothing: its log has no line to print.
+        # The strategy writes nothing: its log has no line to print.
         assert capsys.readouterr().out == "" and "line" not in names
         assert job.status.state == "succeeded"
         assert type(remote) is qf.JobResult and type(provenance) is qf.Provenance

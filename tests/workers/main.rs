@@ -39,9 +39,13 @@
 //!   another waits, each backend losing it its own way, and nothing left of
 //!   its workers or its connections once it stops.
 
+use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPosition};
+
 mod artifacts;
 mod backends;
 mod docs;
+#[path = "../../src/sdk/double.rs"]
+mod double;
 #[allow(
     dead_code,
     unused_imports,

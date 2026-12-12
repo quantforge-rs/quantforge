@@ -12,10 +12,10 @@ backtest's settings and result, and the strategy a class implements
 ([the Python types](python-types.md)). `run_backtest` runs such a class
 over candles in the engine, which drives it through
 [the strategy adapter](#the-strategy-adapter). An SMA cross written in
-Python is held to the frozen results of the engine's own, digit for digit
-([the goldens](golden-parity.md)), wherever it runs: where it was written,
-from the `quantforge` command line or as a server's job, over candles read
-out of SQLite or out of PostgreSQL
+Python is held to the frozen results of the same strategy in Rust, digit for
+digit ([the goldens](golden-parity.md)), wherever it runs: where it was
+written, from the `quantforge` command line or as a server's job, over
+candles read out of SQLite or out of PostgreSQL
 ([the parity contract](golden-parity.md#the-parity-contract)). A batch of
 candles crosses to NumPy
 arrays and back ([candles as NumPy arrays](python-numpy.md)), and candles
@@ -466,15 +466,15 @@ quantforge-py/
 │   └── worker.rs           the worker a server runs Python bundles in, and a command a backtest or a trade run's strategy: the server's own frames, limits and sandbox, the environment it offers, what its job writes taken into the job's log
 └── tests/
     ├── conftest.py         what the tests share: the checkout's manifests, the installed distribution, how a page and a refusal are read, how a strategy is run on either host, how a result is compared with a fixture's, where a store lives on each backend, and the protocol's codes and states as the crate has them
-    ├── jobs.py             what the job tests share: a `serve run` whose workers are this interpreter, on a store of either backend, the command line's own run of a strategy in this interpreter, a backtest and the bot's run, a command that starts no worker, the report the goldens give, bundles as their canonical tar, the job routes spoken to with the standard library alone, a result's Arrow files read back as text, and a job in each state for a client to list, get and cancel
+    ├── jobs.py             what the job tests share: a `serve run` whose workers are this interpreter, on a store of either backend, the command line's own run of a strategy in this interpreter, a backtest and the bot's run, a command that starts no worker, the report the goldens give, the strategy of the README's quickstart, bundles as their canonical tar, the job routes spoken to with the standard library alone, a result's Arrow files read back as text, and a job in each state for a client to list, get and cancel
     ├── standin.py          what the client's tests share: a server of the test's own, which answers what a test tells it to and records what it was asked, as a WebSocket too, with the frames a test gives it, and one that stores an upload and queues a submission as a server does
     ├── stores.py           what the reader's tests share: stores the quantforge command line wrote from an exchange that answers on this machine, with its klines and, for a run that trades, a symbol's rules, showing more bars as it is polled where a test says so, and holding an account for a live run, which fills market orders and holds each signed request to its key and its signature, a SQLite file and a PostgreSQL database of its own, and the server spoken to with the standard library alone
     ├── test_backtest.py    a backtest's config, a closed trade, an equity point and a result
     ├── test_bundles.py     a bundle as the package builds one: the spec's shared cases through the package, a code hash against a builder on the standard library's tarfile, a directory as the spec collects it, the manifest written from the arguments, and every refusal of a strategy, an entry, a parameter and a package
     ├── test_bundles_page.py  the page of bundles and submission, held to the package, its examples run against a real server
     ├── test_candles.py     a candle, and a batch of candles by its candles and by its columns, with the market it names
-    ├── test_cli_backtest.py  a strategy run by the command line itself, `quantforge backtest --strategy --python` this interpreter, on either backend: the goldens' report digit for digit, a raising strategy's traceback printed, what a strategy writes, an import refused, a bundle's own manifest held to the runtime, a server's sandbox and no limit, a worker that holds nothing of the store or of a credential, an interpreter without the package, and Ctrl-C
-    ├── test_cli_trade.py   a strategy's run of the bot by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: in dry-run, the journal the goldens' decisions make, which is the built-in strategy's own and the same on both stores, each bar handed over once, a run polled and resumed, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, Ctrl-C, and an output that nobody reads; in live mode, at an exchange of the test's own that holds an account, the gates of a live run, a session that places an order and closes it, a strategy that raises with a position open and `trade close` selling it, and a run resumed only as what recorded it; and, where the tests are told to place orders there, the same session on the Binance Spot testnet
+    ├── test_cli_backtest.py  a strategy run by the command line itself, `quantforge backtest --strategy --python` this interpreter, on either backend: the goldens' report digit for digit, the file the crate's own tests name, a raising strategy's traceback printed, what a strategy writes, an import refused, a bundle's own manifest held to the runtime, a server's sandbox and no limit, a worker that holds nothing of the store or of a credential, an interpreter without the package, and Ctrl-C
+    ├── test_cli_trade.py   a strategy's run of the bot by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: in dry-run, the journal the goldens' decisions make, the same on both stores, each bar handed over once, a run polled and resumed, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, Ctrl-C, and an output that nobody reads; in live mode, at an exchange of the test's own that holds an account, the gates of a live run, a session that places an order and closes it, a strategy that raises with a position open and `trade close` selling it, and a run resumed only as what recorded it; and, where the tests are told to place orders there, the same session on the Binance Spot testnet
     ├── test_client.py      the client against servers of the test's own: what it refuses before it asks, which token it sends and where it sends none, the version it agrees on, the exception each of the protocol's codes is raised as, a refused token, what is asked again, and every answer it refuses to read
     ├── test_client_jobs.py  the client against a real `serve run` on either backend: its jobs in every state listed and got as the server's own routes give them, a queued and a running one cancelled, and the server's refusals raised in its words
     ├── test_client_page.py  the page of the client, held to the package, its examples run against a real server
@@ -498,6 +498,7 @@ quantforge-py/
     ├── test_pandas_page.py  the page of the DataFrames, held to the package
     ├── test_parity.py      the parity contract: the goldens' frozen day stored in SQLite and in PostgreSQL by the command line, and the goldens' strategy run on each store here, by the command line itself and as a server's job, all six legs held to the goldens digit for digit, their candles to the dataset, what a job ran on to the frozen files, and the two stores to each other
     ├── test_provenance.py  a job's provenance, against servers of the test's own: each field in the package's own types, the identity taken again and held to the server's, and every answer that is refused
+    ├── test_quickstart.py  the README's quickstart, every command word for word, from the first candle downloaded to the bot's dry run, against an exchange that answers on this machine; and its strategy, `examples/crossover.py`, held to the page and to the goldens
     ├── test_reader.py      the candle reader before it reads: the class it is, which store its settings select, an argument over its variable over the default, every refusal by where a value came from, and a reader closed, shared between threads or carried into another process
     ├── test_reader_page.py  the page of the candle reader, held to the package
     ├── test_reader_stores.py  what the reader reads on each backend, from stores the command line wrote: every candle digit for digit and oldest first, a range in each way a time is written, the sentence for a range that held nothing, product lines kept apart, and a store it refuses and leaves as it was
@@ -627,7 +628,7 @@ They hold the installed package to the checkout they are in:
   result, each figure of which is then worked out again from the trades.
 - **The goldens** (`test_golden_parity.py`): the package's headline
   promise. `tests/fixtures/golden/` holds one frozen day of candles, what
-  the engine's built-in Rust SMA cross made of them, and the same strategy
+  an SMA cross in Rust made of them, and the same strategy
   written in Python ([golden-parity.md](golden-parity.md)). The Python one
   is run through `run_backtest`, and as a host that embeds Python runs
   one, and has to decide the same on all 1,440 bars and bring the same
@@ -761,16 +762,18 @@ They hold the installed package to the checkout they are in:
   backtest --strategy --python` the interpreter the tests run on, the same
   binary and the same worker with the command in a server's place, over
   stores of both backends. The goldens' SMA cross prints their report digit
-  for digit, which is the built-in strategy's line for line, from the file
-  and from a directory that holds it beside its manifest, under the code
-  hash a builder on the standard library gives the two; a strategy that
-  raises ends the run with its traceback printed; what a strategy writes
-  is printed as it runs, a line that would redraw the terminal with its
-  control characters written out; an import a bundle may not make and a
-  manifest the runtime does not fit are refused in a server's words; a
-  strategy that reaches for a socket, a process or a file outside its
-  scratch directory is held to what the worker says it enforces, which on
-  CI's Linux legs it has to, with no limit on its CPU time or its memory;
+  for digit, from the file and from a directory that holds it beside its
+  manifest, under the code hash a builder on the standard library gives the
+  two; the file the crate's own tests name in `--strategy`, where a program
+  of theirs stands in for the interpreter
+  ([the crate's tests](architecture.md#tests)), decides here what they take
+  it to; a strategy that raises ends the run with its traceback printed;
+  what a strategy writes is printed as it runs, a line that would redraw the
+  terminal with its control characters written out; an import a bundle may
+  not make and a manifest the runtime does not fit are refused in a server's
+  words; a strategy that reaches for a socket, a process or a file outside
+  its scratch directory is held to what the worker says it enforces, which
+  on CI's Linux legs it has to, with no limit on its CPU time or its memory;
   the worker's environment, parameters, traceback and log name nothing of
   the store, of the role that opens it, or of an exchange credential the
   command was given, and its descriptors hold no socket; an interpreter
@@ -786,9 +789,8 @@ They hold the installed package to the checkout they are in:
   SMA cross journals the orders and the closed trades that the goldens'
   recorded decisions make under the dry-run rules, which the test works
   out from the frozen files with Python's own decimals, each amount
-  compared as text; that journal is the built-in Rust strategy's own of
-  the same stream, row for row, but for what names the strategy, and the
-  same on SQLite and on PostgreSQL. The strategy is handed each bar once,
+  compared as text; and that journal is the same on SQLite and on
+  PostgreSQL. The strategy is handed each bar once,
   the stored ones replayed and the others in order, each with the engine's
   position, and decides on each as the goldens record. A run that polls as
   bars close, stopped and then resumed by a new command and a new worker
@@ -811,13 +813,12 @@ They hold the installed package to the checkout they are in:
   exchange of the test's own that holds an account: it fills each market
   order at the close of the newest bar it shows, charges a fee, answers in
   full as Binance does, and holds every signed request to its key and to
-  its signature. The gates of a live run are the built-in strategy's, line
-  for line but for the strategy's name and, where a worker has no sandbox,
-  a note before the confirmation: the preview a script gets, the question
+  its signature. The gates of a live run are passed before anything of its
+  strategy starts: the preview a script gets, the question
   a terminal is asked, at a terminal of the test's own, and the
-  credentials, asked for before a worker starts. A directory replaced by
-  another strategy while the question waits still runs what the question
-  named. A session of a strategy
+  credentials, with a note before the confirmation where a worker has no
+  sandbox. A directory replaced by another strategy while the question waits
+  still runs what the question named. A session of a strategy
   that enters and leaves places two orders, each journaled as the exchange
   answered it, its answer kept whole and every amount as its text, with
   the trade they made, on both stores; the strategy is handed the
@@ -842,6 +843,20 @@ They hold the installed package to the checkout they are in:
   the account's keys in its failure, and a testnet test that fails while
   its run holds a position closes the run by its ID
   ([a trade run by the command line](python-worker.md#a-trade-run-by-the-command-line)).
+- **The README's quickstart** (`test_quickstart.py`): every command of the
+  page, word for word and in the page's order, in a directory that holds
+  nothing but the strategy's file with the text the page shows, against an
+  exchange that answers on the test's own machine, with the interpreter the
+  tests run on for the environment the page builds. The download and the
+  validation print what the page shows; the backtest prints the report of
+  the same strategy run here over the store the download left, and the same
+  again; and the bot takes up, in dry-run, the bars that closed since, and
+  asks the exchange for its rules and its candles alone. The page's
+  manifest is the one the command line writes, and the code hashes its
+  outputs name are a builder's on the standard library. The strategy is
+  [`examples/crossover.py`](../examples/crossover.py), which the pages of
+  bundles and of jobs submit as well: it trades by the goldens' rule, so it
+  is held to the goldens' result, digit for digit.
 - **The client** (`test_client.py`, `test_client_jobs.py`,
   `test_client_page.py`): first against servers of the test's own, which
   answer what a test tells them to and record what they were asked. What

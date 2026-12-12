@@ -276,9 +276,9 @@ The tests in `tests/workers/` start this build's binary as a worker in a
 synthetic mode, whose workloads stand in for a strategy: they spin, take
 memory, sleep, crash, leave state behind, and try to read files, open
 connections and leave their process group, so that each limit and guard is
-run into before any user code runs in a worker; one runs the engine on a
-strategy built into QuantForge, so that a job ends with a result as a real
-one will; and one writes to its log, a few lines or many times what a log
+run into before any user code runs in a worker; one runs the engine, on the
+decisions its job's parameters list, so that a job ends with a result as a
+real one will; one writes to its log, a few lines or many times what a log
 keeps, as fast as its worker takes them; and two try what a job that means
 harm would, every way out of the scratch directory and every reach for the
 processes around it. `serve run` never starts its workers in that mode. A

@@ -91,17 +91,19 @@ quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
 ```
 
 **Adopt the runs you still need.** A run the older release wrote recorded no
-environment and no account, so `trade run --run-id` and `trade close`
-refuse it until an operator adopts it; `store status` lists these runs. An
-adoption gives the run the store's environment and, for a live run, the
-account behind the credentials in hand, which must reach that environment.
+environment and no account, so `trade close` refuses it until an operator
+adopts it; `store status` lists these runs. An adoption gives the run the
+store's environment and, for a live run, the account behind the credentials
+in hand, which must reach that environment.
 
 `store status` shows each legacy run's mode. A run a development build
 wrote shows `dry_run` or `live`, and `--execution-mode` is refused for it,
 since its mode is already recorded. A run 0.2.0 wrote shows `unrecorded`,
 and its adoption states the mode with `--execution-mode`.
 
-A dry run needs no credentials and takes the store's environment only:
+A dry run holds nothing to close, and is not resumed (below): adopting one
+only takes it off that list. It needs no credentials and takes the store's
+environment only:
 
 ```bash
 # A dry run that recorded its mode
@@ -111,11 +113,11 @@ quantforge --db data/market.sqlite store adopt-run --run-id qf-... \
   --execution-mode dry-run --yes
 ```
 
-A live run is adopted by the account that will close or resume it, so the
-credentials must be in hand and the base URL must reach the environment the
-store is bound to; without `--base-url` the default is the production
-endpoint, and the command is refused before any request. The example is a
-live run 0.2.0 wrote; for a live run that recorded its mode, leave out
+A live run is adopted by the account that will close it, so the credentials
+must be in hand and the base URL must reach the environment the store is
+bound to; without `--base-url` the default is the production endpoint, and
+the command is refused before any request. The example is a live run 0.2.0
+wrote; for a live run that recorded its mode, leave out
 `--execution-mode live`:
 
 ```bash
@@ -125,8 +127,33 @@ quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
   store adopt-run --run-id qf-... --execution-mode live --yes
 ```
 
-A run nobody adopts stays as it was: readable, listed, never resumed. New
+A run nobody adopts stays as it was: readable, listed, never closed. New
 runs start under the store's environment without any of this.
+
+**Close what a run of the built-in strategy still holds.** The releases up
+to 0.2.0 had a strategy built in, `sma_cross`, and this one has none: every
+strategy is written in Python and named by `--strategy`, and `--fast`,
+`--slow` and `--strategy-name` are unknown arguments. A run of that strategy
+keeps its record and, once it is adopted, is reported and closed as before.
+`--entry sma_cross` finds the latest one on a market and interval, and
+`--run-id` any one; look first, then confirm:
+
+```bash
+quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
+  monitor status --symbol BTCUSDT --entry sma_cross
+quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
+  trade close --symbol BTCUSDT --entry sma_cross
+quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
+  trade close --symbol BTCUSDT --entry sma_cross --yes
+```
+
+Nothing resumes it, adopted or not: no strategy is the one the run recorded,
+so `trade run --run-id` refuses it and leaves it as it was. Start a new run
+in its place. [`examples/crossover.py`](../examples/crossover.py) trades by
+the same rule: what was `--fast 20 --slow 50` is `--strategy
+examples/crossover.py --entry crossover.py:Crossover --params
+fast=20,slow=50`, in a Python that `--python` names
+([README](../README.md#-quickstart)).
 
 **From 0.2.0, re-sync every period that holds a forming candle.** 0.2.0
 stored the candle still forming at the end of each sync pass and resumed

@@ -5,12 +5,17 @@
 //! strategy lifecycle, determinism, and the errors.
 
 use quantforge::{
-    BacktestConfig, BacktestEngine, BacktestResult, BuiltInStrategyConfig, Candle, ClosedTrade,
-    EngineError, EquityPoint, ExchangeId, Interval, MarketId, Strategy, StrategyContext,
-    StrategyError, Symbol, TargetPosition, TimestampMs, validate_candles,
+    BacktestConfig, BacktestEngine, BacktestResult, Candle, ClosedTrade, EngineError, EquityPoint,
+    ExchangeId, Interval, MarketId, Strategy, StrategyContext, StrategyError, Symbol,
+    TargetPosition, TimestampMs, validate_candles,
 };
 use rust_decimal::Decimal;
 use std::str::FromStr;
+
+#[path = "../src/sdk/double.rs"]
+mod double;
+
+use double::OnBars;
 
 #[derive(Debug)]
 struct ScriptedStrategy {
@@ -76,23 +81,21 @@ fn ohlc_candle(index: i64, open: &str, close: &str) -> Candle {
     }
 }
 
-// Regression fixture for the full SMA-cross pipeline (fast=2, slow=3,
-// cash=10010, fee=10 bps). Prices are chosen so every division behind the
-// pinned values is exact in `Decimal` and each entry spends cash to
-// exactly zero, keeping the pinned trades, equity, return, and drawdown
-// hand-verifiable (the few rounded divisions only feed comparisons whose
-// outcome is unambiguous):
-// - closes rise: fast crosses above slow on bar 2, buy fills at bar 3
-//   open 100 (10010 / (100 * 1.001) = qty 100), equity peaks at 11000 on
-//   bar 5, then closes fall to 9900 on bar 7 (the 10% max drawdown) where
-//   fast drops below slow;
+// Regression fixture for a whole run (cash=10010, fee=10 bps), driven by
+// `two_trades`. Prices are chosen so every division behind the pinned
+// values is exact in `Decimal` and each entry spends cash to exactly zero,
+// keeping the pinned trades, equity, return, and drawdown hand-verifiable.
+// Counted from 0, as the times below are:
+// - closes rise: the strategy asks to be long on bar 2, the buy fills at
+//   bar 3 open 100 (10010 / (100 * 1.001) = qty 100), equity peaks at 11000
+//   on bar 5, then closes fall to 9900 on bar 7 (the 10% max drawdown),
+//   where it asks to be flat;
 // - the sell fills at bar 8 open 100.1 (cash 100 * 100.1 * 0.999 =
 //   9999.99, a fee-driven losing trade);
-// - bar 10 has fast == slow, which must produce no signal;
-// - fast crosses back above slow on bar 11, the buy fills at bar 12 open
-//   99.9 (9999.99 / (99.9 * 1.001) = qty 100), and the run ends long, so
+// - it asks to be long again on bar 11, the buy fills at bar 12 open 99.9
+//   (9999.99 / (99.9 * 1.001) = qty 100), and the run ends long, so
 //   close-out sells at the last close 110.11 (cash 10999.989).
-fn sma_cross_fixture() -> Vec<Candle> {
+fn pinned_fixture() -> Vec<Candle> {
     [
         ("96", "97"),
         ("97", "99"),
@@ -114,6 +117,12 @@ fn sma_cross_fixture() -> Vec<Candle> {
     .enumerate()
     .map(|(index, (open, close))| ohlc_candle(index as i64, open, close))
     .collect()
+}
+
+/// The strategy of the pinned fixture: long on its bars 2 and 11, flat on
+/// its bar 7, which `OnBars` counts from 1.
+fn two_trades() -> OnBars {
+    OnBars::new([3, 12], [8])
 }
 
 #[test]
@@ -239,9 +248,9 @@ fn a_config_is_refused_by_validate_exactly_as_a_run_refuses_it() {
 }
 
 #[test]
-fn backtest_sma_cross_on_fixed_fixture_reproduces_pinned_result() {
+fn a_backtest_of_the_fixed_fixture_reproduces_its_pinned_result() {
     let market = market();
-    let candles = sma_cross_fixture();
+    let candles = pinned_fixture();
     let report = validate_candles(&market, &candles);
     assert!(
         report.is_ok(),
@@ -250,15 +259,12 @@ fn backtest_sma_cross_on_fixed_fixture_reproduces_pinned_result() {
     );
 
     let run = || {
-        let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 2, slow: 3 }
-            .build()
-            .expect("strategy");
         BacktestEngine::new(BacktestConfig {
             initial_cash: dec("10010"),
             fee_bps: dec("10"),
             close_out_at_end: true,
         })
-        .run(&market, &candles, strategy.as_mut())
+        .run(&market, &candles, &mut two_trades())
         .expect("backtest")
     };
 
@@ -683,13 +689,10 @@ fn an_overflowing_equity_mark_is_an_error_not_a_panic() {
 // decimal's scale, so equal strings mean bit-identical results.
 #[test]
 fn the_same_inputs_give_bit_identical_results() {
-    let candles = sma_cross_fixture();
+    let candles = pinned_fixture();
     let run = || {
-        let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 2, slow: 3 }
-            .build()
-            .expect("strategy");
         engine("10000", "7", true)
-            .run(&market(), &candles, strategy.as_mut())
+            .run(&market(), &candles, &mut two_trades())
             .expect("backtest")
     };
 

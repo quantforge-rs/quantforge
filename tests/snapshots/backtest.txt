@@ -1,6 +1,6 @@
-Deterministic backtest over stored candles: the built-in strategy, or a Python strategy, run here in the interpreter --python names or on a --remote server
+Deterministic backtest of a Python strategy over stored candles, run here in the interpreter --python names or on a --remote server
 
-Usage: quantforge backtest [OPTIONS] --symbol <SYMBOL>
+Usage: quantforge backtest [OPTIONS] --symbol <SYMBOL> --strategy <STRATEGY>
        quantforge backtest [OPTIONS] <COMMAND>
 
 Commands:
@@ -12,18 +12,16 @@ Options:
       --interval <INTERVAL>    [default: 1m]
       --start <START>          
       --end <END>              
-      --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
-      --fast <FAST>            [default: 20]
-      --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
-      --slow <SLOW>            [default: 50]
       --cash <CASH>            [default: 10000]
-      --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
+      --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
+      --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
       --fee-bps <FEE_BPS>      [default: 10]
+      --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
   -h, --help                   Print help
 
 Python strategy:
-      --strategy <STRATEGY>  Python strategy to run in place of the built-in one: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs here, in the interpreter --python names, or on --remote
-      --entry <ENTRY>        The strategy's file and class, as in sma_cross.py:SmaCross, for a --strategy without a quantforge.toml
+      --strategy <STRATEGY>  Python strategy to run: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs here, in the interpreter --python names, or on --remote
+      --entry <ENTRY>        The strategy's file and class, as in strategy.py:MyStrategy, for a --strategy without a quantforge.toml
       --params <PARAMS>      The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml
       --python <PATH>        Python interpreter that runs the --strategy here, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python; a run on --remote takes none [env: QF_PYTHON=]
 

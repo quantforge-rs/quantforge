@@ -5,8 +5,8 @@ ones that were there before.
 - `tests/fixtures/storage_identity_cases.json`: every product line as a
   store names it, and decimal texts a store gives back unchanged, written
   by a model that is not the engine.
-- `tests/fixtures/golden/`: the frozen day of Spot candles and what the
-  engine's SMA cross made of them.
+- `tests/fixtures/golden/`: the frozen day of Spot candles and what an SMA
+  cross in Rust made of them.
 - `tests/fixtures/strategy_cases.json`: the candles of the strategy
   boundary's shared cases.
 

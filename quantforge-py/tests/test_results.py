@@ -64,9 +64,9 @@ def link(name: str, raw: bytes, **changed) -> dict:
     return listed
 
 
-def listing(trades="trades.sma_cross", equity="equity.sma_cross", metrics="metrics.sma_cross"):
-    """A job's result as its route answers it: the pinned SMA-cross run's,
-    unless a case is given in the place of one of its files."""
+def listing(trades="trades.pinned_run", equity="equity.pinned_run", metrics="metrics.pinned_run"):
+    """A job's result as its route answers it: the pinned run's, unless a
+    case is given in the place of one of its files."""
     return {
         "job_id": JOB,
         "format": 1,
@@ -92,9 +92,9 @@ class Serving(StandIn):
         self.says("GET", f"{prefix}/v1/backtests/{JOB}", (200, written(state=SUCCEEDED)))
         self.says("GET", f"{prefix}{RESULT}", (200, listing(**cases) if listed is None else listed))
         for name, case in {
-            "trades": cases.get("trades", "trades.sma_cross"),
-            "equity": cases.get("equity", "equity.sma_cross"),
-            "metrics": cases.get("metrics", "metrics.sma_cross"),
+            "trades": cases.get("trades", "trades.pinned_run"),
+            "equity": cases.get("equity", "equity.pinned_run"),
+            "metrics": cases.get("metrics", "metrics.pinned_run"),
         }.items():
             self.holds(name, file(case))
 
@@ -241,7 +241,7 @@ def test_a_result_is_asked_for_once_and_gives_its_metrics_without_another_reques
         "max_drawdown_pct",
         "trade_count",
     ]
-    written = CASES["metrics.sma_cross"]["metrics"]
+    written = CASES["metrics.pinned_run"]["metrics"]
     assert metrics == {
         "initial_cash": Decimal("10010"),
         "final_equity": Decimal("10999.989"),
@@ -291,11 +291,11 @@ def test_a_result_lists_its_three_files_each_by_its_hash_and_its_size(server, re
     assert type(files) is tuple and files is result.files
     assert [type(each) for each in files] == [qf.ResultFile] * 3
     assert [(each.name, each.media_type) for each in files] == list(MEDIA.items())
-    for each, case in zip(files, ("metrics.sma_cross", "trades.sma_cross", "equity.sma_cross")):
+    for each, case in zip(files, ("metrics.pinned_run", "trades.pinned_run", "equity.pinned_run")):
         assert (each.hash, each.size_bytes) == (CASES[case]["hash"], CASES[case]["size_bytes"])
         assert each.hash == named(file(case))
     metrics, trades, _ = files
-    assert repr(trades) == f"<ResultFile trades {CASES['trades.sma_cross']['hash']} of 1882 bytes>"
+    assert repr(trades) == f"<ResultFile trades {CASES['trades.pinned_run']['hash']} of 1882 bytes>"
     # A value: equal by its fields, never built, changed, copied or a key.
     again = server.job.result().files
     assert again == files and again[0] is not metrics and metrics != trades
@@ -380,7 +380,7 @@ def test_each_table_is_downloaded_when_it_is_first_asked_for_and_kept(server):
 
 
 def test_a_table_two_callers_ask_for_at_once_is_downloaded_once_and_given_to_both(server):
-    held = Held(server, "equity", file("equity.sma_cross"))
+    held = Held(server, "equity", file("equity.pinned_run"))
     result = server.job.result()
     (one, other), waited, asked_again = together(result, held)
     # The second came for the table's turn while the first was downloading
@@ -390,7 +390,7 @@ def test_a_table_two_callers_ask_for_at_once_is_downloaded_once_and_given_to_bot
     assert type(one) is type(other) is qf.BacktestResult and one == other
     assert len(one.equity_curve) == 15
     # As were three of them.
-    held = Held(server, "equity", file("equity.sma_cross"))
+    held = Held(server, "equity", file("equity.pinned_run"))
     result = server.job.result()
     results, waited, asked_again = together(result, held, count=3)
     assert waited and not asked_again and results[0] == results[1] == results[2]
@@ -398,7 +398,7 @@ def test_a_table_two_callers_ask_for_at_once_is_downloaded_once_and_given_to_bot
 
 
 def test_a_table_whose_download_failed_is_asked_for_again_by_the_caller_that_waited(server):
-    equity = file("equity.sma_cross")
+    equity = file("equity.pinned_run")
     altered = bytes([equity[0] ^ 1]) + equity[1:]
     held = Held(server, "equity", altered, equity)
     result = server.job.result()
@@ -418,7 +418,7 @@ def test_a_table_whose_download_failed_is_asked_for_again_by_the_caller_that_wai
 
 
 def test_a_table_that_is_being_downloaded_holds_up_no_caller_of_the_other(server):
-    held = Held(server, "equity", file("equity.sma_cross"))
+    held = Held(server, "equity", file("equity.pinned_run"))
     result = server.job.result()
     given = {}
     curve = threading.Thread(
@@ -477,19 +477,19 @@ def test_a_result_is_the_engines_own_with_every_amount_exact(server, as_given):
     whole = server.job.result().to_backtest_result()
     given = as_given(whole)
     # Its fields are the metrics, digit for digit.
-    assert {name: given[name] for name in CASES["metrics.sma_cross"]["metrics"]} == CASES[
-        "metrics.sma_cross"
+    assert {name: given[name] for name in CASES["metrics.pinned_run"]["metrics"]} == CASES[
+        "metrics.pinned_run"
     ]["metrics"]
     # Its trades are the rows of the file, each amount with the digits the
     # file holds, and no order of a backtest reached a venue.
-    rows = CASES["trades.sma_cross"]["rows"]
+    rows = CASES["trades.pinned_run"]["rows"]
     assert given["trades"] == [
         {**row, "entry_order_id": None, "exit_order_id": None} for row in rows
     ]
     assert [type(trade) for trade in whole.trades] == [qf.ClosedTrade] * 2
     assert whole.trades[0].symbol == qf.Symbol("BTCUSDT")
     # And its curve the rows of the other.
-    assert given["equity_curve"] == CASES["equity.sma_cross"]["rows"]
+    assert given["equity_curve"] == CASES["equity.pinned_run"]["rows"]
     assert [type(point) for point in whole.equity_curve] == [qf.EquityPoint] * 15
     assert whole.trade_count == len(whole.trades) == 2
 
@@ -648,7 +648,7 @@ def test_the_result_formats_shared_cases_are_read_by_the_package_as_the_engine_r
 
 
 def test_what_is_no_file_of_the_result_format_is_refused_in_the_engines_words():
-    trades, equity = file("trades.sma_cross"), file("equity.sma_cross")
+    trades, equity = file("trades.pinned_run"), file("equity.pinned_run")
     for read, raw, said in [
         (_native._result_trades, b"", "it does not start with the trades schema"),
         (_native._result_trades, equity, "it does not start with the trades schema"),
@@ -786,7 +786,7 @@ UNREADABLE = (
             with_metric("final_equity", "10999.98900"),
             f"job {JOB}'s metrics are not the ones its metrics.json holds: written as that file they "
             f"are {len(REWRITTEN)} bytes hashing to {named(REWRITTEN)}, and the file is listed as 117 "
-            f"bytes hashing to {CASES['metrics.sma_cross']['hash']}",
+            f"bytes hashing to {CASES['metrics.pinned_run']['hash']}",
         ),
     ]
     + [
@@ -871,8 +871,8 @@ def chunked(raw: bytes) -> bytes:
 
 
 def test_a_file_is_held_to_the_size_and_the_hash_its_job_lists_before_it_is_read(server):
-    trades = file("trades.sma_cross")
-    listed = CASES["trades.sma_cross"]
+    trades = file("trades.pinned_run")
+    listed = CASES["trades.pinned_run"]
     target = f"{RESULT}/trades.arrow"
     lists = f"job {JOB}'s result lists its trades file as 1882 bytes hashing to {listed['hash']}"
     altered = bytes([trades[0] ^ 1]) + trades[1:]
@@ -884,8 +884,8 @@ def test_a_file_is_held_to_the_size_and_the_hash_its_job_lists_before_it_is_read
         (b"", f"it is 0 bytes hashing to {named(b'')}, and {lists}"),
         # Another table of the job, which is a file of the result format.
         (
-            file("equity.sma_cross"),
-            f"it is 1178 bytes hashing to {CASES['equity.sma_cross']['hash']}, and {lists}",
+            file("equity.pinned_run"),
+            f"it is 1178 bytes hashing to {CASES['equity.pinned_run']['hash']}, and {lists}",
         ),
     ]:
         server.holds("trades", raw)
@@ -903,7 +903,7 @@ def test_a_file_is_held_to_the_size_and_the_hash_its_job_lists_before_it_is_read
 
 
 def test_a_file_longer_than_its_job_lists_is_not_read(server):
-    trades = file("trades.sma_cross")
+    trades = file("trades.pinned_run")
     target = f"{RESULT}/trades.arrow"
     said = (
         f"the server at {server.url}/ answered GET {target} with more than the 1882 bytes job "
@@ -942,7 +942,7 @@ def test_a_file_longer_than_its_job_lists_is_not_read(server):
 
 
 def test_a_file_that_was_cut_short_did_not_come_whole_and_is_asked_for_again(server):
-    trades = file("trades.sma_cross")
+    trades = file("trades.pinned_run")
     target = f"{RESULT}/trades.arrow"
     head = b"HTTP/1.1 200 OK\r\nContent-Length: 1882\r\n\r\n"
     result = server.job.result()
@@ -962,7 +962,7 @@ def test_a_file_that_was_cut_short_did_not_come_whole_and_is_asked_for_again(ser
 def test_a_file_that_is_not_what_the_result_format_writes_is_refused_though_its_hash_is_listed(
     server,
 ):
-    trades = file("trades.sma_cross")
+    trades = file("trades.pinned_run")
     # Bytes after the file's end, under the hash of all of them: what a
     # reader of Arrow would take, and the result format does not write.
     padded = trades + b"\0" * 8
@@ -974,7 +974,7 @@ def test_a_file_that_is_not_what_the_result_format_writes_is_refused_though_its_
             "file its contents are written as)",
         ),
         (
-            file("equity.sma_cross"),
+            file("equity.pinned_run"),
             "trades",
             "it is not what the result format writes (not a format 1 trades file: it does not "
             "start with the trades schema)",
@@ -1003,7 +1003,7 @@ def test_a_file_that_is_not_what_the_result_format_writes_is_refused_though_its_
         result = server.job.result()
         error = raised(qf.RemoteError, result.to_backtest_result)
         assert str(error) == unread(server, why, f"{RESULT}/{FILES[name]}"), name
-        server.holds(name, file(f"{name}.sma_cross"))
+        server.holds(name, file(f"{name}.pinned_run"))
 
 
 def test_a_symbol_that_is_not_in_its_canonical_form_is_no_symbol_of_a_result():
@@ -1011,7 +1011,7 @@ def test_a_symbol_that_is_not_in_its_canonical_form_is_no_symbol_of_a_result():
     # written otherwise: in lower case, and with a space before them. Each
     # is a table the result format writes as readily, byte for byte, and no
     # symbol the engine writes.
-    pinned = file("trades.sma_cross")
+    pinned = file("trades.pinned_run")
     assert pinned.count(b"BTCUSDTBTCUSDT") == 1 and pinned.count(b"BTCUSDT") == 2
     for symbols, row, symbol in [
         (b"btcusdtBTCUSDT", 0, "btcusdt"),
@@ -1057,6 +1057,6 @@ def test_what_a_server_refuses_a_file_with_is_raised_in_its_words_and_asked_agai
         "the server's store could not answer in time; retry later",
         {"Retry-After": "0"},
     )
-    server.says("GET", f"{RESULT}/trades.arrow", busy, busy, (200, file("trades.sma_cross"), {}))
+    server.says("GET", f"{RESULT}/trades.arrow", busy, busy, (200, file("trades.pinned_run"), {}))
     assert len(result.to_backtest_result().trades) == 2
     assert server.fetched.count("/trades.arrow") == 4

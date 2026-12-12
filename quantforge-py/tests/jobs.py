@@ -14,6 +14,8 @@ Arrow files of a result read back as text (docs/python-worker.md).
 - **A run by the command line itself** (`here`) is the same binary's
   `backtest --strategy`, in the place's directory on the place's store,
   its worker this interpreter, with a scratch directory of the test's own.
+- **The strategy of the pages** is `examples/crossover.py`, as the README's
+  quickstart shows it (`example`).
 - **A bundle** is its files' canonical tar, as the bundle spec gives it,
   named by its SHA-256.
 - **A result's files** are read by a reader of Arrow's published layout,
@@ -28,6 +30,7 @@ import contextlib
 import csv
 import hashlib
 import http.client
+import importlib.util
 import json
 import os
 import pathlib
@@ -43,6 +46,12 @@ import time
 import stores
 
 GOLDEN = stores.REPOSITORY / "tests" / "fixtures" / "golden"
+
+# The strategy of the README's quickstart, which the pages under `docs/`
+# submit and run as well: the goldens' rule under a name of its own, so that
+# it makes their trades (`test_quickstart.py`).
+EXAMPLE = stores.REPOSITORY / "examples" / "crossover.py"
+EXAMPLE_ENTRY = "crossover.py:Crossover"
 
 # How long a step may take before a test fails instead of waiting for good.
 PATIENCE = 60
@@ -92,6 +101,20 @@ def golden() -> dict:
     """What the Rust SMA cross made of the frozen day: `sma_cross.json`."""
     with open(GOLDEN / "sma_cross.json", encoding="utf-8") as file:
         return json.load(file)
+
+
+def example() -> type:
+    """The class of `EXAMPLE`, from its file: imported by its path, under
+    no name another import could find, and with no bytecode written beside
+    it."""
+    spec = importlib.util.spec_from_file_location("the_example", EXAMPLE)
+    module = importlib.util.module_from_spec(spec)
+    written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = written
+    return module.Crossover
 
 
 def golden_report(strategy: str) -> list[str]:

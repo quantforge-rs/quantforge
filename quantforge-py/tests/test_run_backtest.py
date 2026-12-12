@@ -659,7 +659,7 @@ def test_the_arguments_are_checked_in_the_order_written_and_then_the_engines_ref
     four, config, market, refused
 ):
     futures = qf.MarketId(FUTURES[0], "BTCUSDT", "1m")
-    wrong = dict(candles=5, strategy="sma_cross", config={}, market="binance_spot")
+    wrong = dict(candles=5, strategy="Notes", config={}, market="binance_spot")
     right = dict(candles=[], strategy=Notes(), config=config, market=futures)
     # With every argument of the wrong type, each is refused in its turn as
     # the ones before it are put right.
