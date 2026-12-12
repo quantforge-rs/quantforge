@@ -141,6 +141,12 @@ impl<'a> LiveTradeEngine<'a> {
     /// record first. A run that is refused before it is created or taken
     /// up, by a resume check, is left as it was.
     ///
+    /// An entry size the market's rules refuse is the run's failure too. A
+    /// run that holds nothing is refused one right after it reads the
+    /// rules, before any other request; any other run, at its next entry.
+    /// Every order meets the rules as they stand, kept a while by the
+    /// connector, and is fitted to them before it is sent.
+    ///
     /// A run that stops, by its interrupts or after `cfg.max_loops` polls,
     /// is recorded as stopped. Where the store does not take that record,
     /// its refusal is the run's failure, and the run ends as a failed run
@@ -231,8 +237,16 @@ impl<'a> LiveTradeEngine<'a> {
         }
     }
 
-    /// The run from its first request on: the market's rules, then the
-    /// loop. A failure here, the rules' among them, is the run's.
+    /// The run from its first request on: the market's rules, read afresh
+    /// past any copy the connector keeps, then the loop. A failure here,
+    /// the rules' among them, is the run's.
+    ///
+    /// A run that holds nothing enters next, so its entry size is held to
+    /// the rules before it asks for anything else: one they refuse fails
+    /// the run now, naming the rule and the smallest size the market takes,
+    /// and not at the bar it would first have entered on. A run that holds
+    /// a position meets the check at its next entry, so that the rules
+    /// never keep it from selling what it holds.
     async fn run_from_rules(
         &self,
         cfg: &LiveTradeConfig,
@@ -242,7 +256,7 @@ impl<'a> LiveTradeEngine<'a> {
     ) -> Result<(), EngineError> {
         let rules = self
             .market_data
-            .fetch_symbol_rules(&cfg.market.symbol)
+            .refresh_symbol_rules(&cfg.market.symbol)
             .await?;
         if rules.effective_market_step_size().is_none() {
             warn!(
@@ -256,7 +270,9 @@ impl<'a> LiveTradeEngine<'a> {
                 "exchange reported no min-notional rule; the notional pre-trade check is disabled"
             );
         }
-        self.run_inner(cfg, &rules, run_state, strategy, summary)
-            .await
+        if !run_state.position.is_open() {
+            execution::entry_size(&rules, cfg.quote_order_qty)?;
+        }
+        self.run_inner(cfg, run_state, strategy, summary).await
     }
 }

@@ -1,6 +1,7 @@
 //! Order execution: the dry-run vs live branch, exchange interaction,
 //! exchange-rule gates, and the journal/position writes that follow a
-//! filled order.
+//! filled order. Every amount an order carries is fitted to the market's
+//! rules ([`SymbolRules`]) before it is sent or simulated.
 
 use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
@@ -8,7 +9,6 @@ use crate::EngineError;
 use crate::{
     BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, MarketOrderRequest,
     PositionState, RunStatus, Side, SymbolRules, TargetPosition, VenueOrderId, now_utc_ms,
-    round_down_to_step,
 };
 use rust_decimal::Decimal;
 use tracing::{info, warn};
@@ -18,28 +18,33 @@ impl<'a> LiveTradeEngine<'a> {
     pub(super) async fn execute_target(
         &self,
         cfg: &LiveTradeConfig,
-        rules: &SymbolRules,
         run_state: &mut BotRunState,
         target: TargetPosition,
         reference_bar: &Candle,
         summary: &mut LiveTradeSummary,
     ) -> Result<(), EngineError> {
-        // The min-notional entry check runs for BOTH execution modes, so a
-        // clean dry run implies the same notional validation a live entry
-        // performs. Exit-side quantity checks (balance, min/max lot rules)
-        // depend on live balances and still run only in live mode.
-        if target == TargetPosition::LongAllIn {
-            ensure_entry_notional(rules, cfg.quote_order_qty)?;
-        }
+        // The rules as they stand for this order: the connector keeps them
+        // a while and reads them again once they are old, so a long run
+        // meets a market's changed rules without a request per order.
+        let rules = self
+            .market_data
+            .fetch_symbol_rules(&cfg.market.symbol)
+            .await?;
+        let rules = &rules;
+        // The entry size is held to the minimum notional in BOTH execution
+        // modes, so a clean dry run implies the same notional validation a
+        // live entry performs. Exit-side quantity checks (balance, min/max
+        // lot rules) depend on live balances and still run only in live
+        // mode.
+        let quote_order_qty = match target {
+            TargetPosition::LongAllIn => entry_size(rules, cfg.quote_order_qty)?,
+            TargetPosition::Flat => cfg.quote_order_qty,
+        };
 
         let order = match cfg.execution_mode {
-            ExecutionMode::DryRun => synthetic_market_order(
-                rules,
-                run_state,
-                target,
-                cfg.quote_order_qty,
-                reference_bar,
-            )?,
+            ExecutionMode::DryRun => {
+                synthetic_market_order(rules, run_state, target, quote_order_qty, reference_bar)?
+            }
             ExecutionMode::Live => {
                 let venue = self.signed.ok_or_else(|| {
                     EngineError::InvalidConfig("live mode requires a trading venue".to_string())
@@ -52,7 +57,7 @@ impl<'a> LiveTradeEngine<'a> {
                                 symbol: cfg.market.symbol.clone(),
                                 side: Side::Buy,
                                 quantity: None,
-                                quote_order_qty: Some(cfg.quote_order_qty),
+                                quote_order_qty: Some(quote_order_qty),
                                 new_client_order_id: Some(new_client_order_id(
                                     "entry",
                                     &run_state.run_id,
@@ -68,31 +73,11 @@ impl<'a> LiveTradeEngine<'a> {
                             .map(|balance| balance.free)
                             .unwrap_or(Decimal::ZERO);
 
-                        let requested_qty = free_base_qty.min(run_state.position.qty);
-                        let requested_qty = maybe_round_qty(requested_qty, rules);
-
-                        if requested_qty <= Decimal::ZERO {
-                            warn!(
-                                requested_qty = %requested_qty,
-                                run_position_qty = %run_state.position.qty,
-                                "ignoring flat target because no sellable quantity remained"
-                            );
+                        let held = free_base_qty.min(run_state.position.qty);
+                        let Some(requested_qty) = exit_size(rules, held, run_state.position.qty)?
+                        else {
                             return Ok(());
-                        }
-                        if let Some(min_qty) = sell_qty_below_market_min(requested_qty, rules) {
-                            warn!(
-                                requested_qty = %requested_qty,
-                                min_qty = %min_qty,
-                                "ignoring flat target: quantity is below the exchange minimum \
-                                 (dust); the exchange would reject the sell"
-                            );
-                            return Ok(());
-                        }
-                        if let Some(max_qty) = sell_qty_above_market_max(requested_qty, rules) {
-                            return Err(EngineError::InvalidState(format!(
-                                "sell quantity {requested_qty} exceeds exchange maximum {max_qty}"
-                            )));
-                        }
+                        };
 
                         venue
                             .trading
@@ -213,7 +198,11 @@ impl<'a> LiveTradeEngine<'a> {
                 // instead of writing a closed-trade row with fabricated PnL.
                 let position_before = run_state.position.clone();
                 let remaining_qty = (position_before.qty - closed_qty).max(Decimal::ZERO);
-                if remaining_qty > Decimal::ZERO && !is_dust_remnant(remaining_qty, rules) {
+                // A remnant too small to sell is dust: kept as an open
+                // position it would wedge the run, whose exits skip it as
+                // unsellable while its entries are no-ops on a position
+                // that reads as open.
+                if remaining_qty > Decimal::ZERO && !rules.is_dust(remaining_qty) {
                     run_state.position.qty = remaining_qty;
                 } else {
                     if remaining_qty > Decimal::ZERO {
@@ -278,49 +267,53 @@ fn id_text(id: &Option<VenueOrderId>) -> &str {
     id.as_ref().map_or("none", |id| id.as_str())
 }
 
-fn maybe_round_qty(qty: Decimal, rules: &SymbolRules) -> Decimal {
-    if let Some(step_size) = rules.effective_market_step_size() {
-        round_down_to_step(qty, step_size)
-    } else {
-        qty
-    }
+/// The quote amount an entry spends: `quote_order_qty`, refused where the
+/// market's minimum notional is more. The refusal is the run's
+/// configuration's, and names the rule and the smallest entry size the
+/// market takes.
+pub(super) fn entry_size(
+    rules: &SymbolRules,
+    quote_order_qty: Decimal,
+) -> Result<Decimal, EngineError> {
+    rules
+        .market_quote(quote_order_qty)
+        .map_err(|breach| EngineError::InvalidConfig(breach.worded("quote_order_qty")))
 }
 
-fn ensure_entry_notional(rules: &SymbolRules, quote_order_qty: Decimal) -> Result<(), EngineError> {
-    if let Some(min_notional) = rules.min_notional {
-        if quote_order_qty < min_notional {
-            return Err(EngineError::InvalidConfig(format!(
-                "quote_order_qty {quote_order_qty} is below exchange min_notional {min_notional}"
-            )));
+/// The quantity an exit sells of the `held` base asset: floored onto the
+/// market-order step and held to its limits. `None`, with a warning, where
+/// nothing is left to sell or only dust the exchange would refuse; an
+/// error where it is more than one market order may sell.
+fn exit_size(
+    rules: &SymbolRules,
+    held: Decimal,
+    position_qty: Decimal,
+) -> Result<Option<Decimal>, EngineError> {
+    match rules.market_quantity(held) {
+        Ok(qty) if qty > Decimal::ZERO => Ok(Some(qty)),
+        Err(breach) if breach.is_too_large() => Err(EngineError::InvalidState(format!(
+            "the exit breaks the market's rules: {}",
+            breach.worded("sell quantity")
+        ))),
+        Err(breach) if !breach.rounded.is_zero() => {
+            warn!(
+                requested_qty = %breach.rounded,
+                rule = %breach.rule,
+                min_qty = %breach.limit,
+                "ignoring flat target: quantity is below the exchange minimum (dust); the \
+                 exchange would reject the sell"
+            );
+            Ok(None)
+        }
+        _ => {
+            warn!(
+                requested_qty = %Decimal::ZERO,
+                run_position_qty = %position_qty,
+                "ignoring flat target because no sellable quantity remained"
+            );
+            Ok(None)
         }
     }
-    Ok(())
-}
-
-/// Returns the exchange market-order minimum when `qty` is below it.
-fn sell_qty_below_market_min(qty: Decimal, rules: &SymbolRules) -> Option<Decimal> {
-    rules
-        .effective_market_min_qty()
-        .filter(|min_qty| qty < *min_qty)
-}
-
-/// Returns the exchange market-order maximum when `qty` exceeds it.
-fn sell_qty_above_market_max(qty: Decimal, rules: &SymbolRules) -> Option<Decimal> {
-    rules
-        .effective_market_max_qty()
-        .filter(|max_qty| qty > *max_qty)
-}
-
-/// A position remnant is dust when it cannot be sold: it rounds to zero at
-/// the exchange step size or falls below the market minimum quantity.
-/// Keeping dust as an open position wedges the run — exits skip it as
-/// unsellable while entries are no-ops because the position reads as open.
-fn is_dust_remnant(qty: Decimal, rules: &SymbolRules) -> bool {
-    if qty <= Decimal::ZERO {
-        return false;
-    }
-    let tradeable = maybe_round_qty(qty, rules);
-    tradeable <= Decimal::ZERO || sell_qty_below_market_min(tradeable, rules).is_some()
 }
 
 fn synthetic_market_order(
@@ -335,22 +328,29 @@ fn synthetic_market_order(
         TargetPosition::Flat => Side::Sell,
     };
 
-    let (requested_qty, requested_quote_qty, executed_qty, cumulative_quote_qty) = match target {
+    // A simulated fill is sized as the exchange sizes one: what the quote
+    // buys at the reference close, or what is held, floored onto the
+    // market-order step.
+    let (requested_qty, requested_quote_qty, executed_qty) = match target {
         TargetPosition::LongAllIn => {
             if reference_bar.close <= Decimal::ZERO {
                 return Err(EngineError::InvalidState(
                     "cannot simulate market buy with non-positive reference price".to_string(),
                 ));
             }
-            let raw_qty = quote_order_qty / reference_bar.close;
-            let qty = maybe_round_qty(raw_qty, rules);
-            (None, Some(quote_order_qty), qty, qty * reference_bar.close)
+            let qty = rules
+                .quantity_bought(quote_order_qty, reference_bar.close)
+                .ok_or(EngineError::Overflow("a dry-run fill's quantity"))?;
+            (None, Some(quote_order_qty), qty)
         }
         TargetPosition::Flat => {
-            let qty = maybe_round_qty(run_state.position.qty, rules);
-            (Some(qty), None, qty, qty * reference_bar.close)
+            let qty = rules.round_market_quantity(run_state.position.qty);
+            (Some(qty), None, qty)
         }
     };
+    let cumulative_quote_qty = executed_qty
+        .checked_mul(reference_bar.close)
+        .ok_or(EngineError::Overflow("a dry-run fill's notional"))?;
 
     Ok(ExchangeOrder {
         symbol: run_state.market.symbol.clone(),

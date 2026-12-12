@@ -36,8 +36,9 @@
 //!   its timestamp fails as [`crate::ExchangeErrorKind::ClockSkew`], so a
 //!   caller can resynchronize.
 //! - **Symbol rules** report positive limits, an exchange's "no limit" as
-//!   absent rather than zero, minimums no larger than maximums, and a
-//!   quantity step and a price tick.
+//!   absent rather than zero, minimums no larger than maximums, a quantity
+//!   step and a price tick, and limits that leave a market order a quantity
+//!   to send.
 //! - **Market orders** come back filled, reporting the executed quantity,
 //!   the quote amount, every fill with its trade id, both order ids, and
 //!   the transaction time. A filled order reads back by either id, is never
@@ -46,7 +47,8 @@
 //!   account's trades, and the base balance moves by exactly the filled
 //!   quantity net of base-asset fees. A quantity rounded down to the step
 //!   and above the minimums is accepted; an order that breaks the rules
-//!   fails as [`crate::ExchangeErrorKind::RuleViolation`].
+//!   fails as [`crate::ExchangeErrorKind::RuleViolation`], and is one that
+//!   [`crate::SymbolRules`] refuses before it is sent.
 //! - **Errors** carry the [`crate::ExchangeErrorKind`] every exchange
 //!   shares: unknown symbols and orders, a short balance, rejected
 //!   credentials, clock skew, rate limits, an exchange refusing work, an

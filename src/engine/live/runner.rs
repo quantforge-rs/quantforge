@@ -9,16 +9,13 @@ use super::state::current_target;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::engine::data_sync::sync_market_range;
-use crate::{
-    BotRunState, Candle, CandleQuery, RunStatus, Strategy, StrategyContext, SymbolRules, now_utc_ms,
-};
+use crate::{BotRunState, Candle, CandleQuery, RunStatus, Strategy, StrategyContext, now_utc_ms};
 use rust_decimal::Decimal;
 
 impl<'a> LiveTradeEngine<'a> {
     pub(super) async fn run_inner(
         &self,
         cfg: &LiveTradeConfig,
-        rules: &SymbolRules,
         run_state: &mut BotRunState,
         strategy: &mut dyn Strategy,
         summary: &mut LiveTradeSummary,
@@ -101,7 +98,6 @@ impl<'a> LiveTradeEngine<'a> {
                 if let Some(reference_bar) = closed_bootstrap.last() {
                     self.execute_target(
                         cfg,
-                        rules,
                         run_state,
                         last_bootstrap_target,
                         reference_bar,
@@ -168,7 +164,7 @@ impl<'a> LiveTradeEngine<'a> {
                     .unwrap_or_else(|| current_target(&run_state.position));
 
                 if desired != current_target(&run_state.position) {
-                    self.execute_target(cfg, rules, run_state, desired, &candle, summary)
+                    self.execute_target(cfg, run_state, desired, &candle, summary)
                         .await?;
                 }
 

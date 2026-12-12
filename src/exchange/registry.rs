@@ -6,6 +6,7 @@
 
 use super::ApiCredentials;
 use super::binance;
+use super::cache::{RULES_TTL, RulesCache};
 use crate::ports::{
     AccountConnector, ExchangeError, MarketDataConnector, SignedConnectors, TradingConnector,
 };
@@ -119,7 +120,8 @@ pub fn factory(exchange: ExchangeId) -> Option<ConnectorFactory> {
 }
 
 /// Builds `exchange`'s connectors from `config`, or refuses a line whose
-/// adapter is still to come.
+/// adapter is still to come. Its market data keeps the symbol rules it
+/// reads for [`RULES_TTL`], whichever exchange it is.
 pub fn connect(
     exchange: ExchangeId,
     config: ConnectorConfig,
@@ -131,7 +133,9 @@ pub fn connect(
             exchange.category()
         ),
     })?;
-    factory(config)
+    let mut connectors = factory(config)?;
+    connectors.market_data = Arc::new(RulesCache::new(connectors.market_data, RULES_TTL));
+    Ok(connectors)
 }
 
 #[cfg(test)]

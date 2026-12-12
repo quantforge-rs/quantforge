@@ -53,6 +53,8 @@ fn rules() -> SymbolRules {
         market_step_size: Some(Decimal::from_str("0.001").expect("decimal")),
         min_notional: Some(Decimal::from(10)),
         tick_size: Some(Decimal::from_str("0.01").expect("decimal")),
+        min_price: Some(Decimal::from_str("0.01").expect("decimal")),
+        max_price: None,
     }
 }
 
@@ -118,7 +120,8 @@ test_exchange!(
     ScriptedVenue,
     FaultingVenue,
     FillingVenue,
-    NoRules
+    NoRules,
+    ReadRules
 );
 
 /// The signed connectors a fake venue provides, both halves from one value.
@@ -2066,6 +2069,240 @@ async fn a_run_whose_rules_cannot_be_read_has_failed_and_holds_what_it_held() {
     assert_eq!(
         (state.status, state.position),
         (RunStatus::Failed, PositionState::flat())
+    );
+}
+
+// ── The market's rules, as the connector reports them ────────────────
+//
+// A run reads the market's rules afresh as its first request, past any
+// copy its connector keeps, and where it holds nothing holds its entry
+// size to them at once: one below the minimum notional fails the run
+// before it asks for a bar, reads the account or sends an order, in either
+// mode. Every order then meets the rules as the connector reports them at
+// the time, and is fitted to them before it is sent.
+
+/// Market data serving `first` as the market's rules at the run's first
+/// read and `then` at every read after it, each read noted as the refresh
+/// or the plain read it was.
+struct ReadRules {
+    scripted: ScriptedMarketData,
+    first: SymbolRules,
+    then: SymbolRules,
+    reads: Mutex<Vec<&'static str>>,
+}
+
+impl ReadRules {
+    fn new(batches: Vec<Vec<Candle>>, first: SymbolRules, then: SymbolRules) -> Self {
+        Self {
+            scripted: ScriptedMarketData::new(batches),
+            first,
+            then,
+            reads: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn reads(&self) -> Vec<&'static str> {
+        self.reads.lock().expect("lock").clone()
+    }
+
+    fn read(&self, how: &'static str) -> SymbolRules {
+        let mut reads = self.reads.lock().expect("lock");
+        reads.push(how);
+        if reads.len() == 1 {
+            self.first.clone()
+        } else {
+            self.then.clone()
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl MarketDataConnector for ReadRules {
+    async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        self.scripted.fetch_klines(request).await
+    }
+
+    async fn fetch_symbol_rules(&self, _symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        Ok(self.read("fetch"))
+    }
+
+    async fn refresh_symbol_rules(&self, _symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        Ok(self.read("refresh"))
+    }
+
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        unreachable!("the trade engine never reads the server time")
+    }
+}
+
+/// BTCUSDT's rules as the Spot testnet reports them: a quantity step of
+/// 0.00001, written to eight places, that market orders share.
+fn testnet_rules() -> SymbolRules {
+    SymbolRules {
+        min_qty: Some(decimal("0.00001000")),
+        max_qty: Some(decimal("9000.00000000")),
+        step_size: Some(decimal("0.00001000")),
+        market_min_qty: None,
+        market_max_qty: Some(decimal("133.97193096")),
+        market_step_size: None,
+        min_notional: Some(decimal("5.00000000")),
+        tick_size: Some(decimal("0.01000000")),
+        min_price: Some(decimal("0.01000000")),
+        max_price: Some(decimal("1000000.00000000")),
+        ..rules()
+    }
+}
+
+#[tokio::test]
+async fn an_entry_size_below_the_minimum_notional_fails_a_new_run_before_any_other_request() {
+    for mode in [ExecutionMode::DryRun, ExecutionMode::Live] {
+        let tempdir = tempdir().expect("tempdir");
+        let store = sqlite_store(&tempdir);
+        // A bar is there to be asked for, and stays there.
+        let (_, _, poll_bar) = timeline(Decimal::from(10_000));
+        let source = ScriptedMarketData::new(vec![vec![poll_bar]]);
+        let venue = RefusingVenue;
+        let run_id = format!("run-small-{}", mode.as_str());
+        let mut cfg = engine_config(mode, &run_id);
+        cfg.quote_order_qty = decimal("9.99");
+        let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+
+        let error = run(&engine, &cfg, enters()).await.expect_err("refused");
+        assert!(matches!(error, EngineError::InvalidConfig(_)), "{error}");
+        assert_eq!(
+            error.to_string(),
+            "invalid configuration: quote_order_qty 9.99 is below BTCUSDT's minimum notional \
+             of 10 (min_notional); the nearest valid quote_order_qty is 10"
+        );
+        assert_eq!(
+            source.batches.lock().expect("lock").len(),
+            1,
+            "{mode:?}: a bar was asked for"
+        );
+
+        let state = store
+            .load_run_state(&run_id)
+            .expect("load state")
+            .expect("state");
+        assert_eq!(state.status, RunStatus::Failed, "{mode:?}");
+        assert_eq!(state.last_error, Some(error.to_string()));
+        assert_eq!(state.position, PositionState::flat());
+        assert_eq!(state.last_processed_open_time_ms, None);
+        assert!(
+            store
+                .list_order_events(&run_id, 10)
+                .expect("events")
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_holds_a_position_sells_it_whatever_its_entry_size() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(9_000));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let mut cfg = engine_config(ExecutionMode::DryRun, "run-small-held");
+    cfg.quote_order_qty = decimal("9.99");
+    store
+        .create_run(
+            &seeded_open_run_state(&cfg, anchor),
+            &RunIdentity::recorded(None, None),
+        )
+        .expect("seed state");
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar]]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None);
+
+    let summary = run(&engine, &cfg, exits()).await.expect("the exit");
+    assert_eq!((summary.submitted_orders, summary.closed_trades), (1, 1));
+    let state = store
+        .load_run_state("run-small-held")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Stopped, PositionState::flat())
+    );
+}
+
+#[tokio::test]
+async fn each_order_meets_the_rules_the_connector_reports_at_the_time() {
+    let (_, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    // The minimum notional rises past the entry size once the run began.
+    let raised = SymbolRules {
+        min_notional: Some(Decimal::from(250)),
+        ..rules()
+    };
+    let source = ReadRules::new(vec![Vec::new(), vec![poll_bar]], rules(), raised);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None);
+    let cfg = engine_config(ExecutionMode::DryRun, "run-rules-change");
+
+    let error = run(&engine, &cfg, enters())
+        .await
+        .expect_err("refused at the entry");
+    assert_eq!(
+        error.to_string(),
+        "invalid configuration: quote_order_qty 100 is below BTCUSDT's minimum notional of 250 \
+         (min_notional); the nearest valid quote_order_qty is 250"
+    );
+    // Read afresh as the run's first request, then as they stood for its
+    // entry, which a connector that keeps them answers without a request.
+    assert_eq!(source.reads(), ["refresh", "fetch"]);
+    let state = store
+        .load_run_state("run-rules-change")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Failed, PositionState::flat())
+    );
+    assert!(
+        store
+            .list_order_events("run-rules-change", 10)
+            .expect("events")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_live_exit_sells_what_is_held_floored_onto_the_markets_step() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, "run-awkward-exit");
+    let mut held = seeded_open_run_state(&cfg, anchor);
+    held.position.qty = decimal("0.0254321");
+    store.create_run(&held, &cfg.identity).expect("the run");
+    let venue = FillingVenue::at(&[12_400]);
+    *venue.held.lock().expect("lock") = held.position.qty;
+    let source = ReadRules::new(
+        vec![Vec::new(), vec![poll_bar]],
+        testnet_rules(),
+        testnet_rules(),
+    );
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+
+    run(&engine, &cfg, exits()).await.expect("the exit");
+    // What goes on the wire: the quantity floored onto the step, in its
+    // eight places.
+    let sent: Vec<Option<String>> = venue
+        .submitted
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|request| request.quantity.map(|qty| qty.to_string()))
+        .collect();
+    assert_eq!(sent, [Some("0.02543000".to_string())]);
+    // What is left, 0.0000021, is below the step: written off as dust.
+    let state = store
+        .load_run_state("run-awkward-exit")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Stopped, PositionState::flat())
     );
 }
 

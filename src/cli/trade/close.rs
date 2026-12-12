@@ -5,9 +5,7 @@
 //! SIGTERM before the sell is sent stops it with nothing sent; one after it
 //! waits until the sell is recorded.
 
-use crate::cli::common::{
-    ConfirmArgs, MarketArgs, parse_market, print_order, round_quantity_for_rules,
-};
+use crate::cli::common::{ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity};
 use crate::cli::context::AppContext;
 use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
@@ -100,7 +98,8 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         .map(|balance| balance.free)
         .unwrap_or(Decimal::ZERO);
 
-    let qty = round_quantity_for_rules(free_base_qty.min(run_state.position.qty), &rules);
+    let held = free_base_qty.min(run_state.position.qty);
+    let qty = rules.round_market_quantity(held);
     println!("run_id: {}", run_state.run_id);
     println!("sell_qty: {}", qty);
     if !args.confirm.yes {
@@ -110,6 +109,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
     if qty <= Decimal::ZERO {
         bail!("no sellable quantity available for {}", rules.base_asset);
     }
+    let qty = sell_quantity(held, &rules)?;
     if run_state.position.is_open() && run_state.position.entry_price.is_none() {
         bail!(
             "run {} has no recorded entry price; closing it here would fabricate PnL. \
@@ -157,13 +157,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         let position_before = run_state.position.clone();
         let closed_qty = executed_qty.min(position_before.qty);
         let remaining_qty = (position_before.qty - closed_qty).max(Decimal::ZERO);
-        let tradeable_remnant = round_quantity_for_rules(remaining_qty, &rules);
-        let remnant_is_dust = remaining_qty > Decimal::ZERO
-            && (tradeable_remnant <= Decimal::ZERO
-                || rules
-                    .effective_market_min_qty()
-                    .map(|min_qty| tradeable_remnant < min_qty)
-                    .unwrap_or(false));
+        let remnant_is_dust = rules.is_dust(remaining_qty);
         run_state.updated_at_ms = now_utc_ms();
         run_state.last_error = None;
 

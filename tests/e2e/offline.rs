@@ -668,6 +668,54 @@ fn malformed_filters_degrade_loudly_and_the_run_still_completes(bed: &TestBed) {
         .stdout(predicate::str::contains("submitted_orders: 0\n"));
 }
 
+// An entry size below the market's minimum notional is refused right after
+// the run reads the rules, its first request: before any bar, account or
+// order request, in words that name the rule and the smallest entry size the
+// market takes. The run exists by then, and is recorded as failed.
+fn an_entry_size_below_the_minimum_notional_is_refused_after_the_rules_alone(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = offline_cmd(bed, &mock);
+    cmd.args([
+        "trade",
+        "run",
+        "--symbol",
+        "BTCUSDT",
+        "--interval",
+        "1m",
+        "--mode",
+        "live",
+        "--yes",
+        "--quote-order-qty",
+        "4.5",
+        "--run-id",
+        "e2e-small-1",
+    ])
+    .args(stand_in::strategy(&[3], &[4]));
+    cmd.assert().failure().stderr(predicate::str::contains(
+        "invalid configuration: quote_order_qty 4.5 is below BTCUSDT's minimum notional of 5 \
+         (min_notional); the nearest valid quote_order_qty is 5",
+    ));
+
+    let paths: Vec<String> = mock
+        .requests()
+        .into_iter()
+        .map(|request| request.path)
+        .collect();
+    assert_eq!(paths, ["/api/v3/exchangeInfo"]);
+    let state = bed
+        .store()
+        .load_run_state("e2e-small-1")
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Failed, PositionState::flat())
+    );
+}
+
 /// One BTC balance, no open orders, two trades: everything `monitor status`
 /// reads.
 fn monitor_status_scenario() -> Scenario {
@@ -1353,6 +1401,51 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
     assert_eq!(trades[0].exit_price, Decimal::from(11_000));
 }
 
+// A sell the market's rules refuse is refused before it is sent: more than
+// one market order may sell, here, naming the rule and the largest quantity
+// the market takes. The run keeps what it holds.
+fn trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "200.00000000"));
+    let mock = MockBinance::start(scenario);
+    let mut held = open_live_run();
+    held.position.qty = Decimal::from(200);
+    let seeded = seed_live_run(bed, held);
+
+    let mut cmd = offline_cmd(bed, &mock);
+    cmd.args([
+        "trade",
+        "close",
+        "--symbol",
+        "BTCUSDT",
+        "--run-id",
+        CLOSE_RUN_ID,
+        "--yes",
+    ]);
+    cmd.assert()
+        .failure()
+        .stdout(predicate::str::contains("sell_qty: 200.00000000\n"))
+        .stderr(predicate::str::contains(
+            "the sell breaks the market's rules, so none was sent: sell quantity 200 is above \
+             BTCUSDT's market-order maximum quantity of 141.67845966 (market_max_qty); the \
+             nearest valid sell quantity is 141.67845",
+        ));
+
+    let paths: Vec<String> = mock
+        .requests()
+        .into_iter()
+        .map(|request| request.path)
+        .collect();
+    assert_eq!(paths, ["/api/v3/exchangeInfo", "/api/v3/account"]);
+    let state = bed
+        .store()
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(state, seeded, "the refused close changed the run");
+}
+
 // `monitor status --run-id` and `monitor watch --run-id` report the run the
 // ID names, beside the account of the command's symbol. A run of the same
 // strategy on the market started since, a dry run among them, is the
@@ -1880,11 +1973,13 @@ on_each_backend!(
     rate_limited_klines_surface_the_http_status_as_an_api_error,
     ack_only_order_response_aborts_the_entry_loudly,
     malformed_filters_degrade_loudly_and_the_run_still_completes,
+    an_entry_size_below_the_minimum_notional_is_refused_after_the_rules_alone,
     monitor_status_reads_account_orders_and_trades_offline,
     offline_smoke_data_validate_runs_green_on_an_isolated_fresh_db,
     trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request,
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
+    trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it,
     monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides,
     monitor_refuses_a_run_id_of_another_market_or_of_no_run_before_any_request,
     a_report_with_no_run_named_shows_the_account_alone_and_says_how_to_name_one,

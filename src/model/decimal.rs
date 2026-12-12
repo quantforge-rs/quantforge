@@ -9,9 +9,13 @@
 //! `from_f64` does not promise the shortest decimal.
 
 use super::ModelError;
+use super::exact::Exact;
 use rust_decimal::Decimal;
 
-/// Rounds `value` down to the nearest multiple of `step`.
+/// Rounds `value` toward zero onto the nearest whole multiple of `step`, in
+/// the step's scale. The quotient is exact, so a decimal division that
+/// rounds up onto the next step never decides it, and a value no decimal
+/// holds on the step gives zero rather than a panic.
 ///
 /// `step` must be positive; passing a non-positive step is a caller bug.
 /// Debug builds assert. Release builds return `value` unchanged so a bad
@@ -24,7 +28,11 @@ pub fn round_down_to_step(value: Decimal, step: Decimal) -> Decimal {
     if step <= Decimal::ZERO {
         return value;
     }
-    (value / step).trunc() * step
+    match Exact::magnitude(value).floor_on(step) {
+        Some(floored) if value.is_sign_negative() && !floored.is_zero() => -floored,
+        Some(floored) => floored,
+        None => Decimal::ZERO,
+    }
 }
 
 /// The float64 nearest to `value`; a value exactly halfway between two
@@ -263,5 +271,46 @@ mod tests {
             ),
             Decimal::from_str("1.23").expect("decimal")
         );
+    }
+
+    #[test]
+    fn round_down_to_step_rounds_toward_zero_in_the_steps_scale() {
+        let d = |text: &str| Decimal::from_str(text).expect("decimal");
+        let floored = round_down_to_step(d("0.00999912"), d("0.00001000"));
+        assert_eq!(floored.to_string(), "0.00999000");
+        assert_eq!(round_down_to_step(d("-1.239"), d("0.01")), d("-1.23"));
+        assert_eq!(round_down_to_step(d("0.7"), d("0.3")), d("0.6"));
+        assert_eq!(
+            round_down_to_step(d("0.009"), d("0.01")).to_string(),
+            "0.00"
+        );
+        assert_eq!(
+            round_down_to_step(d("-0.009"), d("0.01")).to_string(),
+            "0.00"
+        );
+    }
+
+    #[test]
+    fn round_down_to_step_never_rounds_a_quotient_up() {
+        // value ÷ step ends in .67, which a decimal division rounds up to
+        // the next whole step: truncated and multiplied back, that is more
+        // than the value.
+        let value = Decimal::from_str("7.9228162514264337593543950334").expect("decimal");
+        let step = Decimal::from_str("0.0000000000000000000000000003").expect("decimal");
+        let floored = round_down_to_step(value, step);
+        assert_eq!(floored.to_string(), "7.9228162514264337593543950332");
+        assert!(value - floored < step);
+    }
+
+    #[test]
+    fn round_down_to_step_gives_zero_where_no_decimal_holds_the_result() {
+        // The largest decimal less 0.3, the nearest multiple of 1.1 below
+        // it, takes more digits than a decimal holds.
+        let step = Decimal::from_str("1.1").expect("decimal");
+        assert_eq!(round_down_to_step(Decimal::MAX, step), Decimal::ZERO);
+        // The largest decimal is a whole multiple of 0.3, so that floor
+        // is the decimal itself.
+        let step = Decimal::from_str("0.3").expect("decimal");
+        assert_eq!(round_down_to_step(Decimal::MAX, step), Decimal::MAX);
     }
 }

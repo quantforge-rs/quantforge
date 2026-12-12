@@ -176,7 +176,10 @@ src/
 │   ├── provenance.rs           InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord: a job's provenance as a store keeps it
 │   ├── refusal.rs              Refusal: why a request stops short of a venue
 │   ├── request.rs              the exchange-agnostic requests a connector serves
-│   ├── rules.rs                SymbolRules and AssetBalance
+│   ├── rules.rs                SymbolRules and AssetBalance: a market's rules, and every amount an order carries fitted to them
+│   ├── rules/                  the rules' names and refusals, and its unit tests beside it for the line budget
+│   │   ├── breach.rs           SymbolRule and RuleBreach: the rule an amount breaks, in words, with the nearest amount the market takes
+│   │   └── tests.rs            awkward steps and ticks, the exactness a decimal division lacks, and every refusal's wording
 │   ├── run.rs                  BotRunState, PositionState, ClosedTrade, TargetPosition, and RunStrategy: what a run records of its strategy
 │   ├── segment.rs              SegmentHash, SegmentRef, SegmentPlan: what the segment store hands out
 │   ├── store.rs                StoreId, StoreActivation, StoreIdentity, RunIdentity, the migration log
@@ -274,6 +277,7 @@ src/
 │   └── futures.rs              futures ports by capability, FuturesCapabilities, FuturesConnectors
 ├── exchange/                   the connector registry, one adapter per exchange, and the conformance suite
 │   ├── mod.rs                  the registry API: lookup, name, connect, ExchangeConnectors
+│   ├── cache.rs                RulesCache: each symbol's rules kept for RULES_TTL, read again on a refresh
 │   ├── credentials.rs          ApiCredentials: an API key and secret, never printed
 │   ├── registry.rs             product line to name, default endpoint, factory; the only line-to-adapter map
 │   ├── conformance/            the contract every exchange connector meets, written as checks
@@ -422,7 +426,7 @@ src/
 │       ├── runner.rs           the poll loop: the warm-up on the stored bars up to the last one the run decided on, each later bar handed over once, closed-bar detection
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
-│       │   └── tests.rs        dry-run fills, rounding, notional and dust rules
+│       │   └── tests.rs        dry-run fills on an awkward step, and the entry size and the exit quantity held to the rules
 │       ├── record.rs           FillJournal: what a filled order leaves in the journal, written until the store takes it, never by sending the order again
 │       └── state.rs            run identity: create, resume, and resume checks
 ├── automation/                 automation on external signals: the policy service, the signal service and the ledger
