@@ -17,9 +17,10 @@ use serde_json::Value;
 
 use crate::harness::{CliOutput, TestBed, cli_cmd, offline_cmd, on_each_backend};
 use crate::mock_binance::{
-    MockBinance, Scenario, account_response, exchange_info_btcusdt, kline_row,
+    MockBinance, Scenario, account_response, exchange_info_btcusdt, kline_row, order_full_response,
 };
-use crate::offline::anchor_ms;
+use crate::offline::{anchor_ms, open_live_run, seed_live_run};
+use crate::stand_in;
 
 /// 2024-01-01T00:00:00Z: fixed and long past.
 const DAY_START: i64 = 1_704_067_200_000;
@@ -44,18 +45,6 @@ const VALIDATE: [&str; 6] = [
     "BTCUSDT",
     "--interval",
     "1m",
-];
-/// The strategy's default periods would never trade on five bars.
-const BACKTEST: [&str; 9] = [
-    "backtest",
-    "--symbol",
-    "BTCUSDT",
-    "--interval",
-    "1m",
-    "--fast",
-    "1",
-    "--slow",
-    "2",
 ];
 const MONITOR_STATUS: [&str; 4] = ["monitor", "status", "--symbol", "BTCUSDT"];
 const MONITOR_WATCH: [&str; 6] = [
@@ -88,8 +77,16 @@ fn answer(cmd: &mut Command) -> CliOutput {
     CliOutput::from_assert(&cmd.assert().success())
 }
 
-/// Five closed bars that rise and fall, so a fast average crosses a slow one
-/// both ways.
+/// A backtest of the bed's bars by a strategy that is long from the third
+/// and flat from the fifth.
+fn backtest(bed: &TestBed, mock: &MockBinance) -> Command {
+    let mut cmd = offline_cmd(bed, mock);
+    cmd.args(["backtest", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(stand_in::strategy(&[3], &[5]));
+    cmd
+}
+
+/// Five closed bars that rise and fall.
 fn five_bars() -> Vec<Value> {
     let closes = [
         "100.00000000",
@@ -104,8 +101,8 @@ fn five_bars() -> Vec<Value> {
         .collect()
 }
 
-/// A bot's market data: rules, two silent warm-up bars, then a bar up and a
-/// bar down, which enter and leave with `--fast 1 --slow 2`.
+/// A bot's market data: rules, two warm-up bars, then a bar up and a bar
+/// down, the third and the fourth a strategy is handed.
 fn script_a_run(scenario: &mut Scenario, anchor: i64) {
     scenario.exchange_info(exchange_info_btcusdt());
     scenario.klines_page(vec![
@@ -125,12 +122,16 @@ fn script_a_report(scenario: &mut Scenario) {
     scenario.my_trades(serde_json::json!([]));
 }
 
-fn dry_run(bed: &TestBed, mock: &MockBinance, run_id: &str, slow: &str) -> Command {
+/// A dry run of a strategy that buys on the third bar it is handed and
+/// sells on bar `exit`: on the fourth, the last `script_a_run` serves. The
+/// warm-up is that script's two bars, whatever older ones the store holds.
+fn dry_run(bed: &TestBed, mock: &MockBinance, run_id: &str, exit: usize) -> Command {
     let mut cmd = offline_cmd(bed, mock);
     cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
-        .args(["--mode", "dry-run", "--fast", "1", "--slow", slow])
-        .args(["--bootstrap-bars", "5", "--poll-secs", "1", "--max-loops"])
-        .args(["2", "--quote-order-qty", "100", "--run-id", run_id]);
+        .args(["--mode", "dry-run", "--bootstrap-bars", "2"])
+        .args(["--poll-secs", "1", "--max-loops", "2"])
+        .args(["--quote-order-qty", "100", "--run-id", run_id])
+        .args(stand_in::strategy(&[3], &[exit]));
     cmd
 }
 
@@ -148,8 +149,8 @@ fn synced_candles_are_what_validate_and_backtest_read(bed: &TestBed) {
     assert_eq!(validated.get("candles"), Some("5"));
     assert_eq!(validated.get("issues"), Some("0"));
 
-    let tested = answer(offline_cmd(bed, &mock).args(BACKTEST));
-    assert_eq!(tested.get("strategy"), Some("sma_cross"));
+    let tested = answer(&mut backtest(bed, &mock));
+    assert_eq!(tested.get("strategy"), Some(stand_in::ENTRY));
     assert_eq!(tested.get("trade_count"), Some("1"));
 
     // The text the exchange sent, under the exchange's own key and no other.
@@ -172,7 +173,8 @@ fn a_dry_run_keeps_its_journal_in_the_store_and_monitor_reads_it_back(bed: &Test
     script_a_report(&mut scenario);
     let mock = MockBinance::start(scenario);
 
-    let finished = answer(&mut dry_run(bed, &mock, "e2e-dry-1", "2"));
+    let finished = answer(&mut dry_run(bed, &mock, "e2e-dry-1", 4));
+    assert_eq!(finished.get("strategy"), Some(stand_in::ENTRY));
     assert_eq!(finished.get("run_id"), Some("e2e-dry-1"));
     assert_eq!(finished.get("processed_bars"), Some("2"));
     assert_eq!(finished.get("submitted_orders"), Some("2"));
@@ -196,7 +198,7 @@ fn a_dry_run_keeps_its_journal_in_the_store_and_monitor_reads_it_back(bed: &Test
     assert_eq!(stored.len(), 4);
 
     for command in [&MONITOR_STATUS[..], &MONITOR_WATCH[..]] {
-        let report = answer(offline_cmd(bed, &mock).args(command));
+        let report = answer(offline_cmd(bed, &mock).args(command).args(stand_in::NAMED));
         assert_eq!(
             report.get("latest_run_id"),
             Some("e2e-dry-1"),
@@ -209,16 +211,17 @@ fn a_dry_run_keeps_its_journal_in_the_store_and_monitor_reads_it_back(bed: &Test
 }
 
 /// A run keeps the identity it started under through every later command:
-/// its own strategy, and an environment that was never declared.
+/// its own strategy, with the parameters it was given, and an environment
+/// that was never declared.
 fn a_run_resumes_only_as_what_recorded_it(bed: &TestBed) {
     let mut scenario = Scenario::new();
     script_a_run(&mut scenario, anchor_ms());
     scenario.exchange_info(exchange_info_btcusdt());
     scenario.exchange_info(exchange_info_btcusdt());
     let mock = MockBinance::start(scenario);
-    answer(&mut dry_run(bed, &mock, "e2e-resume", "2"));
+    answer(&mut dry_run(bed, &mock, "e2e-resume", 4));
 
-    dry_run(bed, &mock, "e2e-resume", "3")
+    dry_run(bed, &mock, "e2e-resume", 5)
         .assert()
         .failure()
         .stderr(predicate::str::contains(
@@ -226,12 +229,124 @@ fn a_run_resumes_only_as_what_recorded_it(bed: &TestBed) {
         ));
 
     answer(offline_cmd(bed, &mock).args(["store", "bind", "--environment", "testnet", "--yes"]));
-    dry_run(bed, &mock, "e2e-resume", "2")
+    dry_run(bed, &mock, "e2e-resume", 4)
         .assert()
         .failure()
         .stderr(predicate::str::contains(
             "environment was recorded as undeclared, but this invocation is testnet",
         ));
+}
+
+/// The strategy that earlier releases had built in, as their runs recorded
+/// it: the name, and the configuration at its defaults.
+const BUILT_IN: &str = "sma_cross";
+
+fn built_in_config() -> Value {
+    serde_json::json!({"kind": BUILT_IN, "fast": 20, "slow": 50})
+}
+
+/// A live run that such a release left holding a position. No command starts
+/// that strategy any more, so nothing resumes the run, whichever strategy is
+/// given its ID; it is still reported and closed, by the name it was
+/// recorded under as by its ID. Those releases took that name where a
+/// command gave none, and no report assumes it now.
+fn a_run_of_the_strategy_earlier_releases_had_built_in_is_reported_and_closed_but_not_resumed(
+    bed: &TestBed,
+) {
+    const RUN_ID: &str = "e2e-built-in";
+    let by_name = ["--entry", BUILT_IN];
+    let by_id = ["--run-id", RUN_ID];
+    let mut scenario = Scenario::new();
+    // The refused resume asks for the market's rules; then three reports,
+    // two previews of the close, and the close.
+    scenario.exchange_info(exchange_info_btcusdt());
+    for _ in 0..3 {
+        script_a_report(&mut scenario);
+    }
+    for _ in 0..3 {
+        scenario.exchange_info(exchange_info_btcusdt());
+        scenario.account(account_response("BTC", "0.01000000"));
+    }
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    let seeded = seed_live_run(
+        bed,
+        BotRunState {
+            run_id: RUN_ID.to_string(),
+            strategy_name: BUILT_IN.to_string(),
+            strategy_config: built_in_config(),
+            ..open_live_run()
+        },
+    );
+    let stored = || {
+        bed.store()
+            .load_run_state(RUN_ID)
+            .expect("load run")
+            .expect("run state")
+    };
+
+    offline_cmd(bed, &mock)
+        .args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(["--mode", "live", "--yes", "--max-loops", "1"])
+        .args(by_id)
+        .args(stand_in::strategy(&[3], &[4]))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "run e2e-built-in was recorded with strategy sma_cross, but this invocation uses \
+             on_bars.py:OnBars; refusing to resume",
+        ));
+    assert_eq!(stored(), seeded, "the refused resume changed the run");
+
+    for (named, key) in [(by_name, "latest_run_id"), (by_id, "run_id")] {
+        let report = answer(offline_cmd(bed, &mock).args(MONITOR_STATUS).args(named));
+        assert_eq!(report.get(key), Some(RUN_ID), "{named:?}");
+        assert_eq!(report.get("run_status"), Some("running"), "{named:?}");
+        assert_eq!(report.get("position_qty"), Some("0.01"), "{named:?}");
+        assert_eq!(report.get("entry_price"), Some("10000"), "{named:?}");
+    }
+    let unnamed = answer(offline_cmd(bed, &mock).args(MONITOR_STATUS));
+    for key in ["latest_run_id", "run_id", "run_status", "position_qty"] {
+        assert_eq!(unnamed.get(key), None, "a report assumed the run: {key}");
+    }
+
+    let close = |named: [&str; 2]| {
+        let mut cmd = offline_cmd(bed, &mock);
+        cmd.args(["trade", "close", "--symbol", "BTCUSDT"])
+            .args(named);
+        cmd
+    };
+    for named in [by_name, by_id] {
+        let preview = answer(&mut close(named));
+        assert_eq!(preview.get("run_id"), Some(RUN_ID), "{named:?}");
+        assert_eq!(preview.get("sell_qty"), Some("0.01000000"), "{named:?}");
+    }
+    assert_eq!(stored(), seeded, "a preview changed the run");
+    answer(close(by_name).arg("--yes"));
+
+    let closed = stored();
+    assert_eq!(closed.status, RunStatus::Stopped);
+    assert_eq!(closed.position, PositionState::flat());
+    assert_eq!(
+        (&closed.strategy_name, &closed.strategy_config),
+        (&seeded.strategy_name, &seeded.strategy_config),
+    );
+    let trades = bed.store().list_closed_trades(RUN_ID, 10).expect("trades");
+    assert_eq!(trades.len(), 1);
+    assert_eq!(trades[0].exit_price.to_string(), "11000");
+    let orders = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST")
+        .count();
+    assert_eq!(orders, 1, "the close's sell, and no other order");
 }
 
 /// A run 0.2.0 left behind, as a migration marks it: no identity, and a
@@ -240,8 +355,8 @@ fn seed_legacy_run(bed: &TestBed, run_id: &str) {
     let state = BotRunState {
         run_id: run_id.to_string(),
         market: market(ExchangeId::BinanceSpot),
-        strategy_name: "sma_cross".to_string(),
-        strategy_config: serde_json::json!({"kind": "sma_cross", "fast": 20, "slow": 50}),
+        strategy_name: BUILT_IN.to_string(),
+        strategy_config: built_in_config(),
         execution_mode: ExecutionMode::DryRun,
         status: RunStatus::Stopped,
         last_processed_open_time_ms: None,
@@ -358,6 +473,7 @@ on_each_backend!(
     synced_candles_are_what_validate_and_backtest_read,
     a_dry_run_keeps_its_journal_in_the_store_and_monitor_reads_it_back,
     a_run_resumes_only_as_what_recorded_it,
+    a_run_of_the_strategy_earlier_releases_had_built_in_is_reported_and_closed_but_not_resumed,
     the_store_commands_read_and_change_the_selected_store,
 );
 
@@ -375,7 +491,7 @@ pub(crate) mod real_server {
     const NO_SUCH_ROLE: &str = "qf_no_such_role";
     const WEAK_SERVER: &str = "QUANTFORGE_TEST_POSTGRES_WEAK_URL";
 
-    /// What a store told an operator and kept, the clock aside.
+    /// What a store told an operator and kept, what the clock decides aside.
     struct Story {
         outputs: Vec<String>,
         closed_trades: Vec<[String; 4]>,
@@ -407,6 +523,7 @@ pub(crate) mod real_server {
             let lines: Vec<&str> = stdout
                 .lines()
                 .filter(|line| !line.starts_with("time_utc_ms:"))
+                .filter(|line| !line.starts_with("progress:"))
                 .collect();
             outputs.push(lines.join("\n"));
         };
@@ -415,14 +532,13 @@ pub(crate) mod real_server {
             .args(["--start", "2024-01-01T00:00:00Z"])
             .args(["--end", "2024-01-02T00:00:00Z"]);
         keep(sync);
-        for command in [&VALIDATE[..], &BACKTEST[..]] {
-            let mut cmd = offline_cmd(bed, &mock);
-            cmd.args(command);
-            keep(cmd);
-        }
-        keep(dry_run(bed, &mock, "e2e-story", "2"));
+        let mut validate = offline_cmd(bed, &mock);
+        validate.args(VALIDATE);
+        keep(validate);
+        keep(backtest(bed, &mock));
+        keep(dry_run(bed, &mock, "e2e-story", 4));
         let mut report = offline_cmd(bed, &mock);
-        report.args(MONITOR_STATUS);
+        report.args(MONITOR_STATUS).args(stand_in::NAMED);
         keep(report);
 
         let store = bed.store();
@@ -652,15 +768,17 @@ pub(crate) mod real_server {
         let bed = TestBed::on_server(&server);
         let mock = MockBinance::start(Scenario::new());
 
-        let commands: [&[&str]; 2] = [
-            &[
-                "trade", "run", "--symbol", "BTCUSDT", "--mode", "live", "--yes",
-            ],
-            &["trade", "close", "--symbol", "BTCUSDT", "--yes"],
-        ];
-        for command in commands {
+        let mut run = ["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"]
+            .map(String::from)
+            .to_vec();
+        run.extend(stand_in::strategy(&[3], &[4]));
+        let close = ["trade", "close", "--symbol", "BTCUSDT", "--run-id", "any"]
+            .map(String::from)
+            .to_vec();
+        for command in [run, close] {
             offline_cmd(&bed, &mock)
                 .args(command)
+                .arg("--yes")
                 .assert()
                 .failure()
                 .stderr(predicate::str::contains(

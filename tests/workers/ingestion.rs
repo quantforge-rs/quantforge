@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::backends::{Backend, Sqlite, client, ended, market, upload};
 use crate::frozen::segment;
 use crate::provenance::{provenance, serve, served, verified};
+use crate::results::{backtest, twelve_trades};
 use crate::support::{MINUTE, Pool, T, bundle, candles, roomy};
 
 /// Two days and the start of a third: two windows to pack, and a tip.
@@ -122,11 +123,7 @@ async fn jobs_started_while_candles_are_written_run_on_what_their_provenance_nam
     store.refresh_segments(&market()).expect("a refresh");
     let pool = Pool::start(1, roomy());
     let (address, _jobs) = serve(served(backend), &pool).await;
-    let hash = upload(
-        address,
-        &bundle("workload = \"backtest\"\nfast = 2\nslow = 3"),
-    )
-    .await;
+    let hash = upload(address, &bundle(&backtest(&twelve_trades()))).await;
 
     let (stop, rounds) = (
         Arc::new(AtomicBool::new(false)),

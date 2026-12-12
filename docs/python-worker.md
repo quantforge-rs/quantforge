@@ -83,7 +83,7 @@ of the runtime.
    below, and the entry's class is taken from it. It must be a class
    derived from `quantforge_py.Strategy`.
 5. **The class is built** from the manifest's `params`, as keyword
-   arguments: `SmaCross(fast=20, slow=50)` for `fast = 20` and
+   arguments: `Crossover(fast=20, slow=50)` for `fast = 20` and
    `slow = 50`. A value reaches it as JSON does: an `int`, a `float`, a
    `str`, a `bool`, a `list` or a `dict`.
 6. **The engine runs the strategy** over the candles, on the worker's main
@@ -197,11 +197,11 @@ runtime's own.
 | What failed | The job's message |
 | --- | --- |
 | An import the rules refuse, or the entry's module raising as it is imported | `the bundle's strategy.py could not be imported: ImportError: …; its traceback is in the job's log` |
-| No such class in the entry's module | `the bundle's strategy.py has no SmaCross` |
-| A class not derived from `quantforge_py.Strategy` | `SmaCross in the bundle's strategy.py is not a strategy: make it a class derived from quantforge_py.Strategy` |
-| The class refusing the bundle's `params` | `SmaCross could not be built from the bundle's params: TypeError: …; its traceback is in the job's log` |
+| No such class in the entry's module | `the bundle's strategy.py has no MyStrategy` |
+| A class not derived from `quantforge_py.Strategy` | `MyStrategy in the bundle's strategy.py is not a strategy: make it a class derived from quantforge_py.Strategy` |
+| The class refusing the bundle's `params` | `MyStrategy could not be built from the bundle's params: TypeError: …; its traceback is in the job's log` |
 | A module of the bundle named like one the runtime's Python has | `the bundle's module json has the name of a module this runtime's Python already has: rename it` |
-| A callback raising | `the strategy "sma_cross" failed in on_bar, at the bar that opened at 1767269400000: ZeroDivisionError: division by zero; its traceback is in the job's log` |
+| A callback raising | `the strategy "MyStrategy" failed in on_bar, at the bar that opened at 1767269400000: ZeroDivisionError: division by zero; its traceback is in the job's log` |
 
 A run the engine refuses, a market that is not Spot or a range with no
 candles, fails in the engine's words, as every backtest job does; a limit a
@@ -263,10 +263,12 @@ strategy imports.
 python3.12 -m venv .venv
 .venv/bin/pip install quantforge_py-*.whl "numpy==2.3.5"
 quantforge backtest --symbol BTCUSDT --python .venv/bin/python \
-  --strategy sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50
+  --strategy crossover.py --entry crossover.py:Crossover --params fast=20,slow=50
 ```
 
-The command does what a server does for a job, in the same order:
+`crossover.py` is the strategy of the README's quickstart,
+[`examples/crossover.py`](../examples/crossover.py). The command does what a
+server does for a job, in the same order:
 
 1. It parses every flag and reads the strategy, which it makes into the
    bundle `--remote` would upload of the same flags, before it asks the
@@ -368,15 +370,14 @@ the worker. What differs is where the engine is:
 
 ```bash
 quantforge trade run --symbol BTCUSDT --python .venv/bin/python \
-  --strategy sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50
+  --strategy crossover.py --entry crossover.py:Crossover --params fast=20,slow=50
 ```
 
 1. The command parses every flag and reads the strategy, before the store
    or the exchange is asked anything, and reads it once: the files the
    worker is handed in step 3 are the ones read here, whatever has become
-   of the path since. With `--mode live` it then passes the gates a live
-   run of the built-in strategy passes, the confirmation and the
-   credentials, before it starts anything
+   of the path since. With `--mode live` it then passes the gates of a live
+   run, the confirmation and the credentials, before it starts anything
    ([live mode](#live-mode)).
 2. It starts the worker, prints `runtime:` and `worker_isolation:`, admits
    the bundle against that runtime, and prints `bundle:`, its code hash and
@@ -385,15 +386,14 @@ quantforge trade run --symbol BTCUSDT --python .venv/bin/python \
    builds the strategy, as it builds a job's:
    [steps 3 to 5 of a job](#how-a-job-runs). A strategy that cannot be
    built ends the command there, before any run is recorded.
-4. The engine starts, in the command: the one that runs the built-in
-   strategy. It creates or resumes the run, syncs the bars that closed into
-   its store, warms the strategy up on the last `--bootstrap-bars` stored
-   ones and then, at each poll, hands it every bar that closed since, once.
-   Each callback goes to the worker, with the bar and the engine's state,
-   every amount an exact decimal, and comes back with what the strategy
-   decided: a position, or nothing. The engine acts on it as it acts on the
-   built-in strategy's decision: it journals the order it simulated, or,
-   in live mode, sends the order and journals what the exchange answered.
+4. The engine starts, in the command. It creates or resumes the run, syncs
+   the bars that closed into its store, warms the strategy up on the last
+   `--bootstrap-bars` stored ones and then, at each poll, hands it every bar
+   that closed since, once. Each callback goes to the worker, with the bar
+   and the engine's state, every amount an exact decimal, and comes back
+   with what the strategy decided: a position, or nothing. The engine acts
+   on that: it journals the order it simulated, or, in live mode, sends the
+   order and journals what the exchange answered.
 5. When the run ends, by `--max-loops`, by Ctrl-C or SIGTERM, or by a
    failure, the worker is killed and its scratch directory removed.
 
@@ -417,31 +417,28 @@ an order of its own has nothing to place it with: the worker is handed no
 credential, and on Linux opens no socket.
 
 **A run is recorded under its bundle.** Its strategy's name is the bundle's
-entry, as `sma_cross.py:SmaCross`, and its configuration the entry, the
+entry, as `crossover.py:Crossover`, and its configuration the entry, the
 parameters and the code hash. `trade close` and `monitor status` find it by
-that name, `--strategy-name sma_cross.py:SmaCross`. A run is resumed only
+that name, `--entry crossover.py:Crossover`. A run is resumed only
 by the bundle that started it; other parameters, or other code under the
-same entry, are refused, as other windows are for the built-in strategy. It
-is the engine that refuses, and the engine starts once the worker has built
-the strategy (step 4): a bundle that is not the run's has been imported and
-built in its worker by then, where it holds no store and no credential,
-and is asked no callback.
+same entry, are refused. It is the engine that refuses, and the engine
+starts once the worker has built the strategy (step 4): a bundle that is not
+the run's has been imported and built in its worker by then, where it holds
+no store and no credential, and is asked no callback.
 
 ### Live mode
 
-`--mode live` beside `--strategy` trades the strategy's decisions at the
-exchange. Nothing about it is the strategy's: the gates, the credentials,
-the orders and the journal are the command's, as they are for the built-in
-strategy.
+`--mode live` trades the strategy's decisions at the exchange. Nothing
+about it is the strategy's: the gates, the credentials, the orders and the
+journal are the command's.
 
-- **The gates are the built-in strategy's.** Without `--yes`, where no
-  terminal asks, the command prints the preview and exits with status 0,
-  with nothing started: `would run strategy sma_cross.py:SmaCross on
-  binance_spot BTCUSDT 1m`, the strategy named by its entry, between the
-  lines every preview has. A terminal is asked for a typed `yes`.
-  Confirmed, a run without credentials is refused in the words a run of
-  the built-in strategy is. The worker starts once both are passed, and
-  the store of a live run has to keep its commits
+- **The gates come first.** Without `--yes`, where no terminal asks, the
+  command prints the preview and exits with status 0, with nothing
+  started: `would run strategy crossover.py:Crossover on binance_spot
+  BTCUSDT 1m`, the strategy named by its entry, among what else a live run
+  would do. A terminal is asked for a typed `yes`. Confirmed, a run
+  without credentials is refused. The worker starts once both are passed,
+  and the store of a live run has to keep its commits
   ([configuration.md](configuration.md#python-strategies-in-trade-run)).
 - **What is confirmed is what runs.** The strategy named in the preview
   and the question is the one read as the command started, and the run
@@ -507,7 +504,7 @@ strategy.
   record``. The command, as the first warning writes it out, shows what it
   would sell, and with `--yes` sells it and records the trade. It names the
   run by its ID, as the status the second writes out does:
-  `--strategy-name sma_cross.py:SmaCross` finds the latest run of the
+  `--entry crossover.py:Crossover` finds the latest run of the
   strategy on the market, and a run started since, a dry run among them,
   is that one, not the run that failed. A run whose worker was killed is
   taken up again by `trade run --run-id`, under the same bundle; a
@@ -529,7 +526,7 @@ strategy.
 | How long it runs | Until the last bar | Until the command stops |
 | A line without its end | Waits for its end, or for the job's | Waits for its end, or for the end of the callback that wrote it |
 | What is held of the log | 100,000 lines and 16 MiB, until they are printed | Nothing: each line is printed as the command takes it |
-| An output that can no longer be written | Stops the run | Leaves the run running, its lines unwritten, as a run of the built-in strategy |
+| An output that can no longer be written | Stops the run | Leaves the run running, its lines unwritten |
 | An output that is full and unread | Holds the command, never a strategy that runs: Ctrl-C stops the worker whoever reads | Holds the command and its strategy with it, and Ctrl-C until the output is read on or closed |
 <!-- end: sessions -->
 
@@ -568,9 +565,8 @@ same way, with how it stopped: `the strategy's worker stopped while its
 strategy ran on_bar, at the bar that opened at …: it was stopped by signal
 9 (SIGKILL)`. What a live run then holds is under [live mode](#live-mode).
 
-**Ctrl-C** that comes while no callback waits stops the run as it stops a
-run of the built-in strategy, at its next check, wherever it came: in a
-sleep, or between a poll's requests
+**Ctrl-C** that comes while no callback waits stops the run at its next
+check, wherever it came: in a sleep, or between a poll's requests
 ([configuration.md](configuration.md#stopping-a-command)). The strategy is
 asked to finish, the run is recorded as `stopped`, and the summary is
 printed; where the store does not take that record, the run has failed,
@@ -634,8 +630,10 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
 - `test_cli_backtest.py` runs `quantforge backtest --strategy --python` the
   interpreter the tests run on, over stores of both backends: the goldens'
   SMA cross, whose report is the [goldens'](golden-parity.md) digit for
-  digit and the built-in strategy's line for line, from the file and from
-  a directory that holds it beside its manifest; a strategy that raises,
+  digit, from the file and from a directory that holds it beside its
+  manifest; the strategy the crate's own tests name, which a program of
+  theirs plays where there is no Python
+  ([architecture.md](architecture.md#tests)); a strategy that raises,
   whose traceback is printed; what a strategy writes; imports the rules
   refuse; a manifest of the bundle's own held to the runtime; the sandbox a
   server's worker has, and no limit; a worker's environment, parameters,
@@ -643,32 +641,30 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   exchange credential of the command's, and its descriptors, none of them
   a socket; an interpreter without the package; Ctrl-C, with the output
   read and with it unread; an output that can no longer be written; and a
-  strategy that writes far ahead of its reader.
-
+  strategy that writes far ahead of its reader;
 - `test_cli_trade.py` runs `quantforge trade run --strategy --python` the
   interpreter the tests run on, over stores of both backends, against an
   exchange that answers on the test's own machine with the goldens' frozen
   day: the goldens' SMA cross, whose dry run journals the orders and the
   closed trades the goldens' recorded decisions make, worked out in the
-  test from the frozen files, which are the built-in strategy's own
-  journal of the same stream row for row, and the same on SQLite and on
-  PostgreSQL; each bar handed to the strategy once, and decided on as the
-  goldens record; a run that polls as bars close, and one resumed by a new
-  command, whose journal is the one a single pass leaves; a run resumed
-  only by the bundle that started it; a strategy that raises, whose
-  traceback is printed and whose run is recorded as failed, and one that
-  cannot be built, which records no run; what a strategy writes, a thread
-  of its own between two callbacks too; the sandbox a server's worker has,
-  and no limit; a worker's environment, parameters, traceback and log,
-  which hold nothing of the store's URL or of an exchange credential of
-  the command's, in dry-run and in live mode, and its descriptors, none of
-  them a socket; an interpreter without the package; Ctrl-C, while a
-  callback has not answered and between two polls; and an output that
-  nobody reads. Then live mode, at an exchange of the test's own that
-  holds an account, fills the market orders it is sent and holds every
-  signed request to its key and its signature: the gates of a live run,
-  the script's preview and the terminal's question, which are the built-in
-  strategy's line for line but for the strategy's name; a session that
+  test from the frozen files, the same on SQLite and on PostgreSQL; the
+  strategy the crate's own tests name, as above; each bar handed to the
+  strategy once, and decided on as the goldens record; a run that polls as
+  bars close, and one resumed by a new command, whose journal is the one a
+  single pass leaves; a run resumed only by the bundle that started it; a
+  strategy that raises, whose traceback is printed and whose run is recorded
+  as failed, and one that cannot be built, which records no run; what a
+  strategy writes, a thread of its own between two callbacks too; the
+  sandbox a server's worker has, and no limit; a worker's environment,
+  parameters, traceback and log, which hold nothing of the store's URL or of
+  an exchange credential of the command's, in dry-run and in live mode, and
+  its descriptors, none of them a socket; an interpreter without the
+  package; Ctrl-C, while a callback has not answered and between two polls;
+  and an output that nobody reads. Then live mode, at an exchange of the
+  test's own that holds an account, fills the market orders it is sent and
+  holds every signed request to its key and its signature: the gates of a
+  live run, the script's preview and the terminal's question, with nothing
+  of the strategy started before them; a session that
   places an order and closes it, journaled as the exchange answered it,
   on both stores; a strategy that raises with a position open, whose run
   ends with the position recorded and nothing more sent, a mended
@@ -678,7 +674,10 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   worker's sandbox does not hold. Last, where the tests are told to place
   orders there (`QUANTFORGE_TEST_TESTNET_ORDERS=1`, with the account's
   keys in `QF_API_KEY` and `QF_API_SECRET`), the same session and the
-  same close on the Binance Spot testnet, in its one-second market.
+  same close on the Binance Spot testnet, in its one-second market;
+- `test_quickstart.py` runs the README's quickstart command by command,
+  its backtest and its bot's dry run among them, against an exchange that
+  answers on the test's own machine.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
 every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).

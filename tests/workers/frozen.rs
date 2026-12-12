@@ -3,10 +3,12 @@
 //! `docs/golden-parity.md`) are stored as a sync leaves them: the first half
 //! of the day in a packed segment, the second in the window no refresh packs
 //! yet. A client reads the day back over the history routes; a job over it
-//! runs the SMA cross built into QuantForge in a real worker; its result is
+//! plays the decisions the goldens record in a real worker; its result is
 //! the goldens', digit for digit; its provenance names the segment history
 //! serves and the one packed for the job; and a rerun from that record comes
-//! out the same. On SQLite and, where `QUANTFORGE_TEST_POSTGRES_URL` names a
+//! out the same. The strategy itself, written in Python, is run over the
+//! same day by a server in the Python package's suite
+//! (`quantforge-py/tests/test_worker_jobs.py`). On SQLite and, where `QUANTFORGE_TEST_POSTGRES_URL` names a
 //! server, on PostgreSQL; with the server, the two stores answer every step
 //! with the same bytes, and only where the provenance was recorded differs.
 
@@ -29,10 +31,11 @@ use sha2::{Digest, Sha256};
 
 use crate::backends::{Backend, Sqlite, client, ended, market, upload};
 use crate::provenance::{provenance, rerun, serve, served};
+use crate::results::backtest;
 use crate::support::{MINUTE, Pool, bundle, roomy};
 
-/// The dataset and what the Rust SMA cross made of it, from the
-/// repository's root: both frozen, the second naming the first by its hash.
+/// The dataset and the results of it, from the repository's root: both
+/// frozen, the second naming the first by its hash.
 const CANDLES: &str = "tests/fixtures/golden/candles.csv";
 const EXPECTED: &str = "tests/fixtures/golden/sma_cross.json";
 
@@ -43,9 +46,6 @@ pub(crate) const FIRST: TimestampMs = 1_767_268_800_000;
 pub(crate) const MIDNIGHT: TimestampMs = FIRST + 720 * MINUTE;
 /// The day's last bar, a minute before noon on the 2nd.
 pub(crate) const LAST: TimestampMs = FIRST + 1439 * MINUTE;
-
-/// The strategy's two periods, as the goldens ran it.
-const PERIODS: &str = "workload = \"backtest\"\nfast = 20\nslow = 50";
 
 /// A file of the repository, as text.
 fn read(path: &str) -> String {
@@ -87,8 +87,9 @@ pub(crate) fn day() -> Vec<Candle> {
         .collect()
 }
 
-/// What the Rust SMA cross made of the day, once: the `result` of the
-/// goldens, which are of this file of candles, by its hash.
+/// The goldens, which are of this file of candles, by its hash: the
+/// `decisions` on every bar of the day, and the `result` the engine made of
+/// them.
 fn goldens() -> Value {
     let document: Value = serde_json::from_str(&read(EXPECTED)).expect("the goldens");
     assert_eq!(
@@ -96,7 +97,20 @@ fn goldens() -> Value {
         hex::encode(Sha256::digest(read(CANDLES).as_bytes())),
         "the goldens are of other candles"
     );
-    document["result"].clone()
+    document
+}
+
+/// The bars of the day the goldens' decision on is `decision`, counted from
+/// 1 as a strategy is handed them.
+fn decided(decision: &str) -> Vec<usize> {
+    let goldens = goldens();
+    let decisions = goldens["decisions"].as_array().expect("the decisions");
+    assert_eq!(decisions.len(), 1440, "one for every bar");
+    (1..)
+        .zip(decisions)
+        .filter(|(_, made)| *made == decision)
+        .map(|(bar, _)| bar)
+        .collect()
 }
 
 /// A candle as text, every decimal with its scale.
@@ -178,10 +192,9 @@ pub(crate) async fn segment(address: SocketAddr, hash: &ContentHash) -> (Vec<u8>
     (bytes, candles)
 }
 
-/// The goldens' strategy as a bundle: the SMA cross built into QuantForge,
-/// at their two periods.
-pub(crate) fn sma_cross() -> Bundle {
-    bundle(PERIODS)
+/// A bundle that plays the goldens' decisions, each on its bar.
+pub(crate) fn played() -> Bundle {
+    bundle(&backtest(&(decided("LongAllIn"), decided("Flat"))))
 }
 
 /// What a server answers a submission of the bundle named `hash` over the
@@ -210,10 +223,10 @@ pub(crate) async fn submit(address: SocketAddr, hash: &ContentHash) -> String {
     status["job_id"].as_str().expect("a job id").to_string()
 }
 
-/// Runs the goldens' SMA cross over the day to its end, and answers the
+/// Runs the goldens' decisions over the day to its end, and answers the
 /// job's ID once it has succeeded.
 pub(crate) async fn ran(address: SocketAddr) -> String {
-    let hash = upload(address, &sma_cross()).await;
+    let hash = upload(address, &played()).await;
     let job = submit(address, &hash).await;
     let state = ended(address, &job).await;
     assert_eq!(state["kind"], "succeeded", "{state}");
@@ -337,7 +350,7 @@ async fn the_frozen_day<B: Backend>(backend: &B) -> Told {
     // digit, and each file is the bytes its hash names.
     let job = ran(address).await;
     let status = json_of(address, &format!("/v1/backtests/{job}")).await;
-    let expected = goldens();
+    let expected = goldens()["result"].clone();
     let answered: JobResult =
         serde_json::from_value(json_of(address, &format!("/v1/backtests/{job}/result")).await)
             .expect("a result");
@@ -429,7 +442,11 @@ async fn the_frozen_day<B: Backend>(backend: &B) -> Told {
     assert_eq!(recorded.strategy.entry, "strategy.py:Hold");
     assert_eq!(
         Value::Object(recorded.strategy.params.clone()),
-        json!({"workload": "backtest", "fast": 20, "slow": 50})
+        json!({
+            "workload": "backtest",
+            "long": decided("LongAllIn"),
+            "flat": decided("Flat"),
+        })
     );
     let hashes: Vec<String> = results.iter().map(|(_, hash, _)| hash.clone()).collect();
     let listed: Vec<String> = recorded

@@ -195,7 +195,8 @@ fn out_of_line_module(declaring: &str, name: &str) -> [String; 2] {
 /// every file that is not itself a test module. A file's tests sit in one
 /// module that opens with `#[cfg(test)]`: either in the file, where it is
 /// the last item, so the code ends above that line, or out of line, where
-/// the module's own file is all test code.
+/// the module's own file is all test code. One that the tests of other
+/// modules use too is `pub(crate)`.
 fn code_lines(files: &BTreeMap<String, String>) -> BTreeMap<&str, usize> {
     let mut counts = BTreeMap::new();
     let mut test_files = Vec::new();
@@ -210,6 +211,7 @@ fn code_lines(files: &BTreeMap<String, String>) -> BTreeMap<&str, usize> {
             continue;
         };
         let item = lines.get(mark + 1).map_or("", |line| line.trim());
+        let item = item.strip_prefix("pub(crate) ").unwrap_or(item);
         match item.strip_prefix("mod ") {
             Some(module) if module.ends_with(" {") => {
                 counts.insert(path.as_str(), mark);

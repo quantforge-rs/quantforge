@@ -6,18 +6,18 @@ The command reads the candles from its store and runs the strategy's bundle
 in a worker of its own, the one `serve run --job-python` starts for a job:
 the package under test, in the interpreter the tests run on. So the goldens'
 SMA cross, run here from the command line on SQLite and on PostgreSQL,
-prints their report digit for digit, the report the built-in strategy
-prints and a server's job gives; a strategy that raises ends the run with
-its traceback printed; what a strategy writes is printed as it runs; an
-import a bundle may not make is refused in the words a server's worker
-refuses it with; a directory's own manifest is held to the runtime that
-runs it; the sandbox is a server's worker's, with no limit on the run; the
-worker holds nothing of the store, its URL or an exchange credential of
-the command's; an interpreter without the package is named with what to
-install; Ctrl-C stops the run and its worker, and so does an output that
-can no longer be written; a strategy that writes far ahead of what is read
-is told how many lines were left out; and the page says what differs
-between a server's job and a run here."""
+prints their report digit for digit, the report a server's job gives; the
+strategy the crate's own tests name runs here as its double does there; a
+strategy that raises ends the run with its traceback printed; what a
+strategy writes is printed as it runs; an import a bundle may not make is
+refused in the words a server's worker refuses it with; a directory's own
+manifest is held to the runtime that runs it; the sandbox is a server's
+worker's, with no limit on the run; the worker holds nothing of the store,
+its URL or an exchange credential of the command's; an interpreter without
+the package is named with what to install; Ctrl-C stops the run and its
+worker, and so does an output that can no longer be written; a strategy
+that writes far ahead of what is read is told how many lines were left out;
+and the page says what differs between a server's job and a run here."""
 
 import contextlib
 import json
@@ -202,12 +202,6 @@ def test_the_command_line_runs_the_goldens_strategy_here_and_prints_their_report
     report = lines[lines.index("strategy: sma_cross.py:SmaCross") :]
     assert report == jobs.golden_report("sma_cross.py:SmaCross")
     assert report[1] == "final_equity: 9921.202457428483046329087897"
-    # It is the report the built-in strategy prints over the same store,
-    # but for the line that names the strategy.
-    built_in = stores.quantforge(
-        "backtest", "--symbol", "BTCUSDT", cwd=place.directory, variables=place.variables
-    ).stdout.splitlines()
-    assert built_in == ["strategy: sma_cross", *report[1:]]
 
     # What came before it: what the worker offers and enforces, the bars
     # the store holds, the bundle, and the run's progress.
@@ -244,6 +238,40 @@ def test_the_command_line_runs_the_goldens_strategy_here_and_prints_their_report
     assert list(scratch(tmp_path).iterdir()) == []
     made = {path.name for path in place.directory.iterdir()}
     assert made == {"bundled", "scratch"} | ({"market.sqlite"} if place.backend == "sqlite" else set())
+
+
+def test_the_strategy_the_crates_own_tests_name_runs_here_as_its_double_does_there(tmp_path):
+    # The crate's end-to-end tests have no interpreter that holds the
+    # package: they name this file in `--strategy`, and a program of the
+    # crate's own stands in for `--python` and drives a double of it, in
+    # Rust, on the bars its parameters number. Here the file itself runs, and
+    # is held to what those tests hold the double to.
+    place = with_minutes(stores.Place.sqlite(tmp_path), 1440)
+    strategy = stores.REPOSITORY / "tests" / "e2e" / "stand_in" / "on_bars.py"
+    named = ["--strategy", str(strategy), "--entry", "on_bars.py:OnBars", "--params"]
+    # A position asked for on one bar is taken at the open of the next: the
+    # place of that next bar, counted from 0, is the number of the bar it was
+    # asked for on, counted from 1. The last trade is closed out as the day
+    # ends, at no bar's open, and nothing asks for that.
+    places = {row[0]: index for index, row in enumerate(jobs.golden_klines())}
+    trades = jobs.golden()["result"]["trades"]
+    entered = [places[trade["entry_time_ms"]] for trade in trades]
+    left = [places[trade["exit_time_ms"]] for trade in trades if trade["exit_time_ms"] in places]
+    assert (len(entered), len(left)) == (15, 14)
+    ran = jobs.here(place, scratch(tmp_path), *named, f"long={entered}, flat={left}")
+    assert ran.returncode == 0, ran.stderr
+    report = jobs.golden_report("on_bars.py:OnBars")
+    assert ran.stdout.splitlines()[-len(report) :] == report
+    # It fails on the bar it is told to, in the double's words, and prints
+    # no report.
+    failed = jobs.here(place, scratch(tmp_path), *named, "long=[3], fails_on=9")
+    assert failed.returncode == 1, failed.stdout
+    at = FIRST + 8 * stores.MINUTE
+    assert (
+        f'the strategy "on_bars" failed in on_bar, at the bar that opened at {at}: '
+        "ValueError: failed on bar 9"
+    ) in failed.stderr
+    assert "strategy" not in said(failed)
 
 
 def test_a_strategy_that_raises_ends_the_run_with_its_traceback_printed(tmp_path):
@@ -863,5 +891,5 @@ def test_the_page_says_what_differs_between_a_servers_job_and_a_run_here(page, t
     said = " ".join(page("docs/python-worker.md").text.split())
     assert (
         "quantforge backtest --symbol BTCUSDT --python .venv/bin/python \\ --strategy "
-        "sma_cross.py --entry sma_cross.py:SmaCross --params fast=20,slow=50"
+        "crossover.py --entry crossover.py:Crossover --params fast=20,slow=50"
     ) in said

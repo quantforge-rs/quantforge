@@ -107,7 +107,7 @@ def test_a_provenance_gives_what_a_job_ran_on_in_the_packages_own_types(server, 
     # And beside it.
     assert provenance.job_id == JOB
     assert provenance.identity == answered["identity"] == identity(inputs)
-    assert provenance.entry == "sma_cross.py:SmaCross"
+    assert provenance.entry == "strategy.py:MyStrategy"
     assert provenance.params == {"fast": 20, "slow": 50}
     assert (provenance.recorded_at_ms, provenance.backend, provenance.schema_version) == (
         1792540801500,

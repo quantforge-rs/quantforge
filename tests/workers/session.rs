@@ -168,7 +168,7 @@ fn gone(pid: u32) {
 
 #[test]
 fn a_session_is_handed_each_callback_exactly_and_answers_what_its_strategy_decided() {
-    let mut opened = open("fast = 1\nslow = 2\nsay = true").expect("a session");
+    let mut opened = open("long = [3]\nflat = [4]\nsay = true").expect("a session");
     let pid = opened.session.pid();
     // Named by the bundle's entry, the name its run is recorded under.
     assert_eq!(opened.session.name(), "strategy.py:Hold");
@@ -176,9 +176,9 @@ fn a_session_is_handed_each_callback_exactly_and_answers_what_its_strategy_decid
         let session = &mut opened.session;
         session.on_start(&ctx(5, "0")).expect("a start");
         let mut answers = Vec::new();
-        // A close above the one before it asks for the position, one below
-        // for none, and an equal one for nothing: the strategy's state
-        // lives in the worker from one callback to the next.
+        // It decides on its third bar and its fourth, which it counts: the
+        // strategy's state lives in the worker from one callback to the
+        // next.
         for (index, close, held) in [
             (0, "100.10", "0"),
             (1, "100.10", "0"),
@@ -286,8 +286,8 @@ fn a_sessions_worker_has_a_workers_sandbox_and_no_limit() {
 
 #[test]
 fn a_strategy_that_cannot_be_built_fails_the_session_as_it_opens() {
-    let refused = match open("fast = 5\nslow = 2") {
-        Ok(_) => panic!("a strategy whose windows cannot cross was built"),
+    let refused = match open("unbuilt = \"fast window must be smaller than slow window\"") {
+        Ok(_) => panic!("a strategy that cannot be built was"),
         Err(refused) => refused,
     };
     assert_eq!(
@@ -305,12 +305,7 @@ fn a_worker_that_runs_nothing_fails_a_session_for_want_of_a_runtime() {
     let (_, sink) = sink();
     let pid = worker.pid();
     let refused = bounded(pid, || {
-        worker.open(
-            &bundle("fast = 1\nslow = 2"),
-            &market(),
-            sink,
-            &Interrupts::new(),
-        )
+        worker.open(&bundle("long = [1]"), &market(), sink, &Interrupts::new())
     })
     .expect_err("no runtime");
     assert_eq!(

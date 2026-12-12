@@ -127,6 +127,7 @@ mod signals {
         order_full_response,
     };
     use crate::offline::{CLOSE_RUN_ID, anchor_ms, seed_open_live_run};
+    use crate::stand_in;
 
     const MINUTE: i64 = 60_000;
 
@@ -162,9 +163,10 @@ mod signals {
     fn live_run(bed: &TestBed, mock: &MockBinance) -> Command {
         let mut cmd = command(bed, mock);
         cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
-            .args(["--mode", "live", "--yes", "--fast", "1", "--slow", "2"])
-            .args(["--bootstrap-bars", "5", "--poll-secs", "1", "--max-loops"])
-            .args(["2", "--quote-order-qty", "100", "--run-id", RUN]);
+            .args(["--mode", "live", "--yes", "--bootstrap-bars", "5"])
+            .args(["--poll-secs", "1", "--max-loops", "2"])
+            .args(["--quote-order-qty", "100", "--run-id", RUN])
+            .args(stand_in::strategy(&[3], &[4]));
         cmd
     }
 

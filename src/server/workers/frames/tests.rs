@@ -238,15 +238,15 @@ fn a_session_and_its_calls_have_their_exact_json_and_keep_every_digit() {
     );
     let session = ToWorker::Session(Box::new(SessionFrame {
         market,
-        entry: "sma_cross.py:SmaCross".to_string(),
-        module: "sma_cross".to_string(),
-        class: "SmaCross".to_string(),
+        entry: "strategy.py:MyStrategy".to_string(),
+        module: "strategy".to_string(),
+        class: "MyStrategy".to_string(),
         params: serde_json::from_str(r#"{"fast":20}"#).expect("params"),
         deps: BTreeMap::new(),
     }));
     assert_eq!(
         serde_json::to_string(&session).expect("json"),
-        r#"{"type":"session","market":{"exchange":"BinanceSpot","symbol":"BTCUSDT","interval":"M1"},"entry":"sma_cross.py:SmaCross","module":"sma_cross","class":"SmaCross","params":{"fast":20},"deps":{}}"#
+        r#"{"type":"session","market":{"exchange":"BinanceSpot","symbol":"BTCUSDT","interval":"M1"},"entry":"strategy.py:MyStrategy","module":"strategy","class":"MyStrategy","params":{"fast":20},"deps":{}}"#
     );
 
     let state = |seq, callback| {

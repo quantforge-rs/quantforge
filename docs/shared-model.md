@@ -269,8 +269,9 @@ database, from an exchange that answers on the test's own machine.
 - **`ClosedTrade.gross_quote_pnl`, Spot's PnL field.** It keeps its two meanings: net of fees in a backtest, and gross in live trading. Futures PnL is `RealizedPnl`.
 
 Nothing futures-specific crosses the candle-strategy FFI, and there is no
-Python webhook API (ADR 0002 §14). ALG-534 is the last change to the
-candle-strategy FFI.
+Python webhook API (ADR 0002 §14). ALG-534, now QUA-459, was the last change
+to the candle strategies: it removed the one QuantForge shipped in Rust, and
+left their FFI as it was.
 
 ## Brief amendments
 

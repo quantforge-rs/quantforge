@@ -344,7 +344,7 @@ def test_a_strategy_is_named_by_its_name_or_by_its_class(run, embedded):
             raise ValueError("at once")
 
     class Labelled(Fails):
-        name = "sma_cross"
+        name = "trend"
 
     class Inherits(Labelled):
         pass
@@ -360,8 +360,8 @@ def test_a_strategy_is_named_by_its_name_or_by_its_class(run, embedded):
 
     for strategy, name in [
         (Fails(), "Fails"),
-        (Labelled(), "sma_cross"),
-        (Inherits(), "sma_cross"),
+        (Labelled(), "trend"),
+        (Inherits(), "trend"),
         (Sets("fast 20, slow 50"), "fast 20, slow 50"),
         (Sets("ünïcode"), "ünïcode"),
         (Sets(""), ""),

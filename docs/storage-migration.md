@@ -244,7 +244,8 @@ into an empty database starts over cleanly.
 3. Select the target in every process: `--storage postgres` or `QF_STORAGE=postgres`,
    and `QF_POSTGRES_URL`; unset `QF_DB`, which PostgreSQL refuses.
 4. Before trading again, reconcile with the exchange: `monitor status`
-   shows a run's position beside the account's balances, open orders and
+   shows a run's position, the run named by `--run-id` or by its strategy's
+   `--entry`, beside the account's balances, open orders and
    recent trades. A run resumes only under the identity it recorded, so a run
    recorded on the source resumes on the target unchanged, and a legacy run
    stays refused until it is adopted.

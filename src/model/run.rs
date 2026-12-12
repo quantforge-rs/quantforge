@@ -105,12 +105,12 @@ pub struct RunStrategy {
 
 impl RunStrategy {
     /// A Python strategy bundle: named by its entry, as
-    /// `sma_cross.py:SmaCross`, and configured by that entry, its
+    /// `strategy.py:MyStrategy`, and configured by that entry, its
     /// parameters and its code hash, the SHA-256 of every file it holds,
     /// its manifest among them. As `state_json` holds it:
     ///
     /// ```text
-    /// {"code_hash":"sha256:…","entry":"sma_cross.py:SmaCross","kind":"python","params":{"fast":20,"slow":50}}
+    /// {"code_hash":"sha256:…","entry":"strategy.py:MyStrategy","kind":"python","params":{"fast":20,"slow":50}}
     /// ```
     ///
     /// So a run is resumed only by the bundle that started it: other code
@@ -160,8 +160,8 @@ mod tests {
         let json = serde_json::json!({
             "run_id": "run-legacy",
             "market": {"exchange": "BinanceSpot", "symbol": "BTCUSDT", "interval": "M1"},
-            "strategy_name": "sma_cross",
-            "strategy_config": {"kind": "sma_cross", "fast": 20, "slow": 50},
+            "strategy_name": "strategy.py:MyStrategy",
+            "strategy_config": {"kind": "python"},
             "status": "Running",
             "last_processed_open_time_ms": null,
             "started_at_ms": 0,
@@ -183,24 +183,24 @@ mod tests {
         params.insert("slow".to_string(), 50.into());
         params.insert("fast".to_string(), 20.into());
         let hash = format!("sha256:{}", "ab".repeat(32));
-        let recorded = RunStrategy::python_bundle("sma_cross.py:SmaCross", &hash, params.clone());
-        assert_eq!(recorded.name, "sma_cross.py:SmaCross");
+        let entry = "strategy.py:MyStrategy";
+        let recorded = RunStrategy::python_bundle(entry, &hash, params.clone());
+        assert_eq!(recorded.name, entry);
         assert_eq!(
             recorded.config.to_string(),
             format!(
-                r#"{{"code_hash":"{hash}","entry":"sma_cross.py:SmaCross","kind":"python","params":{{"fast":20,"slow":50}}}}"#
+                r#"{{"code_hash":"{hash}","entry":"strategy.py:MyStrategy","kind":"python","params":{{"fast":20,"slow":50}}}}"#
             )
         );
         // Other code under the same entry and parameters is another
         // configuration, and so are other parameters.
         let other_code = format!("sha256:{}", "cd".repeat(32));
         assert_ne!(
-            RunStrategy::python_bundle("sma_cross.py:SmaCross", &other_code, params.clone()).config,
+            RunStrategy::python_bundle(entry, &other_code, params.clone()).config,
             recorded.config
         );
         assert_ne!(
-            RunStrategy::python_bundle("sma_cross.py:SmaCross", &hash, serde_json::Map::new())
-                .config,
+            RunStrategy::python_bundle(entry, &hash, serde_json::Map::new()).config,
             recorded.config
         );
     }

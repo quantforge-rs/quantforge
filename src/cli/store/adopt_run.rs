@@ -1,7 +1,7 @@
 //! `quantforge store adopt-run` — give a run that an earlier release wrote
 //! without a verified identity the store's environment and the account
-//! behind this invocation's credentials, so it can be resumed or closed
-//! again. A run QuantForge 0.2.0 wrote recorded no execution mode either;
+//! behind this invocation's credentials, so that what it holds can be
+//! closed. A run QuantForge 0.2.0 wrote recorded no execution mode either;
 //! the operator states it. Behind the `--yes` confirmation gate.
 
 use crate::cli::common::{CliExecutionMode, ConfirmArgs};
@@ -52,9 +52,9 @@ pub(crate) fn handle_store_adopt_run(ctx: &AppContext, args: StoreAdoptRunArgs) 
             run.run_id
         ),
     };
-    // A live run is adopted by the account that will close or resume it,
-    // so the credentials must be in hand and must reach the environment
-    // the store is bound to.
+    // A live run is adopted by the account that will close it, so the
+    // credentials must be in hand and must reach the environment the store
+    // is bound to.
     let account = match mode {
         ExecutionMode::Live => {
             ctx.verify_environment()?;

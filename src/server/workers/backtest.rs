@@ -151,42 +151,7 @@ mod tests {
     use super::super::frames;
     use super::*;
     use crate::model::{ExchangeId, Interval, MarketId, Symbol};
-
-    /// A strategy that notes every call, and fails on the bar it is told to.
-    #[derive(Default)]
-    struct Noting {
-        calls: Vec<&'static str>,
-        fails_on: Option<usize>,
-    }
-
-    impl Strategy for Noting {
-        fn name(&self) -> &str {
-            "noting"
-        }
-
-        fn on_start(&mut self, _ctx: &StrategyContext) -> Result<(), StrategyError> {
-            self.calls.push("start");
-            Ok(())
-        }
-
-        fn on_bar(
-            &mut self,
-            _ctx: &StrategyContext,
-            _bar: &Candle,
-        ) -> Result<Option<TargetPosition>, StrategyError> {
-            self.calls.push("bar");
-            let bars = self.calls.iter().filter(|call| **call == "bar").count();
-            if self.fails_on == Some(bars) {
-                return Err(StrategyError::msg("no"));
-            }
-            Ok(Some(TargetPosition::LongAllIn))
-        }
-
-        fn on_finish(&mut self, _ctx: &StrategyContext) -> Result<(), StrategyError> {
-            self.calls.push("finish");
-            Ok(())
-        }
-    }
+    use crate::sdk::double::OnBars;
 
     fn context() -> StrategyContext {
         StrategyContext {
@@ -244,7 +209,7 @@ mod tests {
     #[test]
     fn a_followed_strategy_is_asked_as_the_jobs_own_and_its_bars_are_counted() {
         let mut output = Vec::new();
-        let mut own = Noting::default();
+        let mut own = OnBars::new(1..=7, []);
         {
             let mut reporter = Reporter::new(&mut output);
             let mut followed = Followed {
@@ -253,7 +218,7 @@ mod tests {
                 bars_done: 0,
                 every: 3,
             };
-            assert_eq!(followed.name(), "noting");
+            assert_eq!(followed.name(), "on_bars");
             followed.on_start(&context()).expect("a start");
             for _ in 0..7 {
                 let decided = followed.on_bar(&context(), &bar()).expect("a bar");
@@ -268,17 +233,15 @@ mod tests {
         let mut calls = vec!["start"];
         calls.extend(["bar"; 7]);
         calls.push("finish");
-        assert_eq!(own.calls, calls);
+        assert_eq!(own.asked, calls);
         assert_eq!(said(&output), [3, 6], "every third bar");
     }
 
     #[test]
     fn a_bar_the_strategy_fails_on_is_not_counted_and_its_failure_is_the_jobs() {
         let mut output = Vec::new();
-        let mut own = Noting {
-            fails_on: Some(3),
-            ..Noting::default()
-        };
+        let mut own = OnBars::default();
+        own.fails_on = Some(3);
         {
             let mut reporter = Reporter::new(&mut output);
             let mut followed = Followed {
@@ -291,7 +254,7 @@ mod tests {
                 followed.on_bar(&context(), &bar()).expect("a bar");
             }
             let failed = followed.on_bar(&context(), &bar()).expect_err("a failure");
-            assert_eq!(failed.to_string(), StrategyError::msg("no").to_string());
+            assert_eq!(failed.to_string(), "failed on bar 3");
         }
         assert_eq!(said(&output), [1, 2]);
     }

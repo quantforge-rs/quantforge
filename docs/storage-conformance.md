@@ -755,6 +755,8 @@ pg_ctl -D pg -w stop
 The same variable takes the commands there too: `cargo test --test e2e`
 runs every command that reads or writes the store on SQLite and on a database
 of its own on the server, and proves that none of them leaves a SQLite file.
+That target alone needs its stand-in for a Python interpreter built first,
+`cargo build --example stand-in-worker` ([architecture.md](architecture.md#tests)).
 One of those tests creates a role of its own, so its user must be allowed that
 as well.
 

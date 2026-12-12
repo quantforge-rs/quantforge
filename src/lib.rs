@@ -47,8 +47,9 @@
 //!   [`storage::sqlite`] and `storage::postgres`; and [`storage::segments`], the
 //!   format every backend packs a market's closed candles into, window by
 //!   window, as immutable segments named by their hash.
-//! - [`sdk`] — the [`Strategy`] contract, the indicator math it is built
-//!   from, and the built-in SMA crossover the CLI runs.
+//! - [`sdk`] — the [`Strategy`] contract and the indicator math a strategy
+//!   is built from. No strategy ships with the crate: the CLI runs the ones
+//!   its users write in Python.
 //! - [`engine`] — the drivers: [`engine::backtest`], [`engine::data_sync`]
 //!   and [`engine::live`].
 //! - [`automation`] — automation on external signals (ADR 0002). Its first
@@ -70,29 +71,28 @@
 //! - [`server`] — the HTTP server that `quantforge serve run` hosts: its
 //!   routes, the history they serve from the selected store, and how it
 //!   stops ([`server::serve`]); the worker processes that run a strategy
-//!   bundle ([`server::WorkerPool`]), one of which `quantforge backtest
-//!   --strategy` starts for a run of its own, and the worker that answers
-//!   for a strategy alone, one callback at a time
-//!   ([`server::StrategySession`]), which `quantforge trade run --strategy`
-//!   hands the live engine; and [`server::read_signal`], which reads an
-//!   alert's body into the model's signal.
+//!   bundle ([`server::WorkerPool`]), one of which `quantforge backtest`
+//!   starts for a run of its own, and the worker that answers for a
+//!   strategy alone, one callback at a time ([`server::StrategySession`]),
+//!   which `quantforge trade run` hands the live engine; and
+//!   [`server::read_signal`], which reads an alert's body into the model's
+//!   signal.
 //! - [`net`] — the client of a server's routes ([`net::client::RemoteClient`]),
 //!   which `quantforge backtest --remote` runs a bundle through.
 //!
 //! # The command tree it answers to
 //!
-//! The mirror is real but partial. Seven commands are a shell over one
+//! The mirror is real but partial. Six commands are a shell over one
 //! library entry point each:
 //!
 //! | Command | Entry point |
 //! | --- | --- |
 //! | `quantforge data sync` | [`DataSyncEngine`] |
 //! | `quantforge data validate` | [`validate_candles`] |
-//! | `quantforge backtest` | [`BacktestEngine`] |
-//! | `quantforge backtest --strategy` | [`server::WorkerPool`], whose worker runs the engine |
-//! | `quantforge trade run` | [`LiveTradeEngine`], which drives the built-in strategy or, with `--strategy`, a [`server::StrategySession`] |
-//! | `quantforge serve run` | [`server::serve`] |
+//! | `quantforge backtest` | [`server::WorkerPool`], whose worker runs the strategy in [`BacktestEngine`] |
 //! | `quantforge backtest --remote` | [`net::client::RemoteClient`] |
+//! | `quantforge trade run` | [`LiveTradeEngine`], which drives a [`server::StrategySession`] |
+//! | `quantforge serve run` | [`server::serve`] |
 //!
 //! `trade close` and the six `monitor` subcommands have no engine behind
 //! them: they drive the connectors and [`RunJournalStore`] directly, so that
@@ -127,9 +127,9 @@
 //!   [`validate_candles`];
 //! - it is the strategy boundary, published for authors outside this
 //!   repository: [`Strategy`], [`StrategyContext`], [`TargetPosition`],
-//!   [`StrategyError`], [`Indicator`], [`Sma`] and [`SmaCrossStrategy`] are
-//!   driven by the engines but named by neither the CLI nor the tests, and
-//!   are kept reachable on purpose;
+//!   [`StrategyError`], [`Indicator`] and [`Sma`] are what a strategy is
+//!   written with, though the CLI names none of them, and are kept
+//!   reachable on purpose;
 //! - it is the Python interchange, which the
 //!   [Python package](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-package.md)
 //!   binds: [`CandleBatch`], [`CandleColumns`], [`decimal_to_f64`] and
@@ -240,13 +240,10 @@ pub use storage::settings::{
 };
 
 /// The strategy boundary, published for strategy authors outside this
-/// repository. The CLI only ever sees the `Box<dyn Strategy>` that
-/// `BuiltInStrategyConfig::build` hands back, so most of this group has no
-/// in-repo caller by design.
-pub use sdk::{
-    BuiltInStrategyConfig, Indicator, Sma, SmaCrossStrategy, Strategy, StrategyContext,
-    StrategyError,
-};
+/// repository: the engines take any `Strategy`, and the CLI hands them one
+/// that answers from a worker process. No strategy ships with the crate, so
+/// the indicators have no in-repo caller by design.
+pub use sdk::{Indicator, Sma, Strategy, StrategyContext, StrategyError};
 
 /// The drivers the CLI subcommands wrap: a config in, a summary out, with
 /// `EngineError` folding the strategy, exchange and storage failures into

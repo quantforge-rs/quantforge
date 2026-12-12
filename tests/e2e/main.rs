@@ -23,19 +23,25 @@
 //! the store, and [`jobs`] submits jobs to it, each on each backend as
 //! [`backends`] does.
 //!
-//! [`local`] runs `backtest --strategy` without `--remote`, a Python
-//! strategy on this machine, as far as a leg with no Python that holds
-//! `quantforge-py` goes: the interpreter named, the flags checked, the
-//! candles read on each backend, and an interpreter that is no worker of
-//! this build named with what to install. The run itself is the Python
-//! package's suite's, with a real interpreter.
+//! [`stand_in`] is the Python of these tests, which have none that holds
+//! `quantforge-py`: a program of the crate's own that `--python` names,
+//! which answers as a worker does and drives the crate's test double in the
+//! place of a strategy's class. A whole `cargo test` builds it. Alone,
+//! `cargo test --test e2e` builds no example, so build it first, with the
+//! same features: `cargo build --example stand-in-worker`.
 //!
-//! [`python_run`] runs `trade run --strategy`, a Python strategy's run in
-//! dry-run and in live mode, as far as a leg with no Python goes: the
-//! interpreter named, the flags checked before the exchange is asked, the
-//! gates of a live run the built-in strategy's own, passed before a worker
-//! starts, and an interpreter that is no worker of this build named before
-//! any run is recorded, on each backend. The run itself is the Python
+//! [`local`] runs `backtest --strategy` without `--remote`, a strategy on
+//! this machine: the interpreter named, the flags checked, the candles read
+//! on each backend, the report of a run held to the goldens', and an
+//! interpreter that is no worker of this build named with what to install.
+//! With a real interpreter the runs are the Python package's suite's.
+//!
+//! [`python_run`] holds what `trade run` does before its strategy starts,
+//! in dry-run and in live mode: the interpreter named, the flags checked
+//! before the exchange is asked, the gates of a live run passed before a
+//! worker starts, and an interpreter that is no worker of this build named
+//! before any run is recorded, on each backend. The runs themselves are
+//! [`offline`]'s and [`backends`]', and with a real interpreter the Python
 //! package's suite's too.
 //!
 //! [`outages`] runs the binary while its store goes away: a live run the
@@ -64,9 +70,13 @@
 //! per-test temp databases, `key: value` output parsing, and the tier gate.
 //!
 //! Run one tier alone: `cargo test --test e2e offline::` or
-//! `cargo test --test e2e testnet::`.
+//! `cargo test --test e2e testnet::`, the stand-in built first.
+
+use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPosition};
 
 mod backends;
+#[path = "../../src/sdk/double.rs"]
+mod double;
 #[allow(
     dead_code,
     unused_imports,
@@ -94,6 +104,7 @@ mod serve;
 #[path = "../storage/postgres/server.rs"]
 mod server;
 mod snapshot;
+mod stand_in;
 mod storage;
 mod testnet;
 #[allow(dead_code, reason = "the storage tests use the rest of it")]

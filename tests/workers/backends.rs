@@ -30,6 +30,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+use crate::results::{backtest, local_files, twelve_trades};
 use crate::support::{
     MINUTE, Pool, T, bundle, candles, digest, given_env, input, report, roomy, until, worker_env,
 };
@@ -341,12 +342,13 @@ async fn a_backtest_run_in_a_worker_downloads_as_a_local_runs_files<B: Backend>(
         .expect("the candles");
     let pool = Pool::start(1, roomy());
     let address = serve(backend, &pool.pool, 1).await;
-    let hash = upload(address, &bundle(r#"workload = "backtest""#)).await;
+    let bars = twelve_trades();
+    let hash = upload(address, &bundle(&backtest(&bars))).await;
     let job = submit(address, &hash, 11_999).await;
     let state = ended(address, &job).await;
     assert_eq!(state["kind"], "succeeded", "{state}");
 
-    let expected = crate::results::local_files(&stored, 2, 3);
+    let expected = local_files(&stored, &bars);
     let listed: Vec<Value> = expected
         .iter()
         .map(|file| serde_json::to_value(&file.reference).expect("json"))

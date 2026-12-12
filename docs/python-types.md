@@ -791,9 +791,9 @@ hours of fixture candles, and hold it to the engine's run of the same rule
 written in Rust: the decision on every bar, every callback, and the
 result, digit for digit (`quantforge-py/tests/test_end_to_end.py`).
 
-**And they hold an SMA cross written in Python to the engine's own.**
-[The goldens](golden-parity.md) are one frozen day of candles and what the
-built-in Rust SMA cross made of them. The same strategy written in Python,
+**And they hold an SMA cross written in Python to one written in Rust.**
+[The goldens](golden-parity.md) are one frozen day of candles and what an
+SMA cross in Rust made of them. The same strategy written in Python,
 run through `run_backtest`, has to make the same trades, the same final
 equity and the same drawdown, each compared as the text of its decimal
 (`quantforge-py/tests/test_golden_parity.py`).

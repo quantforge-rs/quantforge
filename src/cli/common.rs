@@ -8,10 +8,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
-use quantforge::{
-    BuiltInStrategyConfig, ExchangeId, ExecutionMode, Interval, MarketId, Symbol,
-    round_down_to_step,
-};
+use quantforge::{ExchangeId, ExecutionMode, Interval, MarketId, Symbol, round_down_to_step};
 use rust_decimal::Decimal;
 
 /// `--symbol` for commands without an interval.
@@ -45,13 +42,6 @@ pub(crate) struct PollArgs {
     pub(crate) poll_secs: u64,
     #[arg(long)]
     pub(crate) max_loops: Option<usize>,
-}
-
-/// `--strategy-name` for commands that select a run by strategy.
-#[derive(Args, Debug)]
-pub(crate) struct StrategyArgs {
-    #[arg(long, default_value = "sma_cross")]
-    pub(crate) strategy_name: String,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -103,10 +93,6 @@ pub(crate) fn parse_non_negative_decimal(flag: &str, raw: &str) -> Result<Decima
         bail!("{flag} must be zero or greater, got {raw}");
     }
     Ok(value)
-}
-
-pub(crate) fn strategy_config(fast: usize, slow: usize) -> BuiltInStrategyConfig {
-    BuiltInStrategyConfig::SmaCross { fast, slow }
 }
 
 pub(crate) fn round_quantity_for_rules(qty: Decimal, rules: &quantforge::SymbolRules) -> Decimal {

@@ -194,7 +194,7 @@ fn the_metrics_example_is_a_shared_cases_file() {
     let case = fixture
         .cases
         .iter()
-        .find(|case| case.name == "metrics.sma_cross")
+        .find(|case| case.name == "metrics.pinned_run")
         .expect("the shared case");
     let file = hex::decode(case.file_hex.as_deref().expect("a file")).expect("hex");
     let text = String::from_utf8(file).expect("JSON");

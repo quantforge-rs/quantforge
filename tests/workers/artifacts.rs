@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 
 use crate::backends::{Backend, client, ended, market, upload};
 use crate::frozen::{
-    FIRST, LAST, MIDNIGHT, body, candles_path, get, json_of, ran, segment, sma_cross, stored,
+    FIRST, LAST, MIDNIGHT, body, candles_path, get, json_of, played, ran, segment, stored,
     submission, submit, text, whole_log,
 };
 use crate::provenance::{provenance, serve, served, verified};
@@ -314,7 +314,7 @@ async fn a_bundle_altered_or_lost_refuses_the_rerun_and_the_jobs_that_name_it<B:
     );
 
     // Uploaded again, it is the bundle it was, and the job reruns from it.
-    assert_eq!(upload(address, &sma_cross()).await, code_hash);
+    assert_eq!(upload(address, &played()).await, code_hash);
     assert!(held(backend).as_deref() == Some(kept.as_slice()));
     verified(address, &job, &recorded).await;
 }

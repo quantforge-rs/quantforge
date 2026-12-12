@@ -51,7 +51,7 @@ def session(page, tmp_path_factory):
         place.sync(exchange)
     strategy = directory / "work" / "my_strategy"
     strategy.mkdir()
-    shutil.copy(jobs.GOLDEN / "sma_cross.py", strategy / "sma_cross.py")
+    shutil.copy(jobs.EXAMPLE, strategy / "crossover.py")
     examples = [example for example in page(PAGE).fences("python") if ">>> " in example]
     assert len(examples) >= 8
     with (
@@ -168,7 +168,7 @@ def test_the_manifest_on_the_page_is_the_one_the_package_writes(page, session):
     assert (lines[0], lines[-1]) == ("```toml", "```")
     shown = "".join(f"{line}\n" for line in lines[1:-1])
     written = _native._manifest(
-        "sma_cross.py:SmaCross", "3.12", {"slow": 50, "fast": 20}, {"numpy": "2.4.6"}
+        "crossover.py:Crossover", "3.12", {"slow": 50, "fast": 20}, {"numpy": "2.4.6"}
     )
     assert shown == written
     assert f'engine = "=={qf.ENGINE_VERSION}"\n' in shown
@@ -178,7 +178,7 @@ def test_the_manifest_on_the_page_is_the_one_the_package_writes(page, session):
         *_, names, _ = session
         job = qf.Client(server.url).backtest.submit(
             "my_strategy",
-            entry="sma_cross.py:SmaCross",
+            entry="crossover.py:Crossover",
             params={"fast": 20, "slow": 50},
             deps=["numpy"],
             market=names["market"],
@@ -186,7 +186,7 @@ def test_the_manifest_on_the_page_is_the_one_the_package_writes(page, session):
         )
         files = {
             "quantforge.toml": shown.encode(),
-            "sma_cross.py": (jobs.GOLDEN / "sma_cross.py").read_bytes(),
+            "crossover.py": jobs.EXAMPLE.read_bytes(),
         }
         assert job.status.bundle == jobs.code_hash(jobs.canonical_tar(files))
 
@@ -217,7 +217,7 @@ def test_the_page_lists_the_requests_of_a_submission_in_their_order(page, quoted
     with Serving() as server:
         job = qf.Client(server.url).backtest.submit(
             "my_strategy",
-            entry="sma_cross.py:SmaCross",
+            entry="crossover.py:Crossover",
             market=names["market"],
             config=names["config"],
         )
@@ -228,7 +228,7 @@ def test_the_page_lists_the_requests_of_a_submission_in_their_order(page, quoted
         with pytest.raises(qf.BundleError):
             qf.Client(server.url).backtest.submit(
                 "my_strategy",
-                entry="other.py:SmaCross",
+                entry="other.py:Crossover",
                 market=names["market"],
                 config=names["config"],
             )
@@ -325,7 +325,7 @@ def test_what_the_page_leaves_to_later_stories_is_what_the_other_pages_do(page):
 
 def test_the_page_says_what_the_strategy_of_its_examples_is(page):
     said = textwrap.fill(" ".join(page(PAGE).text.split()), 10_000)
-    assert "`my_strategy`, a directory beside them that holds one file, `sma_cross.py`" in said
+    assert "`my_strategy`, a directory beside them that holds one file, `crossover.py`" in said
     assert (
         "**Nothing is pickled, and nothing of a strategy is run where it is submitted from.**"
         in said

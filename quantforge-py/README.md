@@ -98,9 +98,9 @@ they are, and is a Spot market: a candle strategy does not run on a futures
 series. An exception a strategy raises ends the run as itself, with its
 traceback.
 
-The result is exact, and held to be: an SMA cross written in Python makes
-the trades, the final equity and the drawdown of the engine's own Rust one
-over a frozen day of candles, digit for digit, on every pull request
+The result is exact, and held to be: over a frozen day of candles, an SMA
+cross written in Python makes the trades, the final equity and the drawdown
+that the same strategy made in Rust, digit for digit, on every pull request
 ([the goldens](https://github.com/quantforge-rs/quantforge/blob/main/docs/golden-parity.md)).
 
 The candles of a real run come from the store the `quantforge` command
@@ -204,8 +204,8 @@ uploads it and submits a job of it:
 ```python
 job = client.backtest.submit(
     "my_strategy",                    # the directory of a strategy's files, or one .py file
-    entry="sma_cross.py:SmaCross",    # its file and its class, as a bundle's manifest names them
-    params={"fast": 20, "slow": 50},  # what the class is built from: SmaCross(fast=20, slow=50)
+    entry="crossover.py:Crossover",   # its file and its class, as a bundle's manifest names them
+    params={"fast": 20, "slow": 50},  # what the class is built from: Crossover(fast=20, slow=50)
     market=market,                    # on the candles the server stores of the market,
     start="2026-01-01T00:00:00Z",     # from here on, to the last it stores
     config=config,
@@ -257,7 +257,7 @@ ended within `wait`'s `timeout` is Python's own `TimeoutError`
 
 The `quantforge` command line runs a strategy's file itself, with this
 package as its worker: `quantforge backtest --symbol BTCUSDT --python
-.venv/bin/python --strategy sma_cross.py --entry sma_cross.py:SmaCross
+.venv/bin/python --strategy crossover.py --entry crossover.py:Crossover
 --params fast=20,slow=50`, where `--python` names the interpreter of an
 environment that holds the package. The command reads the candles from its
 store and prints the run's report; the strategy runs in the worker a
@@ -265,8 +265,8 @@ server runs a job in, as the bundle `submit` makes of the same file
 ([a run by the command line](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md#a-run-by-the-command-line)).
 
 The command line's bot runs a strategy's file too: `quantforge trade run
---symbol BTCUSDT --python .venv/bin/python --strategy sma_cross.py --entry
-sma_cross.py:SmaCross --params fast=20,slow=50`, in dry-run, or with
+--symbol BTCUSDT --python .venv/bin/python --strategy crossover.py --entry
+crossover.py:Crossover --params fast=20,slow=50`, in dry-run, or with
 `--mode live` behind the confirmation and the credentials every live run
 passes. The engine stays in the command, which syncs the bars as they
 close, sends a live run's orders and journals what it does; this package

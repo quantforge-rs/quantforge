@@ -46,8 +46,8 @@ fn run_state() -> BotRunState {
     BotRunState {
         run_id: "run-1".to_string(),
         market: market(),
-        strategy_name: "sma_cross".to_string(),
-        strategy_config: serde_json::json!({"kind":"sma_cross","fast":20,"slow":50}),
+        strategy_name: "strategy.py:MyStrategy".to_string(),
+        strategy_config: serde_json::json!({"kind":"python"}),
         execution_mode: ExecutionMode::DryRun,
         status: RunStatus::Running,
         last_processed_open_time_ms: None,

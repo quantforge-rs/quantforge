@@ -10,11 +10,10 @@ use std::time::Instant;
 
 use quantforge::protocol::results::{decode_equity, decode_trades};
 use quantforge::server::{BacktestOutput, DEFAULT_MAX_SPAN_BARS};
-use quantforge::{
-    BacktestConfig, BacktestEngine, BuiltInStrategyConfig, Candle, ExchangeId, Interval, MarketId,
-    Symbol,
-};
+use quantforge::{BacktestConfig, BacktestEngine, Candle, ExchangeId, Interval, MarketId, Symbol};
 use rust_decimal::Decimal;
+
+use crate::double::OnBars;
 
 /// One-minute candles with prices of two decimal places that drift and
 /// wave, as a liquid Spot market's do.
@@ -51,16 +50,16 @@ fn measure_a_year_of_one_minute_bars() {
         Symbol::new("BTCUSDT").expect("a symbol"),
         Interval::M1,
     );
-    let mut strategy = BuiltInStrategyConfig::SmaCross { fast: 20, slow: 50 }
-        .build()
-        .expect("a strategy");
+    // In for the rise of each wave: a trade every 360 bars.
+    let every_wave = |from: usize| (from..candles.len()).step_by(360);
+    let mut strategy = OnBars::new(every_wave(50), every_wave(230));
     let started = Instant::now();
     let result = BacktestEngine::new(BacktestConfig {
         initial_cash: Decimal::from(10_000),
         fee_bps: Decimal::from(10),
         close_out_at_end: true,
     })
-    .run(&market, &candles, strategy.as_mut())
+    .run(&market, &candles, &mut strategy)
     .expect("a backtest");
     println!(
         "{bars} bars, {} trades: the engine took {:?}",

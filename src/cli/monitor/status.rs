@@ -1,8 +1,9 @@
 //! `quantforge monitor status` — one-shot report of balances, run state,
-//! open orders, and recent trades. The run is the latest of its strategy on
-//! the market, or the one `--run-id` names.
+//! open orders, and recent trades. The run is the latest on the market of
+//! the strategy `--entry` names, or the one `--run-id` does; with neither,
+//! the report shows the account alone, and says so.
 
-use crate::cli::common::{MarketArgs, StrategyArgs, parse_market, venue_id};
+use crate::cli::common::{MarketArgs, parse_market, venue_id};
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
@@ -10,13 +11,17 @@ use quantforge::{
     ms_to_rfc3339, now_utc_ms,
 };
 
-/// `--strategy-name` and `--run-id`: the run a report shows.
+/// `--entry` or `--run-id`, and at most one of them: the run a report shows
+/// beside the account.
 #[derive(Args, Debug)]
+#[group(multiple = false)]
 pub(super) struct ReportedRunArgs {
-    #[command(flatten)]
-    strategy: StrategyArgs,
-    /// Run to report; omitted, the latest run for the market and
-    /// --strategy-name
+    /// Strategy whose latest run on the market is reported: its entry, as
+    /// `trade run` prints it after `strategy:`. With neither --entry nor
+    /// --run-id the report shows the account alone
+    #[arg(long)]
+    entry: Option<String>,
+    /// Run to report
     #[arg(long)]
     run_id: Option<String>,
 }
@@ -110,12 +115,16 @@ pub(super) async fn render_status(
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| "none".to_string())
         );
-    } else {
+    } else if run_args.entry.is_some() {
         println!("latest_run_id: none");
         println!(
-            "hint: runs are selected by --interval and --strategy-name; pass them \
-             explicitly if the bot used non-default values: a Python strategy's run is \
-             named by its entry, as in --strategy-name sma_cross.py:SmaCross"
+            "hint: runs are found by --interval and --entry; pass the interval the bot traded \
+             on and the entry its `strategy:` line named"
+        );
+    } else {
+        println!(
+            "hint: no run was named, so none is shown; name a strategy's latest run with \
+             --entry, or any run with --run-id"
         );
     }
 
@@ -166,19 +175,23 @@ pub(super) async fn render_status(
     Ok(())
 }
 
-/// The run a report shows: the one `--run-id` names, or else the latest
-/// run of `--strategy-name` on the market, if there is one. A run of the
-/// first kind is refused where the store holds none by that ID, and where
-/// it was recorded for another market than the report's: the report shows
-/// it beside this market's balances, orders and trades. The interval and
-/// the strategy are not compared: they change none of those.
+/// The run a report shows: the one `--run-id` names, or the latest run on
+/// the market of the strategy `--entry` names, if there is one; with
+/// neither, none. A run named by its ID is refused where the store holds
+/// none by that ID, and where it was recorded for another market than the
+/// report's: the report shows it beside this market's balances, orders and
+/// trades. The interval and the strategy are not compared: they change none
+/// of those.
 fn reported_run(
     store: &AnyStore,
     market: &MarketId,
     args: &ReportedRunArgs,
 ) -> Result<Option<BotRunState>> {
     let Some(run_id) = &args.run_id else {
-        return Ok(store.latest_run_for_market(market, &args.strategy.strategy_name)?);
+        return match &args.entry {
+            Some(entry) => Ok(store.latest_run_for_market(market, entry)?),
+            None => Ok(None),
+        };
     };
     let run = store
         .load_run_state(run_id)?

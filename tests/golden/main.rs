@@ -1,41 +1,38 @@
-//! The goldens: one frozen day of candles, and what the Rust SMA cross made
-//! of it, digit for digit. `docs/golden-parity.md` is the contract.
+//! The goldens: one frozen day of candles, and what an SMA cross made of it,
+//! digit for digit. `docs/golden-parity.md` is the contract.
 //!
 //! - `tests/fixtures/golden/candles.csv` is the dataset: twenty-four hours
 //!   of one-minute candles of `binance_spot` `BTCUSDT`, written as the
 //!   exchange writes them.
-//! - `tests/fixtures/golden/sma_cross.json` is the engine's run of the
-//!   built-in `SmaCrossStrategy` over them, at 20 and 50 bars with 10,000 in
-//!   cash and a fee of 10 basis points: the decision on every bar, every
-//!   trade, the equity at every bar, the final equity, the return and the
-//!   drawdown, each amount as the text of its decimal.
+//! - `tests/fixtures/golden/sma_cross.json` is the engine's run of
+//!   `SmaCrossStrategy` over them, a strategy in Rust that QuantForge shipped
+//!   until Python became the one way to write one (QUA-459), at 20 and 50
+//!   bars with 10,000 in cash and a fee of 10 basis points: the decision on
+//!   every bar, every trade, the equity at every bar, the final equity, the
+//!   return and the drawdown, each amount as the text of its decimal.
 //! - `tests/fixtures/golden/sma_cross.py` is the same strategy written in
 //!   Python, which the Python package's tests hold to those results through
 //!   `run_backtest` (`quantforge-py/tests/test_golden_parity.py`).
 //!
 //! **The two data files are frozen.** They were written once, from the Rust
-//! strategy, and nothing writes them again: no command and no variable
-//! refreshes them, `UPDATE_SNAPSHOTS` included. A test that fails here says
-//! that the engine, or what crosses its strategy boundary, now computes
-//! something else, which is the regression the files exist to catch. The fix
-//! is in the code, never in the files, and [`EXPECTED_SHA256`] holds a
-//! change to them up where a review sees it.
+//! strategy while it existed, and nothing writes them again: no command and
+//! no variable refreshes them, `UPDATE_SNAPSHOTS` included. A test that
+//! fails here says that the engine, or what crosses its strategy boundary,
+//! now computes something else, which is the regression the files exist to
+//! catch. The fix is in the code, never in the files, and
+//! [`EXPECTED_SHA256`] holds a change to them up where a review sees it.
 //!
 //! The modules:
 //!
 //! - this one reads the files and holds the engine to them: the recorded
 //!   decisions, played back through `BacktestEngine`, give the recorded
-//!   result. It needs no strategy at all, and so outlives the built-in one;
+//!   result. It needs no strategy at all;
 //! - [`dataset`] is how the candles were made, and what they were made to
 //!   hold;
-//! - [`oracle`] is the Rust SMA cross itself, which has to give the file
-//!   byte for byte. **It goes when the built-in strategies go** (QUA-459),
-//!   and the files stay;
 //! - [`docs`] holds the page to the files.
 
 mod dataset;
 mod docs;
-mod oracle;
 
 use quantforge::{
     BacktestConfig, BacktestEngine, BacktestResult, Candle, Category, ExchangeId, Interval,
@@ -440,8 +437,7 @@ fn the_dataset_is_read_as_it_is_written() {
 
 // The run that needs no strategy: the recorded decisions, played back, give
 // the recorded result. It holds the engine itself to the goldens, on every
-// platform the crate is tested on, and stays when the built-in strategy is
-// gone.
+// platform the crate is tested on.
 #[test]
 fn the_engine_makes_the_recorded_result_of_the_recorded_decisions() {
     let document = expected();

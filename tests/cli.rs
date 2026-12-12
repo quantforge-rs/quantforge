@@ -4,6 +4,10 @@ use quantforge::{Candle, CandleStore, ExchangeId, Interval, MarketId, SqliteStor
 use rust_decimal::Decimal;
 use tempfile::tempdir;
 
+#[allow(dead_code, reason = "the end-to-end tests use the rest of it")]
+#[path = "e2e/stand_in.rs"]
+mod stand_in;
+
 /// The binary with every exchange, server and storage setting a shell could
 /// leak in removed, so each test supplies the ones it needs by flag. The renamed
 /// `QF_BINANCE_BASE_URL` goes too: the binary refuses to run while it is
@@ -142,7 +146,8 @@ fn backtest_rejects_zero_cash() {
             "1m",
             "--cash",
             "0",
-        ]);
+        ])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert().failure().stderr(predicate::str::contains(
         "--cash must be greater than 0, got 0",
     ));
@@ -165,7 +170,8 @@ fn backtest_rejects_negative_fee_bps() {
             "--interval",
             "1m",
             "--fee-bps=-1",
-        ]);
+        ])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert().failure().stderr(predicate::str::contains(
         "--fee-bps must be zero or greater, got -1",
     ));
@@ -194,7 +200,8 @@ fn trade_run_rejects_zero_quote_order_qty_before_any_network() {
             "1m",
             "--quote-order-qty",
             "0",
-        ]);
+        ])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert().failure().stderr(predicate::str::contains(
         "--quote-order-qty must be greater than 0, got 0",
     ));
@@ -274,14 +281,15 @@ fn trade_run_live_without_yes_prints_preview_and_exits_zero_before_any_network()
         .arg("error")
         .arg("--base-url")
         .arg("http://127.0.0.1:9/")
-        .args(["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"]);
+        .args(["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert()
         .success()
         .stdout(predicate::str::contains(
             "refusing to start live trading without --yes",
         ))
         .stdout(predicate::str::contains(
-            "would run strategy sma_cross on binance_spot BTCUSDT 1m",
+            "would run strategy on_bars.py:OnBars on binance_spot BTCUSDT 1m",
         ))
         .stdout(predicate::str::contains(
             "with REAL orders via http://127.0.0.1:9/",
@@ -306,7 +314,8 @@ fn trade_run_live_preview_marks_production_endpoints() {
         .arg("error")
         .arg("--base-url")
         .arg("https://api.binance.com/")
-        .args(["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"]);
+        .args(["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert().success().stdout(predicate::str::contains(
         "with REAL orders via https://api.binance.com/ (PRODUCTION)",
     ));
@@ -326,7 +335,8 @@ fn trade_run_live_with_yes_requires_credentials_before_any_network() {
         .arg("http://127.0.0.1:9/")
         .args([
             "trade", "run", "--symbol", "BTCUSDT", "--mode", "live", "--yes",
-        ]);
+        ])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert().failure().stderr(predicate::str::contains(
         "trade run --mode live requires exchange credentials",
     ));
@@ -348,7 +358,8 @@ fn trade_run_live_with_yes_warns_on_production_endpoint_and_still_requires_crede
         .arg("https://api.binance.com/")
         .args([
             "trade", "run", "--symbol", "BTCUSDT", "--mode", "live", "--yes",
-        ]);
+        ])
+        .args(stand_in::strategy(&[3], &[4]));
     // The tracing fmt subscriber writes to stdout; the anyhow error goes to
     // stderr.
     cmd.assert()
@@ -376,7 +387,8 @@ fn trade_run_defaults_to_dry_run_and_never_engages_live_gates() {
         .arg("error")
         .arg("--base-url")
         .arg("http://127.0.0.1:9/")
-        .args(["trade", "run", "--symbol", "BTCUSDT", "--max-loops", "1"]);
+        .args(["trade", "run", "--symbol", "BTCUSDT", "--max-loops", "1"])
+        .args(stand_in::strategy(&[3], &[4]));
     cmd.assert()
         .failure()
         .stdout(predicate::str::contains("refusing to start live trading").not())
@@ -416,100 +428,6 @@ fn data_validate_rejects_invalid_interval_with_clear_error() {
         .stderr(predicate::str::contains("invalid interval: 7m"));
 }
 
-#[test]
-fn backtest_reproduces_pinned_summary_for_seeded_fixture() {
-    let tempdir = tempdir().expect("tempdir");
-    let db_path = tempdir.path().join("market.sqlite");
-
-    let store = SqliteStore::new(&db_path);
-    CandleStore::init(&store).expect("init store");
-    let market = MarketId::new(
-        ExchangeId::BinanceSpot,
-        Symbol::new("BTCUSDT").expect("symbol"),
-        Interval::M1,
-    );
-    // Same regression fixture as the engine-level test in `src/engine/backtest.rs`
-    // (see `sma_cross_fixture` there for the design notes): with fast=2,
-    // slow=3, cash=10010, and fee 10 bps, every division behind the pinned
-    // output is exact in `Decimal`, producing one fee-driven losing trade,
-    // one winning trade closed out at the end, and a 10% max drawdown.
-    let candles: Vec<Candle> = [
-        ("96", "97"),
-        ("97", "99"),
-        ("99", "101"),
-        ("100", "103"),
-        ("103", "105"),
-        ("105", "110"),
-        ("110", "103"),
-        ("103", "99"),
-        ("100.1", "98"),
-        ("98", "97"),
-        ("97", "99"),
-        ("99", "101"),
-        ("99.9", "103"),
-        ("103", "105"),
-        ("105", "110.11"),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(index, (open, close))| {
-        let open: Decimal = open.parse().expect("decimal");
-        let close: Decimal = close.parse().expect("decimal");
-        let open_time_ms = index as i64 * 60_000;
-        Candle {
-            open_time_ms,
-            close_time_ms: open_time_ms + 59_999,
-            open,
-            high: open.max(close),
-            low: open.min(close),
-            close,
-            volume: Decimal::ONE,
-            trades: Some(1),
-        }
-    })
-    .collect();
-    store
-        .upsert_candles(&market, &candles)
-        .expect("seed candles");
-
-    let mut cmd = quantforge();
-    cmd.arg("--db")
-        .arg(&db_path)
-        .arg("--log-level")
-        .arg("error")
-        .args([
-            "backtest",
-            "--symbol",
-            "BTCUSDT",
-            "--interval",
-            "1m",
-            "--fast",
-            "2",
-            "--slow",
-            "3",
-            "--cash",
-            "10010",
-            "--fee-bps",
-            "10",
-        ]);
-    // Full lines pinned verbatim, newline-anchored: the summary decimals'
-    // trailing zeros are deterministic `Decimal` scale propagation and part
-    // of the stdout contract.
-    cmd.assert()
-        .success()
-        .stdout(predicate::str::contains("strategy: sma_cross\n"))
-        .stdout(predicate::str::contains("final_equity: 10999.98900\n"))
-        .stdout(predicate::str::contains("total_return_pct: 9.89000\n"))
-        .stdout(predicate::str::contains("max_drawdown_pct: 10.00\n"))
-        .stdout(predicate::str::contains("trade_count: 2\n"))
-        .stdout(predicate::str::contains(
-            "trade: entry=180000 @ 100 exit=480000 @ 100.1 qty=100 gross_pnl=-10.0100\n",
-        ))
-        .stdout(predicate::str::contains(
-            "trade: entry=720000 @ 99.9 exit=899999 @ 110.11 qty=100 gross_pnl=999.99900\n",
-        ));
-}
-
 /// A database whose VFS has no shared memory: asking for WAL there leaves
 /// the journal as it was, and no error says so.
 #[cfg(unix)]
@@ -527,7 +445,8 @@ fn a_live_run_refuses_a_store_that_cannot_keep_its_commits_before_any_request() 
         .args(["--api-key", "key", "--api-secret", "secret"])
         .args([
             "trade", "run", "--symbol", "BTCUSDT", "--mode", "live", "--yes",
-        ]);
+        ])
+        .args(stand_in::strategy(&[3], &[4]));
     command
         .assert()
         .failure()
@@ -753,4 +672,56 @@ fn store_adopt_run_needs_a_bound_store_and_a_legacy_run() {
     adopt().assert().failure().stderr(predicate::str::contains(
         "run run-legacy is not a legacy run of this store",
     ));
+}
+
+/// A command that looks a run up, on a database of its own and against an
+/// address that answers nothing.
+fn lookup(db_path: &std::path::Path, command: &[&str]) -> Command {
+    let mut cmd = quantforge();
+    cmd.arg("--db")
+        .arg(db_path)
+        .args(["--log-level", "error"])
+        .args(["--base-url", "http://127.0.0.1:9/"])
+        .args(["--api-key", "key", "--api-secret", "secret"])
+        .args(command)
+        .args(["--symbol", "BTCUSDT"]);
+    cmd
+}
+
+// A close names its run and a report may: by one of the two flags, never by
+// both, and by no name of the command's own.
+#[test]
+fn a_run_is_named_by_one_of_entry_and_run_id_and_a_close_names_one_before_the_store_is_opened() {
+    let tempdir = tempdir().expect("tempdir");
+    let db_path = tempdir.path().join("market.sqlite");
+    let close: &[&str] = &["trade", "close"];
+    let status: &[&str] = &["monitor", "status"];
+    let watch: &[&str] = &["monitor", "watch"];
+
+    for command in [close, status, watch] {
+        lookup(&db_path, command)
+            .args(["--entry", "crossover.py:Crossover", "--run-id", "run-1"])
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(
+                "the argument '--entry <ENTRY>' cannot be used with '--run-id <RUN_ID>'",
+            ));
+        lookup(&db_path, command)
+            .args(["--strategy-name", "crossover.py:Crossover"])
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains(
+                "unexpected argument '--strategy-name' found",
+            ));
+    }
+    lookup(&db_path, close)
+        .arg("--yes")
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "the following required arguments were not provided:\n  \
+             <--entry <ENTRY>|--run-id <RUN_ID>>",
+        ));
+
+    assert!(!db_path.exists(), "a refused command opened the store");
 }

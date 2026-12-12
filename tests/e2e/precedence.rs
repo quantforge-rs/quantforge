@@ -31,6 +31,7 @@
 
 use crate::harness::{TestBed, unpinned_cmd};
 use crate::serve::{Served, get};
+use crate::stand_in;
 use assert_cmd::Command;
 use predicates::prelude::*;
 use quantforge::exchange;
@@ -104,9 +105,16 @@ fn db_flag_beats_qf_db_and_qf_db_beats_the_default() {
 // stdio prints where REAL orders would go, then exits before the
 // credential check and before any request.
 
-const LIVE_PREVIEW: [&str; 6] = ["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"];
 const FLAG_URL: &str = "http://127.0.0.1:9/from-flag/";
 const ENV_URL: &str = "http://127.0.0.1:9/from-env/";
+
+fn live_preview() -> Vec<String> {
+    let mut args = ["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"]
+        .map(String::from)
+        .to_vec();
+    args.extend(stand_in::strategy(&[3], &[4]));
+    args
+}
 
 /// Every setting but `--base-url` pinned.
 fn base_url_cmd(bed: &TestBed) -> Command {
@@ -136,9 +144,9 @@ fn base_url_flag_beats_its_env_var_and_the_env_var_beats_the_default() {
         let mut cmd = base_url_cmd(&bed);
         cmd.env("QF_BASE_URL", ENV_URL);
         if flag_first {
-            cmd.args(flag).args(LIVE_PREVIEW);
+            cmd.args(flag).args(live_preview());
         } else {
-            cmd.args(LIVE_PREVIEW).args(flag);
+            cmd.args(live_preview()).args(flag);
         }
         assert_eq!(
             previewed_endpoint(&mut cmd),
@@ -149,7 +157,7 @@ fn base_url_flag_beats_its_env_var_and_the_env_var_beats_the_default() {
 
     let bed = TestBed::new();
     let mut cmd = base_url_cmd(&bed);
-    cmd.env("QF_BASE_URL", ENV_URL).args(LIVE_PREVIEW);
+    cmd.env("QF_BASE_URL", ENV_URL).args(live_preview());
     assert_eq!(previewed_endpoint(&mut cmd), ENV_URL, "QF_BASE_URL alone");
 
     // The default is the exchange's production endpoint, so no unroutable
@@ -158,7 +166,7 @@ fn base_url_flag_beats_its_env_var_and_the_env_var_beats_the_default() {
     // credential gate.
     let bed = TestBed::new();
     let mut cmd = base_url_cmd(&bed);
-    cmd.args(LIVE_PREVIEW);
+    cmd.args(live_preview());
     assert_eq!(
         previewed_endpoint(&mut cmd),
         "https://api.binance.com/ (PRODUCTION)",
@@ -336,7 +344,7 @@ fn the_released_base_url_names_are_refused_with_their_new_names() {
             cmd.env("QF_BINANCE_BASE_URL", value);
         }
         cmd.args(source.before)
-            .args(LIVE_PREVIEW)
+            .args(live_preview())
             .args(source.after);
         let assert = cmd
             .assert()
@@ -689,7 +697,7 @@ fn an_exported_but_empty_variable_never_falls_back_to_the_default() {
     // becomes the production default.
     let bed = TestBed::new();
     let mut cmd = base_url_cmd(&bed);
-    cmd.env("QF_BASE_URL", "").args(LIVE_PREVIEW);
+    cmd.env("QF_BASE_URL", "").args(live_preview());
     cmd.assert()
         .code(1)
         .stdout(predicate::str::contains("api.binance.com").not())
@@ -835,14 +843,10 @@ fn remote_authorization(configure: impl FnOnce(&mut Command)) -> Option<String> 
         Some(authorization)
     });
     let bed = TestBed::new();
-    let strategy =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/golden/sma_cross.py");
     let mut cmd = unpinned_cmd(&bed);
     cmd.args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
         .args(["--remote", &format!("http://{address}")])
-        .arg("--strategy")
-        .arg(strategy)
-        .args(["--entry", "sma_cross.py:SmaCross"]);
+        .args(["--strategy", stand_in::FILE, "--entry", stand_in::ENTRY]);
     configure(&mut cmd);
     cmd.assert()
         .code(1)

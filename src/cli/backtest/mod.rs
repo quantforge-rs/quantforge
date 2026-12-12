@@ -1,11 +1,10 @@
-//! `quantforge backtest` — deterministic bar-by-bar simulation over stored
-//! candles: the built-in strategy, or a Python strategy bundle, run here in
-//! a worker that is the interpreter `--python` names, or, with `--remote`,
-//! on a QuantForge server. Each prints the same report. `backtest jobs`
-//! picks up a job a remote run left.
+//! `quantforge backtest` — deterministic bar-by-bar simulation of a Python
+//! strategy over stored candles: run here, in a worker that is the
+//! interpreter `--python` names, or, with `--remote`, on a QuantForge
+//! server. Both print the same report. `backtest jobs` picks up a job a
+//! remote run left.
 //!
-//! - `local`: a Python strategy's run on this machine, in a worker of the
-//!   command's own.
+//! - `local`: a run on this machine, in a worker of the command's own.
 //! - `remote`: a run on a server, its log followed, its report printed.
 //! - `report`: the report every kind of run prints.
 //! - `jobs`: the jobs a server holds.
@@ -19,22 +18,17 @@ mod local;
 mod remote;
 mod report;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::cli::common::{
-    parse_market, parse_non_negative_decimal, parse_positive_decimal, strategy_config,
-};
+use crate::cli::common::{parse_market, parse_non_negative_decimal, parse_positive_decimal};
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result};
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, Subcommand};
-use quantforge::server::BacktestOutput;
-use quantforge::{
-    BacktestConfig, BacktestEngine, CandleQuery, CandleStore, ExchangeId, parse_rfc3339_to_ms,
-};
+use quantforge::{ExchangeId, parse_rfc3339_to_ms};
 
-use crate::cli::strategy::{Draft, STRATEGY_HEADING, check_python, python_without_strategy};
+use crate::cli::strategy::{Draft, STRATEGY_HEADING, check_python};
 use local::LocalRun;
 use remote::{REMOTE_HEADING, RemoteRun, TokenArgs, remote_url};
 
@@ -48,7 +42,7 @@ pub(crate) struct BacktestArgs {
     #[command(subcommand)]
     command: Option<BacktestCommand>,
     // `MarketArgs`' two flags, but read as options: `backtest jobs` names
-    // no market, and clap waives `--symbol` there.
+    // no market, and clap waives `--symbol` there, and `--strategy` too.
     #[arg(long, required = true)]
     symbol: Option<String>,
     #[arg(long, default_value = "1m")]
@@ -57,22 +51,18 @@ pub(crate) struct BacktestArgs {
     start: Option<String>,
     #[arg(long)]
     end: Option<String>,
-    #[arg(long, default_value_t = 20, conflicts_with = "strategy")]
-    fast: usize,
-    #[arg(long, default_value_t = 50, conflicts_with = "strategy")]
-    slow: usize,
     #[arg(long, default_value = "10000")]
     cash: String,
     #[arg(long, default_value = "10")]
     fee_bps: String,
-    /// Python strategy to run in place of the built-in one: a .py file, or
-    /// a directory to bundle, whose own quantforge.toml is used as it is.
-    /// It runs here, in the interpreter --python names, or on --remote
-    #[arg(long, help_heading = STRATEGY_HEADING)]
+    /// Python strategy to run: a .py file, or a directory to bundle, whose
+    /// own quantforge.toml is used as it is. It runs here, in the
+    /// interpreter --python names, or on --remote
+    #[arg(long, required = true, help_heading = STRATEGY_HEADING)]
     strategy: Option<PathBuf>,
-    /// The strategy's file and class, as in sma_cross.py:SmaCross, for a
+    /// The strategy's file and class, as in strategy.py:MyStrategy, for a
     /// --strategy without a quantforge.toml
-    #[arg(long, requires = "strategy", help_heading = STRATEGY_HEADING)]
+    #[arg(long, help_heading = STRATEGY_HEADING)]
     entry: Option<String>,
     /// The strategy's parameters as TOML key = value pairs, as in
     /// fast=20,slow=50, for a --strategy without a quantforge.toml
@@ -81,15 +71,15 @@ pub(crate) struct BacktestArgs {
     /// Python interpreter that runs the --strategy here, with quantforge-py
     /// of this release installed beside it, such as a virtualenv's
     /// bin/python; a run on --remote takes none
-    // No `requires` and no `conflicts_with`: an exported QF_PYTHON would
-    // trip them for a run that never reads it. `refuse_stray_python` holds
-    // the flag itself to its place.
+    // No `conflicts_with`: an exported QF_PYTHON would trip it for a run on
+    // a server, which never reads it. `refuse_stray_python` holds the flag
+    // itself to its place.
     #[arg(long, env = "QF_PYTHON", value_name = "PATH", help_heading = STRATEGY_HEADING)]
     python: Option<PathBuf>,
     /// QuantForge server to run the backtest on, such as
     /// http://127.0.0.1:9600: it runs the --strategy bundle on the candles
     /// it stores, and the report prints here
-    #[arg(long, requires = "strategy", help_heading = REMOTE_HEADING)]
+    #[arg(long, help_heading = REMOTE_HEADING)]
     remote: Option<String>,
     #[command(flatten)]
     token: TokenArgs,
@@ -119,10 +109,16 @@ impl BacktestArgs {
         self.remote.is_some() || self.command.is_some()
     }
 
-    /// Refuses, before anything is opened, a Python strategy's run on this
-    /// machine that names no interpreter, or one that is no file.
+    /// `--strategy`, which clap requires of a run as well.
+    fn draft(&self) -> Result<Draft> {
+        let path = self.strategy.as_deref().unwrap_or(Path::new(""));
+        Draft::read(path, self.entry.as_deref(), self.params.as_deref())
+    }
+
+    /// Refuses, before anything is opened, a run on this machine that names
+    /// no interpreter, or one that is no file.
     pub(crate) fn check(&self) -> Result<()> {
-        if self.strategy.is_none() || self.is_remote() {
+        if self.is_remote() {
             return Ok(());
         }
         check_python(
@@ -170,12 +166,11 @@ pub(crate) fn refuse_run_flags(
     Some(error)
 }
 
-/// The refusal of `--python` given where no run reads it, worded as clap
-/// words one: beside `--remote`, whose server runs the strategy in a Python
-/// of its own, and without `--strategy`, where the built-in strategy would
-/// run in its place unasked. Only the flag is held to this: `QF_PYTHON`,
-/// exported for the runs that read it, is left unread by the others. `root`
-/// is the command that made `matches`.
+/// The refusal of `--python` given beside `--remote`, whose server runs the
+/// strategy in a Python of its own, worded as clap words a conflict. Only
+/// the flag is held to this: `QF_PYTHON`, exported for the runs that read
+/// it, is left unread by a run on a server. `root` is the command that made
+/// `matches`.
 pub(crate) fn refuse_stray_python(
     root: &mut clap::Command,
     matches: &ArgMatches,
@@ -186,11 +181,9 @@ pub(crate) fn refuse_stray_python(
     // Before `jobs` it is a run's flag like any other: `refuse_run_flags`.
     if backtest.subcommand().is_some()
         || backtest.value_source("python") != Some(ValueSource::CommandLine)
+        || !backtest.contains_id("remote")
     {
         return None;
-    }
-    if !backtest.contains_id("remote") {
-        return python_without_strategy(root, &["backtest"], backtest);
     }
     root.build();
     let command = root.find_subcommand_mut("backtest")?;
@@ -229,8 +222,7 @@ pub(crate) async fn handle_remote(exchange: ExchangeId, args: &BacktestArgs) -> 
     let end = parse_time("--end", args.end.as_deref())?;
     let cash = parse_positive_decimal("--cash", &args.cash)?;
     let fee_bps = parse_non_negative_decimal("--fee-bps", &args.fee_bps)?;
-    let path = args.strategy.clone().unwrap_or_default();
-    let draft = Draft::read(&path, args.entry.as_deref(), args.params.as_deref())?;
+    let draft = args.draft()?;
     remote::run(RemoteRun {
         url,
         token,
@@ -252,56 +244,29 @@ fn parse_time(flag: &str, raw: Option<&str>) -> Result<Option<i64>> {
 }
 
 /// A run over the candles the selected store holds: every flag is parsed,
-/// and a Python strategy read and checked, before the store is asked
-/// anything.
+/// and the strategy read and checked, before the store is asked anything.
 pub(crate) async fn handle_backtest(ctx: &AppContext, args: BacktestArgs) -> Result<()> {
-    let store = &ctx.store;
     let market = parse_market(ctx.exchange_id(), args.symbol(), args.interval.clone())?;
-    let initial_cash = parse_positive_decimal("--cash", &args.cash)?;
+    let cash = parse_positive_decimal("--cash", &args.cash)?;
     let fee_bps = parse_non_negative_decimal("--fee-bps", &args.fee_bps)?;
-    let start_time_ms = parse_time("--start", args.start.as_deref())?;
-    let end_time_ms = parse_time("--end", args.end.as_deref())?;
-    if let Some(path) = &args.strategy {
-        let draft = Draft::read(path, args.entry.as_deref(), args.params.as_deref())?;
-        // `check` refused a run without one before the store was opened.
-        let python = args
-            .python
-            .clone()
-            .context("a Python strategy's run on this machine names no --python")?;
-        return local::run(
-            ctx,
-            LocalRun {
-                market,
-                start: start_time_ms,
-                end: end_time_ms,
-                cash: initial_cash,
-                fee_bps,
-                draft,
-                python,
-            },
-        )
-        .await;
-    }
-    let candles = store.load_candles(
-        &market,
-        CandleQuery {
-            start_time_ms,
-            end_time_ms,
-            limit: None,
+    let start = parse_time("--start", args.start.as_deref())?;
+    let end = parse_time("--end", args.end.as_deref())?;
+    let draft = args.draft()?;
+    // `check` refused a run without one before the store was opened.
+    let python = args
+        .python
+        .context("a Python strategy's run on this machine names no --python")?;
+    local::run(
+        ctx,
+        LocalRun {
+            market,
+            start,
+            end,
+            cash,
+            fee_bps,
+            draft,
+            python,
         },
-    )?;
-
-    let mut strategy = strategy_config(args.fast, args.slow)
-        .build()
-        .context("failed to build strategy")?;
-    let engine = BacktestEngine::new(BacktestConfig {
-        initial_cash,
-        fee_bps,
-        close_out_at_end: true,
-    });
-
-    let result = engine.run(&market, &candles, strategy.as_mut())?;
-    let output = BacktestOutput::of(&result);
-    report::print(strategy.name(), &output.metrics, &output.trades);
-    Ok(())
+    )
+    .await
 }

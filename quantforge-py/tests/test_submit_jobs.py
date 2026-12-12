@@ -585,7 +585,8 @@ def test_the_readmes_example_of_a_submission_runs_against_a_real_server(
     place = stores.Place.sqlite(tmp_path)
     with stores.Exchange({("BTCUSDT", "1m"): jobs.golden_klines()}) as exchange:
         place.sync(exchange)
-    golden_directory(tmp_path)
+    (tmp_path / "my_strategy").mkdir()
+    shutil.copy(jobs.EXAMPLE, tmp_path / "my_strategy" / "crossover.py")
     monkeypatch.chdir(tmp_path)
     with jobs.served(place, scratch(tmp_path)) as server:
         names = {

@@ -11,8 +11,6 @@ mod session;
 use close::{TradeCloseArgs, handle_trade_close};
 use run::{TradeRunArgs, handle_trade_run};
 
-pub(crate) use run::refuse_stray_python;
-
 #[derive(Subcommand, Debug)]
 pub(crate) enum TradeCommand {
     /// Run the polling strategy bot against stored live candles.
@@ -31,8 +29,8 @@ impl TradeCommand {
         }
     }
 
-    /// Refuses, before anything is opened, a run it cannot start: a Python
-    /// strategy with no interpreter to run in.
+    /// Refuses, before anything is opened, a run it cannot start: one whose
+    /// strategy has no interpreter to run in.
     pub(crate) fn check(&self) -> Result<()> {
         match self {
             Self::Run(args) => args.check(),

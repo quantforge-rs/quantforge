@@ -67,7 +67,7 @@ src/
 │   │   ├── validate.rs         quantforge data validate: check stored candles
 │   │   └── migrate.rs          quantforge data migrate: copy a SQLite store into PostgreSQL, and verify it
 │   ├── backtest/               a command that runs, and holds the jobs group
-│   │   ├── mod.rs              quantforge backtest: simulate a strategy on stored candles, the built-in one or a Python one in a worker of the command's own, or a bundle on a --remote server
+│   │   ├── mod.rs              quantforge backtest: simulate a Python strategy on stored candles, in a worker of the command's own or on a --remote server
 │   │   ├── local.rs            a Python strategy's run on this machine: the candles read, the bundle run in a worker that is the interpreter --python names, its log printed, its report
 │   │   ├── remote.rs           a run on a server: the bundle uploaded, the job submitted, its log followed, its report
 │   │   ├── report.rs           the report every kind of run prints
@@ -76,7 +76,7 @@ src/
 │   │       └── status.rs       quantforge backtest jobs status: where a job stands, its log followed, its report
 │   ├── trade/                  strategy-bot commands
 │   │   ├── mod.rs              quantforge trade: subcommand enum and dispatch
-│   │   ├── run.rs              quantforge trade run: the polling bot, dry-run by default and live behind its gates, on the built-in strategy or a Python one
+│   │   ├── run.rs              quantforge trade run: the polling bot of a Python strategy, dry-run by default and live behind its gates
 │   │   ├── session.rs          a Python strategy's run, in dry-run or live: the strategy in a worker that is the interpreter --python names, asked one callback at a time by the engine here, which alone holds a live run's venue, its lines printed, its run recorded under its bundle
 │   │   └── close.rs            quantforge trade close: market-sell the bot's position
 │   ├── monitor/                account commands; every one needs credentials
@@ -401,9 +401,7 @@ src/
 │   ├── mod.rs                  StrategyError and the re-exports
 │   ├── strategy.rs             the Strategy trait and its StrategyContext
 │   ├── indicators.rs           the Indicator trait and Sma
-│   └── builtin/                strategies that ship with the crate
-│       ├── mod.rs              BuiltInStrategyConfig: names and builds one
-│       └── sma_cross.rs        SmaCrossStrategy, the strategy the CLI runs
+│   └── double.rs               OnBars, the strategy the crate's tests share, compiled into no build but theirs: long and flat on the bars a test numbers
 ├── engine/                     the drivers: backtest, ingestion, live trading
 │   ├── mod.rs                  EngineError, which every engine returns
 │   ├── backtest.rs             BacktestEngine: fills at the next bar's open
@@ -636,14 +634,25 @@ code.
   the test, its report held to the local one and to the goldens, `local.rs`
   for a Python strategy's run on this machine up to its worker's start,
   the interpreter named, the flags checked and the candles read on each
-  backend, `python_run.rs` for `trade run --strategy` up to its worker's
-  start, in dry-run and in live mode, the gates of a live run the built-in
-  strategy's own and no run recorded for a worker that does not start,
-  `interrupts.rs` for
+  backend, `python_run.rs` for `trade run` up to its worker's
+  start, in dry-run and in live mode, with the gates of a live run and no
+  run recorded for a worker that does not start, `stand_in.rs` and
+  `stand_in/` for the interpreter and the strategy of every run these
+  tests take past that start (below), `interrupts.rs` for
   `trade run`, `data sync`, `monitor watch` and `trade close` stopped by
   Ctrl-C or SIGTERM outside a sleep, on Unix,
   `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
+- `tests/e2e/stand_in/`: what stands in for a Python interpreter, which the
+  crate's tests do not have. `worker.rs` is a program the binary starts as
+  it starts an environment's interpreter: the library's own worker, with
+  its frames and its sandbox, which drives the strategy the tests share,
+  `src/sdk/double.rs`, in the place of the bundle's class. `on_bars.py` is
+  the file those commands name in `--strategy`, the same strategy in
+  Python, which a real interpreter runs in the Python package's suite.
+  Cargo knows the program as the example `stand-in-worker`: a `cargo test`
+  builds it beside the tests, one test target alone needs
+  `cargo build --example stand-in-worker` first, and no install has it
 - `tests/snapshots/`: the committed `--help` output of every command, plus
   `version.txt` for `--version`
 - `tests/backtest_engine.rs`, `tests/candle_validation.rs`,
@@ -667,12 +676,12 @@ code.
   handed, and the result. The Python package's tests hold a strategy
   written in Python to the same file
 - `tests/golden/`: the goldens of [golden-parity.md](golden-parity.md),
-  one frozen day of candles and what the built-in SMA cross made of them,
-  in `tests/fixtures/golden/`: the generator that made the candles, the
-  Rust strategy held to the results byte for byte for as long as it
-  exists, the engine's replay of the recorded decisions, which needs no
-  strategy, and the page held to the files. The Python package's tests
-  hold the same strategy written in Python to the same files
+  one frozen day of candles and what an SMA cross made of them, in
+  `tests/fixtures/golden/`: the generator that made the candles, the
+  engine's replay of the recorded decisions, which needs no strategy, the
+  hash the results are pinned by, and the page held to the files. The
+  Python package's tests hold a strategy written in Python to the same
+  files
 - `tests/workers/`: the job workers of
   [worker-isolation.md](worker-isolation.md), this build's binary started as
   `quantforge worker` and running the synthetic workloads: each limit run
