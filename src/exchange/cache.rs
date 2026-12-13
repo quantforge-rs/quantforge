@@ -102,7 +102,9 @@ impl RulesCache {
     /// Ends a read of `symbol`'s rules that noted `noted` as it started,
     /// keeping what it `read`, from `read_at` on, unless a refresh overtook
     /// it: for a refresh, one that started after it; for any other read,
-    /// one that started or ended while it was under way.
+    /// one that started or ended while it was under way. A refresh that
+    /// failed leaves no copy, not even one a read kept while it was under
+    /// way.
     fn end(
         &self,
         symbol: &Symbol,
@@ -119,8 +121,8 @@ impl RulesCache {
         } else {
             entry.refreshes != noted
         };
-        if let (Some(rules), false) = (read, overtaken) {
-            entry.kept = Some(Kept {
+        if !overtaken {
+            entry.kept = read.map(|rules| Kept {
                 rules: rules.clone(),
                 read_at,
             });
@@ -442,6 +444,23 @@ mod tests {
         assert_eq!(slow.await, Some(Decimal::TWO));
         assert_eq!(read(&cache, &btc).await, Some(Decimal::ONE));
         assert_eq!(exchange.rule_reads(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_refresh_that_fails_leaves_no_copy_that_a_read_kept_while_it_was_under_way() {
+        let (exchange, _, cache) = cache();
+        let btc = btc();
+        exchange.hold(1);
+        exchange.fail(true);
+        let mut refresh = pin!(cache.refresh_symbol_rules(&btc));
+        under_way(refresh.as_mut()).await;
+        exchange.fail(false);
+        assert_eq!(read(&cache, &btc).await, Some(Decimal::TWO));
+
+        exchange.let_go(1);
+        assert!(refresh.await.is_err());
+        assert_eq!(read(&cache, &btc).await, Some(Decimal::from(3)));
+        assert_eq!(exchange.rule_reads(), 3);
     }
 
     #[tokio::test]
