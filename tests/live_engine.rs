@@ -2079,7 +2079,8 @@ async fn a_run_whose_rules_cannot_be_read_has_failed_and_holds_what_it_held() {
 // size to them at once: one below the minimum notional fails the run
 // before it asks for a bar, reads the account or sends an order, in either
 // mode. Every order then meets the rules as the connector reports them at
-// the time, and is fitted to them before it is sent.
+// the time, and is fitted to them before it is sent. A position they leave
+// too small to sell is written off at its exit, with nothing sent.
 
 /// Market data serving `first` as the market's rules at the run's first
 /// read and `then` at every read after it, each read noted as the refresh
@@ -2304,6 +2305,72 @@ async fn a_live_exit_sells_what_is_held_floored_onto_the_markets_step() {
         (state.status, state.position),
         (RunStatus::Stopped, PositionState::flat())
     );
+}
+
+#[tokio::test]
+async fn a_live_exit_writes_off_a_position_a_risen_minimum_makes_dust_and_asks_the_venue_nothing() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, "run-dust-exit");
+    store
+        .create_run(&seeded_open_run_state(&cfg, anchor), &cfg.identity)
+        .expect("the run");
+    // The minimum quantity rises past the 0.010 held once the run began.
+    let risen = SymbolRules {
+        min_qty: Some(decimal("0.02")),
+        market_min_qty: Some(decimal("0.02")),
+        ..rules()
+    };
+    let source = ReadRules::new(vec![Vec::new(), vec![poll_bar.clone()]], rules(), risen);
+    let venue = RefusingVenue;
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+
+    let summary = run(&engine, &cfg, exits()).await.expect("the exit");
+    assert_eq!((summary.submitted_orders, summary.closed_trades), (0, 0));
+    assert_eq!(source.reads(), ["refresh", "fetch"]);
+    let state = store
+        .load_run_state("run-dust-exit")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Stopped, PositionState::flat())
+    );
+    assert_eq!(
+        state.last_processed_open_time_ms,
+        Some(poll_bar.open_time_ms)
+    );
+    assert!(
+        store
+            .list_order_events("run-dust-exit", 10)
+            .expect("events")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_live_exit_keeps_the_position_where_only_the_free_balance_is_too_small_to_sell() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, "run-short-balance");
+    let held = seeded_open_run_state(&cfg, anchor);
+    store.create_run(&held, &cfg.identity).expect("the run");
+    // The account holds less of the 0.010 than one step of the market.
+    let venue = FillingVenue::at(&[]);
+    *venue.held.lock().expect("lock") = decimal("0.0005");
+    let source = ReadRules::new(vec![Vec::new(), vec![poll_bar]], rules(), rules());
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+
+    let summary = run(&engine, &cfg, exits()).await.expect("the run");
+    assert_eq!(summary.submitted_orders, 0);
+    assert!(venue.asked().is_empty());
+    let state = store
+        .load_run_state("run-short-balance")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.position, held.position);
 }
 
 // ── A store that fails as an order fills ─────────────────────────────

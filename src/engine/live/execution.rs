@@ -66,6 +66,19 @@ impl<'a> LiveTradeEngine<'a> {
                             .await?
                     }
                     TargetPosition::Flat => {
+                        // A position too small to sell under the rules as
+                        // they stand, a minimum risen since its entry among
+                        // them, is dust: written off as the remnant of an
+                        // exit is, so that the run does not wedge on it.
+                        if rules.is_dust(run_state.position.qty) {
+                            warn!(
+                                written_off_qty = %run_state.position.qty,
+                                "position is below the tradeable minimum, so no sell is sent; \
+                                 writing it off so the run does not wedge on unsellable dust"
+                            );
+                            run_state.position = PositionState::flat();
+                            return Ok(());
+                        }
                         let balances = venue.account.account_balances().await?;
                         let free_base_qty = balances
                             .into_iter()
