@@ -2080,24 +2080,28 @@ async fn a_run_whose_rules_cannot_be_read_has_failed_and_holds_what_it_held() {
 // before it asks for a bar, reads the account or sends an order, in either
 // mode. Every order then meets the rules as the connector reports them at
 // the time, and is fitted to them before it is sent. A position they leave
-// too small to sell is written off at its exit, with nothing sent.
+// too small to sell, read afresh, is written off at its exit, with nothing
+// sent.
 
-/// Market data serving `first` as the market's rules at the run's first
-/// read and `then` at every read after it, each read noted as the refresh
+/// Market data serving the market's rules from `served`, the n-th read the
+/// n-th and every read after them the last, each read noted as the refresh
 /// or the plain read it was.
 struct ReadRules {
     scripted: ScriptedMarketData,
-    first: SymbolRules,
-    then: SymbolRules,
+    served: Vec<SymbolRules>,
     reads: Mutex<Vec<&'static str>>,
 }
 
 impl ReadRules {
+    /// `first` at the run's first read and `then` at every read after it.
     fn new(batches: Vec<Vec<Candle>>, first: SymbolRules, then: SymbolRules) -> Self {
+        Self::serving(batches, vec![first, then])
+    }
+
+    fn serving(batches: Vec<Vec<Candle>>, served: Vec<SymbolRules>) -> Self {
         Self {
             scripted: ScriptedMarketData::new(batches),
-            first,
-            then,
+            served,
             reads: Mutex::new(Vec::new()),
         }
     }
@@ -2109,11 +2113,11 @@ impl ReadRules {
     fn read(&self, how: &'static str) -> SymbolRules {
         let mut reads = self.reads.lock().expect("lock");
         reads.push(how);
-        if reads.len() == 1 {
-            self.first.clone()
-        } else {
-            self.then.clone()
-        }
+        self.served
+            .get(reads.len() - 1)
+            .or(self.served.last())
+            .cloned()
+            .expect("rules to serve")
     }
 }
 
@@ -2328,7 +2332,9 @@ async fn a_live_exit_writes_off_a_position_a_risen_minimum_makes_dust_and_asks_t
 
     let summary = run(&engine, &cfg, exits()).await.expect("the exit");
     assert_eq!((summary.submitted_orders, summary.closed_trades), (0, 0));
-    assert_eq!(source.reads(), ["refresh", "fetch"]);
+    // The copy kept finds the position dust, and so do the rules read
+    // afresh before it is written off.
+    assert_eq!(source.reads(), ["refresh", "fetch", "refresh"]);
     let state = store
         .load_run_state("run-dust-exit")
         .expect("load state")
@@ -2346,6 +2352,43 @@ async fn a_live_exit_writes_off_a_position_a_risen_minimum_makes_dust_and_asks_t
             .list_order_events("run-dust-exit", 10)
             .expect("events")
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_live_exit_sells_a_position_that_only_a_kept_copy_of_stricter_rules_makes_dust() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, "run-stale-dust");
+    let held = seeded_open_run_state(&cfg, anchor);
+    store.create_run(&held, &cfg.identity).expect("the run");
+    let venue = FillingVenue::at(&[12_400]);
+    *venue.held.lock().expect("lock") = held.position.qty;
+    // The copy the exit is served holds a minimum above the 0.010 held,
+    // which the market has relaxed by the time the rules are read afresh.
+    let stricter = SymbolRules {
+        min_qty: Some(decimal("0.02")),
+        market_min_qty: Some(decimal("0.02")),
+        ..rules()
+    };
+    let source = ReadRules::serving(
+        vec![Vec::new(), vec![poll_bar]],
+        vec![rules(), stricter, rules()],
+    );
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+
+    let summary = run(&engine, &cfg, exits()).await.expect("the exit");
+    assert_eq!(source.reads(), ["refresh", "fetch", "refresh"]);
+    assert_eq!(venue.asked(), [(Side::Sell, Some(decimal("0.010")), None)]);
+    assert_eq!((summary.submitted_orders, summary.closed_trades), (1, 1));
+    let state = store
+        .load_run_state("run-stale-dust")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Stopped, PositionState::flat())
     );
 }
 

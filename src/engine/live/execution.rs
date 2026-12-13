@@ -25,11 +25,22 @@ impl<'a> LiveTradeEngine<'a> {
     ) -> Result<(), EngineError> {
         // The rules as they stand for this order: the connector keeps them
         // a while and reads them again once they are old, so a long run
-        // meets a market's changed rules without a request per order.
-        let rules = self
+        // meets a market's changed rules without a request per order. A
+        // live exit that the copy kept finds too small to sell reads them
+        // afresh, since the write-off that follows is never undone.
+        let mut rules = self
             .market_data
             .fetch_symbol_rules(&cfg.market.symbol)
             .await?;
+        if cfg.execution_mode == ExecutionMode::Live
+            && target == TargetPosition::Flat
+            && rules.is_dust(run_state.position.qty)
+        {
+            rules = self
+                .market_data
+                .refresh_symbol_rules(&cfg.market.symbol)
+                .await?;
+        }
         let rules = &rules;
         // The entry size is held to the minimum notional in BOTH execution
         // modes, so a clean dry run implies the same notional validation a

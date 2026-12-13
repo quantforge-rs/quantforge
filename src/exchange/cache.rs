@@ -3,8 +3,8 @@
 //! last, for [`RULES_TTL`], and reads them again after that, or at once
 //! when asked to refresh. A failed read is never kept: the next request
 //! asks the exchange again. Nor is a read that was under way as a refresh
-//! of the same symbol started: its caller has its answer, and what the
-//! refresh leaves, its rules or no copy where it failed, stands.
+//! of the same symbol started or ended: its caller has its answer, and what
+//! the refresh leaves, its rules or no copy where it failed, stands.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -33,11 +33,19 @@ pub struct RulesCache {
 }
 
 /// What the cache holds of a symbol: its rules, where a read kept them,
-/// and how many refreshes of them have started.
+/// and the count of their refreshes.
 #[derive(Default)]
 struct Entry {
     kept: Option<Kept>,
-    refreshes: u64,
+    refreshes: Refreshes,
+}
+
+/// How many refreshes of a symbol have started, and how many have ended:
+/// what a read notes as it starts, and compares as it ends.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Refreshes {
+    started: u64,
+    ended: u64,
 }
 
 /// A symbol's rules, and when the read that returned them started.
@@ -80,24 +88,38 @@ impl RulesCache {
     }
 
     /// Notes a read of `symbol`'s rules as it starts: the count of the
-    /// symbol's refreshes, which the read must find unchanged to keep what
-    /// it reads. A refresh drops the copy and counts itself first.
-    fn start(&self, symbol: &Symbol, refresh: bool) -> u64 {
+    /// symbol's refreshes. A refresh drops the copy and counts itself first.
+    fn start(&self, symbol: &Symbol, refresh: bool) -> Refreshes {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = entries.entry(symbol.clone()).or_default();
         if refresh {
             entry.kept = None;
-            entry.refreshes = entry.refreshes.wrapping_add(1);
+            entry.refreshes.started = entry.refreshes.started.wrapping_add(1);
         }
         entry.refreshes
     }
 
-    /// Keeps `rules`, read from `read_at` on by a read that noted
-    /// `refreshes` as it started, unless a refresh has started since.
-    fn keep(&self, symbol: &Symbol, rules: &SymbolRules, read_at: TimestampMs, refreshes: u64) {
+    /// Ends a read of `symbol`'s rules that noted `noted` as it started,
+    /// keeping what it `read`, from `read_at` on, unless a refresh overtook
+    /// it: for a refresh, one that started after it; for any other read,
+    /// one that started or ended while it was under way.
+    fn end(
+        &self,
+        symbol: &Symbol,
+        read: Option<&SymbolRules>,
+        read_at: TimestampMs,
+        noted: Refreshes,
+        refresh: bool,
+    ) {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let entry = entries.entry(symbol.clone()).or_default();
-        if entry.refreshes == refreshes {
+        let overtaken = if refresh {
+            entry.refreshes.ended = entry.refreshes.ended.wrapping_add(1);
+            entry.refreshes.started != noted.started
+        } else {
+            entry.refreshes != noted
+        };
+        if let (Some(rules), false) = (read, overtaken) {
             entry.kept = Some(Kept {
                 rules: rules.clone(),
                 read_at,
@@ -140,20 +162,21 @@ impl MarketDataConnector for RulesCache {
         if let Some(rules) = self.fresh(symbol) {
             return Ok(rules);
         }
-        let (read_at, refreshes) = (self.clock.now_ms(), self.start(symbol, false));
+        let (read_at, noted) = (self.clock.now_ms(), self.start(symbol, false));
         let rules = self.inner.fetch_symbol_rules(symbol).await?;
-        self.keep(symbol, &rules, read_at, refreshes);
+        self.end(symbol, Some(&rules), read_at, noted, false);
         Ok(rules)
     }
 
     /// Drops the copy first, so a failed read leaves none behind to be
     /// served in place of the rules a caller wanted read again, and counts
-    /// itself, so that no read under way as it starts keeps what it reads.
+    /// itself as it starts and as it ends, so that no read under way as it
+    /// does either keeps what it reads.
     async fn refresh_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
-        let (read_at, refreshes) = (self.clock.now_ms(), self.start(symbol, true));
-        let rules = self.inner.refresh_symbol_rules(symbol).await?;
-        self.keep(symbol, &rules, read_at, refreshes);
-        Ok(rules)
+        let (read_at, noted) = (self.clock.now_ms(), self.start(symbol, true));
+        let read = self.inner.refresh_symbol_rules(symbol).await;
+        self.end(symbol, read.as_ref().ok(), read_at, noted, true);
+        read
     }
 
     async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
@@ -174,7 +197,7 @@ mod tests {
     const TTL: Duration = Duration::from_secs(60);
 
     /// Counts its reads of the rules, and tells them apart: the n-th read
-    /// reports a minimum notional of n. The read it is told to hold answers
+    /// reports a minimum notional of n. A read it is told to hold answers
     /// only once let go, as a slow reply does, with what it read as it
     /// started.
     #[derive(Default)]
@@ -182,8 +205,7 @@ mod tests {
         rule_reads: AtomicUsize,
         other_reads: AtomicUsize,
         failing: AtomicBool,
-        held: AtomicUsize,
-        gate: Notify,
+        held: Mutex<HashMap<usize, Arc<Notify>>>,
     }
 
     impl Exchange {
@@ -195,13 +217,16 @@ mod tests {
             self.failing.store(failing, Ordering::SeqCst);
         }
 
-        /// Holds the `read`-th read of the rules until `let_go`.
+        /// Holds the `read`-th read of the rules until it is let go.
         fn hold(&self, read: usize) {
-            self.held.store(read, Ordering::SeqCst);
+            let gate = Arc::new(Notify::new());
+            self.held.lock().expect("lock").insert(read, gate);
         }
 
-        fn let_go(&self) {
-            self.gate.notify_one();
+        fn let_go(&self, read: usize) {
+            if let Some(gate) = self.held.lock().expect("lock").get(&read) {
+                gate.notify_one();
+            }
         }
     }
 
@@ -229,8 +254,9 @@ mod tests {
         async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
             let read = self.rule_reads.fetch_add(1, Ordering::SeqCst) + 1;
             let failing = self.failing.load(Ordering::SeqCst);
-            if self.held.load(Ordering::SeqCst) == read {
-                self.gate.notified().await;
+            let gate = self.held.lock().expect("lock").get(&read).cloned();
+            if let Some(gate) = gate {
+                gate.notified().await;
             }
             if failing {
                 return Err(ExchangeError::api(
@@ -371,7 +397,7 @@ mod tests {
 
         let refreshed = cache.refresh_symbol_rules(&btc).await.expect("rules");
         assert_eq!(refreshed.min_notional, Some(Decimal::TWO));
-        exchange.let_go();
+        exchange.let_go(1);
         // The slow read's caller has its answer; the refresh's stands.
         assert_eq!(slow.await, Some(Decimal::ONE));
         assert_eq!(read(&cache, &btc).await, Some(Decimal::TWO));
@@ -389,10 +415,33 @@ mod tests {
         exchange.fail(true);
         assert!(cache.refresh_symbol_rules(&btc).await.is_err());
         exchange.fail(false);
-        exchange.let_go();
+        exchange.let_go(1);
         assert_eq!(slow.await, Some(Decimal::ONE));
         assert_eq!(read(&cache, &btc).await, Some(Decimal::from(3)));
         assert_eq!(exchange.rule_reads(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_read_that_starts_while_a_refresh_is_under_way_never_replaces_what_the_refresh_read()
+    {
+        let (exchange, _, cache) = cache();
+        let btc = btc();
+        exchange.hold(1);
+        exchange.hold(2);
+        let mut refresh = pin!(cache.refresh_symbol_rules(&btc));
+        under_way(refresh.as_mut()).await;
+        let mut slow = pin!(read(&cache, &btc));
+        under_way(slow.as_mut()).await;
+
+        exchange.let_go(1);
+        let refreshed = refresh.await.expect("rules");
+        assert_eq!(refreshed.min_notional, Some(Decimal::ONE));
+        exchange.let_go(2);
+        // The read that ends after the refresh has its answer; the
+        // refresh's stands.
+        assert_eq!(slow.await, Some(Decimal::TWO));
+        assert_eq!(read(&cache, &btc).await, Some(Decimal::ONE));
+        assert_eq!(exchange.rule_reads(), 2);
     }
 
     #[tokio::test]
