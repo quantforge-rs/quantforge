@@ -121,8 +121,9 @@ impl Check {
                  oldest"
             }
             Self::SymbolRules => {
-                "rule limits are positive, minimums stay within maximums, and a quantity step \
-                 and a price tick are present"
+                "rule limits are positive, minimums stay within maximums, a quantity step and a \
+                 price tick are present, and the smallest market quantity the rules name passes \
+                 them"
             }
             Self::OrderLifecycle => {
                 "a market buy fills with its fills reported, reads back by both ids, is not open, \
@@ -130,7 +131,7 @@ impl Check {
             }
             Self::RuleViolations => {
                 "an order below the minimum notional or off the quantity step fails as \
-                 `rule_violation`"
+                 `rule_violation`, and the symbol rules refuse it before it is sent"
             }
             Self::InsufficientBalance => {
                 "an order beyond the free balance fails as `insufficient_balance`"

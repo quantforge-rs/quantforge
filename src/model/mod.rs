@@ -53,7 +53,7 @@ pub use order::{AccountTrade, ExchangeOrder, Fill, OrderStatus, Side};
 pub use provenance::{InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord};
 pub use refusal::Refusal;
 pub use request::{CancelOrderRequest, KlineRequest, MarketOrderRequest, OrderQueryRequest};
-pub use rules::{AssetBalance, SymbolRules};
+pub use rules::{AssetBalance, RuleBreach, SymbolRule, SymbolRules};
 pub use run::{
     BotRunState, ClosedTrade, ExecutionMode, PositionState, RunStatus, RunStrategy, TargetPosition,
 };

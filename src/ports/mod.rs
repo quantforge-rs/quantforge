@@ -270,7 +270,19 @@ pub trait ExchangeConnector: Send + Sync {
 #[async_trait]
 pub trait MarketDataConnector: ExchangeConnector {
     async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError>;
+
+    /// The symbol's trading rules. The market data [`crate::exchange::connect`]
+    /// hands out keeps them a while, in a [`crate::exchange::RulesCache`], so
+    /// this may answer from the copy it read last without a request.
     async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError>;
+
+    /// The symbol's trading rules as the exchange reports them now: read
+    /// past any copy kept, which the read replaces. A connector that keeps
+    /// no copy reads them as [`Self::fetch_symbol_rules`] does.
+    async fn refresh_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        self.fetch_symbol_rules(symbol).await
+    }
+
     async fn server_time(&self) -> Result<TimestampMs, ExchangeError>;
 }
 

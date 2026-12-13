@@ -54,7 +54,13 @@ The contract asks a few things most exchanges need help with:
   amount, fills and their trade ids, both order ids, and the transaction
   time; fetch the fills after placing the order if the exchange does not
   return them;
-- "no limit" in a trading rule reported as absent, never as zero.
+- every trading rule mapped onto its `SymbolRules` field: the quantity step,
+  minimum and maximum, the market-order ones where the exchange sets them
+  apart, the minimum notional, and the price tick, minimum and maximum, with
+  "no limit" reported as absent, never as zero. `fetch_symbol_rules` reads
+  them from the exchange on every call: `connect` keeps what it reads for a
+  while (`RulesCache`), and `SymbolRules` fits every order's amounts to them,
+  so the adapter neither caches nor rounds.
 
 Declare the capabilities as one full struct literal, and pin it in a test as
 `declared_capabilities_are_pinned` does in `src/exchange/binance/venue.rs`,

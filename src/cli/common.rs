@@ -6,9 +6,9 @@
 //! fields were already adjacent and in this order, keeping every command's
 //! `--help` byte-identical to the pre-split output.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, ValueEnum};
-use quantforge::{ExchangeId, ExecutionMode, Interval, MarketId, Symbol, round_down_to_step};
+use quantforge::{ExchangeId, ExecutionMode, Interval, MarketId, Symbol, SymbolRules};
 use rust_decimal::Decimal;
 
 /// `--symbol` for commands without an interval.
@@ -95,11 +95,16 @@ pub(crate) fn parse_non_negative_decimal(flag: &str, raw: &str) -> Result<Decima
     Ok(value)
 }
 
-pub(crate) fn round_quantity_for_rules(qty: Decimal, rules: &quantforge::SymbolRules) -> Decimal {
-    match rules.effective_market_step_size() {
-        Some(step_size) => round_down_to_step(qty, step_size),
-        None => qty,
-    }
+/// The quantity a market sell of `held` sends: floored onto the market's
+/// step and held to its limits. One the rules refuse is refused here, before
+/// anything is sent, naming the rule and the nearest quantity they take.
+pub(crate) fn sell_quantity(held: Decimal, rules: &SymbolRules) -> Result<Decimal> {
+    rules.market_quantity(held).map_err(|breach| {
+        anyhow!(
+            "the sell breaks the market's rules, so none was sent: {}",
+            breach.worded("sell quantity")
+        )
+    })
 }
 
 /// What workers run bundles on, as a `job_runtime:` or a `runtime:` line

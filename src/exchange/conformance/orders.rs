@@ -8,7 +8,7 @@ use super::support::{Anchor, Ctx, Fault, POLL_ATTEMPTS, Verdict, client_order_id
 use crate::ports::SignedConnectors;
 use crate::{
     AssetBalance, CancelOrderRequest, ExchangeErrorKind, ExchangeOrder, MarketOrderRequest,
-    OrderQueryRequest, OrderStatus, Side, SymbolRules, VenueTradeId, round_down_to_step,
+    OrderQueryRequest, OrderStatus, Side, SymbolRules, VenueTradeId,
 };
 
 /// The lifecycle buys this many times the minimum notional. An exchange
@@ -57,7 +57,7 @@ pub(super) async fn lifecycle(ctx: &Ctx<'_>) -> Verdict {
     // From here on the buy is sold back, whatever the checks in between
     // find.
     let checked = after_buy(ctx, signed, &rules, &before, &buy, buy_id.as_deref()).await;
-    let sold = sell_back(ctx, signed, &rules, &sizing, &anchor, &buy).await;
+    let sold = sell_back(ctx, signed, &rules, &anchor, &buy).await;
     match (checked, sold) {
         (Ok(steps), Ok(())) => Ok(Some(format!("ran: {steps}, sell back"))),
         (Err(fault), Ok(())) | (Ok(_), Err(fault)) => Err(fault),
@@ -227,12 +227,12 @@ async fn after_buy(
     Ok(steps.join(", "))
 }
 
-/// Sells back what the buy bought, rounded down to the quantity step.
+/// Sells back what the buy bought, fitted to the symbol rules: rounded
+/// down to the quantity step, and within the market-order limits.
 async fn sell_back(
     ctx: &Ctx<'_>,
     signed: SignedConnectors<'_>,
     rules: &SymbolRules,
-    sizing: &Sizing,
     anchor: &Anchor,
     buy: &ExchangeOrder,
 ) -> Result<(), Fault> {
@@ -242,17 +242,17 @@ async fn sell_back(
     else {
         return Ok(());
     };
-    let qty = round_down_to_step(bought, sizing.step);
-    if qty <= Decimal::ZERO {
-        return Ok(());
-    }
-    if let Some(min_qty) = sizing.min_qty {
-        ensure!(
-            qty >= min_qty,
-            "the bought {bought} rounds down to {qty}, below the minimum quantity {min_qty}, so \
-             it cannot be sold back"
-        );
-    }
+    let qty = match rules.market_quantity(bought) {
+        Ok(qty) if qty > Decimal::ZERO => qty,
+        Ok(_) => return Ok(()),
+        Err(breach) if breach.rounded.is_zero() => return Ok(()),
+        Err(breach) => {
+            return Err(Fault::failed(format!(
+                "the bought {bought} cannot be sold back: {}",
+                breach.worded("sell quantity")
+            )));
+        }
+    };
     let sell_id = ctx
         .capabilities
         .orders

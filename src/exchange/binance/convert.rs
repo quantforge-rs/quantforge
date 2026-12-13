@@ -25,6 +25,8 @@ pub(super) fn parse_symbol_rules(info: BinanceSymbolInfo) -> Result<SymbolRules,
         market_step_size: None,
         min_notional: None,
         tick_size: None,
+        min_price: None,
+        max_price: None,
     };
 
     for filter in info.filters {
@@ -57,6 +59,8 @@ pub(super) fn parse_symbol_rules(info: BinanceSymbolInfo) -> Result<SymbolRules,
                 }
             }
             "PRICE_FILTER" => {
+                rules.min_price = parse_optional_filter_decimal(&filter, "minPrice")?;
+                rules.max_price = parse_optional_filter_decimal(&filter, "maxPrice")?;
                 rules.tick_size = parse_optional_filter_decimal(&filter, "tickSize")?;
             }
             _ => {}
@@ -72,10 +76,11 @@ fn parse_optional_filter_decimal(
 ) -> Result<Option<Decimal>, ExchangeError> {
     match filter.get(field).and_then(Value::as_str) {
         // Binance renders "no constraint" as "0.00000000" (observed on the
-        // Spot testnet's MARKET_LOT_SIZE). A non-positive limit is an
-        // absent rule, not a zero-step rule: keeping the zero would make
-        // `effective_market_step_size` skip the LOT_SIZE fallback and feed
-        // `round_down_to_step` a step it asserts against.
+        // Spot testnet's MARKET_LOT_SIZE), and documents a zero in
+        // PRICE_FILTER as the rule disabled. A non-positive limit is an
+        // absent rule, not a zero-step rule: keeping the zero would make a
+        // market order skip the LOT_SIZE fallback and hand quantity
+        // rounding a zero step.
         Some(raw) => Ok(Some(parse_decimal(raw, field)?).filter(|value| *value > Decimal::ZERO)),
         None => Ok(None),
     }
@@ -319,6 +324,32 @@ mod tests {
         assert_eq!(
             rules.effective_market_min_qty(),
             Some(Decimal::from_str_exact("0.00001000").expect("decimal"))
+        );
+    }
+
+    #[test]
+    fn the_price_filter_reads_its_limits_and_a_zero_disables_one() {
+        let info = BinanceSymbolInfo {
+            symbol: "BTCUSDT".to_string(),
+            base_asset: "BTC".to_string(),
+            quote_asset: "USDT".to_string(),
+            filters: vec![serde_json::json!({
+                "filterType": "PRICE_FILTER",
+                "minPrice": "0.01000000",
+                "maxPrice": "0.00000000",
+                "tickSize": "0.05000000"
+            })],
+        };
+
+        let rules = parse_symbol_rules(info).expect("rules");
+        assert_eq!(
+            rules.min_price,
+            Some(Decimal::from_str_exact("0.01").expect("decimal"))
+        );
+        assert_eq!(rules.max_price, None);
+        assert_eq!(
+            rules.tick_size,
+            Some(Decimal::from_str_exact("0.05").expect("decimal"))
         );
     }
 

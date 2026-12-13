@@ -415,8 +415,8 @@ pub fn kline_row(open_time_ms: i64, close: &str) -> Value {
 /// from the Spot testnet: string-valued filters the client reads
 /// (`PRICE_FILTER`, `LOT_SIZE`, `NOTIONAL`), the numeric-valued filters it
 /// must skip (`ICEBERG_PARTS`, `TRAILING_DELTA`, ...), and a
-/// `MARKET_LOT_SIZE` with testnet's real zero step (rounding degrades to a
-/// no-op on a zero step, per `round_down_to_step`).
+/// `MARKET_LOT_SIZE` with testnet's real zero step and minimum, which read
+/// as absent, so that a market order falls back on `LOT_SIZE`'s.
 pub fn exchange_info_btcusdt() -> Value {
     json!({
         "timezone": "UTC",

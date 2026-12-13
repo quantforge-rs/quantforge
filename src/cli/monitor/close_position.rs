@@ -1,7 +1,7 @@
 //! `quantforge monitor close-position` — market-sell the free base-asset
 //! balance, behind the `--yes` confirmation gate.
 
-use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order, round_quantity_for_rules};
+use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order, sell_quantity};
 use anyhow::{Result, bail};
 use clap::Args;
 use quantforge::{MarketDataConnector, Side, SignedConnectors, Symbol, now_utc_ms};
@@ -28,7 +28,7 @@ pub(crate) async fn handle_monitor_close_position(
         .find(|balance| balance.asset.eq_ignore_ascii_case(&rules.base_asset))
         .map(|balance| balance.free)
         .unwrap_or(Decimal::ZERO);
-    let qty = round_quantity_for_rules(free_base_qty, &rules);
+    let qty = rules.round_market_quantity(free_base_qty);
 
     println!("base_asset: {}", rules.base_asset);
     println!("sell_qty: {}", qty);
@@ -39,6 +39,7 @@ pub(crate) async fn handle_monitor_close_position(
     if qty <= Decimal::ZERO {
         bail!("no sellable quantity available for {}", rules.base_asset);
     }
+    let qty = sell_quantity(free_base_qty, &rules)?;
 
     let order = signed
         .trading

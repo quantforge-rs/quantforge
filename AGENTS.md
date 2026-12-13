@@ -303,10 +303,12 @@ Never weaken any of these.
    sent again to mend a record (`FillJournal`, `src/engine/live/record.rs`).
 6. **Never fabricate PnL**: an exit with an unknown entry or exit price
    updates the position, writes no `closed_trades` row, and errors.
-7. Exchange rules: the minimum-notional check runs on entry in both modes; a
-   quantity is rounded down to the step and never manufactured; dust below
-   the market's minimum quantity is written off with a warning, so a run
-   does not wedge.
+7. Exchange rules: every amount an order carries is fitted to the market's
+   rules by `SymbolRules` (`src/model/rules.rs`) and nowhere else. The
+   minimum-notional check runs in both modes, as a flat run starts, right
+   after its rules are read, and on every entry; a quantity is rounded down
+   to the step and never manufactured; dust below the market's minimum
+   quantity is written off with a warning, so a run does not wedge.
 8. `trade close` refuses a dry-run run and a run of another exchange or
    symbol, and decides every refusal before its first request.
 9. Client order IDs stay at 36 characters or fewer.
