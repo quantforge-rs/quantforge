@@ -279,13 +279,16 @@ async fn an_order_that_waited_for_the_first_clock_read_is_held_to_a_ban_met_mean
 }
 
 // A 418 whose `Retry-After` dates its ban, and whose body has yet to come:
-// the ban refuses every other request already, unsent.
+// the ban refuses every other request already, unsent. The body then takes
+// 100 of the ban's 120 seconds, and the ban still ends 120 seconds after
+// the headers came.
 #[tokio::test]
-async fn a_418_bans_from_its_headers_so_nothing_goes_out_while_its_body_is_on_its_way() {
+async fn a_418_bans_from_its_headers_until_its_retry_after_has_passed_however_slow_its_body() {
     let release = Arc::new(Notify::new());
     let (url, taken) = teapot(true, Some(release.clone())).await;
+    let paused = Paused::at(LOCAL_MS);
     let mut transport = Transport::new(&SPOT, url);
-    transport.set_pause(Paused::at(LOCAL_MS));
+    transport.set_pause(paused.clone());
 
     let first = tokio::spawn({
         let transport = transport.clone();
@@ -302,6 +305,7 @@ async fn a_418_bans_from_its_headers_so_nothing_goes_out_while_its_body_is_on_it
     assert!(error.to_string().contains("banned this ip"), "{error}");
     assert_eq!(*taken.lock().expect("the count"), 1);
 
+    paused.sleep(100_000).await;
     release.notify_one();
     let error = timeout(Duration::from_secs(10), first)
         .await
@@ -309,6 +313,14 @@ async fn a_418_bans_from_its_headers_so_nothing_goes_out_while_its_body_is_on_it
         .expect("its task")
         .expect_err("banned");
     assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+    paused.sleep(19_999).await;
+    let banned = transport.wait_turn(Effect::Read, false).await;
+    assert!(banned.is_err(), "the ban's last millisecond");
+    paused.sleep(1).await;
+    transport
+        .wait_turn(Effect::Read, false)
+        .await
+        .expect("the ban's end, 120 seconds after the headers");
 }
 
 // The connection closes before the end of a 418's body, which has no

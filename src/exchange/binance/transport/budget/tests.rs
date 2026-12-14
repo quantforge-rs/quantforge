@@ -12,7 +12,7 @@ fn at(ms: TimestampMs) -> Now {
     Now {
         steady_ms: ms,
         exchange_ms: ms,
-        synced: true,
+        reading: 1,
     }
 }
 
@@ -95,6 +95,34 @@ fn a_weight_dated_to_an_earlier_minute_never_replaces_a_later_ones() {
     assert_eq!(
         wait_ms(budget.gate(at(NEXT_MINUTE), Effect::Read, true, None)),
         Some(60_500)
+    );
+}
+
+// Until Binance's clock is read, the local clock dates a weight, and here
+// runs ahead, into the next minute; a later reading may move the clock
+// back across the start of a minute as well. The weight so dated holds
+// back no read, in its minute or at the one it names, and the next one
+// that reading dates counts at once; one the earlier dating gives, late,
+// changes nothing.
+#[test]
+fn a_weight_dated_by_a_later_reading_of_the_clock_replaces_one_dated_before_it() {
+    let mut budget = budget();
+    let ahead = Now {
+        reading: 0,
+        ..at(NEXT_MINUTE)
+    };
+    budget.record_used(ahead, 5_400);
+    for now in [at(NOW), at(NEXT_MINUTE)] {
+        assert!(matches!(
+            budget.gate(now, Effect::Read, true, None),
+            Gate::Go
+        ));
+    }
+    budget.record_used(at(NOW), 5_400);
+    budget.record_used(ahead, 12);
+    assert_eq!(
+        wait_ms(budget.gate(at(NOW), Effect::Read, true, None)),
+        Some(40_500)
     );
 }
 
@@ -196,7 +224,7 @@ fn pauses_and_bans_keep_steady_time_and_the_weight_keeps_the_exchanges() {
     let skewed = |steady_ms: i64| Now {
         steady_ms,
         exchange_ms: steady_ms + NOW,
-        synced: true,
+        reading: 1,
     };
     let mut budget = budget();
     budget.hold(3_000);

@@ -8,7 +8,7 @@ fn at(ms: TimestampMs) -> Now {
     Now {
         steady_ms: ms,
         exchange_ms: ms,
-        synced: true,
+        reading: 1,
     }
 }
 
@@ -170,7 +170,7 @@ fn a_pause_or_a_ban_ends_by_the_steady_clock_and_is_named_by_the_exchanges() {
     let now = Now {
         steady_ms: NOW - 600_000,
         exchange_ms: NOW,
-        synced: true,
+        reading: 1,
     };
     let answer = read(
         status(429),
@@ -212,7 +212,7 @@ fn a_pause_or_a_ban_ends_by_the_steady_clock_and_is_named_by_the_exchanges() {
 #[test]
 fn before_the_clock_is_read_a_ban_its_message_dates_lasts_at_least_the_shortest_ban() {
     let unsynced = Now {
-        synced: false,
+        reading: 0,
         ..at(NOW)
     };
     for (until_ms, ends_ms) in [

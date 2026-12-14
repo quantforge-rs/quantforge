@@ -357,3 +357,25 @@ async fn a_second_refused_timestamp_fails_as_clock_skew() {
     assert_eq!(error.kind(), ExchangeErrorKind::ClockSkew);
     assert_eq!(paths(&server).len(), 4);
 }
+
+// Binance documents every 5xx as an unknown execution status: an order
+// answered with one may have been placed, whatever its code says.
+#[tokio::test]
+async fn an_order_answered_with_a_refused_timestamp_on_a_5xx_is_sent_once_as_an_unknown_outcome() {
+    let (transport, server, _) = start(vec![(
+        "POST",
+        "/api/v3/order",
+        Answer::error(
+            503,
+            -1021,
+            "Timestamp for this request is outside of the recvWindow.",
+        ),
+    )])
+    .await;
+    let error = transport
+        .send(order())
+        .await
+        .expect_err("an unknown outcome");
+    assert_eq!(error.kind(), ExchangeErrorKind::OutcomeUnknown);
+    assert_eq!(paths(&server), ["GET /api/v3/time", "POST /api/v3/order"]);
+}

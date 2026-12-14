@@ -60,16 +60,22 @@ impl Pause for SystemPause {
 pub(super) const DRIFT_WARN_MS: i64 = 1_000;
 
 /// A moment by the steady clock and by the exchange's, as the
-/// [`ServerClock`] knows it: `synced` says whether the exchange's time comes
-/// from a reading of its clock, or is the local time until one is read.
+/// [`ServerClock`] knows it: `reading` counts the readings of the
+/// exchange's clock so far, and the exchange's time comes from the last of
+/// them, or is the local time until the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Now {
     pub(super) steady_ms: i64,
     pub(super) exchange_ms: TimestampMs,
-    pub(super) synced: bool,
+    pub(super) reading: u32,
 }
 
 impl Now {
+    /// Whether the exchange's time comes from a reading of its clock.
+    pub(super) fn synced(self) -> bool {
+        self.reading > 0
+    }
+
     /// `steady_ms`, a time by the steady clock, by the exchange's.
     pub(super) fn on_exchange(self, steady_ms: i64) -> TimestampMs {
         steady_ms.saturating_add(self.exchange_ms.saturating_sub(self.steady_ms))
@@ -84,6 +90,8 @@ impl Now {
 #[derive(Debug, Default)]
 pub(super) struct ServerClock {
     offset_ms: Option<i64>,
+    /// How many times the exchange's clock was read.
+    readings: u32,
 }
 
 impl ServerClock {
@@ -114,6 +122,7 @@ impl ServerClock {
             );
         }
         self.offset_ms = Some(offset);
+        self.readings = self.readings.saturating_add(1);
         offset
     }
 
@@ -129,7 +138,7 @@ impl ServerClock {
         Now {
             steady_ms,
             exchange_ms: self.exchange_ms(local_ms),
-            synced: self.is_read(),
+            reading: self.readings,
         }
     }
 }
@@ -161,6 +170,7 @@ mod tests {
         clock.record(50_000, 10_000, 10_000);
         assert_eq!(clock.record(9_000, 10_000, 10_000), -1_000);
         assert_eq!(clock.exchange_ms(10_000), 9_000);
+        assert_eq!(clock.now(10_000, 0).reading, 2);
     }
 
     // A reply that reached the process before its request left, by the
@@ -176,10 +186,10 @@ mod tests {
     #[test]
     fn a_moment_converts_a_time_from_either_clock_to_the_other() {
         let mut clock = ServerClock::default();
-        assert!(!clock.now(100_000, 5_000).synced);
+        assert!(!clock.now(100_000, 5_000).synced());
         clock.record(700_000, 100_000, 100_000);
         let now = clock.now(100_000, 5_000);
-        assert!(now.synced);
+        assert!(now.synced());
         assert_eq!(now.exchange_ms, 700_000);
         assert_eq!(now.on_exchange(35_000), 730_000);
         assert_eq!(now.on_steady(730_000), 35_000);

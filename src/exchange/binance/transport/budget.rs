@@ -50,6 +50,9 @@ pub(super) struct WeightBudget {
 
 #[derive(Clone, Copy, Debug)]
 struct Used {
+    /// The reading of the exchange's clock that dated it, as [`Now`]
+    /// counts them.
+    reading: u32,
     minute: i64,
     weight: u32,
 }
@@ -93,15 +96,24 @@ impl WeightBudget {
     /// Records the weight Binance reported as used in the exchange's
     /// minute of `now`. Answers within one minute can arrive out of order,
     /// so the highest one counts, and one dated to a minute before the one
-    /// recorded, read late or behind another thread's, changes nothing.
+    /// recorded, read late or behind another thread's, changes nothing. A
+    /// later reading of the exchange's clock dates a weight better than an
+    /// earlier one, or than the local clock before the first, which may
+    /// have put it in a minute yet to come: a weight it dates replaces
+    /// theirs, and one they date never replaces its.
     pub(super) fn record_used(&mut self, now: Now, weight: u32) {
         let minute = now.exchange_ms.div_euclid(MINUTE_MS);
+        let dated = (now.reading, minute);
         let weight = match self.used {
-            Some(used) if used.minute > minute => return,
-            Some(used) if used.minute == minute => used.weight.max(weight),
+            Some(used) if (used.reading, used.minute) > dated => return,
+            Some(used) if (used.reading, used.minute) == dated => used.weight.max(weight),
             _ => weight,
         };
-        self.used = Some(Used { minute, weight });
+        self.used = Some(Used {
+            reading: now.reading,
+            minute,
+            weight,
+        });
     }
 
     /// Records a 429's pause of every request, until steady time
@@ -147,7 +159,11 @@ impl WeightBudget {
         if metered && let Some(used) = self.used {
             let spent = u64::from(used.weight) * 100
                 >= u64::from(self.weight_per_minute) * READ_SHARE_PERCENT;
-            if spent && used.minute == now.exchange_ms.div_euclid(MINUTE_MS) {
+            // A weight an earlier reading of the clock dated may stand in a
+            // minute that is not its own, until the next answer dates one.
+            let current =
+                used.reading == now.reading && used.minute == now.exchange_ms.div_euclid(MINUTE_MS);
+            if spent && current {
                 let next_ms = used
                     .minute
                     .saturating_add(1)

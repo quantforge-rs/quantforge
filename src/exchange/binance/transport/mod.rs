@@ -250,10 +250,12 @@ impl Transport {
         }
     }
 
-    /// One send of a request that does `effect`, and its answer read: the
-    /// weight and any pause or ban it reports are recorded before a failure
-    /// is returned, and a ban that a 418's `Retry-After` dates as soon as
-    /// its headers arrive, before its body is read.
+    /// One send of a request that does `effect`, and its answer read, as of
+    /// the moment its headers arrive: the weight and any pause or ban it
+    /// reports are recorded before a failure is returned, a ban that a
+    /// 418's `Retry-After` dates as soon as those headers arrive, before its
+    /// body is read, and a pause or a ban runs from then, however long the
+    /// body takes.
     async fn send_once(
         &self,
         effect: Effect,
@@ -282,8 +284,9 @@ impl Transport {
             .map_err(|err| Failure::unanswered(err, effect))?;
         let status = response.status();
         let headers = response.headers().clone();
+        let now = self.now();
         // No request goes out while the body of such a 418 is on its way.
-        if let Some(until_ms) = answer::announced_ban(status, &headers, self.now()) {
+        if let Some(until_ms) = answer::announced_ban(status, &headers, now) {
             self.shared().budget.ban(until_ms);
         }
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
@@ -295,7 +298,6 @@ impl Transport {
             Err(err) => return Err(Failure::unanswered(err, effect)),
         };
 
-        let now = self.now();
         let answer = answer::read(status, &headers, body, self.product.used_weight_header, now);
         {
             let mut shared = self.shared();

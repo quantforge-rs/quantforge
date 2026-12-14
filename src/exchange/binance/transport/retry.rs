@@ -2,7 +2,8 @@
 //! did not process goes again, an order or a cancel included: after a
 //! refused timestamp (-1021), once the clock was read again; after a 429,
 //! once the pause it asks for has passed; and after a refusal that asks to
-//! be retried (-1001, -1008, -1016) on a 4xx. A read is also sent again
+//! be retried (-1001, -1008, -1016). Each proves it on a 4xx alone: on a
+//! 5xx, Binance documents the outcome as unknown. A read is also sent again
 //! after a server error, an unknown-outcome code or a transport failure,
 //! since it changes nothing. An order or a cancel whose outcome is unknown
 //! never is: it may have been executed, and only looking it up can tell.
