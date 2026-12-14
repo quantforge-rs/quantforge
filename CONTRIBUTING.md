@@ -12,8 +12,8 @@ Thanks for contributing to QuantForge.
 
 ## Tooling
 
-QuantForge currently targets Rust 1.85 or newer. CI checks the crate with
-1.85 itself; `rustup toolchain install 1.85` lets `./scripts/release-check.sh`
+QuantForge currently targets Rust 1.89 or newer. CI checks the crate with
+1.89 itself; `rustup toolchain install 1.89` lets `./scripts/release-check.sh`
 do the same.
 
 ## Before you open a pull request

@@ -114,24 +114,24 @@ impl<'a> DataSyncEngine<'a> {
                 summary.last_open_time_ms = self.store.max_open_time_ms(&cfg.market)?;
                 unsettled_from_ms = outcome.unsettled_from_ms;
 
-                if let Some(segments) = self.segments {
-                    if outcome.written > 0 || !refreshed {
-                        match segments.refresh_segments(&cfg.market) {
-                            Ok(refresh) => {
-                                refreshed = true;
-                                summary.segments_built += refresh.built;
-                                info!(
-                                    built = refresh.built,
-                                    unchanged = refresh.unchanged,
-                                    blocked = refresh.blocked,
-                                    "segments refreshed"
-                                );
-                            }
-                            Err(error) => {
-                                // The dirty marks remain; a later pass repacks them.
-                                refreshed = false;
-                                warn!(%error, "segment refresh failed; candles are stored");
-                            }
+                if let Some(segments) = self.segments
+                    && (outcome.written > 0 || !refreshed)
+                {
+                    match segments.refresh_segments(&cfg.market) {
+                        Ok(refresh) => {
+                            refreshed = true;
+                            summary.segments_built += refresh.built;
+                            info!(
+                                built = refresh.built,
+                                unchanged = refresh.unchanged,
+                                blocked = refresh.blocked,
+                                "segments refreshed"
+                            );
+                        }
+                        Err(error) => {
+                            // The dirty marks remain; a later pass repacks them.
+                            refreshed = false;
+                            warn!(%error, "segment refresh failed; candles are stored");
                         }
                     }
                 }

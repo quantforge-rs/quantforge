@@ -199,16 +199,16 @@ fn sized(
         settle: amount(&settled, settle, "notional")?,
     };
     figures.notional = Some(notional.clone());
-    if let Some(least) = &spec.min_notional {
-        if worth < Exact::magnitude(least.amount()) {
-            return refuse(
-                Refusal::BelowMinNotional,
-                format!(
-                    "{quantity} of {symbol} is worth {}, below its minimum notional of {least}",
-                    notional.quote
-                ),
-            );
-        }
+    if let Some(least) = &spec.min_notional
+        && worth < Exact::magnitude(least.amount())
+    {
+        return refuse(
+            Refusal::BelowMinNotional,
+            format!(
+                "{quantity} of {symbol} is worth {}, below its minimum notional of {least}",
+                notional.quote
+            ),
+        );
     }
 
     // The margin: leverage changes it, never the quantity.

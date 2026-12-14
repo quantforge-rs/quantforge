@@ -854,10 +854,10 @@ fn remote_authorization(configure: impl FnOnce(&mut Command)) -> Option<String> 
             if line.is_empty() {
                 break;
             }
-            if let Some((name, value)) = line.split_once(": ") {
-                if name.eq_ignore_ascii_case("authorization") {
-                    authorization = Some(value.to_string());
-                }
+            if let Some((name, value)) = line.split_once(": ")
+                && name.eq_ignore_ascii_case("authorization")
+            {
+                authorization = Some(value.to_string());
             }
         }
         let mut stream = stream;

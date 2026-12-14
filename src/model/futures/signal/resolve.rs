@@ -60,14 +60,14 @@ impl ExternalSignal {
                 ));
             }
         }
-        if let Some(category) = self.category {
-            if category != identity.category() {
-                return refuse(format!(
-                    "the alert says it is for {category} contracts, and profile {profile} trades \
+        if let Some(category) = self.category
+            && category != identity.category()
+        {
+            return refuse(format!(
+                "the alert says it is for {category} contracts, and profile {profile} trades \
                      {} contracts",
-                    identity.category()
-                ));
-            }
+                identity.category()
+            ));
         }
         Ok(())
     }

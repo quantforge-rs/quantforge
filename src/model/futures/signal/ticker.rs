@@ -85,13 +85,13 @@ impl ProfilePolicy {
         let profile = self.identity().id();
         let on_line = || listed.iter().filter(|listed| listed.id().exchange == line);
         let by_symbol = on_line().find(|listed| listed.id().symbol.as_str() == ticker);
-        if let Some(instrument) = by_symbol {
-            if self.asset(&instrument.id().symbol).is_some() {
-                return Ok(NamedInstrument {
-                    instrument,
-                    spelling: TickerSpelling::VenueSymbol,
-                });
-            }
+        if let Some(instrument) = by_symbol
+            && self.asset(&instrument.id().symbol).is_some()
+        {
+            return Ok(NamedInstrument {
+                instrument,
+                spelling: TickerSpelling::VenueSymbol,
+            });
         }
         let unknown = || {
             let message = if by_symbol.is_some() {

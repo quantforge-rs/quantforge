@@ -175,16 +175,16 @@ impl ProfilePolicy {
         }
         let leverage = self.leverage_of(asset);
         let filter = listed.spec().leverage.as_ref();
-        if let (Some(leverage), Some(filter)) = (leverage, filter) {
-            if let Some(kind) = leverage_fault(leverage, filter) {
-                return Some((
-                    kind,
-                    format!(
-                        "the venue takes a leverage from {} to {} in steps of {}, not {leverage}",
-                        filter.min, filter.max, filter.step
-                    ),
-                ));
-            }
+        if let (Some(leverage), Some(filter)) = (leverage, filter)
+            && let Some(kind) = leverage_fault(leverage, filter)
+        {
+            return Some((
+                kind,
+                format!(
+                    "the venue takes a leverage from {} to {} in steps of {}, not {leverage}",
+                    filter.min, filter.max, filter.step
+                ),
+            ));
         }
         self.capital_in(settle).is_none().then(|| {
             (

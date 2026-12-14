@@ -130,17 +130,18 @@ impl AppContext {
                 .context("failed to read the store's transfer record")?,
             None => None,
         };
-        if let Some(record) = &transfer {
-            if record.state == TransferState::Copying && !opens_an_unfinished_copy(&cli.command) {
-                bail!(
-                    "store {} holds an unfinished copy of store {}, begun {}; finish it with \
+        if let Some(record) = &transfer
+            && record.state == TransferState::Copying
+            && !opens_an_unfinished_copy(&cli.command)
+        {
+            bail!(
+                "store {} holds an unfinished copy of store {}, begun {}; finish it with \
                      `quantforge data migrate --from <the source>` before using it, or use \
                      another PostgreSQL database",
-                    identity.store_id,
-                    record.source_store_id,
-                    ms_to_rfc3339(record.started_at_ms)
-                );
-            }
+                identity.store_id,
+                record.source_store_id,
+                ms_to_rfc3339(record.started_at_ms)
+            );
         }
         let durability = store
             .durability()

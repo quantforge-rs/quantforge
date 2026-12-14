@@ -108,10 +108,11 @@ async fn the_suite_passes_live_against_the_selected_testnet() {
                 Outcome::Inconclusive(format!("timed out after {} s", CHECK_TIMEOUT.as_secs()))
             });
         let traffic = proxy.take();
-        if live.record && matches!(outcome, Outcome::Passed { .. }) {
-            if let Err(reason) = record(live.exchange, check, traffic, upstream.as_str()).await {
-                outcome = Outcome::Failed(reason);
-            }
+        if live.record
+            && matches!(outcome, Outcome::Passed { .. })
+            && let Err(reason) = record(live.exchange, check, traffic, upstream.as_str()).await
+        {
+            outcome = Outcome::Failed(reason);
         }
         if let Outcome::Passed { note: Some(note) } = &outcome {
             notes.push((check, note.clone()));

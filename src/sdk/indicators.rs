@@ -77,10 +77,10 @@ impl Indicator for Sma {
         self.values.push_back(input);
         self.sum += input;
 
-        if self.values.len() > self.window {
-            if let Some(removed) = self.values.pop_front() {
-                self.sum -= removed;
-            }
+        if self.values.len() > self.window
+            && let Some(removed) = self.values.pop_front()
+        {
+            self.sum -= removed;
         }
 
         if self.values.len() == self.window {

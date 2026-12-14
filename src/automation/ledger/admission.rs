@@ -289,10 +289,10 @@ impl ExecutionLedger<'_> {
             }));
         }
         let unresolved = self.store.position_intents(key)?;
-        if let Some(open) = self.store.open_cycle(key)? {
-            if let Err(refusal) = entry.against(Some(open.record.cycle().side())) {
-                return Ok(Some(refusal));
-            }
+        if let Some(open) = self.store.open_cycle(key)?
+            && let Err(refusal) = entry.against(Some(open.record.cycle().side()))
+        {
+            return Ok(Some(refusal));
         }
         if unresolved.iter().any(|held| held.record.blocks_entries()) {
             return Ok(Some(SignalRefusal {

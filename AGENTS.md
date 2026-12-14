@@ -109,8 +109,8 @@ the product. It is engineering software, not investment advice.
 - A Cargo workspace: the root package `quantforge` (a library and a binary,
   the only crate published) and one member, `quantforge-py`, the Python
   extension.
-- Edition 2024, MSRV 1.85, which CI checks: no newer std APIs, no
-  let-chains, no trait upcasting (never coerce `&dyn Sub` to `&dyn Super`).
+- Edition 2024, MSRV 1.89, which CI checks: no newer std APIs or language
+  features.
 - Internal boundaries are modules, not crates. The version is bumped at
   release time, never per pull request.
 - `main` also holds unreleased work: the backtest server (`serve run`),
@@ -129,7 +129,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo clippy --all-targets --no-default-features -- -D warnings   # the SQLite-only build
 cargo test --all-features --locked
 cargo test --no-default-features --locked
-./scripts/release-check.sh   # adds the file-size budget, MSRV 1.85, the package list, a publish dry run
+./scripts/release-check.sh   # adds the file-size budget, MSRV 1.89, the package list, a publish dry run
 ```
 
 After touching `quantforge-py/`, anything it binds, or anything its tests
@@ -152,8 +152,9 @@ ones a merge requires, and how to reproduce each.
   trigger. Its matrix is Linux, macOS and Windows: keep tests
   platform-neutral (`tempfile`, no hardcoded `/`, LF line endings).
 - Branch protection requires checks by name (`docs/ci.md`, "Required
-  checks"): a renamed job blocks every merge. Change a leg's runner through
-  the matrix's `runner`, never through the `os` its check is named after.
+  checks"): a renamed job blocks every merge. Give a leg another runner
+  beside its `os` in the matrix, never through the `os` its check is named
+  after.
 - rustfmt and clippy run on their defaults, on the stable toolchain CI
   installs, so a new release can fail code nobody touched.
 - `README.md` is the crate's rustdoc: its Rust fences run under

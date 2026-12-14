@@ -56,12 +56,12 @@ pub(super) fn connection(
     lock_wait: Duration,
     waits: Waits,
 ) -> Result<Connection, StorageError> {
-    let connection = Connection::open_with_flags(
+    let mut connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|error| opening(path, error))?;
-    wait::at_most(&connection, lock_wait, waits).map_err(failed)?;
+    wait::at_most(&mut connection, lock_wait, waits).map_err(failed)?;
     connection
         .pragma_update(None, "query_only", "ON")
         .map_err(failed)?;

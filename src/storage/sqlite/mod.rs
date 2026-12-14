@@ -135,8 +135,8 @@ impl SqliteStore {
         if self.access == Access::Read {
             return reading::connection(&self.path, self.lock_wait, self.waits);
         }
-        let connection = Connection::open(&self.path).map_err(failed)?;
-        wait::at_most(&connection, self.lock_wait, self.waits).map_err(failed)?;
+        let mut connection = Connection::open(&self.path).map_err(failed)?;
+        wait::at_most(&mut connection, self.lock_wait, self.waits).map_err(failed)?;
         wait::into_wal(&connection).map_err(failed)?;
         connection
             .pragma_update(None, "synchronous", "FULL")
@@ -145,10 +145,10 @@ impl SqliteStore {
         connection
             .pragma_update(None, "fullfsync", "ON")
             .map_err(failed)?;
-        if self.durability == Durability::Enforced {
-            if let Some(problem) = effective(&connection)?.problem() {
-                return Err(StorageError::DurabilityUnmet(problem));
-            }
+        if self.durability == Durability::Enforced
+            && let Some(problem) = effective(&connection)?.problem()
+        {
+            return Err(StorageError::DurabilityUnmet(problem));
         }
         Ok(connection)
     }
@@ -212,10 +212,10 @@ fn parse_decimal_str(raw: &str) -> Result<Decimal, rusqlite::Error> {
 /// A row's error as the store reports it: stored text no `Decimal` holds
 /// exactly is refused as `InvalidArgument`, anything else is `Other`.
 fn row_error(error: rusqlite::Error) -> StorageError {
-    if let rusqlite::Error::FromSqlConversionFailure(_, _, source) = &error {
-        if let Some(inexact) = source.downcast_ref::<InexactDecimal>() {
-            return StorageError::InvalidArgument(inexact.to_string());
-        }
+    if let rusqlite::Error::FromSqlConversionFailure(_, _, source) = &error
+        && let Some(inexact) = source.downcast_ref::<InexactDecimal>()
+    {
+        return StorageError::InvalidArgument(inexact.to_string());
     }
     failed(error)
 }

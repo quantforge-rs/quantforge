@@ -60,10 +60,9 @@ impl TransferEngine<'_> {
             for row in &rows {
                 if let (Some(TransferValue::Text(run)), Some(TransferValue::Text(state))) =
                     (row.get(id), row.get(status))
+                    && open.contains(&state.as_str())
                 {
-                    if open.contains(&state.as_str()) {
-                        found.push(format!("{run} ({state})"));
-                    }
+                    found.push(format!("{run} ({state})"));
                 }
             }
             match rows.last() {

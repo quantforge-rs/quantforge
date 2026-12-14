@@ -7,9 +7,13 @@
 
 use std::str::FromStr;
 
-use quantforge::{Candle, CandleQuery, CandleStore, MarketId, StorageError, TimestampMs};
+use quantforge::{
+    Candle, CandleQuery, CandleStore, ExchangeId, Interval, MarketCoverage, MarketId, StorageError,
+    Symbol, TimestampMs,
+};
 use rust_decimal::Decimal;
 use tokio_postgres::types::{ToSql, Type};
+use tracing::warn;
 
 use crate::bridge::{BridgeConfig, Effect, PgBridge, PgError};
 
@@ -96,6 +100,29 @@ fn candle(row: &tokio_postgres::Row) -> Result<Candle, StorageError> {
             .map_err(StorageError::other)?
             .map(|trades| trades as u64),
     })
+}
+
+/// The market a stored row names, or none, logged, where this build cannot
+/// name it, so that a row is never read as some other market: the crate's
+/// own stores read a row so.
+fn stored_market(exchange: &str, symbol: &str, interval: &str) -> Option<MarketId> {
+    let market = ExchangeId::from_storage_name(exchange).and_then(|line| {
+        let symbol = Symbol::new(symbol)
+            .ok()
+            .filter(|normalized| normalized.as_str() == symbol)?;
+        // The parser trims, so ` 1m ` would read as the `1m` market.
+        let interval = Interval::from_str(interval)
+            .ok()
+            .filter(|parsed| parsed.as_str() == interval)?;
+        Some(MarketId::new(line, symbol, interval))
+    });
+    if market.is_none() {
+        warn!(
+            exchange,
+            symbol, interval, "left out stored candles under a market this build cannot name"
+        );
+    }
+    market
 }
 
 const COLUMNS: &str = "open_time_ms, close_time_ms, open, high, low, close, volume, trades";
@@ -233,6 +260,27 @@ impl CandleStore for PgCandleStore {
         Ok(candles)
     }
 
+    fn load_recent_candles_up_to(
+        &self,
+        market: &MarketId,
+        end_time_ms: TimestampMs,
+        limit: usize,
+    ) -> Result<Vec<Candle>, StorageError> {
+        let mut params: Vec<Param> = key(market).into();
+        params.push(Param::Int(end_time_ms));
+        // A limit beyond `i64` is no limit at all, as the crate's store takes it.
+        params.push(Param::Int(i64::try_from(limit).unwrap_or(i64::MAX)));
+        let sql = format!(
+            "SELECT {COLUMNS} FROM {table}
+             WHERE exchange = $1 AND symbol = $2 AND interval = $3 AND open_time_ms <= $4
+             ORDER BY open_time_ms DESC LIMIT $5",
+            table = self.table
+        );
+        let mut candles = self.rows(sql, params)?;
+        candles.reverse();
+        Ok(candles)
+    }
+
     fn max_open_time_ms(&self, market: &MarketId) -> Result<Option<TimestampMs>, StorageError> {
         let params: Vec<Param> = key(market).into();
         let sql = format!(
@@ -250,5 +298,36 @@ impl CandleStore for PgCandleStore {
                 })
             })
             .map_err(StorageError::other)
+    }
+
+    /// One statement, and so one snapshot. The crate's store walks the key a
+    /// market at a time instead, which a large table needs.
+    fn market_coverage(&self) -> Result<Vec<MarketCoverage>, StorageError> {
+        let sql = format!(
+            "SELECT exchange, symbol, interval, MIN(open_time_ms), MAX(open_time_ms)
+             FROM {table} GROUP BY exchange, symbol, interval",
+            table = self.table
+        );
+        let rows = self
+            .bridge
+            .execute(Effect::Read, move |client| {
+                Box::pin(async move { client.query_typed(&sql, &[]).await })
+            })
+            .map_err(StorageError::other)?;
+        let mut coverage = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let text = |index: usize| -> Result<String, StorageError> {
+                row.try_get(index).map_err(StorageError::other)
+            };
+            let Some(market) = stored_market(&text(0)?, &text(1)?, &text(2)?) else {
+                continue;
+            };
+            coverage.push(MarketCoverage {
+                market,
+                first_open_ms: row.try_get(3).map_err(StorageError::other)?,
+                last_open_ms: row.try_get(4).map_err(StorageError::other)?,
+            });
+        }
+        Ok(coverage)
     }
 }

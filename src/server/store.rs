@@ -13,9 +13,9 @@ use tokio::sync::Semaphore;
 use super::refusal::Refusal;
 use crate::ports::{CandleStore, JobStore, SegmentStore};
 
-/// The storage ports the server uses, as one trait object: MSRV 1.85 cannot
-/// turn one trait object into another, so this trait stands for all three.
-/// Every store implements it.
+/// The storage ports the server uses, as one trait object: Rust before 1.86
+/// could not turn one trait object into another, so this trait stands for
+/// all three. Every store implements it.
 pub trait ServedStore: CandleStore + SegmentStore + JobStore {}
 
 impl<S: CandleStore + SegmentStore + JobStore> ServedStore for S {}

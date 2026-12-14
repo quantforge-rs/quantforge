@@ -108,13 +108,13 @@ where
     // may write in a form this one does not read: a worker of another
     // build says that it is one, never that a frame failed.
     let named = |member: &str| first.get(member).and_then(serde_json::Value::as_str);
-    if let (Some("setup"), Some(build)) = (named("type"), named("build")) {
-        if build != frames::build() {
-            return Err(WorkerError::Build {
-                server: build.to_string(),
-                worker: frames::build(),
-            });
-        }
+    if let (Some("setup"), Some(build)) = (named("type"), named("build"))
+        && build != frames::build()
+    {
+        return Err(WorkerError::Build {
+            server: build.to_string(),
+            worker: frames::build(),
+        });
     }
     let setup: ToWorker = serde_json::from_value(first)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;

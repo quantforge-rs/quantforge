@@ -158,13 +158,13 @@ impl CandleReader {
         let location = &self.location;
         let market_named = named(market);
         let asked = asked(start_ms, end_ms);
-        if let (Some(start), Some(end)) = (start_ms, end_ms) {
-            if start > end {
-                return Ok(format!(
-                    "{location} holds no candles of {market_named}{asked}: the range ends before \
+        if let (Some(start), Some(end)) = (start_ms, end_ms)
+            && start > end
+        {
+            return Ok(format!(
+                "{location} holds no candles of {market_named}{asked}: the range ends before \
                      it starts"
-                ));
-            }
+            ));
         }
         let Some((first, last)) = self.span(market)? else {
             return Ok(format!("{location} holds no candles of {market_named}"));

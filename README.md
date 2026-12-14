@@ -37,7 +37,7 @@ library too.
 
 ## 🚀 Quickstart
 
-You need Rust 1.85 or newer, and Python 3.11 or newer for the strategies.
+You need Rust 1.89 or newer, and Python 3.11 or newer for the strategies.
 There is no account and no API key to set up: market data is public, and the
 bot starts in dry-run.
 

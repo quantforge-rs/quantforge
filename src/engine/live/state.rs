@@ -14,17 +14,17 @@ impl<'a> LiveTradeEngine<'a> {
         cfg: &LiveTradeConfig,
     ) -> Result<BotRunState, EngineError> {
         require_account_for_live(cfg)?;
-        if let Some(run_id) = &cfg.run_id {
-            if let Some(existing) = self.journal_store.load_run_state(run_id)? {
-                apply_resume_checks(&existing, cfg)?;
-                let recorded = self.journal_store.run_identity(run_id)?.ok_or_else(|| {
-                    EngineError::InvalidState(format!(
-                        "run {run_id} has no identity record; refusing to resume"
-                    ))
-                })?;
-                apply_identity_check(run_id, &recorded, &cfg.identity)?;
-                return Ok(existing);
-            }
+        if let Some(run_id) = &cfg.run_id
+            && let Some(existing) = self.journal_store.load_run_state(run_id)?
+        {
+            apply_resume_checks(&existing, cfg)?;
+            let recorded = self.journal_store.run_identity(run_id)?.ok_or_else(|| {
+                EngineError::InvalidState(format!(
+                    "run {run_id} has no identity record; refusing to resume"
+                ))
+            })?;
+            apply_identity_check(run_id, &recorded, &cfg.identity)?;
+            return Ok(existing);
         }
 
         let now_ms = now_utc_ms();

@@ -10,9 +10,9 @@
 //! A call can meet a held lock more than once, as it opens and again at its
 //! write, and a budget has to cover all of that: see [`Waits`].
 //!
-//! rusqlite's handler is a plain `fn`, so the limit is kept per thread: a
-//! connection lives within one call, on the caller's thread, and is given
-//! its limit as it opens.
+//! The limit is kept per thread, where the handler reads it: a connection
+//! lives within one call, on the caller's thread, and is given its limit as
+//! it opens.
 
 use std::cell::Cell;
 use std::thread;
@@ -45,7 +45,7 @@ thread_local! {
 
 /// Makes `connection` give up on a lock once `limit` is spent.
 pub(super) fn at_most(
-    connection: &Connection,
+    connection: &mut Connection,
     limit: Duration,
     waits: Waits,
 ) -> rusqlite::Result<()> {

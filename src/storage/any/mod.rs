@@ -1,7 +1,7 @@
 //! [`AnyStore`]: the store a host opened, whichever backend it is, behind
-//! every storage port at once. MSRV 1.85 has no trait upcasting, so one
-//! trait object cannot stand in for the others; this enum implements each
-//! port by handing the call to its backend (ADR 0001).
+//! every storage port at once. Rust before 1.86 had no trait upcasting, so
+//! one trait object could not stand in for the others; this enum implements
+//! each port by handing the call to its backend (ADR 0001).
 //!
 //! PostgreSQL is a variant of its own with the `postgres` feature, every
 //! store of it behind the same ports. A host gets either one from

@@ -286,20 +286,20 @@ impl BacktestEngine {
         for (index, candle) in candles.iter().enumerate() {
             ctx.now_ms = candle.open_time_ms;
 
-            if index > 0 {
-                if let Some(target) = pending_target.take() {
-                    execute_target(
-                        market,
-                        target,
-                        candle.open,
-                        candle.open_time_ms,
-                        fee_rate,
-                        &mut cash,
-                        &mut qty,
-                        &mut open_trade,
-                        &mut trades,
-                    )?;
-                }
+            if index > 0
+                && let Some(target) = pending_target.take()
+            {
+                execute_target(
+                    market,
+                    target,
+                    candle.open,
+                    candle.open_time_ms,
+                    fee_rate,
+                    &mut cash,
+                    &mut qty,
+                    &mut open_trade,
+                    &mut trades,
+                )?;
             }
 
             ctx.cash = cash;
@@ -328,20 +328,21 @@ impl BacktestEngine {
             pending_target = strategy.on_bar(&ctx, candle)?;
         }
 
-        if self.cfg.close_out_at_end && qty > Decimal::ZERO {
-            if let Some(last) = candles.last() {
-                execute_target(
-                    market,
-                    TargetPosition::Flat,
-                    last.close,
-                    last.close_time_ms,
-                    fee_rate,
-                    &mut cash,
-                    &mut qty,
-                    &mut open_trade,
-                    &mut trades,
-                )?;
-            }
+        if self.cfg.close_out_at_end
+            && qty > Decimal::ZERO
+            && let Some(last) = candles.last()
+        {
+            execute_target(
+                market,
+                TargetPosition::Flat,
+                last.close,
+                last.close_time_ms,
+                fee_rate,
+                &mut cash,
+                &mut qty,
+                &mut open_trade,
+                &mut trades,
+            )?;
         }
 
         ctx.cash = cash;

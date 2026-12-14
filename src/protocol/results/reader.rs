@@ -48,7 +48,9 @@ pub(super) fn read(layout: &Layout, file: &[u8]) -> Result<(usize, Vec<Column>),
     let mut buffers = batch
         .structs(2, 16)
         .ok_or_else(unreadable)?
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|buffer| {
             let offset = usize::try_from(read_i64(buffer, 0)?).ok()?;
             let length = usize::try_from(read_i64(buffer, 8)?).ok()?;
@@ -67,7 +69,9 @@ pub(super) fn read(layout: &Layout, file: &[u8]) -> Result<(usize, Vec<Column>),
                 }
                 Column::Int64(
                     values
-                        .chunks_exact(8)
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
                         .filter_map(|value| read_i64(value, 0))
                         .collect(),
                 )
@@ -89,7 +93,9 @@ pub(super) fn read(layout: &Layout, file: &[u8]) -> Result<(usize, Vec<Column>),
 fn read_text(offsets: &[u8], text: &[u8]) -> Option<Text> {
     let text = std::str::from_utf8(text).ok()?;
     let mut offsets = offsets
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter_map(|offset| read_u32(offset, 0))
         .map(|offset| offset as i32);
     let mut last = offsets.next().filter(|first| *first == 0)?;

@@ -20,7 +20,7 @@ pub(super) fn read(tar: &[u8], limits: &BundleLimits) -> Result<Vec<Candidate>, 
             ),
         ));
     }
-    if length % BLOCK != 0 {
+    if !length.is_multiple_of(BLOCK) {
         return Err(not_canonical(format!(
             "the archive is {length} bytes, not a whole number of 512-byte blocks"
         )));

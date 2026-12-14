@@ -130,10 +130,10 @@ pub fn decompress(bytes: &[u8]) -> Result<Vec<u8>, SegmentError> {
     if frame_len != bytes.len() {
         return Err(SegmentError::NotOneFrame);
     }
-    if let Ok(Some(size)) = zstd::zstd_safe::get_frame_content_size(bytes) {
-        if size > MAX_PAYLOAD_BYTES as u64 {
-            return Err(SegmentError::TooLarge);
-        }
+    if let Ok(Some(size)) = zstd::zstd_safe::get_frame_content_size(bytes)
+        && size > MAX_PAYLOAD_BYTES as u64
+    {
+        return Err(SegmentError::TooLarge);
     }
     zstd::bulk::decompress(bytes, MAX_PAYLOAD_BYTES).map_err(SegmentError::Zstd)
 }

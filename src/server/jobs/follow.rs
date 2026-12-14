@@ -268,10 +268,10 @@ async fn tail(
             // More waits to be sent. A look at what the client said first,
             // without waiting for it: however long a job keeps its stream
             // busy, the client's pings are answered and its close is seen.
-            if let Ok(message) = tokio::time::timeout(Duration::ZERO, socket.recv()).await {
-                if gone(message.as_ref()) {
-                    return Close::Gone;
-                }
+            if let Ok(message) = tokio::time::timeout(Duration::ZERO, socket.recv()).await
+                && gone(message.as_ref())
+            {
+                return Close::Gone;
             }
             continue;
         }
@@ -370,10 +370,10 @@ async fn close_with(
     code: u16,
     reason: &'static str,
 ) -> bool {
-    if let Some(frame) = last {
-        if !send_frame(socket, &frame).await {
-            return false;
-        }
+    if let Some(frame) = last
+        && !send_frame(socket, &frame).await
+    {
+        return false;
     }
     let close = CloseFrame {
         code,

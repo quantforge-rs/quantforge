@@ -68,10 +68,10 @@ impl ExecutionLedger<'_> {
         reservation: Option<(Reservation, u64)>,
     ) -> Result<Stored<IntentRecord>, LedgerError> {
         let held = intent.record.intent();
-        if let (IntentKind::Entry(entry), true) = (held.kind(), held.attempts().is_empty()) {
-            if let Some(refusal) = self.entry_refusal(entry)? {
-                return Err(LedgerError::Refused(refusal));
-            }
+        if let (IntentKind::Entry(entry), true) = (held.kind(), held.attempts().is_empty())
+            && let Some(refusal) = self.entry_refusal(entry)?
+        {
+            return Err(LedgerError::Refused(refusal));
         }
         let now_ms = self.clock.now_ms();
         let operation = id.operation();

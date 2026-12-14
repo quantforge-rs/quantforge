@@ -346,9 +346,7 @@ which pyarrow and polars read directly. Format 1 is its own instead:
 - **Exact decimals do not fit Arrow's decimal types.** `Decimal128` has one
   scale per column, while each value keeps its own, so the decimals would
   be text columns anyway.
-- **It costs no dependencies.** arrow-ipc brings about 15 to 20 crates, and
-  Rust 1.85, QuantForge's minimum, stops at arrow-rs 59, since arrow-rs 60
-  needs Rust 1.88.
+- **It costs no dependencies.** arrow-ipc brings about 15 to 20 crates.
 - **Python does not read the files.** QuantForge's Python strategies
   receive their candles in process, as the columns of a `CandleBatch`, not
   as segments.
