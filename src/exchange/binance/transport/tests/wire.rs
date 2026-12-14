@@ -99,32 +99,16 @@ async fn the_query_on_the_wire_is_the_signed_payload_encoded_once() {
     assert!(!query.contains("%25"), "encoded twice: {query}");
 }
 
-#[tokio::test]
-async fn a_transport_failure_carries_neither_the_url_nor_the_signature() {
-    let (url, server) = serve(script(Vec::new())).await;
-    let router = Router::new().fallback(|| async {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-    });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a listener");
-    let silent = Url::parse(&format!(
-        "http://{}/",
-        listener.local_addr().expect("its address")
-    ))
-    .expect("a url");
-    tokio::spawn(async move { axum::serve(listener, router).await });
-
-    // The clock is read from the scripted server, the order sent to one
-    // that never answers.
-    let paused = Arc::new(Paused {
-        now_ms: Mutex::new(LOCAL_MS),
-        slept: Mutex::default(),
-    });
-    let mut timed = Transport::new(&SPOT, url);
+/// A transport that sends to `url`, giving up on an answer after 200 ms,
+/// and whose clock was read from a scripted server, so that a signed
+/// request goes straight to `url`.
+async fn synced_to(url: Url) -> (Transport, Server) {
+    let (clock, server) = serve(script(Vec::new())).await;
+    let paused = Paused::at(LOCAL_MS);
+    let mut timed = Transport::new(&SPOT, clock);
     timed.set_pause(paused.clone());
     timed.read_clock().await.expect("the clock");
-    let mut transport = Transport::new(&SPOT, silent);
+    let mut transport = Transport::new(&SPOT, url);
     transport.shared = timed.shared.clone();
     transport.set_pause(paused);
     transport.set_credentials(ApiCredentials {
@@ -137,18 +121,76 @@ async fn a_transport_failure_carries_neither_the_url_nor_the_signature() {
             .build()
             .expect("a client"),
     );
+    (transport, server)
+}
 
-    let error = transport.send(order()).await.expect_err("no answer");
+// The order and the cancel reach a server that never answers: either may
+// have been taken, and the error says so without the URL or the signature.
+#[tokio::test]
+async fn an_order_or_a_cancel_that_no_answer_came_back_to_has_an_unknown_outcome() {
+    let silent = listen(Router::new().fallback(|| async {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }))
+    .await;
+    let (transport, server) = synced_to(silent).await;
+
+    for effect in [Effect::Order, Effect::Cancel] {
+        let error = transport
+            .send(Request::signed(effect, "api/v3/order", Vec::new()))
+            .await
+            .expect_err("no answer");
+        assert_eq!(
+            error.kind(),
+            ExchangeErrorKind::OutcomeUnknown,
+            "{effect:?}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("look the order up before sending it again"),
+            "{error}"
+        );
+        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+        while let Some(err) = source {
+            let text = format!("{err} {err:?}");
+            for leak in ["signature", "timestamp=", "127.0.0.1"] {
+                assert!(!text.contains(leak), "an error carries {leak}");
+            }
+            source = err.source();
+        }
+    }
+    assert_eq!(paths(&server), ["GET /api/v3/time"]);
+}
+
+// Nothing listens where the order goes: it never left, so it is a transport
+// failure, and its error carries no query either.
+#[tokio::test]
+async fn an_order_whose_connection_was_never_made_fails_as_a_transport_failure() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let closed = Url::parse(&format!(
+        "http://{}/",
+        listener.local_addr().expect("its address")
+    ))
+    .expect("a url");
+    drop(listener);
+    let (mut transport, _) = synced_to(closed).await;
+    transport.set_http(
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .expect("a client"),
+    );
+
+    let error = transport.send(order()).await.expect_err("refused");
     assert_eq!(error.kind(), ExchangeErrorKind::Transport);
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
     while let Some(err) = source {
         let text = format!("{err} {err:?}");
-        for leak in ["signature", "timestamp=", "127.0.0.1"] {
+        for leak in ["signature", "timestamp="] {
             assert!(!text.contains(leak), "an error carries {leak}");
         }
         source = err.source();
     }
-    assert_eq!(paths(&server), ["GET /api/v3/time"]);
 }
 
 #[tokio::test]

@@ -299,15 +299,20 @@ src/
 │       ├── errors.rs           Binance error codes and HTTP statuses to ExchangeErrorKind
 │       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
-│       │   ├── mod.rs          Transport, Product and Effect: wait, sign, send, read, and send again or fail
-│       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban
-│       │   ├── budget.rs       WeightBudget: reads wait at 90% of a minute's weight, pauses and bans held to
-│       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause
+│       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; an account's pause of new orders
+│       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one
+│       │   ├── answer/         its unit tests, beside it for the line budget
+│       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, the signature taken out
+│       │   ├── budget.rs       WeightBudget: reads wait at 90% of a minute's weight; pauses and bans by the steady clock
+│       │   ├── budget/         its unit tests, beside it for the line budget
+│       │   │   └── tests.rs    the read share, a pause of a minute and a longer one, a ban, an account's pause of orders
+│       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock
+│       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes
 │       │   ├── retry.rs        what is sent again: proven unprocessed, or a read; at most three sends
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by
-│       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight
-│       │       └── wire.rs     what is sent again, and what reaches the wire and the errors
+│       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
+│       │       └── wire.rs     what is sent again, a lost answer, and what reaches the wire and the errors
 │       ├── types.rs            wire DTOs, the shapes the REST API returns
 │       └── venue.rs            the connector implementations and declared capabilities
 ├── storage/                    persistence: one namespace per backend, the segment format, and opening one

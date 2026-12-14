@@ -1,8 +1,9 @@
 //! The HTTP transport Binance's REST products share: the one choke point
 //! every request of a product's connectors goes through. Behind every clone
 //! it holds what the requests of one process share: Binance's clock, read
-//! before the first signed request, and the request weight its answers
-//! report.
+//! before the first signed request, and the request weight, pauses and bans
+//! its answers report. The clones that sign for one account also share the
+//! pause Binance asks of that account's new orders.
 //!
 //! For each request it waits its turn ([`budget`]), times and signs it by
 //! the exchange's clock when it is signed ([`clock`], [`super::signing`]),
@@ -21,6 +22,7 @@
 mod answer;
 mod budget;
 mod clock;
+mod request;
 mod retry;
 
 #[cfg(test)]
@@ -28,99 +30,19 @@ mod tests;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use reqwest::Method;
 use serde_json::Value;
 use tracing::{debug, info, warn};
 use url::Url;
 
 use self::answer::{Failure, Limit};
-use self::budget::{Cause, Gate, WeightBudget};
+use self::budget::{Cause, Gate, Scope, WeightBudget};
 use self::clock::{Now, Pause, ServerClock, SystemPause};
+pub(super) use self::request::{Effect, Product, Request, Signing};
 use self::retry::Next;
 use super::signing;
 use super::types::BinanceServerTime;
 use crate::exchange::ApiCredentials;
 use crate::{ExchangeError, TimestampMs};
-
-/// What tells one Binance REST product from another, as the transport sees
-/// it.
-#[derive(Debug)]
-pub(super) struct Product {
-    /// The product's name in the transport's logs, such as `spot`.
-    pub(super) name: &'static str,
-    /// The unsigned endpoint that answers `{"serverTime": …}`.
-    pub(super) time_path: &'static str,
-    /// The header that reports the request weight the IP used in the
-    /// current minute.
-    pub(super) used_weight_header: &'static str,
-    /// The IP's request weight per minute.
-    pub(super) weight_per_minute: u32,
-    /// How the product signs a request.
-    pub(super) signing: Signing,
-}
-
-/// How a product signs a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Signing {
-    /// The parameters percent-encoded into the query, `recvWindow` and
-    /// `timestamp` last, then `signature`, the HMAC-SHA256 of exactly that
-    /// query: Spot's sequence since 2026-01-15 ([`super::signing`]).
-    PercentEncodedQuery,
-}
-
-/// What a request does at the exchange, which decides what may hold it back
-/// and what may send it again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Effect {
-    /// Reads and changes nothing, sent with GET.
-    Read,
-    /// Places an order, sent with POST.
-    Order,
-    /// Cancels an order, sent with DELETE.
-    Cancel,
-}
-
-impl Effect {
-    fn method(self) -> Method {
-        match self {
-            Self::Read => Method::GET,
-            Self::Order => Method::POST,
-            Self::Cancel => Method::DELETE,
-        }
-    }
-}
-
-/// One request: what it does, its path under the base URL, its parameters
-/// in the order they are sent, and whether it is signed.
-#[derive(Debug)]
-pub(super) struct Request<'a> {
-    effect: Effect,
-    path: &'a str,
-    params: Vec<(&'a str, String)>,
-    signed: bool,
-}
-
-impl<'a> Request<'a> {
-    /// An unsigned read of `path`.
-    pub(super) fn public(path: &'a str, params: Vec<(&'a str, String)>) -> Self {
-        Self {
-            effect: Effect::Read,
-            path,
-            params,
-            signed: false,
-        }
-    }
-
-    /// A signed request that does `effect` at `path`.
-    pub(super) fn signed(effect: Effect, path: &'a str, params: Vec<(&'a str, String)>) -> Self {
-        Self {
-            effect,
-            path,
-            params,
-            signed: true,
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(super) struct Transport {
@@ -130,6 +52,10 @@ pub(super) struct Transport {
     credentials: Option<ApiCredentials>,
     recv_window_ms: u64,
     shared: Arc<Mutex<Shared>>,
+    /// The end of the pause Binance asked of the account's new orders
+    /// (-1015), by the steady clock. Binance counts orders per account, so
+    /// the clones that sign with the same credentials share it.
+    orders_held: Arc<Mutex<Option<i64>>>,
     pause: Arc<dyn Pause>,
 }
 
@@ -157,7 +83,8 @@ impl Transport {
                 clock: ServerClock::default(),
                 budget: WeightBudget::new(product.weight_per_minute),
             })),
-            pause: Arc::new(SystemPause),
+            orders_held: Arc::default(),
+            pause: Arc::new(SystemPause::new()),
         }
     }
 
@@ -165,8 +92,12 @@ impl Transport {
         &self.base_url
     }
 
+    /// Signs with `credentials` from now on. A clone given other
+    /// credentials keeps the IP's weight, pauses and bans, and starts its
+    /// own pause of new orders.
     pub(super) fn set_credentials(&mut self, credentials: ApiCredentials) {
         self.credentials = Some(credentials);
+        self.orders_held = Arc::default();
     }
 
     pub(super) fn set_http(&mut self, http: reqwest::Client) {
@@ -206,14 +137,21 @@ impl Transport {
                 Some(credentials) => {
                     let clock_read = self.shared().clock.is_read();
                     if !clock_read {
+                        // Another request may have met a pause or a ban
+                        // while the clock was read: this one waits its turn
+                        // again before it is signed.
                         self.read_clock().await?;
+                        continue;
                     }
                     self.signed_query(credentials, &request.params)?
                 }
                 None => signing::encode_query(&request.params),
             };
             sends += 1;
-            let failure = match self.send_once(&method, &url, &query, credentials).await {
+            let failure = match self
+                .send_once(request.effect, &url, &query, credentials)
+                .await
+            {
                 Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
@@ -255,7 +193,7 @@ impl Transport {
         let url = self.join(self.product.time_path)?;
         let sent_ms = self.pause.now_ms();
         let raw = self
-            .send_once(&Method::GET, &url, "", None)
+            .send_once(Effect::Read, &url, "", None)
             .await
             .map_err(|failure| failure.error)?;
         let received_ms = self.pause.now_ms();
@@ -273,11 +211,13 @@ impl Transport {
     /// fails with its refusal.
     async fn wait_turn(&self, effect: Effect, metered: bool) -> Result<(), ExchangeError> {
         loop {
+            let orders_held_until_ms = *self.orders_held();
             let gate = {
                 let shared = self.shared();
+                let now = self.now_in(&shared);
                 shared
                     .budget
-                    .gate(shared.clock.now(self.pause.now_ms()), effect, metered)
+                    .gate(now, effect, metered, orders_held_until_ms)
             };
             match gate {
                 Gate::Go => return Ok(()),
@@ -305,15 +245,17 @@ impl Transport {
         }
     }
 
-    /// One send, and its answer read: the weight and any pause or ban it
-    /// reports are recorded before a failure is returned.
+    /// One send of a request that does `effect`, and its answer read: the
+    /// weight and any pause or ban it reports are recorded before a failure
+    /// is returned.
     async fn send_once(
         &self,
-        method: &Method,
+        effect: Effect,
         url: &Url,
         query: &str,
         credentials: Option<&ApiCredentials>,
     ) -> Result<Value, Failure> {
+        let method = effect.method();
         let mut url = url.clone();
         if !query.is_empty() {
             url.set_query(Some(query));
@@ -324,27 +266,51 @@ impl Transport {
             path = url.path(),
             "sending a binance request"
         );
-        let mut builder = self.http.request(method.clone(), url);
+        let mut builder = self.http.request(method, url);
         if let Some(credentials) = credentials {
             builder = builder.header("X-MBX-APIKEY", &credentials.api_key);
         }
-        let response = builder.send().await.map_err(Failure::transport)?;
+        let response = builder
+            .send()
+            .await
+            .map_err(|err| Failure::unanswered(err, effect))?;
         let status = response.status();
         let headers = response.headers().clone();
-        let body = response.text().await.map_err(Failure::transport)?;
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
-        let body = answer::scrub(body, query, api_key);
+        let body = match response.text().await {
+            Ok(body) => answer::scrub(body, query, api_key),
+            // A pause or a ban stands though the body that explains it is
+            // lost; any other answer is as good as none.
+            Err(err) if answer::announces_limit(status) => answer::lost_body(err),
+            Err(err) => return Err(Failure::unanswered(err, effect)),
+        };
 
         let now = self.now();
         let answer = answer::read(status, &headers, body, self.product.used_weight_header, now);
-        let mut shared = self.shared();
-        if let Some(weight) = answer.used_weight {
-            shared.budget.record_used(now, weight);
+        {
+            let mut shared = self.shared();
+            if let Some(weight) = answer.used_weight {
+                shared.budget.record_used(now, weight);
+            }
+            match answer.limit {
+                Some(Limit::Hold {
+                    until_ms,
+                    scope: Scope::All,
+                }) => shared.budget.hold(until_ms),
+                Some(Limit::Ban { until_ms }) => shared.budget.ban(until_ms),
+                Some(Limit::Hold {
+                    scope: Scope::Orders,
+                    ..
+                })
+                | None => {}
+            }
         }
-        match answer.limit {
-            Some(Limit::Hold { until_ms, scope }) => shared.budget.hold(until_ms, scope),
-            Some(Limit::Ban { until_ms }) => shared.budget.ban(until_ms),
-            None => {}
+        if let Some(Limit::Hold {
+            until_ms,
+            scope: Scope::Orders,
+        }) = answer.limit
+        {
+            budget::extend(&mut self.orders_held(), until_ms);
         }
         answer.result
     }
@@ -366,12 +332,23 @@ impl Transport {
     }
 
     fn now(&self) -> Now {
-        let local_ms = self.pause.now_ms();
-        self.shared().clock.now(local_ms)
+        self.now_in(&self.shared())
+    }
+
+    fn now_in(&self, shared: &Shared) -> Now {
+        shared
+            .clock
+            .now(self.pause.now_ms(), self.pause.steady_ms())
     }
 
     fn shared(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn orders_held(&self) -> MutexGuard<'_, Option<i64>> {
+        self.orders_held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn join(&self, path: &str) -> Result<Url, ExchangeError> {

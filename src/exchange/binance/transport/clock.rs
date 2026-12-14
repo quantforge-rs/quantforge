@@ -3,32 +3,51 @@
 //! time endpoint before the first signed request, again after Binance
 //! refuses a request's timestamp (-1021), and whenever a caller asks for
 //! the server time; every signed request is then timed by it. The local
-//! clock, and the timer the transport waits on, are a [`Pause`]; a moment
-//! read by both clocks is a [`Now`].
+//! clock, the steady clock that times pauses and bans, and the timer the
+//! transport waits on are a [`Pause`]; a moment read by the steady clock and
+//! by the exchange's is a [`Now`].
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use tracing::warn;
 
 use crate::{TimestampMs, now_utc_ms};
 
-/// Where the transport reads the local time and waits: the system clock and
-/// tokio's timer, or a test's own.
+/// Where the transport reads the time and waits: the system's clocks and
+/// tokio's timer, or a test's own. `now_ms` is the local clock, which the
+/// exchange's is read against. `steady_ms` counts milliseconds from an
+/// arbitrary start and never moves when the local clock is set, so a pause
+/// or a ban is timed by it.
 #[async_trait]
 pub(super) trait Pause: fmt::Debug + Send + Sync {
     fn now_ms(&self) -> TimestampMs;
+    fn steady_ms(&self) -> i64;
     async fn sleep(&self, ms: u64);
 }
 
 #[derive(Debug)]
-pub(super) struct SystemPause;
+pub(super) struct SystemPause {
+    started: Instant,
+}
+
+impl SystemPause {
+    pub(super) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+        }
+    }
+}
 
 #[async_trait]
 impl Pause for SystemPause {
     fn now_ms(&self) -> TimestampMs {
         now_utc_ms()
+    }
+
+    fn steady_ms(&self) -> i64 {
+        i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 
     async fn sleep(&self, ms: u64) {
@@ -40,23 +59,25 @@ impl Pause for SystemPause {
 /// a reading further off than this warns.
 pub(super) const DRIFT_WARN_MS: i64 = 1_000;
 
-/// A moment by both clocks: the local one, and the exchange's as the
-/// [`ServerClock`] knows it.
+/// A moment by the steady clock and by the exchange's, as the
+/// [`ServerClock`] knows it: `synced` says whether the exchange's time comes
+/// from a reading of its clock, or is the local time until one is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Now {
-    pub(super) local_ms: TimestampMs,
+    pub(super) steady_ms: i64,
     pub(super) exchange_ms: TimestampMs,
+    pub(super) synced: bool,
 }
 
 impl Now {
-    /// `local_ms`, a local time, by the exchange's clock.
-    pub(super) fn on_exchange(self, local_ms: TimestampMs) -> TimestampMs {
-        local_ms.saturating_add(self.exchange_ms.saturating_sub(self.local_ms))
+    /// `steady_ms`, a time by the steady clock, by the exchange's.
+    pub(super) fn on_exchange(self, steady_ms: i64) -> TimestampMs {
+        steady_ms.saturating_add(self.exchange_ms.saturating_sub(self.steady_ms))
     }
 
-    /// `exchange_ms`, a time by the exchange's clock, by the local one.
-    pub(super) fn on_local(self, exchange_ms: TimestampMs) -> TimestampMs {
-        exchange_ms.saturating_sub(self.exchange_ms.saturating_sub(self.local_ms))
+    /// `exchange_ms`, a time by the exchange's clock, by the steady one.
+    pub(super) fn on_steady(self, exchange_ms: TimestampMs) -> i64 {
+        exchange_ms.saturating_sub(self.exchange_ms.saturating_sub(self.steady_ms))
     }
 }
 
@@ -102,11 +123,13 @@ impl ServerClock {
         local_ms.saturating_add(self.offset_ms.unwrap_or(0))
     }
 
-    /// Local time `local_ms` by both clocks.
-    pub(super) fn now(&self, local_ms: TimestampMs) -> Now {
+    /// The moment the local clock reads `local_ms` and the steady clock
+    /// `steady_ms`.
+    pub(super) fn now(&self, local_ms: TimestampMs, steady_ms: i64) -> Now {
         Now {
-            local_ms,
+            steady_ms,
             exchange_ms: self.exchange_ms(local_ms),
+            synced: self.is_read(),
         }
     }
 }
@@ -148,15 +171,18 @@ mod tests {
         assert_eq!(clock.record(5_000, 10_000, 9_000), -5_000);
     }
 
-    // Ten minutes behind the exchange: a moment converts each way.
+    // Ten minutes behind the exchange, with the steady clock at 5 s: a
+    // moment converts each way, and is synced once the clock was read.
     #[test]
     fn a_moment_converts_a_time_from_either_clock_to_the_other() {
         let mut clock = ServerClock::default();
+        assert!(!clock.now(100_000, 5_000).synced);
         clock.record(700_000, 100_000, 100_000);
-        let now = clock.now(100_000);
+        let now = clock.now(100_000, 5_000);
+        assert!(now.synced);
         assert_eq!(now.exchange_ms, 700_000);
-        assert_eq!(now.on_exchange(130_000), 730_000);
-        assert_eq!(now.on_local(730_000), 130_000);
+        assert_eq!(now.on_exchange(35_000), 730_000);
+        assert_eq!(now.on_steady(730_000), 35_000);
     }
 
     #[test]

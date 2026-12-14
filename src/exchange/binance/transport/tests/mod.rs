@@ -89,13 +89,17 @@ async fn serve(script: Script) -> (Url, Server) {
         let server = handle.clone();
         async move { answer(&server, &request) }
     });
+    (listen(router).await, server)
+}
+
+/// Serves `router` on a free loopback port.
+async fn listen(router: Router) -> Url {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a listener");
     let address = listener.local_addr().expect("its address");
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let url = Url::parse(&format!("http://{address}/")).expect("a url");
-    (url, server)
+    Url::parse(&format!("http://{address}/")).expect("a url")
 }
 
 fn answer(server: &Mutex<Script>, request: &Incoming) -> Response {
@@ -125,8 +129,13 @@ fn answer(server: &Mutex<Script>, request: &Incoming) -> Response {
         .body
         .replace("{query}", &query)
         .replace("{key}", &key);
+    respond(Answer { body, ..answer })
+}
+
+/// `answer` as the server sends it.
+fn respond(answer: Answer) -> Response {
     let status = StatusCode::from_u16(answer.status).expect("a status");
-    let mut response = (status, body).into_response();
+    let mut response = (status, answer.body).into_response();
     for (name, value) in answer.headers {
         response
             .headers_mut()
@@ -146,15 +155,32 @@ fn paths(server: &Server) -> Vec<String> {
         .collect()
 }
 
+/// The test's clocks: the local one, which a test may set, and the steady
+/// one, which starts at 0. A sleep moves both at once, and is recorded.
 #[derive(Debug)]
 struct Paused {
     now_ms: Mutex<TimestampMs>,
+    steady_ms: Mutex<i64>,
     slept: Mutex<Vec<u64>>,
 }
 
 impl Paused {
+    fn at(now_ms: TimestampMs) -> Arc<Self> {
+        Arc::new(Self {
+            now_ms: Mutex::new(now_ms),
+            steady_ms: Mutex::new(0),
+            slept: Mutex::default(),
+        })
+    }
+
     fn slept(&self) -> Vec<u64> {
         self.slept.lock().expect("the pauses").clone()
+    }
+
+    /// Sets the local clock, as an operator or a time daemon would: the
+    /// steady clock does not move.
+    fn set_now(&self, now_ms: TimestampMs) {
+        *self.now_ms.lock().expect("the clock") = now_ms;
     }
 }
 
@@ -164,8 +190,14 @@ impl Pause for Paused {
         *self.now_ms.lock().expect("the clock")
     }
 
+    fn steady_ms(&self) -> i64 {
+        *self.steady_ms.lock().expect("the steady clock")
+    }
+
     async fn sleep(&self, ms: u64) {
-        *self.now_ms.lock().expect("the clock") += i64::try_from(ms).expect("a pause");
+        let elapsed = i64::try_from(ms).expect("a pause");
+        *self.now_ms.lock().expect("the clock") += elapsed;
+        *self.steady_ms.lock().expect("the steady clock") += elapsed;
         self.slept.lock().expect("the pauses").push(ms);
     }
 }
@@ -174,10 +206,7 @@ async fn start(
     answers: Vec<(&'static str, &'static str, Answer)>,
 ) -> (Transport, Server, Arc<Paused>) {
     let (url, server) = serve(script(answers)).await;
-    let paused = Arc::new(Paused {
-        now_ms: Mutex::new(LOCAL_MS),
-        slept: Mutex::default(),
-    });
+    let paused = Paused::at(LOCAL_MS);
     let mut transport = Transport::new(&SPOT, url);
     transport.set_credentials(ApiCredentials {
         api_key: API_KEY.to_string(),

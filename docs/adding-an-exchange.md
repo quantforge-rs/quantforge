@@ -73,7 +73,10 @@ matter most to a caller are `Unavailable`, a request the exchange refused
 before processing it and so safe to resend, and `OutcomeUnknown`, a request
 that may have taken effect, so an order is looked up before it is sent
 again. Where the exchange's documentation leaves doubt — a server error,
-say, even one whose code asks for a retry — report `OutcomeUnknown`.
+say, even one whose code asks for a retry — report `OutcomeUnknown`. So too
+for an order or a cancel that no answer came back to, a timeout or a
+connection lost once it was sent: only one whose connection was never made
+is a `Transport` failure.
 
 ## 3. Register it
 

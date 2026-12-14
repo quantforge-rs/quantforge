@@ -1,6 +1,10 @@
 //! What the transport waits for and what it refuses: a 429's pause, a
 //! 418's ban, and the minute's request weight.
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Notify;
+use tokio::time::timeout;
+
 use super::*;
 
 #[tokio::test]
@@ -120,7 +124,7 @@ async fn reads_wait_for_the_next_minute_at_90_percent_of_the_weight_and_orders_n
 // public read was answered with, before the clock was read, came back
 // once the clock was read ten minutes behind, as a pause that far away.
 #[tokio::test]
-async fn a_pause_is_kept_by_the_local_clock_so_a_later_clock_reading_cannot_bring_it_back() {
+async fn a_pause_is_kept_by_the_steady_clock_so_a_later_clock_reading_cannot_bring_it_back() {
     let (transport, server, paused) = start(vec![
         (
             "GET",
@@ -154,4 +158,170 @@ async fn a_pause_is_kept_by_the_local_clock_so_a_later_clock_reading_cannot_brin
             "GET /api/v3/klines"
         ]
     );
+}
+
+// The machine's clock is set ten minutes ahead during a two-minute ban,
+// then as far behind: the ban ends once two minutes have passed by the
+// steady clock, neither sooner nor later.
+#[tokio::test]
+async fn setting_the_local_clock_neither_ends_nor_stretches_a_ban() {
+    let (transport, server, paused) = start(vec![
+        (
+            "GET",
+            "/api/v3/klines",
+            Answer::error(418, -1003, "IP banned.").with("retry-after", "120"),
+        ),
+        ("GET", "/api/v3/klines", Answer::json(json!([]))),
+    ])
+    .await;
+    transport.send(klines()).await.expect_err("banned");
+    paused.set_now(LOCAL_MS + 600_000);
+    transport.send(klines()).await.expect_err("still banned");
+    paused.set_now(LOCAL_MS - 600_000);
+    paused.sleep(120_000).await;
+    transport.send(klines()).await.expect("the ban is over");
+    assert_eq!(paths(&server), ["GET /api/v3/klines", "GET /api/v3/klines"]);
+}
+
+// One account placed too many orders: its new orders are held back, and
+// those of another account, on a clone of the same client, are not.
+#[tokio::test]
+async fn a_pause_of_new_orders_holds_back_the_accounts_own_orders_alone() {
+    let (transport, server, _) = start(vec![
+        (
+            "POST",
+            "/api/v3/order",
+            Answer::error(429, -1015, "Too many new orders.").with("retry-after", "90"),
+        ),
+        ("POST", "/api/v3/order", ok()),
+    ])
+    .await;
+    let error = transport.send(order()).await.expect_err("held back");
+    assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+    let error = transport.send(order()).await.expect_err("still held back");
+    assert!(
+        error.to_string().contains("more than a minute away"),
+        "{error}"
+    );
+
+    let mut other = transport.clone();
+    other.set_credentials(ApiCredentials {
+        api_key: "other-key".to_string(),
+        secret: "other-secret".to_string(),
+    });
+    other
+        .send(order())
+        .await
+        .expect("the other account's order");
+    assert_eq!(
+        paths(&server),
+        [
+            "GET /api/v3/time",
+            "POST /api/v3/order",
+            "POST /api/v3/order"
+        ]
+    );
+}
+
+// Another request on the same client met a ban while an order waited for
+// the first reading of the clock: the order waits its turn again before it
+// is signed, so the ban refuses it unsent.
+#[tokio::test]
+async fn an_order_that_waited_for_the_first_clock_read_is_held_to_a_ban_met_meanwhile() {
+    let asked = Arc::new(Notify::new());
+    let answer_clock = Arc::new(Notify::new());
+    let orders = Arc::new(Mutex::new(0_u32));
+    let (asked_by, answer_by, orders_by) = (asked.clone(), answer_clock.clone(), orders.clone());
+    let router = Router::new().fallback(move |request: Incoming| {
+        let (asked, answer_clock, orders) =
+            (asked_by.clone(), answer_by.clone(), orders_by.clone());
+        async move {
+            match request.uri().path() {
+                "/api/v3/time" => {
+                    asked.notify_one();
+                    answer_clock.notified().await;
+                    respond(Answer::json(json!({ "serverTime": SERVER_MS })))
+                }
+                "/api/v3/klines" => {
+                    respond(Answer::error(418, -1003, "IP banned.").with("retry-after", "120"))
+                }
+                _ => {
+                    *orders.lock().expect("the orders") += 1;
+                    respond(ok())
+                }
+            }
+        }
+    });
+    let mut transport = Transport::new(&SPOT, listen(router).await);
+    transport.set_credentials(ApiCredentials {
+        api_key: API_KEY.to_string(),
+        secret: SECRET.to_string(),
+    });
+    transport.set_pause(Paused::at(LOCAL_MS));
+
+    let waiting = tokio::spawn({
+        let transport = transport.clone();
+        async move { transport.send(order()).await }
+    });
+    timeout(Duration::from_secs(10), asked.notified())
+        .await
+        .expect("the clock read");
+    let error = transport.send(klines()).await.expect_err("banned");
+    assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+    answer_clock.notify_one();
+    let error = timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the order's end")
+        .expect("the order's task")
+        .expect_err("refused");
+    assert!(error.to_string().contains("banned this ip"), "{error}");
+    assert_eq!(*orders.lock().expect("the orders"), 0);
+}
+
+// The connection closes before the end of a 418's body: the ban its status
+// and headers announce still stands, and nothing is sent again.
+#[tokio::test]
+async fn a_418_whose_body_is_lost_still_bans_and_nothing_is_sent_again() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let url = Url::parse(&format!(
+        "http://{}/",
+        listener.local_addr().expect("its address")
+    ))
+    .expect("a url");
+    let taken = Arc::new(Mutex::new(0_u32));
+    let count = taken.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            *count.lock().expect("the count") += 1;
+            let mut head = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !head.windows(4).any(|end| end == b"\r\n\r\n") {
+                match socket.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => head.extend_from_slice(&buffer[..read]),
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 418 I'm a teapot\r\nretry-after: 120\r\ncontent-length: 64\r\n\r\n{\"code\":-1003,",
+                )
+                .await
+                .expect("the answer's head");
+        }
+    });
+    let mut transport = Transport::new(&SPOT, url);
+    transport.set_pause(Paused::at(LOCAL_MS));
+
+    let error = transport.send(klines()).await.expect_err("banned");
+    assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+    assert!(
+        error
+            .to_string()
+            .contains("binance has banned this ip until"),
+        "{error}"
+    );
+    transport.send(klines()).await.expect_err("still banned");
+    assert_eq!(*taken.lock().expect("the count"), 1);
 }
