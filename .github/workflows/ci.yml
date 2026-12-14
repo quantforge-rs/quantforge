@@ -170,7 +170,10 @@ jobs:
   # scripts/python-package-check.sh is the whole of it, here and locally
   python:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # seven runs of the package's suite take 23 to 29 minutes on a warm
+    # cache; one with no cache, as after a lock or toolchain change, takes
+    # about 32
+    timeout-minutes: 45
     services:
       # the candle reader's tests write a store here with the command line,
       # beside the sqlite one, and read both from python; the parity contract

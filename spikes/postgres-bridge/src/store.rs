@@ -110,7 +110,10 @@ fn stored_market(exchange: &str, symbol: &str, interval: &str) -> Option<MarketI
         let symbol = Symbol::new(symbol)
             .ok()
             .filter(|normalized| normalized.as_str() == symbol)?;
-        let interval = Interval::from_str(interval).ok()?;
+        // The parser trims, so ` 1m ` would read as the `1m` market.
+        let interval = Interval::from_str(interval)
+            .ok()
+            .filter(|parsed| parsed.as_str() == interval)?;
         Some(MarketId::new(line, symbol, interval))
     });
     if market.is_none() {

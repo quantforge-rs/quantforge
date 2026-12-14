@@ -547,6 +547,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- a store's `market_coverage` leaves out, and logs, candles stored under an interval not in the form QuantForge writes, as ` 1m ` with its spaces, where it reported them as the `1m` market's, whose reads find none of them; such a symbol was left out already
 - `round_down_to_step` could return one step more than the value it was given, where the decimal division of the value by the step rounded a quotient just below a whole number up to it, and panicked where that division overflowed; it now computes the quotient exactly, and gives zero for a value no decimal holds on the step
 - a live `trade run` whose position is too small to sell under the market's rules as they stand at an exit, its minimum quantity risen since the entry among them, writes the position off with a warning and sends nothing, as it writes off what an exit leaves too small to sell, where it ignored the exit and kept the position open, so that the run neither sold it nor entered again; it reads the rules afresh before it writes a position off, rather than trust the copy kept, and a position that only the account's free balance is too small to sell is kept, as before
 

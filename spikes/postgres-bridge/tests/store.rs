@@ -98,8 +98,8 @@ fn postgres_answers_the_later_reads_as_sqlite_does() {
     // A limit beyond `i64` is no limit at all.
     assert_eq!(up_to(&postgres, T + 240_000, usize::MAX), texts(&candles));
 
-    // A row under an exchange this build does not know, and one under a
-    // symbol that would read back as another, are left out.
+    // A row under an exchange this build does not know, and ones under a
+    // symbol or an interval that would read back as another, are left out.
     let table = format!("\"{schema}\".candles");
     postgres
         .bridge()
@@ -109,7 +109,8 @@ fn postgres_answers_the_later_reads_as_sqlite_does() {
                     .batch_execute(&format!(
                         "INSERT INTO {table} VALUES
                            ('a_later_exchange', 'BTCUSDT', '1m', 0, 59999, '1', '1', '1', '1', '1', NULL),
-                           ('binance_spot', 'btcusdt', '1m', 0, 59999, '1', '1', '1', '1', '1', NULL)"
+                           ('binance_spot', 'btcusdt', '1m', 0, 59999, '1', '1', '1', '1', '1', NULL),
+                           ('binance_spot', 'BTCUSDT', ' 1m ', 0, 59999, '1', '1', '1', '1', '1', NULL)"
                     ))
                     .await
             })

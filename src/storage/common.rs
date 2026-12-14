@@ -51,15 +51,18 @@ pub(crate) fn read_decimal(text: &str) -> Result<Decimal, InexactDecimal> {
 }
 
 /// The market a row's key columns name, or `None`, logged, for a key this
-/// build cannot read back: a product line it does not know, a symbol not in
-/// the form QuantForge writes, or an interval it does not know. Such a key
-/// is never read as another market.
+/// build cannot read back: a product line it does not know, or a symbol or
+/// an interval not in the form QuantForge writes. Such a key is never read
+/// as another market.
 pub(crate) fn stored_market(exchange: &str, symbol: &str, interval: &str) -> Option<MarketId> {
     let market = ExchangeId::from_storage_name(exchange).and_then(|line| {
         let symbol = Symbol::new(symbol)
             .ok()
             .filter(|normalized| normalized.as_str() == symbol)?;
-        let interval = Interval::from_str(interval).ok()?;
+        // The parser trims, so ` 1m ` would read as the `1m` market.
+        let interval = Interval::from_str(interval)
+            .ok()
+            .filter(|parsed| parsed.as_str() == interval)?;
         Some(MarketId::new(line, symbol, interval))
     });
     if market.is_none() {
@@ -204,11 +207,13 @@ mod tests {
             ("binance_spot", "", "1m"),
             ("binance_spot", "BTCUSDT", "1M"),
             ("binance_spot", "BTCUSDT", "2m"),
+            ("binance_spot", "BTCUSDT", " 1m"),
+            ("binance_spot", "BTCUSDT", "1m "),
         ] {
             assert_eq!(
                 stored_market(exchange, symbol, interval),
                 None,
-                "{exchange} {symbol:?} {interval}"
+                "{exchange} {symbol:?} {interval:?}"
             );
         }
     }
