@@ -1,15 +1,33 @@
 //! Binance Spot REST adapter. The work is split across private sibling
-//! modules — `client` owns the HTTP transport, `venue` implements the
-//! [`crate::ports`] connector traits on top of it, `signing` computes the
-//! HMAC-SHA256 query signature, `errors` classifies Binance's error codes,
+//! modules — `transport` sends every request, by Binance's clock, within
+//! its request weight, and again only where that is safe; `client` names
+//! the Spot product it sends for; `venue` implements the [`crate::ports`]
+//! connector traits on top of it; `signing` percent-encodes a query and
+//! signs it with HMAC-SHA256; `errors` classifies Binance's error codes;
 //! and `types` and `convert` hold the wire DTOs and their mapping onto
 //! domain types. Only [`BinanceSpotClient`] leaves this namespace; the
 //! registry reaches the rest through its `REGISTRATION` entry.
+//!
+//! # Sources
+//!
+//! Binance's Spot API documentation, read on 2026-12-14:
+//!
+//! - the [changelog](https://developers.binance.com/en/docs/products/spot/CHANGELOG),
+//!   last updated 2026-12-03, whose entry of 2025-12-17 percent-encodes a
+//!   signed request's payload before it is signed from 2026-01-15 on;
+//! - [General REST API Information](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/request-security),
+//!   last modified 2026-12-11: signing and its worked examples; the timing
+//!   rules behind -1021; the `X-MBX-USED-WEIGHT-1M` header, the
+//!   `Retry-After` in seconds that comes with a 429 or a 418, and bans of 2
+//!   minutes to 3 days; and a 5xx, whose execution status is unknown;
+//! - the [error codes](https://developers.binance.com/docs/binance-spot-api-docs/errors),
+//!   last modified 2026-12-11.
 
 mod client;
 mod convert;
 mod errors;
 mod signing;
+mod transport;
 mod types;
 mod venue;
 

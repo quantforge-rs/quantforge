@@ -55,6 +55,7 @@ impl Handle for Replaying {
                 state.mismatches.push(mismatch);
                 Answer {
                     status: 500,
+                    headers: Default::default(),
                     body: UNEXPECTED.to_string(),
                 }
             }

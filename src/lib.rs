@@ -210,7 +210,7 @@ pub use model::{
 /// `ExchangeError`.
 pub use ports::{
     AccountConnector, CandleQuery, CandleStore, ExchangeCapabilities, ExchangeConnector,
-    ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, MarketDataCapabilities,
+    ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages, MarketDataCapabilities,
     MarketDataConnector, OrderCapabilities, PolicyStore, RunJournalStore, SegmentStore,
     SignedConnectors, StorageError, StorageErrorKind, StoreControl, StreamCapabilities,
     TradingConnector, TransferBegun, TransferSnapshot, TransferSource, TransferTarget,

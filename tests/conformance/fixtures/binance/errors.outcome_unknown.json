@@ -2,7 +2,7 @@
   "check": "errors.outcome_unknown",
   "exchange": "binance",
   "source": "authored",
-  "note": "Binance failing mid-request: a bare 503 page, which its Spot API documents as an unknown execution status, the -1007 timeout on an order, and a -1008 that asks for a retry but arrives as a 503, which leaves the outcome just as open.",
+  "note": "Binance failing mid-request: a bare 503 page, which its Spot API documents as an unknown execution status, on klines each of the three times the connector may send a read; then the -1007 timeout on an order, and an order's -1008 that asks for a retry but arrives as a 503, which leaves the outcome just as open: each order is sent once.",
   "interactions": [
     {
       "request": {
@@ -12,6 +12,36 @@
       "response": {
         "status": 503,
         "text": "<html><head><title>503 Service Temporarily Unavailable</title></head><body><h1>503 Service Temporarily Unavailable</h1></body></html>"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/klines"
+      },
+      "response": {
+        "status": 503,
+        "text": "<html><head><title>503 Service Temporarily Unavailable</title></head><body><h1>503 Service Temporarily Unavailable</h1></body></html>"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/klines"
+      },
+      "response": {
+        "status": 503,
+        "text": "<html><head><title>503 Service Temporarily Unavailable</title></head><body><h1>503 Service Temporarily Unavailable</h1></body></html>"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/time"
+      },
+      "response": {
+        "status": 200,
+        "json": {"serverTime":1792515932851}
       }
     },
     {
@@ -26,8 +56,8 @@
     },
     {
       "request": {
-        "method": "GET",
-        "path": "/api/v3/account"
+        "method": "POST",
+        "path": "/api/v3/order"
       },
       "response": {
         "status": 503,

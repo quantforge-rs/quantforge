@@ -1,6 +1,8 @@
 //! The fixture files: one transcript per exchange and check, at
 //! `tests/conformance/fixtures/<exchange>/<check>.json`, recorded from a
-//! testnet run or, for the faults no testnet produces, written by hand.
+//! testnet run or, for the faults no testnet produces, written by hand. A
+//! transcript holds every request the connector sends, in order, a reading
+//! of the exchange's clock and a request sent again included.
 
 use quantforge::ExchangeId;
 use quantforge::exchange;
@@ -63,11 +65,14 @@ pub(crate) struct Request {
     pub(crate) credentials: Option<bool>,
 }
 
-/// A response: its status, and its body as JSON kept verbatim, or as text
-/// when it is not JSON.
+/// A response: its status, the headers the profile keeps, by lowercase
+/// name, and its body as JSON kept verbatim, or as text when it is not
+/// JSON.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Response {
     pub(crate) status: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) headers: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) json: Option<Box<RawValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,15 +119,20 @@ mod pairs {
 }
 
 impl Response {
-    pub(crate) fn recorded(status: u16, body: String) -> Self {
+    /// A response as recorded: `headers` are the ones the profile keeps,
+    /// left out where there are none.
+    pub(crate) fn recorded(status: u16, headers: BTreeMap<String, String>, body: String) -> Self {
+        let headers = (!headers.is_empty()).then_some(headers);
         match serde_json::from_str::<Box<RawValue>>(&body) {
             Ok(json) => Self {
                 status,
+                headers,
                 json: Some(json),
                 text: None,
             },
             Err(_) => Self {
                 status,
+                headers,
                 json: None,
                 text: Some(body),
             },
@@ -140,6 +150,7 @@ impl Response {
     pub(crate) fn answer(&self) -> Answer {
         Answer {
             status: self.status,
+            headers: self.headers.clone().unwrap_or_default(),
             body: self.body().to_string(),
         }
     }

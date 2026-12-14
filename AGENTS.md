@@ -402,10 +402,12 @@ the logic lives in both engines and in `trade close`.
 - `tracing` with structured fields; no `println!` for diagnostics.
 - SQL is raw strings with numbered parameters and snake_case columns that
   mirror the Rust fields.
-- Binance's wire fields are camelCase, bridged with `#[serde(rename)]`. The
-  signature is computed over the exact encoded query, with `recvWindow` and
-  then `timestamp` appended last and `signature` appended after signing:
-  never reorder or re-serialize it.
+- Binance's wire fields are camelCase, bridged with `#[serde(rename)]`. Every
+  request goes through `src/exchange/binance/transport/`. Each parameter is
+  percent-encoded once, as RFC 3986 (`spikes/binance-signing/`), and the
+  signature is computed over that exact query, with `recvWindow` and then
+  `timestamp` appended last and `signature` appended after signing, and
+  sent as signed: never reorder, re-encode or re-serialize it.
 
 ## Tests
 
@@ -434,9 +436,10 @@ the logic lives in both engines and in `trade close`.
   many times, and under load, before it is called stable.
 - **A fixture an independent oracle writes is regenerated only by that
   oracle**, never from the Rust under test: the Python models under
-  `spikes/storage-contract/`, `spikes/futures-contract/` and
-  `spikes/result-format/` write most `tests/fixtures/*_cases.json`. The Rust
-  engine writes `strategy_cases.json` alone
+  `spikes/storage-contract/`, `spikes/futures-contract/`,
+  `spikes/result-format/` and `spikes/binance-signing/` write most
+  `tests/fixtures/*_cases.json`. The Rust engine writes
+  `strategy_cases.json` alone
   (`UPDATE_SNAPSHOTS=1 cargo test --test strategy_cases`, then review the
   diff).
 - **The goldens in `tests/fixtures/golden/` are never written again**,

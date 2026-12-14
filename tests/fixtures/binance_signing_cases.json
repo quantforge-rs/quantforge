@@ -1,0 +1,239 @@
+{
+  "format": 1,
+  "written_by": "spikes/binance-signing/signing_cases.py",
+  "note": "Binance Spot's signing sequence since 2026-01-15: each name and value percent-encoded as an RFC 3986 component, joined in order with recvWindow and timestamp last, and signed as that string. Regenerate with the script, never from the Rust code.",
+  "cases": [
+    {
+      "name": "binance_documented_ascii",
+      "what": "Binance's worked example, whose every value is ASCII and needs no encoding",
+      "source": "Binance Spot API docs, General REST API Information, SIGNED Endpoint Examples for POST /api/v3/order, HMAC; read 2026-12-14",
+      "signer": "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j",
+      "params": [
+        [
+          "symbol",
+          "LTCBTC"
+        ],
+        [
+          "side",
+          "BUY"
+        ],
+        [
+          "type",
+          "LIMIT"
+        ],
+        [
+          "timeInForce",
+          "GTC"
+        ],
+        [
+          "quantity",
+          "1"
+        ],
+        [
+          "price",
+          "0.1"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1499827319559,
+      "payload": "symbol=LTCBTC&side=BUY&type=LIMIT&timeInForce=GTC&quantity=1&price=0.1&recvWindow=5000&timestamp=1499827319559",
+      "signature": "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71"
+    },
+    {
+      "name": "binance_documented_unicode",
+      "what": "Binance's worked example for a symbol of fullwidth digits, U+FF11 to U+FF16: its UTF-8 bytes in uppercase hex",
+      "source": "Binance Spot API docs, General REST API Information, SIGNED Endpoint Examples for POST /api/v3/order, HMAC; read 2026-12-14",
+      "signer": "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j",
+      "params": [
+        [
+          "symbol",
+          "１２３４５６"
+        ],
+        [
+          "side",
+          "BUY"
+        ],
+        [
+          "type",
+          "LIMIT"
+        ],
+        [
+          "timeInForce",
+          "GTC"
+        ],
+        [
+          "quantity",
+          "1"
+        ],
+        [
+          "price",
+          "0.1"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1499827319559,
+      "payload": "symbol=%EF%BC%91%EF%BC%92%EF%BC%93%EF%BC%94%EF%BC%95%EF%BC%96&side=BUY&type=LIMIT&timeInForce=GTC&quantity=1&price=0.1&recvWindow=5000&timestamp=1499827319559",
+      "signature": "e1353ec6b14d888f1164ae9af8228a3dbd508bc82eb867db8ab6046442f33ef3"
+    },
+    {
+      "name": "testnet_unicode_symbol",
+      "what": "the Unicode symbol the Spot testnet lists for such tests (changelog, 2025-12-18): Chinese characters and ASCII digits",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "这是测试币456"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000000,
+      "payload": "symbol=%E8%BF%99%E6%98%AF%E6%B5%8B%E8%AF%95%E5%B8%81456&recvWindow=5000&timestamp=1765000000000",
+      "signature": "0d4522d95acb96b85d968f79129f0ba71d16ba0e9923a9f48cc0cd83816a9b08"
+    },
+    {
+      "name": "space",
+      "what": "a space is %20, never +, so the value reads back the same however + is decoded",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "newClientOrderId",
+          "qf entry 1"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000001,
+      "payload": "symbol=BTCUSDT&newClientOrderId=qf%20entry%201&recvWindow=5000&timestamp=1765000000001",
+      "signature": "2b2220fa33dd41a1ddff9de239e8058e0f1344a204ec97505f84af1ce37dfc92"
+    },
+    {
+      "name": "reserved",
+      "what": "every reserved character of RFC 3986, the delimiters of a query among them, is encoded inside a value",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "newClientOrderId",
+          ":/?#[]@!$&'()*+,;="
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000002,
+      "payload": "symbol=BTCUSDT&newClientOrderId=%3A%2F%3F%23%5B%5D%40%21%24%26%27%28%29%2A%2B%2C%3B%3D&recvWindow=5000&timestamp=1765000000002",
+      "signature": "f8d631a4cff68f6f732ff699e3d4f363b15624cc3b0b44c2fdede1a442496674"
+    },
+    {
+      "name": "unreserved",
+      "what": "the unreserved characters stay as they are, ~ among them",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "newClientOrderId",
+          "AZaz09-._~"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000003,
+      "payload": "symbol=BTCUSDT&newClientOrderId=AZaz09-._~&recvWindow=5000&timestamp=1765000000003",
+      "signature": "6f42152e665d55771c89a7cf38cf45bab5d9fbcb7d336183f6c92ef18fcedae4"
+    },
+    {
+      "name": "percent",
+      "what": "a literal % is encoded as %25, so text that looks encoded is never decoded",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "newClientOrderId",
+          "%41%20"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000004,
+      "payload": "symbol=BTCUSDT&newClientOrderId=%2541%2520&recvWindow=5000&timestamp=1765000000004",
+      "signature": "011f5ab1d685fda023f43020a966ad2f73484f34ad4c8e87ab8aef5e5af9ea7c"
+    },
+    {
+      "name": "utf8_lengths",
+      "what": "text of two, three and four UTF-8 bytes a character",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "newClientOrderId",
+          "é€🚀"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000005,
+      "payload": "symbol=BTCUSDT&newClientOrderId=%C3%A9%E2%82%AC%F0%9F%9A%80&recvWindow=5000&timestamp=1765000000005",
+      "signature": "d21506a3c7336e4468edbdda92a51a2a5b216c12268dfd03f86eec72bdcc9b51"
+    },
+    {
+      "name": "order",
+      "what": "the parameters are written in the order they are given, never sorted",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "type",
+          "MARKET"
+        ],
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "side",
+          "SELL"
+        ],
+        [
+          "quantity",
+          "0.001"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000006,
+      "payload": "type=MARKET&symbol=BTCUSDT&side=SELL&quantity=0.001&recvWindow=5000&timestamp=1765000000006",
+      "signature": "c4684d3208b22e49fb7e76fb7852b0e597e9da3d6aa4563bdacb568a6a522f49"
+    },
+    {
+      "name": "unicode_name",
+      "what": "a name is encoded as a value is",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "sýmbol",
+          "BTCUSDT"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000007,
+      "payload": "s%C3%BDmbol=BTCUSDT&recvWindow=5000&timestamp=1765000000007",
+      "signature": "335623d2c6dda936c647e2eda118fee2ccb4a48f1e74feeb1215b8fa23077284"
+    }
+  ]
+}

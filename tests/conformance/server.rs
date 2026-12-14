@@ -8,6 +8,7 @@ use hyper::header::HeaderMap;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -28,6 +29,7 @@ pub(crate) struct Captured {
 /// What the server sends back.
 pub(crate) struct Answer {
     pub(crate) status: u16,
+    pub(crate) headers: BTreeMap<String, String>,
     pub(crate) body: String,
 }
 
@@ -124,9 +126,13 @@ async fn serve<H: Handle>(handler: &H, request: Request<Incoming>) -> Response<F
             body,
         })
         .await;
-    Response::builder()
+    let mut response = Response::builder()
         .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
-        .header("Content-Type", "application/json")
+        .header("Content-Type", "application/json");
+    for (name, value) in &answer.headers {
+        response = response.header(name, value);
+    }
+    response
         .body(Full::new(Bytes::from(answer.body)))
         .expect("response")
 }

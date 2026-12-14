@@ -26,6 +26,10 @@ pub(crate) struct Profile {
     pub(crate) credential_headers: &'static [&'static str],
     /// Response fields that identify the account, blanked when recording.
     pub(crate) account_fields: &'static [&'static str],
+    /// The response headers a recording keeps, by lowercase name: the
+    /// ones whose absence would change what the connector does, such as
+    /// the pause a rate limit asks for.
+    pub(crate) kept_headers: &'static [&'static str],
 }
 
 impl Profile {
@@ -50,6 +54,7 @@ pub(crate) fn profile(exchange: ExchangeId) -> Profile {
             forward_headers: &["x-mbx-apikey", "content-type"],
             credential_headers: &["x-mbx-apikey"],
             account_fields: &["uid"],
+            kept_headers: &["retry-after"],
         },
         other => panic!("{other} has no conformance profile"),
     }

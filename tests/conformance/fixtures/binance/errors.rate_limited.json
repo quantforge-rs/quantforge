@@ -2,7 +2,7 @@
   "check": "errors.rate_limited",
   "exchange": "binance",
   "source": "authored",
-  "note": "Binance's rate limits as its Spot API documents them: request weight (429, -1003), an IP ban (418, -1003), the web application firewall (a bare 403 page), and the order rate (429, -1015).",
+  "note": "Binance's rate limits as its Spot API documents them: request weight (429, -1003), an IP ban (418, -1003), the web application firewall (a bare 403 page), and the order rate (429, -1015). Without the Retry-After header Binance sends with a 429 or a 418, so that each fails at once, and the ban, which its message dates in the past, holds nothing back: errors.rate_limit_backoff checks the waits.",
   "interactions": [
     {
       "request": {
@@ -22,6 +22,16 @@
       "response": {
         "status": 418,
         "json": {"code":-1003,"msg":"Way too much request weight used; IP banned until 1792411200000. Please use WebSocket Streams for live updates to avoid bans."}
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/time"
+      },
+      "response": {
+        "status": 200,
+        "json": {"serverTime":1792515932851}
       }
     },
     {

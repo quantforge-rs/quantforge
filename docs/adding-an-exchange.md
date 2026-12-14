@@ -94,7 +94,9 @@ outside its module names it either.
 Add the exchange's profile to `tests/conformance/profiles.rs`: its testnet
 URL, the market the checks trade (liquid on the testnet), the query
 parameters that change on every request, the headers that carry credentials
-or must be forwarded, and the response fields that identify the account. The
+or must be forwarded, the response headers a recording keeps, such as the
+pause a rate limit asks for, and the response fields that identify the
+account. The
 match there is exhaustive, so the harness does not compile without it.
 
 Record the fixtures from a live testnet run, with that testnet's keys:
@@ -111,12 +113,16 @@ the exchange's responses, writes nothing. `CONFORMANCE_CHECK=<id>` re-records
 a single check.
 
 The checks that run against fixtures only (`errors.clock_skew`,
-`errors.rate_limited`, `errors.unavailable`, `errors.outcome_unknown`,
-`errors.malformed_response`) script faults no testnet produces on demand.
-Write their fixtures by hand, from the error responses the exchange
-documents, with `"source": "authored"` and a `note` saying where the
-responses come from; the Binance ones in `tests/conformance/fixtures/binance/`
-are the template. A hand-written request names only its method and path.
+`errors.rate_limited`, `errors.rate_limit_backoff`, `errors.unavailable`,
+`errors.outcome_unknown`, `errors.malformed_response`) script faults no
+testnet produces on demand. Write their fixtures by hand, from the error
+responses the exchange documents, with `"source": "authored"` and a `note`
+saying where the responses come from; the Binance ones in
+`tests/conformance/fixtures/binance/` are the template. A hand-written
+request names only its method and path, and a response can carry
+`headers`, such as `retry-after`. A transcript holds every request the
+adapter sends, in order: each one it sends again, and each reading of its
+clock, such as Binance's before its first signed request.
 
 Before committing, make sure no fixture holds the keys, then refresh the
 matrix and review both diffs:

@@ -4,9 +4,8 @@
 
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    Candle, CandleStore, KlineRequest, MarketDataConnector, MarketId, TimestampMs, now_utc_ms,
+    Candle, CandleStore, KlinePages, MarketDataConnector, MarketId, TimestampMs, now_utc_ms,
 };
-use tracing::warn;
 
 /// How long after its close a candle is stored: a second, the clock drift
 /// the conformance suite tolerates between this host and the exchange.
@@ -42,9 +41,10 @@ pub(crate) fn settled_len(batch: &[Candle], cutoff_ms: TimestampMs) -> usize {
 }
 
 /// Fetches `start_ms..=end_ms` of `market` from `source` into `store`, a
-/// page of at most `batch_limit` candles at a time. Once `interrupts` are
-/// asked no page is asked for: the pages stored stay, and the range is
-/// left where it stands, for a later sync to take up.
+/// page of at most `batch_limit` candles at a time, or of as many as the
+/// exchange serves in one request where that is fewer ([`KlinePages`]).
+/// Once `interrupts` are asked no page is asked for: the pages stored stay,
+/// and the range is left where it stands, for a later sync to take up.
 pub(crate) async fn sync_market_range(
     source: &dyn MarketDataConnector,
     store: &dyn CandleStore,
@@ -55,28 +55,20 @@ pub(crate) async fn sync_market_range(
     interrupts: &Interrupts,
 ) -> Result<SyncRangeOutcome, EngineError> {
     let mut outcome = SyncRangeOutcome::default();
-    if end_ms < start_ms {
-        return Ok(outcome);
-    }
+    let mut pages = KlinePages::new(
+        source,
+        market.symbol.clone(),
+        market.interval,
+        start_ms,
+        end_ms,
+        batch_limit,
+    );
 
-    let step_ms = market.interval.step_ms();
-    let mut cursor = start_ms;
-
-    while cursor <= end_ms && !interrupts.asked() {
+    while !interrupts.asked() {
         // Read before the request: the exchange may read a candle that
         // closes while the request is in flight before it closes.
         let cutoff_ms = now_utc_ms();
-        let batch = source
-            .fetch_klines(&KlineRequest {
-                symbol: market.symbol.clone(),
-                interval: market.interval,
-                start_time_ms: Some(cursor),
-                end_time_ms: Some(end_ms),
-                limit: Some(batch_limit.min(1000)),
-            })
-            .await?;
-
-        let Some(last_fetched) = batch.last().map(|candle| candle.open_time_ms) else {
+        let Some(batch) = pages.next_page().await? else {
             break;
         };
         let (settled, unsettled) = batch.split_at(settled_len(&batch, cutoff_ms));
@@ -89,13 +81,6 @@ pub(crate) async fn sync_market_range(
             outcome.unsettled_from_ms = Some(held_back.open_time_ms);
             break;
         }
-
-        let next_cursor = last_fetched + step_ms;
-        if next_cursor <= cursor {
-            warn!(cursor, next_cursor, "data sync cursor did not advance");
-            break;
-        }
-        cursor = next_cursor;
     }
 
     Ok(outcome)
@@ -104,9 +89,10 @@ pub(crate) async fn sync_market_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::klines::tests::{HISTORY_START_MS, History};
     use crate::{
         CandleQuery, ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeId, Interval,
-        SqliteStore, Symbol, SymbolRules,
+        KlineRequest, SqliteStore, Symbol, SymbolRules, validate_candles,
     };
     use rust_decimal::Decimal;
     use std::collections::VecDeque;
@@ -341,5 +327,36 @@ mod tests {
         assert_eq!(stored(&store), vec![0, 60_000]);
         assert_eq!(outcome.unsettled_from_ms, None);
         assert_eq!(source.pages.lock().expect("lock").len(), 1);
+    }
+
+    // Three days of minutes in pages of 1000: every candle stored once, and
+    // the stored range validates clean, count for count.
+    #[tokio::test]
+    async fn a_three_day_sync_of_minutes_pages_through_and_validates_count_exact() {
+        let (_tempdir, store) = store();
+        let history = History::new(4_320, 1_000);
+        let end_ms = HISTORY_START_MS + 4_319 * 60_000;
+        let outcome = sync_market_range(
+            &history,
+            &store,
+            &market(),
+            HISTORY_START_MS,
+            end_ms,
+            1000,
+            &Interrupts::new(),
+        )
+        .await
+        .expect("sync");
+        assert_eq!(outcome.written, 4_320);
+        assert_eq!(outcome.first_open_time_ms, Some(HISTORY_START_MS));
+        assert_eq!(outcome.last_open_time_ms, Some(end_ms));
+        assert_eq!(history.asked().len(), 5);
+
+        let candles = store
+            .load_candles(&market(), CandleQuery::default())
+            .expect("load");
+        let report = validate_candles(&market(), &candles);
+        assert_eq!(report.candle_count, 4_320);
+        assert!(report.is_ok(), "{:?}", report.issues);
     }
 }

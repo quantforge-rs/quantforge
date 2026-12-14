@@ -82,8 +82,9 @@ const NOT_COVERED: &str = "
 - Applying the price tick to orders: the connectors place market orders
   only, so no order carries a price. The tick is checked against candle
   prices instead.
-- Compensating clock drift: a request outside the exchange's time window
-  fails as `clock_skew`, and resynchronizing is the caller's job.
+- The request-weight budget: a read that waits for the next minute once
+  the minute has used 90% of the exchange's weight. A transcript states no
+  weight, so the transport's own tests hold it.
 - Streams: no connector pushes candles or account updates yet.
 ";
 

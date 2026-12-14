@@ -268,6 +268,7 @@ src/
 │       └── accounting.rs       RealizedPnl and AccountingStatus: net PnL per settlement asset
 ├── ports/                      the seams: connector and storage traits, capabilities, error kinds
 │   ├── mod.rs                  Spot connector traits, their capabilities and errors; re-exports the storage ports
+│   ├── klines.rs               KlinePages: a window of candles walked page by page, each candle once
 │   ├── clock.rs                Clock, the injected time source, and SystemClock
 │   ├── storage.rs              CandleStore, SegmentStore, RunJournalStore, StoreControl, StorageError
 │   ├── jobs.rs                 JobStore: a server's bundles, jobs and their results, each move of a job one guarded change
@@ -288,14 +289,25 @@ src/
 │   │   ├── klines.rs           candle shape, window bounds and limit, paging, and gaps
 │   │   ├── rules.rs            the symbol rules, and the trading rules orders must meet
 │   │   ├── orders.rs           a filled market order, from the buy to the sell-back
-│   │   ├── errors.rs           the error kinds, provoked live or scripted
+│   │   ├── errors.rs           the error kinds a live exchange can be made to answer with
+│   │   ├── faults.rs           the scripted faults: clock skew, rate limits, pauses and bans, outages, garbled answers
 │   │   └── matrix.rs           the feature matrix: capabilities beside the results
 │   └── binance/                Binance Spot REST adapter
 │       ├── mod.rs              module root and Binance's registry entry
-│       ├── client.rs           HTTP transport, signed requests, production-host check
+│       ├── client.rs           BinanceSpotClient: the Spot product the transport serves, production-host check
 │       ├── convert.rs          wire DTOs to domain types
 │       ├── errors.rs           Binance error codes and HTTP statuses to ExchangeErrorKind
-│       ├── signing.rs          HMAC-SHA256 query signing
+│       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed
+│       ├── transport/          every request to Binance: its clock, its weight, what is sent again
+│       │   ├── mod.rs          Transport, Product and Effect: wait, sign, send, read, and send again or fail
+│       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban
+│       │   ├── budget.rs       WeightBudget: reads wait at 90% of a minute's weight, pauses and bans held to
+│       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause
+│       │   ├── retry.rs        what is sent again: proven unprocessed, or a read; at most three sends
+│       │   └── tests/          the transport against a scripted server, on a paused clock
+│       │       ├── mod.rs      the server, the clock it is read and signed by
+│       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight
+│       │       └── wire.rs     what is sent again, and what reaches the wire and the errors
 │       ├── types.rs            wire DTOs, the shapes the REST API returns
 │       └── venue.rs            the connector implementations and declared capabilities
 ├── storage/                    persistence: one namespace per backend, the segment format, and opening one

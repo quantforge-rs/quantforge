@@ -17,9 +17,11 @@
 //! Responses are scripted per endpoint as FIFO queues via
 //! [`Scenario::enqueue`] (or the typed conveniences that wrap it): each
 //! request to an endpoint pops the next canned response. When a queue runs
-//! dry, `klines` falls back to `[]` (the sync loop's termination signal)
-//! and every other endpoint answers HTTP 500 with an "unscripted" marker so
-//! a test that under-scripts fails loudly instead of hanging.
+//! dry, `klines` falls back to `[]` (the sync loop's termination signal),
+//! `time` answers the local clock, which the client reads before its first
+//! signed request, and every other endpoint answers HTTP 500 with an
+//! "unscripted" marker so a test that under-scripts fails loudly instead of
+//! hanging.
 //!
 //! Error scenarios are plain responses: [`CannedResponse::api_error`]
 //! produces a Binance `{code, msg}` body with the HTTP status of your
@@ -276,10 +278,18 @@ fn respond(
     }
 
     // Defaults for drained queues: klines terminates the sync loop with an
-    // empty page; everything else fails loudly so an under-scripted test
-    // surfaces immediately instead of hanging or passing by accident.
+    // empty page; the clock reads the local one, so that signed requests go
+    // without a script and without a drift warning; everything else fails
+    // loudly so an under-scripted test surfaces immediately instead of
+    // hanging or passing by accident.
     if method == "GET" && path == "/api/v3/klines" {
         (200, "[]".to_string())
+    } else if method == "GET" && path == "/api/v3/time" {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis();
+        (200, json!({ "serverTime": now_ms }).to_string())
     } else {
         (
             500,

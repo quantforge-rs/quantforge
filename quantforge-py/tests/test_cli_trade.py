@@ -2033,8 +2033,9 @@ def test_a_live_session_places_an_order_and_closes_it_journaled_as_the_exchange_
     ]
 
     # What the exchange was asked: the entry, the account before the exit,
-    # the exit, each under the key and signed with the secret; and what a
-    # dry run asks, with no key. The secret itself is in no request.
+    # the exit, each under the key and signed with the secret; and, with no
+    # key, what a dry run asks and the exchange's clock, which the first
+    # signed request is timed by. The secret itself is in no request.
     signed = [call for call in calls if call.key is not None]
     assert [(call.method, call.path) for call in signed] == [
         ("POST", "/api/v3/order"),
@@ -2045,6 +2046,7 @@ def test_a_live_session_places_an_order_and_closes_it_journaled_as_the_exchange_
     assert {call.path for call in calls if call.key is None} == {
         "/api/v3/exchangeInfo",
         "/api/v3/klines",
+        "/api/v3/time",
     }
     assert SECRET not in repr(calls)
     entry, _, exit_ = signed

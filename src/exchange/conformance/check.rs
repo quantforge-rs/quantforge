@@ -2,7 +2,7 @@
 //! run.
 
 use super::support::{Ctx, Verdict};
-use super::{clock, errors, klines, orders, rules};
+use super::{clock, errors, faults, klines, orders, rules};
 use crate::ExchangeCapabilities;
 
 /// One check of the contract. [`Check::ALL`] lists them in report order.
@@ -24,6 +24,7 @@ pub enum Check {
     Unauthorized,
     ClockSkew,
     RateLimited,
+    RateLimitBackoff,
     Unavailable,
     OutcomeUnknown,
     MalformedResponse,
@@ -60,6 +61,7 @@ impl Check {
         Self::Unauthorized,
         Self::ClockSkew,
         Self::RateLimited,
+        Self::RateLimitBackoff,
         Self::Unavailable,
         Self::OutcomeUnknown,
         Self::MalformedResponse,
@@ -84,6 +86,7 @@ impl Check {
             Self::Unauthorized => "errors.unauthorized",
             Self::ClockSkew => "errors.clock_skew",
             Self::RateLimited => "errors.rate_limited",
+            Self::RateLimitBackoff => "errors.rate_limit_backoff",
             Self::Unavailable => "errors.unavailable",
             Self::OutcomeUnknown => "errors.outcome_unknown",
             Self::MalformedResponse => "errors.malformed_response",
@@ -141,14 +144,22 @@ impl Check {
                 "looking up or cancelling an order that never existed fails as `unknown_order`"
             }
             Self::Unauthorized => "credentials the exchange never issued fail as `unauthorized`",
-            Self::ClockSkew => "a request outside the exchange's time window fails as `clock_skew`",
+            Self::ClockSkew => {
+                "a request outside the exchange's time window is sent once more after the clock \
+                 is read again, and refused again fails as `clock_skew`"
+            }
             Self::RateLimited => "rate-limit and ban responses fail as `rate_limited`",
+            Self::RateLimitBackoff => {
+                "a pause the exchange asks for is waited out and the request sent again, an order \
+                 too, and a ban refuses every request until it ends, sending none"
+            }
             Self::Unavailable => {
-                "an exchange refusing work it did not start fails as `unavailable`, safe to retry"
+                "an exchange refusing work it did not start is sent the request again, an order \
+                 too, and refusing each time fails as `unavailable`"
             }
             Self::OutcomeUnknown => {
                 "an exchange failing mid-request fails as `outcome_unknown`, even when its code \
-                 asks for a retry, so an order is looked up before it is sent again"
+                 asks for a retry, and an order is never sent again, a read at most three times"
             }
             Self::MalformedResponse => "a response that cannot be read fails as `invalid_response`",
         }
@@ -162,6 +173,7 @@ impl Check {
             self,
             Self::ClockSkew
                 | Self::RateLimited
+                | Self::RateLimitBackoff
                 | Self::Unavailable
                 | Self::OutcomeUnknown
                 | Self::MalformedResponse
@@ -178,6 +190,7 @@ impl Check {
                 | Self::UnknownOrder
                 | Self::ClockSkew
                 | Self::RateLimited
+                | Self::RateLimitBackoff
                 | Self::Unavailable
                 | Self::OutcomeUnknown
                 | Self::MalformedResponse
@@ -197,11 +210,13 @@ impl Check {
             Self::RuleViolations => &[SYMBOL_RULES, BY_QUOTE, BY_BASE],
             Self::InsufficientBalance => &[SYMBOL_RULES, BY_QUOTE],
             Self::UnknownOrder => &[SERVER_TIME, CLIENT_IDS],
-            Self::RateLimited | Self::OutcomeUnknown => &[BY_QUOTE],
+            Self::RateLimited
+            | Self::RateLimitBackoff
+            | Self::Unavailable
+            | Self::OutcomeUnknown => &[BY_QUOTE],
             Self::UnknownSymbol
             | Self::Unauthorized
             | Self::ClockSkew
-            | Self::Unavailable
             | Self::MalformedResponse => &[],
         }
     }
@@ -232,11 +247,12 @@ impl Check {
             Self::UnknownSymbol => errors::unknown_symbol(ctx).await,
             Self::UnknownOrder => errors::unknown_order(ctx).await,
             Self::Unauthorized => errors::unauthorized(ctx).await,
-            Self::ClockSkew => errors::clock_skew(ctx).await,
-            Self::RateLimited => errors::rate_limited(ctx).await,
-            Self::Unavailable => errors::unavailable(ctx).await,
-            Self::OutcomeUnknown => errors::outcome_unknown(ctx).await,
-            Self::MalformedResponse => errors::malformed_response(ctx).await,
+            Self::ClockSkew => faults::clock_skew(ctx).await,
+            Self::RateLimited => faults::rate_limited(ctx).await,
+            Self::RateLimitBackoff => faults::rate_limit_backoff(ctx).await,
+            Self::Unavailable => faults::unavailable(ctx).await,
+            Self::OutcomeUnknown => faults::outcome_unknown(ctx).await,
+            Self::MalformedResponse => faults::malformed_response(ctx).await,
         }
     }
 }
@@ -250,7 +266,7 @@ mod tests {
     fn every_check_is_listed_once_under_a_unique_id() {
         let listed: HashSet<Check> = Check::ALL.iter().copied().collect();
         assert_eq!(listed.len(), Check::ALL.len(), "a check is listed twice");
-        assert_eq!(listed.len(), 18);
+        assert_eq!(listed.len(), 19);
         let ids: HashSet<&str> = Check::ALL.iter().map(|check| check.id()).collect();
         assert_eq!(ids.len(), Check::ALL.len(), "two checks share an id");
 
@@ -274,6 +290,7 @@ mod tests {
                 | Check::Unauthorized
                 | Check::ClockSkew
                 | Check::RateLimited
+                | Check::RateLimitBackoff
                 | Check::Unavailable
                 | Check::OutcomeUnknown
                 | Check::MalformedResponse => {}

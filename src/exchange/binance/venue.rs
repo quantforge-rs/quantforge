@@ -4,14 +4,13 @@
 //! `TradingConnector` (orders), and `AccountConnector` (balances and trades).
 
 use async_trait::async_trait;
-use reqwest::Method;
 use serde_json::Value;
 
 use super::client::BinanceSpotClient;
 use super::convert::{parse_decimal, parse_order, parse_symbol_rules};
+use super::transport::Effect;
 use super::types::{
     BinanceAccountResponse, BinanceAccountTrade, BinanceExchangeInfoResponse, BinanceKlineRow,
-    BinanceServerTime,
 };
 use crate::ports::{
     AccountConnector, ExchangeCapabilities, ExchangeConnector, MarketDataCapabilities,
@@ -79,9 +78,7 @@ impl MarketDataConnector for BinanceSpotClient {
             ));
         }
 
-        let raw = self
-            .send_public(Method::GET, "api/v3/klines", params)
-            .await?;
+        let raw = self.read_public("api/v3/klines", params).await?;
         let rows: Vec<BinanceKlineRow> =
             serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
                 message: format!("failed to decode klines response: {err}"),
@@ -106,8 +103,7 @@ impl MarketDataConnector for BinanceSpotClient {
 
     async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
         let raw = self
-            .send_public(
-                Method::GET,
+            .read_public(
                 "api/v3/exchangeInfo",
                 vec![("symbol", symbol.as_str().to_string())],
             )
@@ -133,15 +129,9 @@ impl MarketDataConnector for BinanceSpotClient {
         Ok(parse_symbol_rules(info)?)
     }
 
+    // Every reading also times the signed requests after it.
     async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
-        let raw = self
-            .send_public(Method::GET, "api/v3/time", Vec::new())
-            .await?;
-        let response: BinanceServerTime =
-            serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
-                message: format!("failed to decode time response: {err}"),
-            })?;
-        Ok(response.server_time)
+        self.read_clock().await
     }
 }
 
@@ -175,7 +165,7 @@ impl TradingConnector for BinanceSpotClient {
         }
 
         let raw = self
-            .send_signed(Method::POST, "api/v3/order", params)
+            .send_signed(Effect::Order, "api/v3/order", params)
             .await?;
         parse_order(raw)
     }
@@ -198,7 +188,7 @@ impl TradingConnector for BinanceSpotClient {
         }
 
         let raw = self
-            .send_signed(Method::DELETE, "api/v3/order", params)
+            .send_signed(Effect::Cancel, "api/v3/order", params)
             .await?;
         parse_order(raw)
     }
@@ -221,7 +211,7 @@ impl TradingConnector for BinanceSpotClient {
         }
 
         let raw = self
-            .send_signed(Method::GET, "api/v3/order", params)
+            .send_signed(Effect::Read, "api/v3/order", params)
             .await?;
         parse_order(raw)
     }
@@ -236,7 +226,7 @@ impl TradingConnector for BinanceSpotClient {
         }
 
         let raw = self
-            .send_signed(Method::GET, "api/v3/openOrders", params)
+            .send_signed(Effect::Read, "api/v3/openOrders", params)
             .await?;
         let raw_items: Vec<Value> =
             serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
@@ -252,7 +242,7 @@ impl AccountConnector for BinanceSpotClient {
     async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
         let raw = self
             .send_signed(
-                Method::GET,
+                Effect::Read,
                 "api/v3/account",
                 vec![("omitZeroBalances", "true".to_string())],
             )
@@ -281,7 +271,7 @@ impl AccountConnector for BinanceSpotClient {
     ) -> Result<Vec<AccountTrade>, ExchangeError> {
         let raw = self
             .send_signed(
-                Method::GET,
+                Effect::Read,
                 "api/v3/myTrades",
                 vec![
                     ("symbol", symbol.as_str().to_string()),

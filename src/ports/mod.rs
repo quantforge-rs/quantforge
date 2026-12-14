@@ -19,13 +19,15 @@
 //! obtain connectors from the registry in [`crate::exchange`].
 //!
 //! The futures contract's connector ports, split by what each may do, are
-//! in [`futures`]; [`Clock`] is the time source automation is given.
+//! in [`futures`]; [`Clock`] is the time source automation is given, and
+//! [`KlinePages`] walks a window of candles a page at a time.
 
 pub mod futures;
 
 mod clock;
 mod execution;
 mod jobs;
+pub(crate) mod klines;
 mod policy;
 mod storage;
 mod transfer;
@@ -33,6 +35,7 @@ mod transfer;
 pub use clock::{Clock, SystemClock};
 pub use execution::ExecutionStore;
 pub use jobs::JobStore;
+pub use klines::KlinePages;
 pub use policy::PolicyStore;
 pub use storage::{
     CandleQuery, CandleStore, RunJournalStore, SegmentStore, StorageError, StorageErrorKind,
