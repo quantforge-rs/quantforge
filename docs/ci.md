@@ -24,10 +24,10 @@ conformance suite runs live against the exchanges on a schedule
 | Check | Runs on | What it runs |
 | --- | --- | --- |
 | `checks (ubuntu-latest)`, `checks (macos-latest)`, `checks (windows-latest)` | Each platform | The file-size budget (Linux only), `cargo fmt`, then clippy and the tests twice: with every feature, and as the SQLite-only build (`--no-default-features`), which holds no PostgreSQL code. No server is given here, so the PostgreSQL tests skip |
-| `package` | Linux | `cargo check` with Rust 1.85, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
+| `package` | Linux | `cargo check` with Rust 1.89, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
 | `storage` | Linux | Passes only when every `postgres` leg passed |
-| `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.85, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
+| `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.89, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
 | `wheel (ubuntu-latest)`, `wheel (macos-latest)`, `wheel (windows-latest)` | Each platform | The Python package's wheel for the platform, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite, and on Linux on the job's PostgreSQL server too, version 16, the worker's on a `serve run` and on a `backtest --strategy` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
 | `wheels` | Linux | Passes only when every `wheel` leg passed |
 
@@ -36,24 +36,11 @@ request that changes only documentation can still break the PostgreSQL
 legs, which compare the server's catalog to the DDL in
 [storage-schema.md](storage-schema.md).
 
-Two jobs run on larger runners of the organization, where every other job
-runs on GitHub's standard runners:
-
-- `checks (windows-latest)`, the slowest leg, runs on `windows-latest-l`,
-  with 8 cores. The check keeps its name: the job names its checks after
-  the platform (`name: checks (${{ matrix.os }})`), and the matrix gives
-  Windows its runner beside it. Taking the `include` entry out of the
-  matrix puts the leg back on `windows-latest`.
-- `analyze`, CodeQL's job in `.github/workflows/codeql.yml`, runs on
-  `ubuntu-latest-l`, with 8 cores and 32 GB of memory. The check is named
-  after the job, so its name does not depend on the runner. Setting
-  `runs-on` back to `ubuntu-latest` puts the job back on the standard
-  runner.
-
-Both runners belong to the organization's `Default Larger Runners` group,
-which must allow public repositories; where it does not, or in a copy of
-the repository without such runners, these jobs wait for a runner that
-never comes.
+Every job runs on GitHub's standard runners, so a copy of the repository
+runs them all as they are. No check's name depends on its runner: the
+`checks` legs are named after their platform
+(`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job in
+`.github/workflows/codeql.yml`, after the job.
 
 ## Required checks
 
@@ -106,9 +93,10 @@ Branch protection names the three legs beside it, so a platform dropped
 from the matrix is taken out of branch protection in the same change.
 
 A renamed job is waited for the same way: every merge waits until its new
-name replaces the old one in branch protection. That is why the runner of
-a `checks` leg is changed through the matrix's `runner`, never by changing
-the `os` its check is named after.
+name replaces the old one in branch protection. That is why a `checks`
+leg that is to run elsewhere is given a runner beside its `os` in the
+matrix, for `runs-on` to read, never another `os`, which its check is
+named after.
 
 ## PostgreSQL
 
@@ -242,7 +230,7 @@ The job is one script, `scripts/python-package-check.sh python3.11
 python3.15`, which runs, in order:
 
 - **Clippy for the crate**, with and without the default features, and
-  `cargo check` with Rust 1.85.
+  `cargo check` with Rust 1.89.
 - **The `quantforge` binary**: `cargo build`, since the tests of the candle
   reader read stores the command line itself wrote, the worker's run
   strategy bundles on its `serve run`, whose workers are the Python of the
@@ -468,9 +456,9 @@ cargo clippy --all-targets --no-default-features -- -D warnings
 cargo test --all-features --locked
 cargo test --no-default-features --locked
 
-# package, after `rustup toolchain install 1.85`
-cargo +1.85 check --locked --all-targets
-cargo +1.85 check --locked --all-targets --no-default-features
+# package, after `rustup toolchain install 1.89`
+cargo +1.89 check --locked --all-targets
+cargo +1.89 check --locked --all-targets --no-default-features
 CARGO_TARGET_DIR=target/publish cargo publish --dry-run --locked
 
 # postgres 16, 17 or 18, with Docker

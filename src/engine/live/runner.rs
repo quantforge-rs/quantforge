@@ -94,17 +94,18 @@ impl<'a> LiveTradeEngine<'a> {
             run_state.status = RunStatus::Running;
             run_state.updated_at_ms = now_utc_ms();
 
-            if cfg.bootstrap_enter && last_bootstrap_target != current_target(&run_state.position) {
-                if let Some(reference_bar) = closed_bootstrap.last() {
-                    self.execute_target(
-                        cfg,
-                        run_state,
-                        last_bootstrap_target,
-                        reference_bar,
-                        summary,
-                    )
-                    .await?;
-                }
+            if cfg.bootstrap_enter
+                && last_bootstrap_target != current_target(&run_state.position)
+                && let Some(reference_bar) = closed_bootstrap.last()
+            {
+                self.execute_target(
+                    cfg,
+                    run_state,
+                    last_bootstrap_target,
+                    reference_bar,
+                    summary,
+                )
+                .await?;
             }
             self.journal_store.save_run_state(run_state)?;
         }

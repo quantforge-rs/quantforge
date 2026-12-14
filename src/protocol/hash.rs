@@ -76,10 +76,7 @@ impl FromStr for ContentHash {
             return Err(invalid());
         }
         let mut digest = [0; 32];
-        for (byte, pair) in digest.iter_mut().zip(hex.chunks_exact(2)) {
-            let &[high, low] = pair else {
-                return Err(invalid());
-            };
+        for (byte, &[high, low]) in digest.iter_mut().zip(hex.as_chunks::<2>().0) {
             *byte = (nibble(high).ok_or_else(invalid)? << 4) | nibble(low).ok_or_else(invalid)?;
         }
         Ok(Self(digest))

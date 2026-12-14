@@ -57,7 +57,7 @@ impl Strategy for Followed<'_, '_> {
     ) -> Result<Option<TargetPosition>, StrategyError> {
         let decided = self.strategy.on_bar(ctx, bar)?;
         self.bars_done += 1;
-        if self.bars_done % self.every == 0 {
+        if self.bars_done.is_multiple_of(self.every) {
             self.reporter.progress(self.bars_done);
         }
         Ok(decided)

@@ -65,10 +65,9 @@ impl Batch {
             // Written row by row, a duplicate that differs from the one
             // before it changes the row, whatever was stored.
             if let Some((_, earlier)) = rows.insert(candle.open_time_ms, (window, columns.clone()))
+                && earlier != columns
             {
-                if earlier != columns {
-                    forced.insert(window);
-                }
+                forced.insert(window);
             }
         }
         let mut batch = Self {

@@ -136,13 +136,13 @@ pub(super) fn unpack(stored: &[u8], reference: &ResultRef) -> Result<Vec<u8>, St
     }
     let size = usize::try_from(reference.size_bytes)
         .map_err(|_| "the file is larger than this server can hold".to_string())?;
-    if let Ok(Some(declared)) = zstd::zstd_safe::get_frame_content_size(stored) {
-        if declared != reference.size_bytes {
-            return Err(format!(
-                "it holds {declared} bytes, not the file's {}",
-                reference.size_bytes
-            ));
-        }
+    if let Ok(Some(declared)) = zstd::zstd_safe::get_frame_content_size(stored)
+        && declared != reference.size_bytes
+    {
+        return Err(format!(
+            "it holds {declared} bytes, not the file's {}",
+            reference.size_bytes
+        ));
     }
     let bytes = zstd::bulk::decompress(stored, size)
         .map_err(|failure| format!("it cannot be unpacked: {failure}"))?;

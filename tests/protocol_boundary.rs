@@ -151,10 +151,12 @@ mod scan {
         for line in manifest.lines().map(str::trim) {
             if line.starts_with('[') {
                 in_dependencies = line == "[dependencies]";
-            } else if in_dependencies && !line.is_empty() && !line.starts_with('#') {
-                if let Some((name, _)) = line.split_once('=') {
-                    names.push(name.trim().replace('-', "_"));
-                }
+            } else if in_dependencies
+                && !line.is_empty()
+                && !line.starts_with('#')
+                && let Some((name, _)) = line.split_once('=')
+            {
+                names.push(name.trim().replace('-', "_"));
             }
         }
         names

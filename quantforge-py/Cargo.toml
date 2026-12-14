@@ -5,7 +5,7 @@ name = "quantforge-py"
 # the engine version, and the module reports both.
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 # As pyproject.toml describes the package: that one is what PyPI shows.
 description = "QuantForge for Python: strategies written in Python, run on the deterministic Rust engine."
 # MIT: the repository's one license file, which maturin puts in every wheel.

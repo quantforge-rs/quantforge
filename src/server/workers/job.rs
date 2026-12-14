@@ -232,10 +232,10 @@ fn watch(
         if cancel.is_cancelled() {
             return Watched::Cancelled;
         }
-        if let Some((secs, limit)) = limit {
-            if started.elapsed() >= limit {
-                return Watched::OutOfTime { secs };
-            }
+        if let Some((secs, limit)) = limit
+            && started.elapsed() >= limit
+        {
+            return Watched::OutOfTime { secs };
         }
     }
 }

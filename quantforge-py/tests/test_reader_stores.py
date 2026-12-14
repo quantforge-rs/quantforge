@@ -527,7 +527,7 @@ def test_what_a_store_fails_with_is_a_runtime_error_that_says_what_the_store_sai
     stored.sql("ALTER TABLE candles RENAME TO candles_gone")
     said = {
         "sqlite": (
-            "storage error: no such table: candles: Error code 1: SQL error or missing database"
+            "storage error: no such table: candles: Error code 1: SQL logic error"
         ),
         "postgres": 'storage error: db error: ERROR: relation "candles" does not exist',
     }[stored.backend]

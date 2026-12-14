@@ -71,13 +71,13 @@ pub(crate) fn encode_text(candles: &[TextCandle]) -> Result<Vec<u8>, SegmentErro
             count: candles.len(),
         })?;
     for pair in candles.windows(2) {
-        if let [previous, next] = pair {
-            if next.open_time_ms <= previous.open_time_ms {
-                return Err(SegmentError::OutOfOrder {
-                    previous_ms: previous.open_time_ms,
-                    open_time_ms: next.open_time_ms,
-                });
-            }
+        if let [previous, next] = pair
+            && next.open_time_ms <= previous.open_time_ms
+        {
+            return Err(SegmentError::OutOfOrder {
+                previous_ms: previous.open_time_ms,
+                open_time_ms: next.open_time_ms,
+            });
         }
     }
 
@@ -145,13 +145,13 @@ pub fn decode(payload: &[u8]) -> Result<Vec<Candle>, SegmentError> {
         .map(i64::from_le_bytes)
         .collect::<Vec<_>>();
     for pair in open_time_ms.windows(2) {
-        if let [previous, next] = *pair {
-            if next <= previous {
-                return Err(SegmentError::OutOfOrder {
-                    previous_ms: previous,
-                    open_time_ms: next,
-                });
-            }
+        if let [previous, next] = *pair
+            && next <= previous
+        {
+            return Err(SegmentError::OutOfOrder {
+                previous_ms: previous,
+                open_time_ms: next,
+            });
         }
     }
     let close_time_ms = bytes.words(count)?.map(i64::from_le_bytes).collect();
@@ -274,9 +274,7 @@ impl<'a> Reader<'a> {
         count: usize,
     ) -> Result<impl Iterator<Item = [u8; N]> + 'a, SegmentError> {
         let bytes = self.take(count * N)?;
-        Ok(bytes
-            .chunks_exact(N)
-            .filter_map(|chunk| <[u8; N]>::try_from(chunk).ok()))
+        Ok(bytes.as_chunks::<N>().0.iter().copied())
     }
 }
 

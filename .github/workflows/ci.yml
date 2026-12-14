@@ -17,12 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        # windows, the slowest leg, runs on the organization's larger runner
-        # (8 cores); the other legs run on the runner their name says
-        include:
-          - os: windows-latest
-            runner: windows-latest-l
-    runs-on: ${{ matrix.runner || matrix.os }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       # the size budget runs on the linux leg only (line counts are the same on
@@ -60,13 +55,13 @@ jobs:
       - uses: actions/checkout@v4
       # the oldest rust the crate declares (`rust-version`), with and without
       # the default features: adr 0001's msrv check, in a job already required
-      - uses: dtolnay/rust-toolchain@1.85
+      - uses: dtolnay/rust-toolchain@1.89
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: msrv
-        run: cargo +1.85 check --locked --all-targets
+        run: cargo +1.89 check --locked --all-targets
       - name: msrv (sqlite only)
-        run: cargo +1.85 check --locked --all-targets --no-default-features
+        run: cargo +1.89 check --locked --all-targets --no-default-features
       - name: package
         run: cargo publish --dry-run --locked
 
@@ -206,7 +201,7 @@ jobs:
             3.11
             3.15
       # the oldest rust the crate declares, as in the package job
-      - uses: dtolnay/rust-toolchain@1.85
+      - uses: dtolnay/rust-toolchain@1.89
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

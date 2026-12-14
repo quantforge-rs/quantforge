@@ -112,11 +112,11 @@ pub(crate) async fn run(cli: Cli) -> Result<()> {
     }
     // A backtest on a server reads no local store and reaches no exchange:
     // it opens neither.
-    if let Command::Backtest(args) = &cli.command {
-        if args.is_remote() {
-            context::init_tracing(&cli.log_level)?;
-            return backtest::handle_remote(cli.exchange, args).await;
-        }
+    if let Command::Backtest(args) = &cli.command
+        && args.is_remote()
+    {
+        context::init_tracing(&cli.log_level)?;
+        return backtest::handle_remote(cli.exchange, args).await;
     }
     let ctx = AppContext::init(&cli)?;
 

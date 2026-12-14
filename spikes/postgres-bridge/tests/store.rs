@@ -8,11 +8,12 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use postgres_bridge_spike::bridge::BridgeConfig;
+use postgres_bridge_spike::bridge::{BridgeConfig, Effect};
+use postgres_bridge_spike::store::PgCandleStore;
 use quantforge::{
     Candle, CandleQuery, CandleStore, DataSyncConfig, DataSyncEngine, ExchangeCapabilities,
-    ExchangeConnector, ExchangeError, ExchangeId, KlineRequest, MarketDataConnector, SqliteStore,
-    Symbol, SymbolRules, TimestampMs,
+    ExchangeConnector, ExchangeError, ExchangeId, KlineRequest, MarketCoverage,
+    MarketDataConnector, SqliteStore, Symbol, SymbolRules, TimestampMs,
 };
 
 use common::{Observer, T, candle, market, texts, tricky_candles, unique};
@@ -51,6 +52,76 @@ fn postgres_hands_back_the_same_text_as_sqlite() {
         postgres.max_open_time_ms(&market()).expect("max"),
         sqlite.max_open_time_ms(&market()).expect("max")
     );
+}
+
+/// The two reads `CandleStore` gained after this spike was written answer as
+/// SQLite's do, and a stored row this build cannot name is never read as a
+/// market.
+#[test]
+fn postgres_answers_the_later_reads_as_sqlite_does() {
+    let url = database_or_skip!();
+    let schema = unique("later");
+    let postgres = PgCandleStore::connect(&BridgeConfig::new(&url, unique("later")), &schema)
+        .expect("a store");
+    CandleStore::init(&postgres).expect("init");
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let sqlite = SqliteStore::new(tempdir.path().join("market.sqlite"));
+    CandleStore::init(&sqlite).expect("init");
+
+    let candles = tricky_candles();
+    for store in [&postgres as &dyn CandleStore, &sqlite] {
+        assert_eq!(
+            store.upsert_candles(&market(), &candles).expect("upsert"),
+            5
+        );
+    }
+    let up_to = |store: &dyn CandleStore, end_time_ms: TimestampMs, limit: usize| {
+        texts(
+            &store
+                .load_recent_candles_up_to(&market(), end_time_ms, limit)
+                .expect("up to"),
+        )
+    };
+    // On a candle, between two, past the last, and before the first.
+    for (end_time_ms, limit) in [
+        (T + 120_000, 2),
+        (T + 150_000, 2),
+        (T + 240_000, 9),
+        (T - 1, 2),
+    ] {
+        assert_eq!(
+            up_to(&postgres, end_time_ms, limit),
+            up_to(&sqlite, end_time_ms, limit)
+        );
+    }
+    assert_eq!(up_to(&postgres, T + 120_000, 2), texts(&candles[1..3]));
+    // A limit beyond `i64` is no limit at all.
+    assert_eq!(up_to(&postgres, T + 240_000, usize::MAX), texts(&candles));
+
+    // A row under an exchange this build does not know, and one under a
+    // symbol that would read back as another, are left out.
+    let table = format!("\"{schema}\".candles");
+    postgres
+        .bridge()
+        .execute(Effect::Write, move |client| {
+            Box::pin(async move {
+                client
+                    .batch_execute(&format!(
+                        "INSERT INTO {table} VALUES
+                           ('a_later_exchange', 'BTCUSDT', '1m', 0, 59999, '1', '1', '1', '1', '1', NULL),
+                           ('binance_spot', 'btcusdt', '1m', 0, 59999, '1', '1', '1', '1', '1', NULL)"
+                    ))
+                    .await
+            })
+        })
+        .expect("rows no build names");
+    let covered = vec![MarketCoverage {
+        market: market(),
+        first_open_ms: T,
+        last_open_ms: T + 240_000,
+    }];
+    assert_eq!(postgres.market_coverage().expect("coverage"), covered);
+    assert_eq!(sqlite.market_coverage().expect("coverage"), covered);
 }
 
 /// Serves its pages in order, then nothing, as an exchange that has no more.

@@ -25,7 +25,7 @@
 # have a wheel for the oldest Python and for none of the newest, so they
 # are tested where the first <python> is that oldest one, as in CI, and the
 # script says so where it is not. The script needs `rustup toolchain install
-# 1.85`, takes maturin, pytest, NumPy and pandas from PyPI as pyproject.toml
+# 1.89`, takes maturin, pytest, NumPy and pandas from PyPI as pyproject.toml
 # asks for them, into virtualenvs it removes, and leaves the extension built
 # in place in quantforge-py/python/, where git ignores it. It is written for
 # Linux and macOS: a virtualenv's programs are looked for in its bin/.
@@ -50,7 +50,7 @@ trap 'rm -rf "$work"' EXIT
 
 cargo clippy -p quantforge-py --all-targets -- -D warnings
 cargo clippy -p quantforge-py --all-targets --no-default-features -- -D warnings
-cargo +1.85 check --locked -p quantforge-py
+cargo +1.89 check --locked -p quantforge-py
 
 # The command line itself, which writes the stores the reader's tests read,
 # found where cargo put it: CARGO_TARGET_DIR, or cargo's own configuration,

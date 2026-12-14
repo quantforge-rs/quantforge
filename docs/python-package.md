@@ -1110,7 +1110,7 @@ formats it, and its files are held to the same
 [size budget](../CONTRIBUTING.md#file-size-budget).
 
 `scripts/python-package-check.sh` runs all of it: the lints, the crate's
-check with Rust 1.85, the `quantforge` binary, which it builds for the
+check with Rust 1.89, the `quantforge` binary, which it builds for the
 reader's tests, the wheel with its extras on every Python it is given, the
 wheel on the oldest NumPy and the oldest pandas, the wheel with NumPy
 alone, the wheel without its extras, the SQLite-only wheel, and the
@@ -1154,7 +1154,7 @@ what the crate builds, tests or publishes changed:**
 - **One `Cargo.lock`** serves both. It gained PyO3, the `numpy` crate and
   what the two build on, and no package the crate uses changed version.
 - **One release profile** serves both, the one in the root `Cargo.toml`.
-- **Rust 1.85** is the oldest for both.
+- **Rust 1.89** is the oldest for both.
 
 The spikes under `spikes/` are workspaces of their own, as before.
 

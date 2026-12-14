@@ -219,10 +219,10 @@ fn every_earlier_schema_migrates_to_the_current_one_with_its_rows_unchanged() {
                 serde_json::from_str(row[0].as_deref().expect("state")).expect("json");
             let mut original: serde_json::Value =
                 serde_json::from_str(row[1].as_deref().expect("legacy")).expect("json");
-            if let Some(id) = original["position"].get_mut("entry_order_id") {
-                if let Some(number) = id.as_i64() {
-                    *id = serde_json::Value::String(number.to_string());
-                }
+            if let Some(id) = original["position"].get_mut("entry_order_id")
+                && let Some(number) = id.as_i64()
+            {
+                *id = serde_json::Value::String(number.to_string());
             }
             assert_eq!(state, original, "schema {from}: only the ID changed");
             assert_eq!(row[2].as_deref(), Some("legacy"));

@@ -199,17 +199,17 @@ pub(super) fn signal(body: &[u8]) -> Result<Signal, SignalProblems> {
             ));
         }
     }
-    if let (Some(bar), Some(fire)) = (&read.bar_time, &read.fire_time) {
-        if bar > fire {
-            problems.push(SignalProblem::field(
-                SignalProblemCode::BarAfterFire,
-                Field::BarTime.name(),
-                format!(
-                    "\"bar_time\" {bar} is after \"fire_time\" {fire}: a bar opens before its \
+    if let (Some(bar), Some(fire)) = (&read.bar_time, &read.fire_time)
+        && bar > fire
+    {
+        problems.push(SignalProblem::field(
+            SignalProblemCode::BarAfterFire,
+            Field::BarTime.name(),
+            format!(
+                "\"bar_time\" {bar} is after \"fire_time\" {fire}: a bar opens before its \
                      alert fires"
-                ),
-            ));
-        }
+            ),
+        ));
     }
     // A value that is not there has a problem of its own above: its member
     // is missing, written twice, misplaced or wrong. So the list is empty

@@ -184,19 +184,19 @@ impl TryFrom<InstrumentSpec> for FuturesInstrument {
         if spec.market_min_qty.value() > spec.market_max_qty.value() {
             return Err(refuse("the market minimum exceeds the maximum".to_string()));
         }
-        if let Some(notional) = &spec.min_notional {
-            if notional.asset() != &spec.quote {
-                return Err(refuse(format!(
-                    "the minimum notional is in {}, not the quote asset {}",
-                    notional.asset(),
-                    spec.quote
-                )));
-            }
+        if let Some(notional) = &spec.min_notional
+            && notional.asset() != &spec.quote
+        {
+            return Err(refuse(format!(
+                "the minimum notional is in {}, not the quote asset {}",
+                notional.asset(),
+                spec.quote
+            )));
         }
-        if let Some(leverage) = &spec.leverage {
-            if leverage.min > leverage.max || leverage.step <= Decimal::ZERO {
-                return Err(refuse("the leverage filter is inconsistent".to_string()));
-            }
+        if let Some(leverage) = &spec.leverage
+            && (leverage.min > leverage.max || leverage.step <= Decimal::ZERO)
+        {
+            return Err(refuse("the leverage filter is inconsistent".to_string()));
         }
         Ok(Self { spec })
     }

@@ -222,7 +222,7 @@ All notable changes to this project will be documented in this file.
 - the Python package says what it is: `__version__` is its own version, `ENGINE_VERSION` the version of the engine it was built with, and `STORAGE_BACKENDS` the stores the build can open, `("sqlite", "postgres")`, or `("sqlite",)` for the SQLite-only build
 - `quantforge::ENGINE_VERSION` is the crate's version, as the engine version a strategy bundle's `engine` requirement is held to
 - nothing in what the `quantforge` crate builds, tests or publishes changes with the workspace: a cargo command at the repository's root without `-p` acts on the crate alone, the crate's package holds no file of `quantforge-py/`, and `quantforge-py` is never published to crates.io
-- ci has a `python` job, which is `scripts/python-package-check.sh`: clippy for the package's crate with and without PostgreSQL, its check with Rust 1.85, the wheel maturin builds tested on Python 3.11 and 3.15, the SQLite-only wheel, and the in-place install of `maturin develop`; the script runs the same locally
+- ci has a `python` job, which is `scripts/python-package-check.sh`: clippy for the package's crate with and without PostgreSQL, its check with Rust 1.89, the wheel maturin builds tested on Python 3.11 and 3.15, the SQLite-only wheel, and the in-place install of `maturin develop`; the script runs the same locally
 - the selected store, SQLite or PostgreSQL, keeps what automated trading was asked, decided and did: a signal inbox with the note of every delivery, the operations it numbers, the intents, orders, fills, position cycles and margin reservations of the ledger, incidents, an event outbox, and the leases that say who may act on a position; `docs/execution-store.md` is the contract
 - every write to it is one unit, applied whole or not at all in one transaction that never spans a request to an exchange: a delivery with what became of it, an intent with its policy snapshot, an order with its reservation, a fill with the cycle it opens, each with the event that tells of it, so nothing is admitted, sent or settled without its record, and no event tells of something that did not happen
 - a signal is recorded once for its profile: the same ID with the same payload again is a duplicate that names the signal as it was first judged, and the same ID with another payload is a conflict, noted with the payload it brought and told to the outbox once; a signal ID is deduplicated for as long as the store lives, and in a copy of the store too
@@ -310,7 +310,7 @@ All notable changes to this project will be documented in this file.
 - the server answers every refusal with the protocol's error envelope: `404 not_found` for a path it does not answer, `400 unsupported_version` with the versions it speaks for a path under another version, and `405 method_not_allowed`, a new `ErrorCode`, with `Allow`
 - `CandleStore::market_coverage` lists the markets a store holds candles of and the open times each spans, in two indexed steps per market, and leaves out, with a warning, a market stored under a name the build cannot read back
 - ci runs the whole test suite against PostgreSQL 16, 17 and 18, the official images as service containers, one serving TLS and one with `fsync` off; `QUANTFORGE_TEST_POSTGRES_REQUIRED=1` turns a test that would skip for want of a server into a failure, a leg that leaves a database or role behind fails, and the `storage` check passes only when every leg passed (`docs/ci.md`)
-- ci checks the SQLite-only build (`--no-default-features`) with clippy and the tests on every platform, and checks the crate with Rust 1.85, its declared minimum, in the `package` check
+- ci checks the SQLite-only build (`--no-default-features`) with clippy and the tests on every platform, and checks the crate with Rust 1.89, its declared minimum, in the `package` check
 - `scripts/postgres-test-servers.sh` runs ci's two PostgreSQL servers locally with Docker and prints the variables the tests read
 - `quantforge data migrate --from <file>` copies a SQLite store into the selected PostgreSQL store: candles, runs, order events, closed trades, segments, the segment index and its dirty marks, every value as stored, decimal text and scale, IDs, sequence numbers, timestamps, JSON and legacy identities included; the source is read from one snapshot, read-only, and never changed, and the target keeps a store ID of its own, stays inactive, and is bound to the source's environment
 - `data migrate --verify` compares every row of the copy with the source and prints, for each table and market, both sides' rows, key bounds and canonical SHA-256 checksum, then each difference; any difference exits with status 1
@@ -419,6 +419,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- building `quantforge` and `quantforge-py` needs Rust 1.89 or newer, where it needed 1.85: their `rust-version` is 1.89, the oldest Rust that the fixed releases of `time`, `ctutils` and the bundled SQLite build on (see Security), and cargo refuses an older one; update the toolchain, as with `rustup update stable`, before `cargo install quantforge` or a build from source
+- a SQLite store's error ends with SQLite's own description of its code, as in `storage error: no such table: candles: Error code 1: SQL logic error`, where it ended with `Error code 1: SQL error or missing database`: `libsqlite3-sys` 0.39 asks the bundled SQLite for the description in the place of a table of its own; a script that matches such an error's text needs the new wording
 - the refusal of an entry size below the minimum notional names the rule and the smallest entry size the market takes, `quote_order_qty 9 is below BTCUSDT's minimum notional of 10 (min_notional); the nearest valid quote_order_qty is 10`, where it said `quote_order_qty 9 is below exchange min_notional 10`, and an exit above the market-order maximum fails with `the exit breaks the market's rules: sell quantity …`, where it said `sell quantity … exceeds exchange maximum …`
 - `SymbolRules::effective_market_step_size`, `effective_market_min_qty` and `effective_market_max_qty` read a limit that is not above zero as absent, and fall back on the plain limit, where they returned it
 
@@ -475,7 +477,7 @@ All notable changes to this project will be documented in this file.
 - `server::WorkerOutcome::Succeeded` carries the job's `ResultFile`s, bytes included, instead of their references, and `server::Execution` no longer holds them apart
 - `BacktestResult` has a new public field, `equity_curve`, which code that builds one by hand must set
 - `CandleStore` has a new required method, `market_coverage`, which a store implemented outside QuantForge must add, and a store `serve run` serves must implement the new `JobStore` as well
-- `scripts/release-check.sh` also runs clippy and the tests of the SQLite-only build and checks the crate with Rust 1.85, as ci does, and gives the publish dry run a target directory of its own, so later test runs no longer run the packaged copy's binary
+- `scripts/release-check.sh` also runs clippy and the tests of the SQLite-only build and checks the crate with Rust 1.89, as ci does, and gives the publish dry run a target directory of its own, so later test runs no longer run the packaged copy's binary
 - every SQLite connection now runs `synchronous=FULL` with `fullfsync`, so a commit is flushed before the store answers: on macOS that costs about 5 ms per commit, and on Linux what the disk's flush costs; every PostgreSQL connection raises `synchronous_commit = off` to `local`, and gives up on a lock after 5 s
 - a SQLite connection now waits for another writer's lock by the clock, sleeping at most 10 ms between tries, instead of through SQLite's busy timeout, which counts the sleeps it meant to take and so overran a caller's budget wherever timers run late
 - of two runs of one market and strategy last updated in the same millisecond, `trade close` and `monitor status` without `--run-id` take the one started later, then the one with the greater run ID, instead of whichever the database listed first
@@ -587,6 +589,12 @@ All notable changes to this project will be documented in this file.
 - re-sync any 8h candles written before this fix; they were stored under the `1m` interval key
 - `Symbol` deserialization now validates and normalizes (trim, uppercase, reject empty) exactly like `Symbol::new`, closing the bypass on `state_json`/`raw_json` reloads
 - zero-valued exchange filter limits (Binance renders "no constraint" as `0.00000000`, as its testnet does for `MARKET_LOT_SIZE`) are treated as absent rules, so quantity rounding falls back to `LOT_SIZE` instead of receiving a zero step
+
+### Security
+
+- the bundled SQLite is 3.54.1, through `rusqlite` 0.41 and `libsqlite3-sys` 0.39, where it was 3.46.0, which could return stale bytes of the process's memory in the rows of ordinary queries when it opened a store file beside a crafted `-wal` file of another page size (RUSTSEC-2026-0459): open a store file that a party you do not trust could have written only with this build or a later one
+- `time` is 0.3.55, past RUSTSEC-2026-0009, a stack exhaustion when input is parsed with the RFC 2822 format, which QuantForge does not parse with
+- `ctutils` is 0.4.9, past RUSTSEC-2026-0385, whose mask generation and `u128` comparisons could branch where they had to take constant time; the PostgreSQL client's SCRAM authentication reaches it
 
 ## [0.2.0] - 2026-03-21
 

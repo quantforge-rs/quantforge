@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What CI checks of the crate (docs/ci.md). With the variables of
 # `scripts/postgres-test-servers.sh start` exported, the tests run on
-# PostgreSQL too; the MSRV lines need `rustup toolchain install 1.85`. The
+# PostgreSQL too; the MSRV lines need `rustup toolchain install 1.89`. The
 # Python package has a script of its own, python-package-check.sh.
 set -euo pipefail
 
@@ -11,8 +11,8 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo clippy --all-targets --no-default-features -- -D warnings
 cargo test --all-features --locked
 cargo test --no-default-features --locked
-cargo +1.85 check --locked --all-targets
-cargo +1.85 check --locked --all-targets --no-default-features
+cargo +1.89 check --locked --all-targets
+cargo +1.89 check --locked --all-targets --no-default-features
 # the crate as it would be published holds nothing of the python package, a
 # workspace member that is released on its own (docs/python-package.md)
 packaged=$(cargo package --list)

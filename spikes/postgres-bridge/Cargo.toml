@@ -5,7 +5,7 @@
 name = "postgres-bridge-spike"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 publish = false
 
 # Its own workspace, so that it never joins the quantforge package's.
@@ -22,6 +22,8 @@ rustls-native-certs = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-postgres = "0.7"
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"] }
+# Says which stored markets `market_coverage` leaves out; in the lock already.
+tracing = "0.1"
 url = "2"
 rust_decimal = "1"
 pyo3 = { version = "0.30", features = ["auto-initialize"], optional = true }
