@@ -307,7 +307,7 @@ src/
 │       │   ├── budget/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    the read share, a pause of a minute and a longer one, a ban, an account's pause of orders
 │       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock
-│       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes
+│       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again
 │       │   ├── retry.rs        what is sent again: proven unprocessed, or a read; at most three sends
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by

@@ -278,39 +278,45 @@ async fn an_order_that_waited_for_the_first_clock_read_is_held_to_a_ban_met_mean
     assert_eq!(*orders.lock().expect("the orders"), 0);
 }
 
-// The connection closes before the end of a 418's body: the ban its status
-// and headers announce still stands, and nothing is sent again.
+// A 418 whose `Retry-After` dates its ban, and whose body has yet to come:
+// the ban refuses every other request already, unsent.
+#[tokio::test]
+async fn a_418_bans_from_its_headers_so_nothing_goes_out_while_its_body_is_on_its_way() {
+    let release = Arc::new(Notify::new());
+    let (url, taken) = teapot(true, Some(release.clone())).await;
+    let mut transport = Transport::new(&SPOT, url);
+    transport.set_pause(Paused::at(LOCAL_MS));
+
+    let first = tokio::spawn({
+        let transport = transport.clone();
+        async move { transport.send(klines()).await }
+    });
+    timeout(Duration::from_secs(10), async {
+        while transport.wait_turn(Effect::Read, false).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a ban before the body");
+    let error = transport.send(klines()).await.expect_err("banned");
+    assert!(error.to_string().contains("banned this ip"), "{error}");
+    assert_eq!(*taken.lock().expect("the count"), 1);
+
+    release.notify_one();
+    let error = timeout(Duration::from_secs(10), first)
+        .await
+        .expect("the first request's end")
+        .expect("its task")
+        .expect_err("banned");
+    assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+}
+
+// The connection closes before the end of a 418's body, which has no
+// `Retry-After`: the ban its status announces still stands, for Binance's
+// shortest, and nothing is sent again.
 #[tokio::test]
 async fn a_418_whose_body_is_lost_still_bans_and_nothing_is_sent_again() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a listener");
-    let url = Url::parse(&format!(
-        "http://{}/",
-        listener.local_addr().expect("its address")
-    ))
-    .expect("a url");
-    let taken = Arc::new(Mutex::new(0_u32));
-    let count = taken.clone();
-    tokio::spawn(async move {
-        while let Ok((mut socket, _)) = listener.accept().await {
-            *count.lock().expect("the count") += 1;
-            let mut head = Vec::new();
-            let mut buffer = [0_u8; 1024];
-            while !head.windows(4).any(|end| end == b"\r\n\r\n") {
-                match socket.read(&mut buffer).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => head.extend_from_slice(&buffer[..read]),
-                }
-            }
-            socket
-                .write_all(
-                    b"HTTP/1.1 418 I'm a teapot\r\nretry-after: 120\r\ncontent-length: 64\r\n\r\n{\"code\":-1003,",
-                )
-                .await
-                .expect("the answer's head");
-        }
-    });
+    let (url, taken) = teapot(false, None).await;
     let mut transport = Transport::new(&SPOT, url);
     transport.set_pause(Paused::at(LOCAL_MS));
 
@@ -324,4 +330,54 @@ async fn a_418_whose_body_is_lost_still_bans_and_nothing_is_sent_again() {
     );
     transport.send(klines()).await.expect_err("still banned");
     assert_eq!(*taken.lock().expect("the count"), 1);
+}
+
+/// A server that answers each request with the head of a 418, with a
+/// `Retry-After` of two minutes where `retry_after` says so, and the start
+/// of its body, and that ends the connection there: at once, or once
+/// `release` is notified. It returns its URL and the count of the
+/// connections it took.
+async fn teapot(retry_after: bool, release: Option<Arc<Notify>>) -> (Url, Arc<Mutex<u32>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let url = Url::parse(&format!(
+        "http://{}/",
+        listener.local_addr().expect("its address")
+    ))
+    .expect("a url");
+    let head = format!(
+        "HTTP/1.1 418 I'm a teapot\r\n{}content-length: 64\r\n\r\n{{\"code\":-1003,",
+        if retry_after {
+            "retry-after: 120\r\n"
+        } else {
+            ""
+        }
+    );
+    let taken = Arc::new(Mutex::new(0_u32));
+    let count = taken.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            *count.lock().expect("the count") += 1;
+            let (head, release) = (head.clone(), release.clone());
+            tokio::spawn(async move {
+                let mut asked = Vec::new();
+                let mut buffer = [0_u8; 1024];
+                while !asked.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => asked.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                socket
+                    .write_all(head.as_bytes())
+                    .await
+                    .expect("the answer's head");
+                if let Some(release) = release {
+                    release.notified().await;
+                }
+            });
+        }
+    });
+    (url, taken)
 }

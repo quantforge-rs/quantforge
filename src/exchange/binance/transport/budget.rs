@@ -92,10 +92,12 @@ impl WeightBudget {
 
     /// Records the weight Binance reported as used in the exchange's
     /// minute of `now`. Answers within one minute can arrive out of order,
-    /// so the highest one counts.
+    /// so the highest one counts, and one dated to a minute before the one
+    /// recorded, read late or behind another thread's, changes nothing.
     pub(super) fn record_used(&mut self, now: Now, weight: u32) {
         let minute = now.exchange_ms.div_euclid(MINUTE_MS);
         let weight = match self.used {
+            Some(used) if used.minute > minute => return,
             Some(used) if used.minute == minute => used.weight.max(weight),
             _ => weight,
         };

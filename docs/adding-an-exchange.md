@@ -76,7 +76,9 @@ again. Where the exchange's documentation leaves doubt — a server error,
 say, even one whose code asks for a retry — report `OutcomeUnknown`. So too
 for an order or a cancel that no answer came back to, a timeout or a
 connection lost once it was sent: only one whose connection was never made
-is a `Transport` failure.
+is a `Transport` failure. A cancel that names its order by the client's ID
+alone goes once, even where the exchange proves it unprocessed: by the time
+it went again, that ID could name a later order.
 
 ## 3. Register it
 

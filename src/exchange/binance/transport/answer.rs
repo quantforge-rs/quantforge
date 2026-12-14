@@ -63,6 +63,21 @@ pub(super) fn announces_limit(status: StatusCode) -> bool {
     status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 418
 }
 
+/// The end, by the steady clock, of the ban that a 418's `Retry-After`
+/// dates: its headers alone tell it, before its body arrives.
+pub(super) fn announced_ban(status: StatusCode, headers: &HeaderMap, now: Now) -> Option<i64> {
+    if status.as_u16() != 418 {
+        return None;
+    }
+    let pause_ms = i64::try_from(asked_pause_ms(headers)?).unwrap_or(i64::MAX);
+    Some(now.steady_ms.saturating_add(pause_ms))
+}
+
+/// The pause an answer's `Retry-After` asks for, in milliseconds.
+fn asked_pause_ms(headers: &HeaderMap) -> Option<u64> {
+    header_number::<u64>(headers, RETRY_AFTER.as_str()).map(|seconds| seconds.saturating_mul(1_000))
+}
+
 /// What stands for the body of an answer whose body was lost to `err`.
 pub(super) fn lost_body(err: reqwest::Error) -> String {
     format!("its body was lost: {}", chain(&err.without_url()))
@@ -115,8 +130,7 @@ pub(super) fn read(
     now: Now,
 ) -> Answer {
     let used_weight = header_number::<u32>(headers, weight_header);
-    let retry_after_ms = header_number::<u64>(headers, RETRY_AFTER.as_str())
-        .map(|seconds| seconds.saturating_mul(1_000));
+    let retry_after_ms = asked_pause_ms(headers);
 
     if status.is_success() {
         let result = serde_json::from_str::<Value>(&body).map_err(|err| Failure {

@@ -79,6 +79,19 @@ impl BinanceSpotClient {
             .await
     }
 
+    /// A signed request that does `effect` at `path`, sent once: its first
+    /// failure is final.
+    pub(super) async fn send_signed_once(
+        &self,
+        effect: Effect,
+        path: &str,
+        params: Vec<(&str, String)>,
+    ) -> Result<Value, ExchangeError> {
+        self.transport
+            .send(Request::signed(effect, path, params).once())
+            .await
+    }
+
     /// Binance's time, read from its clock, which also times every signed
     /// request after it.
     pub(super) async fn read_clock(&self) -> Result<TimestampMs, ExchangeError> {

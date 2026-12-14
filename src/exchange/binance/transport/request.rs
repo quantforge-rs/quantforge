@@ -54,13 +54,15 @@ impl Effect {
 }
 
 /// One request: what it does, its path under the base URL, its parameters
-/// in the order they are sent, and whether it is signed.
+/// in the order they are sent, whether it is signed, and whether a failed
+/// send may go again where [`super::retry`] allows.
 #[derive(Debug)]
 pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) effect: Effect,
     pub(super) path: &'a str,
     pub(super) params: Vec<(&'a str, String)>,
     pub(super) signed: bool,
+    pub(super) resend: bool,
 }
 
 impl<'a> Request<'a> {
@@ -74,6 +76,7 @@ impl<'a> Request<'a> {
             path,
             params,
             signed: false,
+            resend: true,
         }
     }
 
@@ -88,6 +91,16 @@ impl<'a> Request<'a> {
             path,
             params,
             signed: true,
+            resend: true,
+        }
+    }
+
+    /// The same request, sent once: its first failure is final, whatever
+    /// Binance proves of it.
+    pub(in crate::exchange::binance) fn once(self) -> Self {
+        Self {
+            resend: false,
+            ..self
         }
     }
 }

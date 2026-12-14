@@ -85,6 +85,19 @@ fn the_highest_weight_of_a_minute_counts_and_a_new_minute_starts_afresh() {
     ));
 }
 
+// An answer dated to the minute before, whose thread was overtaken between
+// reading the clock and recording it, or which arrived late.
+#[test]
+fn a_weight_dated_to_an_earlier_minute_never_replaces_a_later_ones() {
+    let mut budget = budget();
+    budget.record_used(at(NEXT_MINUTE), 5_400);
+    budget.record_used(at(NOW), 12);
+    assert_eq!(
+        wait_ms(budget.gate(at(NEXT_MINUTE), Effect::Read, true, None)),
+        Some(60_500)
+    );
+}
+
 #[test]
 fn a_429_for_the_weight_holds_back_every_request_until_it_passes() {
     let mut budget = budget();

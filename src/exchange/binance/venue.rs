@@ -187,9 +187,17 @@ impl TradingConnector for BinanceSpotClient {
             });
         }
 
-        let raw = self
-            .send_signed(Effect::Cancel, "api/v3/order", params)
-            .await?;
+        // Binance lets a client order ID name a later order once this one
+        // closes, so a cancel that names its order by that ID alone is sent
+        // once: sent again, even where Binance proved the first unprocessed,
+        // it could cancel the later order.
+        let raw = if request.order_id.is_some() {
+            self.send_signed(Effect::Cancel, "api/v3/order", params)
+                .await?
+        } else {
+            self.send_signed_once(Effect::Cancel, "api/v3/order", params)
+                .await?
+        };
         parse_order(raw)
     }
 

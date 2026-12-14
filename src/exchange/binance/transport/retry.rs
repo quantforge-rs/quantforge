@@ -6,7 +6,10 @@
 //! after a server error, an unknown-outcome code or a transport failure,
 //! since it changes nothing. An order or a cancel whose outcome is unknown
 //! never is: it may have been executed, and only looking it up can tell.
-//! No request goes more than [`MAX_SENDS`] times.
+//! Nor is a request its caller sends once ([`super::Request::once`]): a
+//! cancel that names its order by client order ID alone, since Binance lets
+//! that ID name a later order once this one closes. No request goes more
+//! than [`MAX_SENDS`] times.
 
 use reqwest::StatusCode;
 

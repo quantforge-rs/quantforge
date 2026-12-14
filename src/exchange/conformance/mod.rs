@@ -60,9 +60,11 @@
 //!   exchange proves it never processed is sent again, an order or a
 //!   cancel too: a pause it asks for of a minute or less is waited out
 //!   first, and work it refused, as too busy, goes again after a short
-//!   wait. A server error is never proof, whatever its code says: a read
-//!   is sent again after one, and after a lost connection, but an order or
-//!   a cancel fails as [`crate::ExchangeErrorKind::OutcomeUnknown`] and is
+//!   wait. A cancel that names its order by the client's ID alone is sent
+//!   once, since that ID may name a later order once this one closes. A
+//!   server error is never proof, whatever its code says: a read is sent
+//!   again after one, and after a lost connection, but an order or a
+//!   cancel fails as [`crate::ExchangeErrorKind::OutcomeUnknown`] and is
 //!   never sent again. A ban refuses every request until it ends, without
 //!   sending it.
 //!

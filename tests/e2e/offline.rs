@@ -791,6 +791,88 @@ fn monitor_cancel_order_sends_a_delete_when_confirmed() {
     assert_eq!(cancel.api_key.as_deref(), Some(FAKE_API_KEY));
 }
 
+/// A cancel whose first send Binance refuses for its timestamp, which
+/// proves it unprocessed, and whose second send would be taken.
+fn cancel_refused_once_for_its_timestamp() -> MockBinance {
+    let mut scenario = Scenario::new();
+    scenario.enqueue(
+        "DELETE",
+        "/api/v3/order",
+        CannedResponse::api_error(
+            400,
+            -1021,
+            "Timestamp for this request is outside of the recvWindow.",
+        ),
+    );
+    scenario.order_cancel_response(order_query_response("SELL", 42, "0.00000000"));
+    MockBinance::start(scenario)
+}
+
+fn sent(mock: &MockBinance) -> Vec<String> {
+    mock.requests()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.path))
+        .collect()
+}
+
+// Binance lets a client order ID name a later order once the first closes,
+// so a cancel that names its order by that ID alone goes once: sent again,
+// it could cancel that later order.
+#[test]
+fn a_cancel_by_client_order_id_alone_is_sent_once_though_binance_proves_it_unprocessed() {
+    let mock = cancel_refused_once_for_its_timestamp();
+    let bed = TestBed::new();
+
+    let mut cmd = offline_cmd(&bed, &mock);
+    cmd.args([
+        "monitor",
+        "cancel-order",
+        "--symbol",
+        "BTCUSDT",
+        "--client-order-id",
+        "my-order",
+        "--yes",
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("-1021"));
+
+    assert_eq!(sent(&mock), ["GET /api/v3/time", "DELETE /api/v3/order"]);
+    let cancel = &mock.requests()[1];
+    assert!(cancel.has_param("origClientOrderId", "my-order"));
+    assert!(!cancel.has_param_named("orderId"));
+}
+
+// The venue's order ID names one order for good, so a cancel that names it
+// is sent again once Binance's clock is read again.
+#[test]
+fn a_cancel_by_venue_order_id_is_sent_again_once_binances_clock_is_read_again() {
+    let mock = cancel_refused_once_for_its_timestamp();
+    let bed = TestBed::new();
+
+    let mut cmd = offline_cmd(&bed, &mock);
+    cmd.args([
+        "monitor",
+        "cancel-order",
+        "--symbol",
+        "BTCUSDT",
+        "--order-id",
+        "42",
+        "--yes",
+    ]);
+    cmd.assert().success();
+
+    assert_eq!(
+        sent(&mock),
+        [
+            "GET /api/v3/time",
+            "DELETE /api/v3/order",
+            "GET /api/v3/time",
+            "DELETE /api/v3/order",
+        ]
+    );
+}
+
 // The mock's under-scripting rail: an endpoint with no queued response
 // (other than klines) must answer with the loud unscripted marker so a
 // missing script line fails the test immediately instead of passing on a

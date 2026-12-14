@@ -155,7 +155,12 @@ impl Transport {
                 Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
-            match retry::decide(request.effect, &failure, sends, resynced) {
+            let next = if request.resend {
+                retry::decide(request.effect, &failure, sends, resynced)
+            } else {
+                Next::Fail
+            };
+            match next {
                 Next::Fail => return Err(failure.error),
                 Next::Resync => {
                     warn!(
@@ -247,7 +252,8 @@ impl Transport {
 
     /// One send of a request that does `effect`, and its answer read: the
     /// weight and any pause or ban it reports are recorded before a failure
-    /// is returned.
+    /// is returned, and a ban that a 418's `Retry-After` dates as soon as
+    /// its headers arrive, before its body is read.
     async fn send_once(
         &self,
         effect: Effect,
@@ -276,6 +282,10 @@ impl Transport {
             .map_err(|err| Failure::unanswered(err, effect))?;
         let status = response.status();
         let headers = response.headers().clone();
+        // No request goes out while the body of such a 418 is on its way.
+        if let Some(until_ms) = answer::announced_ban(status, &headers, self.now()) {
+            self.shared().budget.ban(until_ms);
+        }
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
             Ok(body) => answer::scrub(body, query, api_key),
