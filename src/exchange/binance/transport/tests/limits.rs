@@ -183,10 +183,11 @@ async fn setting_the_local_clock_neither_ends_nor_stretches_a_ban() {
     assert_eq!(paths(&server), ["GET /api/v3/klines", "GET /api/v3/klines"]);
 }
 
-// One account placed too many orders: its new orders are held back, and
-// those of another account, on a clone of the same client, are not.
+// One account placed too many orders: its new orders are held back on
+// every clone of the client that signs with its API key, given anew or
+// again, and those of another account are not.
 #[tokio::test]
-async fn a_pause_of_new_orders_holds_back_the_accounts_own_orders_alone() {
+async fn a_pause_of_new_orders_holds_back_every_order_signed_with_the_accounts_key_alone() {
     let (transport, server, _) = start(vec![
         (
             "POST",
@@ -198,18 +199,22 @@ async fn a_pause_of_new_orders_holds_back_the_accounts_own_orders_alone() {
     .await;
     let error = transport.send(order()).await.expect_err("held back");
     assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
-    let error = transport.send(order()).await.expect_err("still held back");
-    assert!(
-        error.to_string().contains("more than a minute away"),
-        "{error}"
-    );
-
-    let mut other = transport.clone();
-    other.set_credentials(ApiCredentials {
-        api_key: "other-key".to_string(),
-        secret: "other-secret".to_string(),
-    });
-    other
+    let signing_with = |api_key: &str, secret: &str| {
+        let mut clone = transport.clone();
+        clone.set_credentials(ApiCredentials {
+            api_key: api_key.to_string(),
+            secret: secret.to_string(),
+        });
+        clone
+    };
+    for held in [transport.clone(), signing_with(API_KEY, SECRET)] {
+        let error = held.send(order()).await.expect_err("still held back");
+        assert!(
+            error.to_string().contains("more than a minute away"),
+            "{error}"
+        );
+    }
+    signing_with("other-key", "other-secret")
         .send(order())
         .await
         .expect("the other account's order");

@@ -13,20 +13,21 @@ use crate::ExchangeErrorKind;
 /// The status decides first when it is a rate limit, since Binance answers
 /// 429 and 418 before looking at the request; then a code Binance
 /// documents, except that a refusal it asks to be retried, or one of the
-/// request's timestamp, still reads as `OutcomeUnknown` on a server error,
-/// because Binance documents every 5xx as an unknown execution status; then
-/// the status class; anything left is `Other`.
+/// request's timestamp, reads as `OutcomeUnknown` unless its status is a
+/// 4xx, Binance's refusal: Binance documents every 5xx as an unknown
+/// execution status, and no other status refuses; then the status class;
+/// anything left is `Other`.
 pub(super) fn classify(status: StatusCode, code: Option<i64>, message: &str) -> ExchangeErrorKind {
     if status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 418 {
         return ExchangeErrorKind::RateLimited;
     }
     if let Some(kind) = code.and_then(|code| classify_code(code, message)) {
-        // Only safe to resend when no server error leaves the outcome open.
+        // Only safe to resend where the status proves a refusal.
         let resendable = matches!(
             kind,
             ExchangeErrorKind::Unavailable | ExchangeErrorKind::ClockSkew
         );
-        if resendable && status.is_server_error() {
+        if resendable && !status.is_client_error() {
             return ExchangeErrorKind::OutcomeUnknown;
         }
         return kind;
@@ -254,6 +255,21 @@ mod tests {
                 refused,
                 "{code} at 400"
             );
+        }
+    }
+
+    // Only a 4xx is Binance's refusal: a final 3xx, a proxy's say, proves
+    // nothing either.
+    #[test]
+    fn a_redirect_is_never_safe_to_resend() {
+        for code in [-1001, -1008, -1016, -1021] {
+            for redirect in [300, 304, 307] {
+                assert_eq!(
+                    classify(status(redirect), Some(code), "Please try again."),
+                    OutcomeUnknown,
+                    "{code} at {redirect}"
+                );
+            }
         }
     }
 

@@ -99,6 +99,58 @@ async fn the_query_on_the_wire_is_the_signed_payload_encoded_once() {
     assert!(!query.contains("%25"), "encoded twice: {query}");
 }
 
+// Binance's clock answers a 503: the order is signed by the local clock,
+// as before the transport read Binance's, and the next signed request
+// reads the clock again and is signed by it.
+#[tokio::test]
+async fn a_request_whose_clock_read_failed_goes_by_the_local_clock_and_the_next_reads_it_again() {
+    let (transport, server, paused) = start(vec![
+        (
+            "GET",
+            "/api/v3/time",
+            Answer::error(
+                503,
+                -1001,
+                "Internal error; unable to process your request.",
+            ),
+        ),
+        ("POST", "/api/v3/order", ok()),
+        ("POST", "/api/v3/order", ok()),
+    ])
+    .await;
+    transport.send(order()).await.expect("the first order");
+    transport.send(order()).await.expect("the second order");
+    assert_eq!(
+        paths(&server),
+        [
+            "GET /api/v3/time",
+            "POST /api/v3/order",
+            "GET /api/v3/time",
+            "POST /api/v3/order"
+        ]
+    );
+    let seen = seen(&server);
+    assert_eq!(param(&seen[1].2, "timestamp"), LOCAL_MS.to_string());
+    assert_eq!(param(&seen[3].2, "timestamp"), SERVER_MS.to_string());
+    assert!(paused.slept().is_empty());
+}
+
+// A pause or a ban in the answer to the clock's read is no failure to read
+// it: the order that waited for it is refused, unsent and unwaited.
+#[tokio::test]
+async fn a_pause_or_a_ban_met_reading_the_clock_refuses_the_order_unsent() {
+    for limit in [
+        Answer::error(429, -1003, "Too many requests.").with("retry-after", "30"),
+        Answer::error(418, -1003, "IP banned.").with("retry-after", "120"),
+    ] {
+        let (transport, server, paused) = start(vec![("GET", "/api/v3/time", limit)]).await;
+        let error = transport.send(order()).await.expect_err("limited");
+        assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+        assert_eq!(paths(&server), ["GET /api/v3/time"]);
+        assert!(paused.slept().is_empty());
+    }
+}
+
 /// A transport that sends to `url`, giving up on an answer after 200 ms,
 /// and whose clock was read from a scripted server, so that a signed
 /// request goes straight to `url`.

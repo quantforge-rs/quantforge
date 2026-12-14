@@ -12,7 +12,7 @@ fn at(ms: TimestampMs) -> Now {
     Now {
         steady_ms: ms,
         exchange_ms: ms,
-        reading: 1,
+        synced: true,
     }
 }
 
@@ -33,12 +33,12 @@ fn refusal(gate: Gate) -> Option<String> {
 #[test]
 fn a_read_waits_for_the_next_minute_once_the_minute_has_used_its_read_share() {
     let mut budget = budget();
-    budget.record_used(at(NOW), 5_399);
+    budget.record_used(at(NOW), NOW, 5_399);
     assert!(matches!(
         budget.gate(at(NOW), Effect::Read, true, None),
         Gate::Go
     ));
-    budget.record_used(at(NOW), 5_400);
+    budget.record_used(at(NOW), NOW, 5_400);
     let spent = Cause::Spent {
         used: 5_400,
         limit: 6_000,
@@ -56,7 +56,7 @@ fn a_read_waits_for_the_next_minute_once_the_minute_has_used_its_read_share() {
 #[test]
 fn orders_cancels_and_clock_reads_never_wait_for_the_weight() {
     let mut budget = budget();
-    budget.record_used(at(NOW), 5_999);
+    budget.record_used(at(NOW), NOW, 5_999);
     for (effect, metered) in [
         (Effect::Order, false),
         (Effect::Cancel, false),
@@ -72,57 +72,91 @@ fn orders_cancels_and_clock_reads_never_wait_for_the_weight() {
 #[test]
 fn the_highest_weight_of_a_minute_counts_and_a_new_minute_starts_afresh() {
     let mut budget = budget();
-    budget.record_used(at(NOW), 5_500);
-    budget.record_used(at(NOW + 1), 12);
+    budget.record_used(at(NOW), NOW, 5_500);
+    budget.record_used(at(NOW + 1), NOW + 1, 12);
     assert_eq!(
         wait_ms(budget.gate(at(NOW + 1), Effect::Read, true, None)),
         Some(40_499)
     );
-    budget.record_used(at(NEXT_MINUTE), 12);
+    budget.record_used(at(NEXT_MINUTE), NEXT_MINUTE, 12);
     assert!(matches!(
         budget.gate(at(NEXT_MINUTE), Effect::Read, true, None),
         Gate::Go
     ));
 }
 
-// An answer dated to the minute before, whose thread was overtaken between
-// reading the clock and recording it, or which arrived late.
+// An answer from the minute before, which arrived late or whose thread was
+// overtaken before it recorded it.
 #[test]
 fn a_weight_dated_to_an_earlier_minute_never_replaces_a_later_ones() {
     let mut budget = budget();
-    budget.record_used(at(NEXT_MINUTE), 5_400);
-    budget.record_used(at(NOW), 12);
+    budget.record_used(at(NEXT_MINUTE), NEXT_MINUTE, 5_400);
+    budget.record_used(at(NEXT_MINUTE), NOW, 12);
     assert_eq!(
         wait_ms(budget.gate(at(NEXT_MINUTE), Effect::Read, true, None)),
         Some(60_500)
     );
 }
 
-// Until Binance's clock is read, the local clock dates a weight, and here
-// runs ahead, into the next minute; a later reading may move the clock
-// back across the start of a minute as well. The weight so dated holds
-// back no read, in its minute or at the one it names, and the next one
-// that reading dates counts at once; one the earlier dating gives, late,
-// changes nothing.
+// Until Binance's clock is read, the local clock, here 30 seconds ahead,
+// puts the weight an answer 50 seconds into a minute reports in the next
+// minute. Once the clock is read, that weight is back in its own minute,
+// whose reads wait for the next one, and the next minute owes it nothing.
 #[test]
-fn a_weight_dated_by_a_later_reading_of_the_clock_replaces_one_dated_before_it() {
-    let mut budget = budget();
-    let ahead = Now {
-        reading: 0,
-        ..at(NEXT_MINUTE)
+fn a_reading_of_the_clock_moves_a_weight_into_the_minute_it_dates_it_in() {
+    let ahead = |steady_ms: i64| Now {
+        steady_ms,
+        exchange_ms: steady_ms + 30_000,
+        synced: false,
     };
-    budget.record_used(ahead, 5_400);
-    for now in [at(NOW), at(NEXT_MINUTE)] {
-        assert!(matches!(
-            budget.gate(now, Effect::Read, true, None),
-            Gate::Go
-        ));
-    }
-    budget.record_used(at(NOW), 5_400);
-    budget.record_used(ahead, 12);
+    let mut budget = budget();
+    budget.record_used(ahead(NOW + 30_000), NOW + 30_000, 5_400);
     assert_eq!(
-        wait_ms(budget.gate(at(NOW), Effect::Read, true, None)),
-        Some(40_500)
+        wait_ms(budget.gate(at(NOW + 35_000), Effect::Read, true, None)),
+        Some(5_500)
+    );
+    assert!(matches!(
+        budget.gate(at(NEXT_MINUTE + 1_000), Effect::Read, true, None),
+        Gate::Go
+    ));
+}
+
+// Binance's clock, read again within a minute, moves two seconds: an
+// answer that arrived before the one with the minute's highest weight, and
+// is recorded after it, leaves that weight standing.
+#[test]
+fn a_reading_of_the_clock_within_a_minute_keeps_its_highest_weight() {
+    let moved = |steady_ms: i64| Now {
+        steady_ms,
+        exchange_ms: steady_ms + 2_000,
+        synced: true,
+    };
+    let mut budget = budget();
+    budget.record_used(at(NOW + 10_000), NOW + 10_000, 5_401);
+    budget.record_used(moved(NOW + 11_000), NOW + 5_000, 12);
+    assert_eq!(
+        wait_ms(budget.gate(moved(NOW + 12_000), Effect::Read, true, None)),
+        Some(26_500)
+    );
+}
+
+// Two answers of one minute, the later one recorded first, and then a
+// reading of the clock that draws the line between minutes between them:
+// the minute's weight goes with the later answer, into the next minute,
+// which it is closer to every moment a request is gated at.
+#[test]
+fn two_answers_of_one_minute_date_its_weight_by_the_later_one() {
+    let moved = |steady_ms: i64| Now {
+        steady_ms,
+        exchange_ms: steady_ms + 7_000,
+        synced: true,
+    };
+    let mut budget = budget();
+    budget.record_used(at(NOW + 35_000), NOW + 35_000, 5_400);
+    budget.record_used(at(NOW + 36_000), NOW + 30_000, 12);
+    assert_eq!(
+        wait_ms(budget.gate(moved(NOW + 36_000), Effect::Read, true, None)),
+        Some(57_500)
     );
 }
 
@@ -144,20 +178,25 @@ fn a_429_for_the_weight_holds_back_every_request_until_it_passes() {
 
 #[test]
 fn an_accounts_pause_of_new_orders_holds_back_its_new_orders_alone() {
-    let budget = budget();
-    let held = Some(NOW + 5_000);
+    let (held, other) = (KeyFingerprint::of("held"), KeyFingerprint::of("other"));
+    let mut budget = budget();
+    budget.hold_orders(&held, NOW + 5_000);
+    budget.hold_orders(&held, NOW + 1_000);
     assert_eq!(
-        wait_ms(budget.gate(at(NOW), Effect::Order, false, held)),
+        wait_ms(budget.gate(at(NOW), Effect::Order, false, Some(&held))),
         Some(5_000)
     );
-    assert!(matches!(
-        budget.gate(at(NOW), Effect::Cancel, false, held),
-        Gate::Go
-    ));
-    assert!(matches!(
-        budget.gate(at(NOW), Effect::Read, true, held),
-        Gate::Go
-    ));
+    for (effect, metered, account) in [
+        (Effect::Cancel, false, Some(&held)),
+        (Effect::Read, true, Some(&held)),
+        (Effect::Order, false, Some(&other)),
+        (Effect::Order, false, None),
+    ] {
+        assert!(matches!(
+            budget.gate(at(NOW), effect, metered, account),
+            Gate::Go
+        ));
+    }
 }
 
 #[test]
@@ -224,7 +263,7 @@ fn pauses_and_bans_keep_steady_time_and_the_weight_keeps_the_exchanges() {
     let skewed = |steady_ms: i64| Now {
         steady_ms,
         exchange_ms: steady_ms + NOW,
-        reading: 1,
+        synced: true,
     };
     let mut budget = budget();
     budget.hold(3_000);
@@ -243,7 +282,7 @@ fn pauses_and_bans_keep_steady_time_and_the_weight_keeps_the_exchanges() {
         Gate::Go
     ));
 
-    budget.record_used(skewed(120_000), 5_400);
+    budget.record_used(skewed(120_000), 120_000, 5_400);
     assert_eq!(
         wait_ms(budget.gate(skewed(120_000), Effect::Read, true, None)),
         Some(40_500)

@@ -2,14 +2,15 @@
 //! every request of a product's connectors goes through. Behind every clone
 //! it holds what the requests of one process share: Binance's clock, read
 //! before the first signed request, and the request weight, pauses and bans
-//! its answers report. The clones that sign for one account also share the
-//! pause Binance asks of that account's new orders.
+//! its answers report, and the pause Binance asks of an account's new
+//! orders, kept for the API key that signs them.
 //!
 //! For each request it waits its turn ([`budget`]), times and signs it by
-//! the exchange's clock when it is signed ([`clock`], [`super::signing`]),
-//! sends it, reads the answer, with the weight it reports and any pause or
-//! ban ([`answer`]), and sends it again only where [`retry`] allows. It
-//! logs a request's method and path, never its query, which carries the
+//! the exchange's clock when it is signed, or by the local one where the
+//! exchange's could not be read ([`clock`], [`super::signing`]), sends it,
+//! reads the answer, with the weight it reports and any pause or ban
+//! ([`answer`]), and sends it again only where [`retry`] allows. It logs a
+//! request's method and path, never its query, which carries the
 //! signature: a transport error loses its URL for the same reason, and an
 //! answer that echoes the signature or the API key has them taken out
 //! before its text reaches an error.
@@ -42,7 +43,8 @@ use self::retry::Next;
 use super::signing;
 use super::types::BinanceServerTime;
 use crate::exchange::ApiCredentials;
-use crate::{ExchangeError, TimestampMs};
+use crate::model::KeyFingerprint;
+use crate::{ExchangeError, ExchangeErrorKind, TimestampMs};
 
 #[derive(Clone, Debug)]
 pub(super) struct Transport {
@@ -52,10 +54,9 @@ pub(super) struct Transport {
     credentials: Option<ApiCredentials>,
     recv_window_ms: u64,
     shared: Arc<Mutex<Shared>>,
-    /// The end of the pause Binance asked of the account's new orders
-    /// (-1015), by the steady clock. Binance counts orders per account, so
-    /// the clones that sign with the same credentials share it.
-    orders_held: Arc<Mutex<Option<i64>>>,
+    /// The fingerprint of the API key it signs with, under which the budget
+    /// keeps its account's pause of new orders.
+    account: Option<KeyFingerprint>,
     pause: Arc<dyn Pause>,
 }
 
@@ -83,7 +84,7 @@ impl Transport {
                 clock: ServerClock::default(),
                 budget: WeightBudget::new(product.weight_per_minute),
             })),
-            orders_held: Arc::default(),
+            account: None,
             pause: Arc::new(SystemPause::new()),
         }
     }
@@ -92,12 +93,13 @@ impl Transport {
         &self.base_url
     }
 
-    /// Signs with `credentials` from now on. A clone given other
-    /// credentials keeps the IP's weight, pauses and bans, and starts its
-    /// own pause of new orders.
+    /// Signs with `credentials` from now on. Every clone keeps the IP's
+    /// weight, pauses and bans; a pause of new orders belongs to the API
+    /// key, so a clone given the key, again or anew, keeps it, and one given
+    /// another key has its own.
     pub(super) fn set_credentials(&mut self, credentials: ApiCredentials) {
+        self.account = Some(credentials.key_fingerprint());
         self.credentials = Some(credentials);
-        self.orders_held = Arc::default();
     }
 
     pub(super) fn set_http(&mut self, http: reqwest::Client) {
@@ -130,17 +132,33 @@ impl Transport {
         let method = request.effect.method();
         let mut sends = 0;
         let mut resynced = false;
+        // Whether Binance's clock could not be read for this request, which
+        // is then signed by the local clock.
+        let mut unread = false;
         loop {
             self.wait_turn(request.effect, request.effect == Effect::Read)
                 .await?;
             let query = match credentials {
                 Some(credentials) => {
                     let clock_read = self.shared().clock.is_read();
-                    if !clock_read {
+                    if !clock_read && !unread {
                         // Another request may have met a pause or a ban
                         // while the clock was read: this one waits its turn
                         // again before it is signed.
-                        self.read_clock().await?;
+                        if let Err(err) = self.read_clock().await {
+                            // A pause or a ban refuses this request too.
+                            if err.kind() == ExchangeErrorKind::RateLimited {
+                                return Err(err);
+                            }
+                            warn!(
+                                product = self.product.name,
+                                method = %method,
+                                path = request.path,
+                                "binance's clock could not be read, so this request is signed by \
+                                 the local clock: {err}"
+                            );
+                            unread = true;
+                        }
                         continue;
                     }
                     self.signed_query(credentials, &request.params)?
@@ -216,13 +234,12 @@ impl Transport {
     /// fails with its refusal.
     async fn wait_turn(&self, effect: Effect, metered: bool) -> Result<(), ExchangeError> {
         loop {
-            let orders_held_until_ms = *self.orders_held();
             let gate = {
                 let shared = self.shared();
                 let now = self.now_in(&shared);
                 shared
                     .budget
-                    .gate(now, effect, metered, orders_held_until_ms)
+                    .gate(now, effect, metered, self.account.as_ref())
             };
             match gate {
                 Gate::Go => return Ok(()),
@@ -302,27 +319,27 @@ impl Transport {
         {
             let mut shared = self.shared();
             if let Some(weight) = answer.used_weight {
-                shared.budget.record_used(now, weight);
+                // Dated by the latest reading of the clock, which another
+                // request may have taken since the headers came.
+                let latest = self.now_in(&shared);
+                shared.budget.record_used(latest, now.steady_ms, weight);
             }
             match answer.limit {
                 Some(Limit::Hold {
                     until_ms,
                     scope: Scope::All,
                 }) => shared.budget.hold(until_ms),
-                Some(Limit::Ban { until_ms }) => shared.budget.ban(until_ms),
                 Some(Limit::Hold {
+                    until_ms,
                     scope: Scope::Orders,
-                    ..
-                })
-                | None => {}
+                }) => {
+                    if let Some(account) = &self.account {
+                        shared.budget.hold_orders(account, until_ms);
+                    }
+                }
+                Some(Limit::Ban { until_ms }) => shared.budget.ban(until_ms),
+                None => {}
             }
-        }
-        if let Some(Limit::Hold {
-            until_ms,
-            scope: Scope::Orders,
-        }) = answer.limit
-        {
-            budget::extend(&mut self.orders_held(), until_ms);
         }
         answer.result
     }
@@ -355,12 +372,6 @@ impl Transport {
 
     fn shared(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn orders_held(&self) -> MutexGuard<'_, Option<i64>> {
-        self.orders_held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn join(&self, path: &str) -> Result<Url, ExchangeError> {

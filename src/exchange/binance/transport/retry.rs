@@ -2,15 +2,15 @@
 //! did not process goes again, an order or a cancel included: after a
 //! refused timestamp (-1021), once the clock was read again; after a 429,
 //! once the pause it asks for has passed; and after a refusal that asks to
-//! be retried (-1001, -1008, -1016). Each proves it on a 4xx alone: on a
-//! 5xx, Binance documents the outcome as unknown. A read is also sent again
-//! after a server error, an unknown-outcome code or a transport failure,
-//! since it changes nothing. An order or a cancel whose outcome is unknown
-//! never is: it may have been executed, and only looking it up can tell.
-//! Nor is a request its caller sends once ([`super::Request::once`]): a
-//! cancel that names its order by client order ID alone, since Binance lets
-//! that ID name a later order once this one closes. No request goes more
-//! than [`MAX_SENDS`] times.
+//! be retried (-1001, -1008, -1016). Each proves it on a 4xx alone,
+//! Binance's refusal: on a 5xx it documents the outcome as unknown. A read
+//! is also sent again after a server error, an unknown-outcome code or a
+//! transport failure, since it changes nothing. An order or a cancel whose
+//! outcome is unknown never is: it may have been executed, and only looking
+//! it up can tell. Nor is a request its caller sends once
+//! ([`super::Request::once`]): a cancel that names its order by client
+//! order ID alone, since Binance lets that ID name a later order once this
+//! one closes. No request goes more than [`MAX_SENDS`] times.
 
 use reqwest::StatusCode;
 

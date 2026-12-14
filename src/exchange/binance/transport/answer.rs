@@ -172,7 +172,7 @@ pub(super) fn read(
     } else if status.as_u16() == 418 {
         let until_ms = match (pause_ms, banned_until(&message)) {
             (Some(pause_ms), _) => now.steady_ms.saturating_add(pause_ms),
-            (None, Some(until_ms)) if now.synced() => now.on_steady(until_ms),
+            (None, Some(until_ms)) if now.synced => now.on_steady(until_ms),
             (None, Some(until_ms)) => now.on_steady(until_ms).max(shortest_ban_ms),
             (None, None) => shortest_ban_ms,
         };

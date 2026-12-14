@@ -11,11 +11,15 @@
 //! cancels, which never wait for the weight, keep the rest. A 429 holds
 //! back what it limits: every request when the IP's weight is spent, new
 //! orders alone when the account placed too many (-1015). Binance counts
-//! the weight and bans per IP, and orders per account, so the transport
-//! keeps an account's pause of new orders beside its credentials and hands
-//! it to the gate. A 418 refuses every request until the ban ends. Nothing
-//! waits longer than [`MAX_WAIT_MS`]: a longer pause fails at once.
+//! the weight and bans per IP, and orders per account, so an account's
+//! pause of new orders is kept under the fingerprint of the API key that
+//! signs them, which the transport hands the gate. A 418 refuses every
+//! request until the ban ends. Nothing waits longer than [`MAX_WAIT_MS`]:
+//! a longer pause fails at once.
 
+use std::collections::HashMap;
+
+use crate::model::KeyFingerprint;
 use crate::{ExchangeError, ExchangeErrorKind, TimestampMs, ms_to_rfc3339};
 
 use super::Effect;
@@ -44,16 +48,19 @@ pub(super) struct WeightBudget {
     used: Option<Used>,
     /// The end of a 429's pause for every request, by the steady clock.
     held_until_ms: Option<i64>,
+    /// The end of a -1015's pause of an account's new orders, by the steady
+    /// clock, under the fingerprint of the API key that signs them.
+    orders_held_until_ms: HashMap<KeyFingerprint, i64>,
     /// The end of a 418's ban, by the steady clock.
     banned_until_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Used {
-    /// The reading of the exchange's clock that dated it, as [`Now`]
-    /// counts them.
-    reading: u32,
-    minute: i64,
+    /// When the answer that reported it arrived, by the steady clock: its
+    /// minute is the one the latest reading of the exchange's clock puts
+    /// that moment in.
+    answered_ms: i64,
     weight: u32,
 }
 
@@ -89,37 +96,49 @@ impl WeightBudget {
             weight_per_minute,
             used: None,
             held_until_ms: None,
+            orders_held_until_ms: HashMap::new(),
             banned_until_ms: None,
         }
     }
 
-    /// Records the weight Binance reported as used in the exchange's
-    /// minute of `now`. Answers within one minute can arrive out of order,
-    /// so the highest one counts, and one dated to a minute before the one
-    /// recorded, read late or behind another thread's, changes nothing. A
-    /// later reading of the exchange's clock dates a weight better than an
-    /// earlier one, or than the local clock before the first, which may
-    /// have put it in a minute yet to come: a weight it dates replaces
-    /// theirs, and one they date never replaces its.
-    pub(super) fn record_used(&mut self, now: Now, weight: u32) {
-        let minute = now.exchange_ms.div_euclid(MINUTE_MS);
-        let dated = (now.reading, minute);
-        let weight = match self.used {
-            Some(used) if (used.reading, used.minute) > dated => return,
-            Some(used) if (used.reading, used.minute) == dated => used.weight.max(weight),
-            _ => weight,
+    /// Records the weight Binance reported as used in an answer that
+    /// arrived at steady time `answered_ms`. Its minute is the exchange's,
+    /// as the reading of the exchange's clock at `now` places that moment,
+    /// and so is the minute of the weight recorded before it: a reading
+    /// that moves the clock across the start of a minute moves both alike.
+    /// Answers within one minute can arrive out of order, so the highest
+    /// one counts, and one from a minute before the one recorded, read late
+    /// or behind another thread's, changes nothing.
+    pub(super) fn record_used(&mut self, now: Now, answered_ms: i64, weight: u32) {
+        let minute = |steady_ms| now.on_exchange(steady_ms).div_euclid(MINUTE_MS);
+        let used = match self.used {
+            Some(used) if minute(used.answered_ms) > minute(answered_ms) => return,
+            Some(used) if minute(used.answered_ms) == minute(answered_ms) => Used {
+                answered_ms: used.answered_ms.max(answered_ms),
+                weight: used.weight.max(weight),
+            },
+            _ => Used {
+                answered_ms,
+                weight,
+            },
         };
-        self.used = Some(Used {
-            reading: now.reading,
-            minute,
-            weight,
-        });
+        self.used = Some(used);
     }
 
     /// Records a 429's pause of every request, until steady time
     /// `until_ms`.
     pub(super) fn hold(&mut self, until_ms: i64) {
         extend(&mut self.held_until_ms, until_ms);
+    }
+
+    /// Records a -1015's pause of the new orders of the account whose API
+    /// key has the fingerprint `account`, until steady time `until_ms`.
+    pub(super) fn hold_orders(&mut self, account: &KeyFingerprint, until_ms: i64) {
+        let end = self
+            .orders_held_until_ms
+            .entry(account.clone())
+            .or_insert(until_ms);
+        *end = (*end).max(until_ms);
     }
 
     /// Records a 418's ban, until steady time `until_ms`.
@@ -130,21 +149,23 @@ impl WeightBudget {
     /// Whether a request that does `effect` may go at `now`. A `metered`
     /// request is a read the weight budget may hold back; a read of the
     /// exchange's clock is not, since an order may be waiting on it.
-    /// `orders_held_until_ms` is the end of the pause the account's new
-    /// orders are under. A refusal dates the end of what refuses by the
-    /// exchange's clock.
+    /// `account` is the fingerprint of the API key the request signs with,
+    /// whose account's new orders may be under a pause. A refusal dates the end of
+    /// what refuses by the exchange's clock.
     pub(super) fn gate(
         &self,
         now: Now,
         effect: Effect,
         metered: bool,
-        orders_held_until_ms: Option<i64>,
+        account: Option<&KeyFingerprint>,
     ) -> Gate {
         let steady_ms = now.steady_ms;
         if let Some(until_ms) = self.banned_until_ms.filter(|until| steady_ms < *until) {
             return Gate::Refuse(banned(now.on_exchange(until_ms)));
         }
-        let orders_held = orders_held_until_ms.filter(|_| effect == Effect::Order);
+        let orders_held = account
+            .filter(|_| effect == Effect::Order)
+            .and_then(|account| self.orders_held_until_ms.get(account).copied());
         let held = self.held_until_ms.into_iter().chain(orders_held).max();
         if let Some(until_ms) = held.filter(|until| steady_ms < *until) {
             let wait_ms = until_ms.saturating_sub(steady_ms);
@@ -159,13 +180,9 @@ impl WeightBudget {
         if metered && let Some(used) = self.used {
             let spent = u64::from(used.weight) * 100
                 >= u64::from(self.weight_per_minute) * READ_SHARE_PERCENT;
-            // A weight an earlier reading of the clock dated may stand in a
-            // minute that is not its own, until the next answer dates one.
-            let current =
-                used.reading == now.reading && used.minute == now.exchange_ms.div_euclid(MINUTE_MS);
-            if spent && current {
-                let next_ms = used
-                    .minute
+            let minute = now.on_exchange(used.answered_ms).div_euclid(MINUTE_MS);
+            if spent && minute == now.exchange_ms.div_euclid(MINUTE_MS) {
+                let next_ms = minute
                     .saturating_add(1)
                     .saturating_mul(MINUTE_MS)
                     .saturating_add(NEXT_MINUTE_MARGIN_MS);
@@ -184,7 +201,7 @@ impl WeightBudget {
 
 /// Moves the end of a pause or a ban to `until_ms` where that is later: a
 /// shorter one never shortens a longer one.
-pub(super) fn extend(end: &mut Option<i64>, until_ms: i64) {
+fn extend(end: &mut Option<i64>, until_ms: i64) {
     *end = Some(end.map_or(until_ms, |end| end.max(until_ms)));
 }
 
