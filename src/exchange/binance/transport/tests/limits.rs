@@ -7,23 +7,23 @@ use tokio::time::timeout;
 
 use super::*;
 
+// What an order was decided on may not outlast a pause: it goes once.
 #[tokio::test]
-async fn an_order_answered_429_waits_out_retry_after_and_goes_again() {
+async fn an_order_answered_429_fails_unsent_again_and_the_next_order_waits_out_its_pause() {
     let (transport, server, paused) = start(vec![
         (
             "POST",
             "/api/v3/order",
-            Answer::error(
-                429,
-                -1015,
-                "Too many new orders; current limit is 50 orders per 10 SECOND.",
-            )
-            .with("retry-after", "7"),
+            Answer::error(429, -1015, "Too many new orders.").with("retry-after", "7"),
         ),
         ("POST", "/api/v3/order", ok()),
     ])
     .await;
-    transport.send(order()).await.expect("the order");
+    let error = transport.send(order()).await.expect_err("refused");
+    assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+    assert!(error.to_string().contains("Too many new orders"), "{error}");
+    assert!(paused.slept().is_empty());
+    transport.send(order()).await.expect("the next order");
     assert_eq!(paused.slept(), [7_000]);
     assert_eq!(
         paths(&server),

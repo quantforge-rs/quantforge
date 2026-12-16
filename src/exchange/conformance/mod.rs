@@ -59,11 +59,13 @@
 //!   credentials, clock skew, rate limits, an exchange refusing work, an
 //!   exchange failing mid-request, and unreadable responses each fail as
 //!   their own kind.
-//! - **Sending again**: a request is sent at most three times. What the
-//!   exchange proves it never processed is sent again, an order or a
-//!   cancel too: a pause it asks for of a minute or less is waited out
-//!   first, and work it refused, as too busy, goes again after a short
-//!   wait. A cancel that names its order by the client's ID alone is sent
+//! - **Sending again**: a request is sent at most three times. Work the
+//!   exchange refused as too busy, which proves it never processed it,
+//!   goes again after a short wait, an order or a cancel too. A pause it
+//!   asks for of a minute or less is waited out before a read or a cancel
+//!   goes again, but an order answered with one fails with that refusal
+//!   and is never sent again: what it was decided on may not outlast the
+//!   pause. A cancel that names its order by the client's ID alone is sent
 //!   once, since that ID may name a later order once this one closes. A
 //!   server error is never proof, whatever its code says: a read is sent
 //!   again after one, and after a lost connection, but an order or a

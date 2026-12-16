@@ -150,8 +150,9 @@ impl Check {
             }
             Self::RateLimited => "rate-limit and ban responses fail as `rate_limited`",
             Self::RateLimitBackoff => {
-                "a pause the exchange asks for is waited out and the request sent again, an order \
-                 too, and a ban refuses every request until it ends, sending none"
+                "a pause the exchange asks for is waited out and a read sent again, an order \
+                 answered with one fails and is never sent again, and a ban refuses every request \
+                 until it ends, sending none"
             }
             Self::Unavailable => {
                 "an exchange refusing work it did not start is sent the request again, an order \

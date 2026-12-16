@@ -1,14 +1,17 @@
 //! Whether a request that failed is sent again. A request Binance proves it
 //! did not process goes again, an order or a cancel included: after a
 //! refused timestamp (-1021), once the clock was read again, or else it
-//! fails with that refusal; after a 429, once the pause it asks for has
-//! passed, counted from the moment its headers arrived; and after a refusal
-//! that asks to be retried (-1001, -1008, -1016). Each proves it on a 4xx
-//! alone, Binance's refusal: on a 5xx it documents the outcome as unknown.
-//! A read is also sent again after a server error, an unknown-outcome code
-//! or a transport failure, since it changes nothing. An order or a cancel
-//! whose outcome is unknown never is: it may have been executed, and only
-//! looking it up can tell. Nor is a request its caller sends once
+//! fails with that refusal; and after a refusal that asks to be retried
+//! (-1001, -1008, -1016). Each proves it on a 4xx alone, Binance's refusal:
+//! on a 5xx it documents the outcome as unknown. After a 429, a read or a
+//! cancel goes again once the pause it asks for has passed, counted from
+//! the moment its headers arrived, but an order fails with that refusal, as
+//! it did before this transport: a pause of up to a minute can leave stale
+//! what its caller decided it on, such as a balance read before it. A read
+//! is also sent again after a server error, an unknown-outcome code or a
+//! transport failure, since it changes nothing. An order or a cancel whose
+//! outcome is unknown never is: it may have been executed, and only looking
+//! it up can tell. Nor is a request its caller sends once
 //! ([`super::Request::once`]): a cancel that names its order by client
 //! order ID alone, since Binance lets that ID name a later order once this
 //! one closes. No request goes more than [`MAX_SENDS`] times.
@@ -52,7 +55,9 @@ pub(super) fn decide(effect: Effect, failure: &Failure, sends: u32, resynced: bo
         .copied();
     match failure.error.kind() {
         ExchangeErrorKind::ClockSkew if !resynced => Next::Resync,
-        ExchangeErrorKind::RateLimited if failure.status == Some(StatusCode::TOO_MANY_REQUESTS) => {
+        ExchangeErrorKind::RateLimited
+            if failure.status == Some(StatusCode::TOO_MANY_REQUESTS) && effect != Effect::Order =>
+        {
             match failure.retry_after_ms {
                 Some(after_ms) if after_ms <= MAX_WAIT_MS.unsigned_abs() => {
                     Next::Resend { after_ms }
@@ -107,15 +112,16 @@ mod tests {
     }
 
     #[test]
-    fn a_429_is_waited_out_and_sent_again_for_any_request() {
+    fn a_429_is_waited_out_and_sent_again_for_a_read_or_a_cancel_and_never_for_an_order() {
         let limited = failure(ExchangeErrorKind::RateLimited, 429, Some(3_000));
-        for effect in ALL {
+        for effect in [Effect::Read, Effect::Cancel] {
             assert_eq!(
                 decide(effect, &limited, 1, false),
                 Next::Resend { after_ms: 3_000 },
                 "{effect:?}"
             );
         }
+        assert_eq!(decide(Effect::Order, &limited, 1, false), Next::Fail);
     }
 
     #[test]

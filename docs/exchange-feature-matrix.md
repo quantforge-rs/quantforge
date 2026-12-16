@@ -45,7 +45,7 @@ an exchange, see [adding-an-exchange.md](adding-an-exchange.md).
 | `errors.unauthorized`: credentials the exchange never issued fail as `unauthorized` | testnet | pass |
 | `errors.clock_skew`: a request outside the exchange's time window is sent once more after the clock is read again, and refused again fails as `clock_skew` | fixtures only | pass |
 | `errors.rate_limited`: rate-limit and ban responses fail as `rate_limited` | fixtures only | pass |
-| `errors.rate_limit_backoff`: a pause the exchange asks for is waited out and the request sent again, an order too, and a ban refuses every request until it ends, sending none | fixtures only | pass |
+| `errors.rate_limit_backoff`: a pause the exchange asks for is waited out and a read sent again, an order answered with one fails and is never sent again, and a ban refuses every request until it ends, sending none | fixtures only | pass |
 | `errors.unavailable`: an exchange refusing work it did not start is sent the request again, an order too, and refusing each time fails as `unavailable` | fixtures only | pass |
 | `errors.outcome_unknown`: an exchange failing mid-request fails as `outcome_unknown`, even when its code asks for a retry, and an order is never sent again, a read at most three times | fixtures only | pass |
 | `errors.malformed_response`: a response that cannot be read fails as `invalid_response` | fixtures only | pass |

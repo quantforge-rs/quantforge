@@ -62,18 +62,18 @@ pub(super) async fn rate_limited(ctx: &Ctx<'_>) -> Verdict {
 
 pub(super) async fn rate_limit_backoff(ctx: &Ctx<'_>) -> Verdict {
     let signed = ctx.signed()?;
-    // Each answered with a pause first: waited out, sent again, and taken.
+    // Answered with a pause first: waited out, sent again, and taken.
     fetch(ctx, Request::Klines, signed)
         .await
         .map_err(|err| ctx.unexpected("fetching klines once the pause asked for passed", err))?;
-    fetch(ctx, Request::Order, signed)
-        .await
-        .map_err(|err| ctx.unexpected("placing an order once the pause asked for passed", err))?;
-    // Banned: the ban's answer, then refusals the exchange never sees.
+    // An order answered with a pause fails with it, never sent again, since
+    // what it was decided on may not outlast the pause. Then banned: the
+    // ban's answer, then refusals the exchange never sees.
     expect_kinds(
         ctx,
         signed,
         &[
+            (Request::Order, "placing an order answered with a pause"),
             (Request::Klines, "fetching klines from a banned address"),
             (Request::Klines, "fetching klines while the ban lasts"),
             (Request::Order, "placing an order while the ban lasts"),
