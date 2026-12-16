@@ -73,7 +73,12 @@ matter most to a caller are `Unavailable`, a request the exchange refused
 before processing it and so safe to resend, and `OutcomeUnknown`, a request
 that may have taken effect, so an order is looked up before it is sent
 again. Where the exchange's documentation leaves doubt — a server error,
-say, even one whose code asks for a retry — report `OutcomeUnknown`.
+say, whatever its code says — report `OutcomeUnknown`. So too for an order
+or a cancel that no answer came back to, a timeout or a connection lost
+once it was sent: only one whose connection was never made is a `Transport`
+failure. A cancel that names its order by the client's ID alone goes once,
+even where the exchange proves it unprocessed: by the time it went again,
+that ID could name a later order.
 
 ## 3. Register it
 
@@ -94,7 +99,9 @@ outside its module names it either.
 Add the exchange's profile to `tests/conformance/profiles.rs`: its testnet
 URL, the market the checks trade (liquid on the testnet), the query
 parameters that change on every request, the headers that carry credentials
-or must be forwarded, and the response fields that identify the account. The
+or must be forwarded, the response headers a recording keeps, such as the
+pause a rate limit asks for, and the response fields that identify the
+account. The
 match there is exhaustive, so the harness does not compile without it.
 
 Record the fixtures from a live testnet run, with that testnet's keys:
@@ -111,12 +118,16 @@ the exchange's responses, writes nothing. `CONFORMANCE_CHECK=<id>` re-records
 a single check.
 
 The checks that run against fixtures only (`errors.clock_skew`,
-`errors.rate_limited`, `errors.unavailable`, `errors.outcome_unknown`,
-`errors.malformed_response`) script faults no testnet produces on demand.
-Write their fixtures by hand, from the error responses the exchange
-documents, with `"source": "authored"` and a `note` saying where the
-responses come from; the Binance ones in `tests/conformance/fixtures/binance/`
-are the template. A hand-written request names only its method and path.
+`errors.rate_limited`, `errors.rate_limit_backoff`, `errors.unavailable`,
+`errors.outcome_unknown`, `errors.malformed_response`) script faults no
+testnet produces on demand. Write their fixtures by hand, from the error
+responses the exchange documents, with `"source": "authored"` and a `note`
+saying where the responses come from; the Binance ones in
+`tests/conformance/fixtures/binance/` are the template. A hand-written
+request names only its method and path, and a response can carry
+`headers`, such as `retry-after`. A transcript holds every request the
+adapter sends, in order: each one it sends again, and each reading of its
+clock, such as Binance's before its first signed request.
 
 Before committing, make sure no fixture holds the keys, then refresh the
 matrix and review both diffs:

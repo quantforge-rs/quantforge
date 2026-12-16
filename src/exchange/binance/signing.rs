@@ -1,22 +1,55 @@
-//! HMAC-SHA256 query signing for Binance's signed endpoints. The functions
-//! here are pure — the caller supplies the secret and the timestamp — so the
-//! signature is reproducible and can be checked against fixed vectors.
+//! Binance Spot's signing sequence for its signed REST endpoints. The
+//! functions here are pure — the caller supplies the secret and the
+//! timestamp — so a signature is reproducible and can be checked against
+//! fixed vectors.
+//!
+//! Since 2026-01-15, Binance signs a request's payload as it is
+//! percent-encoded and refuses a signature computed over the raw values
+//! with -1022 (the Spot API changelog's entry of 2025-12-17). The sequence:
+//!
+//! 1. Each parameter is written `name=value`, in the order given, and the
+//!    pairs are joined with `&`; `recvWindow` then `timestamp` come last.
+//! 2. Each name and value is percent-encoded as RFC 3986 encodes a
+//!    component: the unreserved `A-Z a-z 0-9 - . _ ~` stay as they are, and
+//!    every other byte of the UTF-8 text becomes `%XX` in uppercase hex, a
+//!    space `%20` rather than `+`, so a value reads back the same whichever
+//!    way the exchange decodes `+`.
+//! 3. The signature is the hex HMAC-SHA256 of that encoded string under the
+//!    secret, appended last as `&signature=`.
+//!
+//! The encoded string is what goes on the wire, byte for byte: it is
+//! encoded once, here, and nothing re-encodes it or re-orders it after it
+//! is signed. `tests/fixtures/binance_signing_cases.json`, which
+//! `spikes/binance-signing/signing_cases.py` writes, holds this to
+//! Binance's own worked examples and to the cases they leave open.
 
 use hmac::{Hmac, Mac};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use sha2::Sha256;
-use url::form_urlencoded;
 
 use crate::{ExchangeError, TimestampMs};
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Form-encodes `params` in the order given.
-pub(super) fn encode_query(params: Vec<(&str, String)>) -> String {
-    let mut serializer = form_urlencoded::Serializer::new(String::new());
-    for (key, value) in params {
-        serializer.append_pair(key, &value);
+/// Every byte but RFC 3986's unreserved characters, which stay as they are.
+const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// `params` percent-encoded and joined in the order given.
+pub(super) fn encode_query(params: &[(&str, String)]) -> String {
+    let mut query = String::new();
+    for (name, value) in params {
+        if !query.is_empty() {
+            query.push('&');
+        }
+        query.extend(utf8_percent_encode(name, COMPONENT));
+        query.push('=');
+        query.extend(utf8_percent_encode(value, COMPONENT));
     }
-    serializer.finish()
+    query
 }
 
 /// The hex-encoded HMAC-SHA256 of `query` under `secret`.
@@ -30,23 +63,20 @@ pub(super) fn sign(secret: &str, query: &str) -> Result<String, ExchangeError> {
     Ok(hex::encode(mac.finalize().into_bytes()))
 }
 
-/// The complete query string for a signed endpoint.
-///
-/// `recvWindow` then `timestamp` are appended last, the signature is computed
-/// over the exact encoded string that goes on the wire, and `signature` is
-/// appended after it. Binance rejects any other order, and re-serializing the
-/// query after signing would invalidate the digest.
+/// The complete query string for a signed endpoint: `params`, then
+/// `recvWindow` and `timestamp`, encoded, then the signature over exactly
+/// that encoded string.
 pub(super) fn signed_query(
     secret: &str,
-    params: Vec<(&str, String)>,
+    params: &[(&str, String)],
     recv_window_ms: u64,
     timestamp_ms: TimestampMs,
 ) -> Result<String, ExchangeError> {
-    let mut params = params;
+    let mut params = params.to_vec();
     params.push(("recvWindow", recv_window_ms.to_string()));
     params.push(("timestamp", timestamp_ms.to_string()));
 
-    let query = encode_query(params);
+    let query = encode_query(&params);
     let signature = sign(secret, &query)?;
 
     Ok(format!("{query}&signature={signature}"))
@@ -55,22 +85,88 @@ pub(super) fn signed_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
 
-    // The worked example from Binance's own signed-endpoint documentation.
-    const DOC_SECRET: &str = "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j";
-    const DOC_QUERY: &str = "symbol=LTCBTC&side=BUY&type=LIMIT&timeInForce=GTC&quantity=1\
-                             &price=0.1&recvWindow=5000&timestamp=1499827319559";
-    const DOC_SIGNATURE: &str = "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71";
+    /// The cases an independent model wrote: Binance's worked examples, and
+    /// the encodings they leave open.
+    const CASES: &str = include_str!("../../../tests/fixtures/binance_signing_cases.json");
+
+    #[derive(Deserialize)]
+    struct Cases {
+        format: u32,
+        cases: Vec<Case>,
+    }
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        signer: String,
+        params: Vec<(String, String)>,
+        recv_window_ms: u64,
+        timestamp_ms: TimestampMs,
+        payload: String,
+        signature: String,
+    }
+
+    fn cases() -> Vec<Case> {
+        let cases: Cases = serde_json::from_str(CASES).expect("signing cases");
+        assert_eq!(cases.format, 1, "a signing case format this test reads");
+        cases.cases
+    }
 
     #[test]
-    fn encode_query_works() {
-        assert_eq!(
-            encode_query(vec![
-                ("symbol", "BTCUSDT".to_string()),
-                ("limit", "10".to_string())
-            ]),
-            "symbol=BTCUSDT&limit=10"
-        );
+    fn every_signing_case_is_reproduced_byte_for_byte() {
+        let cases = cases();
+        assert!(cases.len() >= 10, "found {} signing cases", cases.len());
+        for case in cases {
+            let params: Vec<(&str, String)> = case
+                .params
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.clone()))
+                .collect();
+            let query = signed_query(
+                &case.signer,
+                &params,
+                case.recv_window_ms,
+                case.timestamp_ms,
+            )
+            .expect("signed query");
+            assert_eq!(
+                query,
+                format!("{}&signature={}", case.payload, case.signature),
+                "{}",
+                case.name
+            );
+            assert_eq!(
+                sign(&case.signer, &case.payload).expect("signature"),
+                case.signature,
+                "{}",
+                case.name
+            );
+        }
+    }
+
+    // The documented examples are among the cases, under their documented
+    // signatures: the model cannot drift from Binance's own vectors.
+    #[test]
+    fn binances_worked_examples_are_among_the_cases() {
+        let cases = cases();
+        for (name, signature) in [
+            (
+                "binance_documented_ascii",
+                "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71",
+            ),
+            (
+                "binance_documented_unicode",
+                "e1353ec6b14d888f1164ae9af8228a3dbd508bc82eb867db8ab6046442f33ef3",
+            ),
+        ] {
+            let case = cases
+                .iter()
+                .find(|case| case.name == name)
+                .unwrap_or_else(|| panic!("{name} is missing"));
+            assert_eq!(case.signature, signature, "{name}");
+        }
     }
 
     // RFC 4231 HMAC-SHA256 test case 2: pins the primitive itself, independent
@@ -83,54 +179,24 @@ mod tests {
         );
     }
 
+    // Every ASCII character, one at a time: the unreserved ones as they
+    // are, every other one as its byte in uppercase hex, a space included.
     #[test]
-    fn sign_matches_the_binance_documented_example() {
-        assert_eq!(
-            sign(DOC_SECRET, DOC_QUERY).expect("signature"),
-            DOC_SIGNATURE
-        );
+    fn a_component_keeps_only_the_unreserved_characters() {
+        for byte in 0u8..0x80 {
+            let character = char::from(byte);
+            let encoded = encode_query(&[("v", character.to_string())]);
+            let value = encoded.strip_prefix("v=").expect("one pair");
+            if character.is_ascii_alphanumeric() || "-._~".contains(character) {
+                assert_eq!(value, character.to_string(), "{byte:#04x}");
+            } else {
+                assert_eq!(value, format!("%{byte:02X}"), "{byte:#04x}");
+            }
+        }
     }
 
-    // The whole contract in one assertion: parameter order preserved,
-    // recvWindow then timestamp appended last, signature appended after.
     #[test]
-    fn signed_query_reproduces_the_binance_documented_example() {
-        let query = signed_query(
-            DOC_SECRET,
-            vec![
-                ("symbol", "LTCBTC".to_string()),
-                ("side", "BUY".to_string()),
-                ("type", "LIMIT".to_string()),
-                ("timeInForce", "GTC".to_string()),
-                ("quantity", "1".to_string()),
-                ("price", "0.1".to_string()),
-            ],
-            5_000,
-            1_499_827_319_559,
-        )
-        .expect("signed query");
-
-        assert_eq!(query, format!("{DOC_QUERY}&signature={DOC_SIGNATURE}"));
-    }
-
-    // The digest must cover the percent-encoded bytes actually sent, not the
-    // raw parameter values: signing the decoded form would be rejected by the
-    // exchange for any value carrying a reserved character.
-    #[test]
-    fn signed_query_signs_the_encoded_string_it_sends() {
-        let query = signed_query(
-            DOC_SECRET,
-            vec![("newClientOrderId", "qf bot/1".to_string())],
-            5_000,
-            1,
-        )
-        .expect("signed query");
-
-        let (sent, signature) = query.rsplit_once("&signature=").expect("signature suffix");
-        assert_eq!(
-            sent,
-            "newClientOrderId=qf+bot%2F1&recvWindow=5000&timestamp=1"
-        );
-        assert_eq!(signature, sign(DOC_SECRET, sent).expect("signature"));
+    fn an_empty_query_encodes_to_nothing() {
+        assert_eq!(encode_query(&[]), "");
     }
 }

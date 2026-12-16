@@ -31,10 +31,15 @@
 //!   returns it as it stands, and a bar is closed once the exchange clock
 //!   passes its `close_time_ms`.
 //! - **The exchange clock**, [`crate::MarketDataConnector::server_time`],
-//!   reads UTC milliseconds and never runs backwards. Drift between it and
-//!   the local clock is not compensated: a request the exchange rejects for
-//!   its timestamp fails as [`crate::ExchangeErrorKind::ClockSkew`], so a
-//!   caller can resynchronize.
+//!   reads UTC milliseconds and never runs backwards. A connector reads it
+//!   before its first signed request and times every signed request by it,
+//!   so the local clock's drift does not matter. A request the exchange
+//!   still refuses for its timestamp is sent once more after the clock is
+//!   read again; refused again, or where the clock cannot be read again,
+//!   it fails as [`crate::ExchangeErrorKind::ClockSkew`]. Where the clock
+//!   cannot be read before a signed request, that request is timed by the
+//!   local clock, with a warning, and the next one reads the clock again;
+//!   a rate limit met reading it refuses the request unsent.
 //! - **Symbol rules** report positive limits, an exchange's "no limit" as
 //!   absent rather than zero, minimums no larger than maximums, a quantity
 //!   step and a price tick, and limits that leave a market order a quantity
@@ -53,8 +58,20 @@
 //!   shares: unknown symbols and orders, a short balance, rejected
 //!   credentials, clock skew, rate limits, an exchange refusing work, an
 //!   exchange failing mid-request, and unreadable responses each fail as
-//!   their own kind. A server error is never safe to resend, whatever its
-//!   code says: it fails as [`crate::ExchangeErrorKind::OutcomeUnknown`].
+//!   their own kind.
+//! - **Sending again**: a request is sent at most three times. Work the
+//!   exchange refused as too busy, which proves it never processed it,
+//!   goes again after a short wait, an order or a cancel too. A pause it
+//!   asks for of a minute or less is waited out before a read or a cancel
+//!   goes again, but an order answered with one fails with that refusal
+//!   and is never sent again: what it was decided on may not outlast the
+//!   pause. A cancel that names its order by the client's ID alone is sent
+//!   once, since that ID may name a later order once this one closes. A
+//!   server error is never proof, whatever its code says: a read is sent
+//!   again after one, and after a lost connection, but an order or a
+//!   cancel fails as [`crate::ExchangeErrorKind::OutcomeUnknown`] and is
+//!   never sent again. A ban refuses every request until it ends, without
+//!   sending it.
 //!
 //! Faults no live exchange can be made to produce on demand — clock skew,
 //! rate limits, outages, garbled responses — are checked against scripted
@@ -72,6 +89,7 @@
 mod check;
 mod clock;
 mod errors;
+mod faults;
 mod klines;
 mod matrix;
 mod orders;

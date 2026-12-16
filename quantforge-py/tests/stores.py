@@ -43,6 +43,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import urllib.parse
 
 CLI = "QUANTFORGE_PY_TEST_CLI"
@@ -339,10 +340,12 @@ class Exchange:
     """A Binance Spot that answers on this machine: `GET /api/v3/klines`
     with the klines it was given for a symbol and an interval, as the real
     one pages them, `GET /api/v3/exchangeInfo` with a symbol's trading
-    rules where it was made with `rules`, and, where it was made with an
-    `account`, the signed requests a live run and the commands beside it
-    send: `GET /api/v3/account`, `POST /api/v3/order` for a market order,
-    `GET /api/v3/openOrders` and `GET /api/v3/myTrades`. Nothing else.
+    rules where it was made with `rules`, `GET /api/v3/time` with this
+    machine's clock, which a client reads before its first signed request,
+    and, where it was made with an `account`, the signed requests a live
+    run and the commands beside it send: `GET /api/v3/account`,
+    `POST /api/v3/order` for a market order, `GET /api/v3/openOrders` and
+    `GET /api/v3/myTrades`. Nothing else.
 
     It shows every kline it has, unless `shows` says how many of a market's
     oldest it shows: an exchange in whose time the rest have not closed yet.
@@ -405,6 +408,9 @@ class Exchange:
                 url, asked = self.taken()
                 if url.path == "/api/v3/exchangeInfo" and exchange.rules:
                     self.answer(trading_rules(asked["symbol"]))
+                    return
+                if url.path == "/api/v3/time":
+                    self.answer({"serverTime": time.time_ns() // 1_000_000})
                     return
                 if url.path in exchange.SIGNED_READS and exchange.account is not None:
                     if self.own(url):

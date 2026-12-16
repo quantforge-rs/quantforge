@@ -1,0 +1,67 @@
+{
+  "check": "errors.rate_limit_backoff",
+  "exchange": "binance",
+  "source": "authored",
+  "note": "Binance's pauses as its Spot API documents them, with the Retry-After header it sends: a 429 for the request weight (-1003) and one for the order rate (-1015), each asking for a second: the connector waits out the first before sending the read again, and fails the order with the second, never sending it again; then a 418 banning the address for two minutes, after which the connector sends nothing more, so the ban's refusals never reach the exchange.",
+  "interactions": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/klines"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "retry-after": "1"
+        },
+        "json": {"code":-1003,"msg":"Too much request weight used; current limit is 6000 request weight per 1 MINUTE. Please use WebSocket Streams for live updates to avoid polling the API."}
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/klines"
+      },
+      "response": {
+        "status": 200,
+        "json": [[1792515120000,"82819.02000000","82840.01000000","82809.94000000","82840.01000000","0.07977000",1792515179999,"6606.44410250",45,"0.05189000","4297.62435130","0"]]
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/time"
+      },
+      "response": {
+        "status": 200,
+        "json": {"serverTime":1792515932851}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v3/order"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "retry-after": "1"
+        },
+        "json": {"code":-1015,"msg":"Too many new orders; current limit is 50 orders per 10 SECOND."}
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/klines"
+      },
+      "response": {
+        "status": 418,
+        "headers": {
+          "retry-after": "120"
+        },
+        "json": {"code":-1003,"msg":"Way too much request weight used; IP banned until 1792516052851. Please use WebSocket Streams for live updates to avoid bans."}
+      }
+    }
+  ]
+}

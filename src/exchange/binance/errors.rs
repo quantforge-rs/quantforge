@@ -12,17 +12,17 @@ use crate::ExchangeErrorKind;
 ///
 /// The status decides first when it is a rate limit, since Binance answers
 /// 429 and 418 before looking at the request; then a code Binance
-/// documents, except that a refusal it asks to be retried still reads as
-/// `OutcomeUnknown` on a server error, because Binance documents every 5xx
-/// as an unknown execution status; then the status class; anything left is
-/// `Other`.
+/// documents, on a 4xx, Binance's refusal, alone: on any other status the
+/// code reads as `OutcomeUnknown`, whatever it says, since Binance
+/// documents every 5xx as an unknown execution status and no other status
+/// refuses; then the status class; anything left is `Other`.
 pub(super) fn classify(status: StatusCode, code: Option<i64>, message: &str) -> ExchangeErrorKind {
     if status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 418 {
         return ExchangeErrorKind::RateLimited;
     }
     if let Some(kind) = code.and_then(|code| classify_code(code, message)) {
-        // Only safe to resend when no server error leaves the outcome open.
-        if kind == ExchangeErrorKind::Unavailable && status.is_server_error() {
+        // A code proves what Binance did only where the status refuses.
+        if !status.is_client_error() {
             return ExchangeErrorKind::OutcomeUnknown;
         }
         return kind;
@@ -228,10 +228,16 @@ mod tests {
     }
 
     // Binance documents every 5xx as an unknown execution status, so even a
-    // code asking for a retry cannot promise that nothing was done.
+    // code asking for a retry, or refusing the request's timestamp, cannot
+    // promise that nothing was done.
     #[test]
     fn a_server_error_is_never_safe_to_resend() {
-        for code in [-1001, -1008, -1016] {
+        for (code, refused) in [
+            (-1001, Unavailable),
+            (-1008, Unavailable),
+            (-1016, Unavailable),
+            (-1021, ClockSkew),
+        ] {
             for server_error in [500, 502, 503, 504] {
                 assert_eq!(
                     classify(status(server_error), Some(code), "Please try again."),
@@ -241,9 +247,54 @@ mod tests {
             }
             assert_eq!(
                 classify(status(400), Some(code), "Please try again."),
-                Unavailable,
+                refused,
                 "{code} at 400"
             );
+        }
+    }
+
+    // Only a 4xx is Binance's refusal: a final 3xx, a proxy's say, proves
+    // nothing either.
+    #[test]
+    fn a_redirect_is_never_safe_to_resend() {
+        for code in [-1001, -1008, -1016, -1021] {
+            for redirect in [300, 304, 307] {
+                assert_eq!(
+                    classify(status(redirect), Some(code), "Please try again."),
+                    OutcomeUnknown,
+                    "{code} at {redirect}"
+                );
+            }
+        }
+    }
+
+    // Not even a code that names a definite refusal, an unknown order or a
+    // short balance, proves on any status but a 4xx that nothing was done.
+    #[test]
+    fn a_definite_code_on_any_status_but_a_4xx_is_an_unknown_outcome() {
+        for (code, message, refused) in [
+            (-2011, "Unknown order sent.", UnknownOrder),
+            (-2013, "Order does not exist.", UnknownOrder),
+            (
+                -2010,
+                "Account has insufficient balance for requested action.",
+                InsufficientBalance,
+            ),
+            (-1013, "Filter failure: LOT_SIZE", RuleViolation),
+            (-1121, "Invalid symbol.", UnknownSymbol),
+        ] {
+            assert_eq!(
+                classify(status(400), Some(code), message),
+                refused,
+                "{code} at 400"
+            );
+            for other in [304, 307, 500, 503] {
+                assert_eq!(
+                    classify(status(other), Some(code), message),
+                    OutcomeUnknown,
+                    "{code} at {other}"
+                );
+            }
         }
     }
 

@@ -35,6 +35,22 @@ pub(crate) fn anchor_ms() -> i64 {
     now_ms / 60_000 * 60_000 - 10 * 60_000
 }
 
+/// Answers the next klines request with a server error each time it is
+/// sent: a read goes three times before its failure is the caller's.
+fn klines_fail_each_time(scenario: &mut Scenario) {
+    for _ in 0..3 {
+        scenario.enqueue(
+            "GET",
+            "/api/v3/klines",
+            CannedResponse::api_error(
+                503,
+                -1001,
+                "Internal error; unable to process your request.",
+            ),
+        );
+    }
+}
+
 /// A live run of a strategy that buys on the third bar it is handed, the
 /// first after the two of its warm-up, and sells on the fourth.
 fn trade_run_live(mock: &MockBinance, bed: &TestBed, run_id: &str, log_level: &str) -> Command {
@@ -260,15 +276,7 @@ fn a_live_run_that_fails_with_a_position_open_holds_it_and_says_so(bed: &TestBed
         "10000.00000000",
         "0.00001000",
     ));
-    scenario.enqueue(
-        "GET",
-        "/api/v3/klines",
-        CannedResponse::api_error(
-            503,
-            -1001,
-            "Internal error; unable to process your request.",
-        ),
-    );
+    klines_fail_each_time(&mut scenario);
     let mock = MockBinance::start(scenario);
 
     // Without colour, so that a field reads `name=value`.
@@ -415,15 +423,7 @@ fn a_dry_run_that_fails_with_a_position_open_warns_of_nothing_to_sell(bed: &Test
     ]);
     scenario.klines_page(vec![kline_row(anchor + 120_000, "110.00000000")]);
     scenario.klines_page(vec![]);
-    scenario.enqueue(
-        "GET",
-        "/api/v3/klines",
-        CannedResponse::api_error(
-            503,
-            -1001,
-            "Internal error; unable to process your request.",
-        ),
-    );
+    klines_fail_each_time(&mut scenario);
     let mock = MockBinance::start(scenario);
 
     let mut cmd = offline_cmd_with_log(bed, &mock, "warn");
@@ -464,15 +464,7 @@ fn a_dry_run_that_fails_with_a_position_open_warns_of_nothing_to_sell(bed: &Test
 fn a_live_run_that_fails_flat_warns_of_no_position(bed: &TestBed) {
     let mut scenario = Scenario::new();
     scenario.exchange_info(exchange_info_btcusdt());
-    scenario.enqueue(
-        "GET",
-        "/api/v3/klines",
-        CannedResponse::api_error(
-            503,
-            -1001,
-            "Internal error; unable to process your request.",
-        ),
-    );
+    klines_fail_each_time(&mut scenario);
     let mock = MockBinance::start(scenario);
 
     let output = trade_run_live(&mock, bed, "e2e-flat-1", "warn")
@@ -799,6 +791,88 @@ fn monitor_cancel_order_sends_a_delete_when_confirmed() {
     assert_eq!(cancel.api_key.as_deref(), Some(FAKE_API_KEY));
 }
 
+/// A cancel whose first send Binance refuses for its timestamp, which
+/// proves it unprocessed, and whose second send would be taken.
+fn cancel_refused_once_for_its_timestamp() -> MockBinance {
+    let mut scenario = Scenario::new();
+    scenario.enqueue(
+        "DELETE",
+        "/api/v3/order",
+        CannedResponse::api_error(
+            400,
+            -1021,
+            "Timestamp for this request is outside of the recvWindow.",
+        ),
+    );
+    scenario.order_cancel_response(order_query_response("SELL", 42, "0.00000000"));
+    MockBinance::start(scenario)
+}
+
+fn sent(mock: &MockBinance) -> Vec<String> {
+    mock.requests()
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.path))
+        .collect()
+}
+
+// Binance lets a client order ID name a later order once the first closes,
+// so a cancel that names its order by that ID alone goes once: sent again,
+// it could cancel that later order.
+#[test]
+fn a_cancel_by_client_order_id_alone_is_sent_once_though_binance_proves_it_unprocessed() {
+    let mock = cancel_refused_once_for_its_timestamp();
+    let bed = TestBed::new();
+
+    let mut cmd = offline_cmd(&bed, &mock);
+    cmd.args([
+        "monitor",
+        "cancel-order",
+        "--symbol",
+        "BTCUSDT",
+        "--client-order-id",
+        "my-order",
+        "--yes",
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("-1021"));
+
+    assert_eq!(sent(&mock), ["GET /api/v3/time", "DELETE /api/v3/order"]);
+    let cancel = &mock.requests()[1];
+    assert!(cancel.has_param("origClientOrderId", "my-order"));
+    assert!(!cancel.has_param_named("orderId"));
+}
+
+// The venue's order ID names one order for good, so a cancel that names it
+// is sent again once Binance's clock is read again.
+#[test]
+fn a_cancel_by_venue_order_id_is_sent_again_once_binances_clock_is_read_again() {
+    let mock = cancel_refused_once_for_its_timestamp();
+    let bed = TestBed::new();
+
+    let mut cmd = offline_cmd(&bed, &mock);
+    cmd.args([
+        "monitor",
+        "cancel-order",
+        "--symbol",
+        "BTCUSDT",
+        "--order-id",
+        "42",
+        "--yes",
+    ]);
+    cmd.assert().success();
+
+    assert_eq!(
+        sent(&mock),
+        [
+            "GET /api/v3/time",
+            "DELETE /api/v3/order",
+            "GET /api/v3/time",
+            "DELETE /api/v3/order",
+        ]
+    );
+}
+
 // The mock's under-scripting rail: an endpoint with no queued response
 // (other than klines) must answer with the loud unscripted marker so a
 // missing script line fails the test immediately instead of passing on a
@@ -856,10 +930,10 @@ async fn order_query_without_fills_parses_as_missing_fill_data() {
     assert!(order.average_price().is_some());
 }
 
-// No command reads the exchange clock yet, so this drives it from the
-// library, the way bindings will: through the registry, never the adapter.
-// Signed connectors share the client, so the credentials must still stay
-// off this public endpoint.
+// Commands read the exchange clock only before their first signed request,
+// so this drives a reading from the library, the way bindings will: through
+// the registry, never the adapter. Signed connectors share the client, so
+// the credentials must still stay off this public endpoint.
 #[tokio::test]
 async fn server_time_reads_the_exchange_clock_through_the_registry() {
     let mut scenario = Scenario::new();
@@ -1321,8 +1395,9 @@ fn trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request(bed:
 }
 
 // The positive control: the guard compares the normalized symbol and
-// ignores the interval, so the close goes on to its two lookups and, without
-// --yes, previews the sell.
+// ignores the interval, so the close goes on to its two lookups, the signed
+// one after a reading of the exchange's clock, and, without --yes, previews
+// the sell.
 fn trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval(bed: &TestBed) {
     let mut scenario = Scenario::new();
     scenario.exchange_info(exchange_info_btcusdt());
@@ -1353,7 +1428,10 @@ fn trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval(bed
         .into_iter()
         .map(|request| request.path)
         .collect();
-    assert_eq!(paths, ["/api/v3/exchangeInfo", "/api/v3/account"]);
+    assert_eq!(
+        paths,
+        ["/api/v3/exchangeInfo", "/api/v3/time", "/api/v3/account"]
+    );
 }
 
 // The close itself: the sell is journaled, the position goes flat, and the
@@ -1437,7 +1515,10 @@ fn trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it(bed: &T
         .into_iter()
         .map(|request| request.path)
         .collect();
-    assert_eq!(paths, ["/api/v3/exchangeInfo", "/api/v3/account"]);
+    assert_eq!(
+        paths,
+        ["/api/v3/exchangeInfo", "/api/v3/time", "/api/v3/account"]
+    );
     let state = bed
         .store()
         .load_run_state(CLOSE_RUN_ID)
@@ -1962,6 +2043,68 @@ fn data_sync_packs_each_closed_day_into_a_segment_once(bed: &TestBed) {
     assert_eq!(again.get("segments_built"), Some("0"));
 }
 
+// Three days of minutes are 4320 bars, more than one request returns: the
+// sync asks for them in pages of 1000, each from the bar after the page
+// before, and stores every bar once, as data validate counts them.
+fn data_sync_pages_a_multi_day_window_of_minutes_and_stores_each_bar_once(bed: &TestBed) {
+    const START: i64 = 1_704_067_200_000; // 2024-01-01T00:00:00Z
+    const BARS: i64 = 3 * 1_440;
+    let mut scenario = Scenario::new();
+    for first in (0..BARS).step_by(1_000) {
+        scenario.klines_page(
+            (first..BARS.min(first + 1_000))
+                .map(|minute| kline_row(START + minute * 60_000, "100.00000000"))
+                .collect(),
+        );
+    }
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = offline_cmd(bed, &mock);
+    cmd.args([
+        "data",
+        "sync",
+        "--symbol",
+        "BTCUSDT",
+        "--interval",
+        "1m",
+        "--start",
+        "2024-01-01T00:00:00Z",
+        "--end",
+        "2024-01-03T23:59:00Z",
+    ]);
+    let synced = CliOutput::from_assert(&cmd.assert().success());
+    assert_eq!(synced.get("written"), Some("4320"));
+    assert_eq!(synced.get("last_open_time"), Some("2024-01-03T23:59:00Z"));
+
+    let pages: Vec<RecordedRequest> = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/api/v3/klines")
+        .collect();
+    assert_eq!(pages.len(), 5, "{pages:?}");
+    for (page, request) in (0i64..).zip(&pages) {
+        let start = START + page * 1_000 * 60_000;
+        assert!(
+            request.has_param("startTime", &start.to_string()),
+            "{request:?}"
+        );
+        assert!(request.has_param("limit", "1000"), "{request:?}");
+    }
+
+    let mut cmd = cli_cmd(bed, "error");
+    cmd.args([
+        "data",
+        "validate",
+        "--symbol",
+        "BTCUSDT",
+        "--interval",
+        "1m",
+    ]);
+    let validated = CliOutput::from_assert(&cmd.assert().success());
+    assert_eq!(validated.get("candles"), Some("4320"));
+    assert_eq!(validated.get("issues"), Some("0"));
+}
+
 on_each_backend!(
     live_trade_run_completes_an_entry_exit_round_trip_fully_offline,
     live_entry_rejected_with_a_binance_error_body_fails_the_run,
@@ -1985,4 +2128,5 @@ on_each_backend!(
     a_report_with_no_run_named_shows_the_account_alone_and_says_how_to_name_one,
     trade_close_finds_a_run_by_its_strategys_entry_and_sells_what_it_holds,
     data_sync_packs_each_closed_day_into_a_segment_once,
+    data_sync_pages_a_multi_day_window_of_minutes_and_stores_each_bar_once,
 );

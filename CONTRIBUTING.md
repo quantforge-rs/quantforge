@@ -148,8 +148,9 @@ UPDATE_SNAPSHOTS=1 cargo test --test conformance
 ```
 
 The checks that script faults no testnet produces on demand — clock skew,
-rate limits, outages, garbled responses — run against hand-written fixtures
-only, and record mode leaves those alone.
+rate limits and the pauses and bans that follow them, outages, garbled
+responses — run against hand-written fixtures only, and record mode leaves
+those alone.
 
 ## Adding an exchange
 

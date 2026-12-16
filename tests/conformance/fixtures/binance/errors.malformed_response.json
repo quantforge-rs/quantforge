@@ -17,6 +17,16 @@
     {
       "request": {
         "method": "GET",
+        "path": "/api/v3/time"
+      },
+      "response": {
+        "status": 200,
+        "json": {"serverTime":1792515932851}
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "path": "/api/v3/account"
       },
       "response": {

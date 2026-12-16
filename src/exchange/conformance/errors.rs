@@ -1,14 +1,14 @@
-//! The error kinds: each refusal the contract names, provoked on the
-//! exchange where it can be, and scripted where it cannot.
+//! The error kinds the exchange can be made to produce: each refusal the
+//! contract names that a live exchange answers on demand. The ones it
+//! cannot be made to produce are scripted, in [`super::faults`].
 
 use rust_decimal::Decimal;
 
 use super::support::{Ctx, Fault, Verdict, client_order_id, ensure, free};
 use crate::exchange::{ApiCredentials, ConnectorConfig};
-use crate::ports::{ExchangeError, SignedConnectors};
 use crate::{
-    CancelOrderRequest, ExchangeErrorKind, ExchangeOrder, KlineRequest, MarketOrderRequest,
-    OrderQueryRequest, Side, Symbol,
+    CancelOrderRequest, ExchangeErrorKind, KlineRequest, MarketOrderRequest, OrderQueryRequest,
+    Side, Symbol,
 };
 
 /// A symbol no exchange lists.
@@ -17,9 +17,6 @@ const UNLISTED: &str = "QFNOSUCHSYMBOL";
 /// scanner mistakes them for real ones.
 const REJECTED_KEY: &str = "invalid";
 const REJECTED_SECRET: &str = "invalid";
-/// The quote amount of the orders the scripted faults answer, which no
-/// exchange ever sees.
-const SCRIPTED_QUOTE: Decimal = Decimal::TEN;
 
 pub(super) async fn insufficient_balance(ctx: &Ctx<'_>) -> Verdict {
     let signed = ctx.signed()?;
@@ -141,146 +138,8 @@ pub(super) async fn unauthorized(ctx: &Ctx<'_>) -> Verdict {
     Ok(None)
 }
 
-// The scripted faults. Each transcript answers the requests below, in this
-// order, with the fault the message names.
-
-pub(super) async fn clock_skew(ctx: &Ctx<'_>) -> Verdict {
-    let signed = ctx.signed()?;
-    for when in [
-        "outside the exchange's receive window",
-        "ahead of the exchange clock",
-    ] {
-        let result = signed.account.account_balances().await;
-        ctx.expect_kind(
-            &format!("a signed request timestamped {when}"),
-            result,
-            ExchangeErrorKind::ClockSkew,
-        )?;
-    }
-    Ok(None)
-}
-
-pub(super) async fn rate_limited(ctx: &Ctx<'_>) -> Verdict {
-    let signed = ctx.signed()?;
-    expect_kinds(
-        ctx,
-        signed,
-        &[
-            (
-                Request::Klines,
-                "fetching klines over the request-weight limit",
-            ),
-            (Request::Klines, "fetching klines from a banned address"),
-            (
-                Request::Balances,
-                "reading the balances past the firewall's limit",
-            ),
-            (Request::Order, "placing an order over the order-rate limit"),
-        ],
-        ExchangeErrorKind::RateLimited,
-    )
-    .await
-}
-
-pub(super) async fn unavailable(ctx: &Ctx<'_>) -> Verdict {
-    let signed = ctx.signed()?;
-    expect_kinds(
-        ctx,
-        signed,
-        &[
-            (
-                Request::Klines,
-                "fetching klines the exchange could not process",
-            ),
-            (
-                Request::Balances,
-                "reading the balances from an overloaded exchange",
-            ),
-        ],
-        ExchangeErrorKind::Unavailable,
-    )
-    .await
-}
-
-pub(super) async fn outcome_unknown(ctx: &Ctx<'_>) -> Verdict {
-    let signed = ctx.signed()?;
-    expect_kinds(
-        ctx,
-        signed,
-        &[
-            (
-                Request::Klines,
-                "fetching klines from an exchange failing mid-request",
-            ),
-            (Request::Order, "placing an order the exchange timed out on"),
-            (
-                Request::Balances,
-                "reading the balances when a server error carries a code asking for a retry",
-            ),
-        ],
-        ExchangeErrorKind::OutcomeUnknown,
-    )
-    .await
-}
-
-pub(super) async fn malformed_response(ctx: &Ctx<'_>) -> Verdict {
-    let signed = ctx.signed()?;
-    expect_kinds(
-        ctx,
-        signed,
-        &[
-            (Request::Klines, "reading klines of the wrong shape"),
-            (Request::Balances, "reading balances that are not JSON"),
-        ],
-        ExchangeErrorKind::InvalidResponse,
-    )
-    .await
-}
-
-/// A request a scripted fault answers.
-#[derive(Clone, Copy)]
-enum Request {
-    /// The latest candle.
-    Klines,
-    /// The account's balances.
-    Balances,
-    /// A market buy for [`SCRIPTED_QUOTE`].
-    Order,
-}
-
-/// Sends each request in turn, expecting each to fail as `kind`.
-async fn expect_kinds(
-    ctx: &Ctx<'_>,
-    signed: SignedConnectors<'_>,
-    requests: &[(Request, &str)],
-    kind: ExchangeErrorKind,
-) -> Verdict {
-    for &(request, what) in requests {
-        let result: Result<(), ExchangeError> = match request {
-            Request::Klines => ctx
-                .market_data
-                .fetch_klines(&KlineRequest {
-                    symbol: ctx.target.symbol.clone(),
-                    interval: ctx.target.interval,
-                    start_time_ms: None,
-                    end_time_ms: None,
-                    limit: Some(1),
-                })
-                .await
-                .map(drop),
-            Request::Balances => signed.account.account_balances().await.map(drop),
-            Request::Order => signed
-                .trading
-                .submit_market_order(&buy_for(ctx, SCRIPTED_QUOTE))
-                .await
-                .map(|_: ExchangeOrder| ()),
-        };
-        ctx.expect_kind(what, result, kind)?;
-    }
-    Ok(None)
-}
-
-fn buy_for(ctx: &Ctx<'_>, quote: Decimal) -> MarketOrderRequest {
+/// A market buy for `quote` of the quote asset.
+pub(super) fn buy_for(ctx: &Ctx<'_>, quote: Decimal) -> MarketOrderRequest {
     MarketOrderRequest {
         symbol: ctx.target.symbol.clone(),
         side: Side::Buy,
@@ -293,6 +152,7 @@ fn buy_for(ctx: &Ctx<'_>, quote: Decimal) -> MarketOrderRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::ExchangeError;
     use std::collections::HashSet;
 
     // Reports and failure messages name kinds by these; two kinds sharing

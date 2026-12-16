@@ -6,7 +6,7 @@ against the conformance suite in
 module docs state the contract. The results below replay each exchange's
 committed fixtures. The scheduled `conformance` workflow also runs the
 13 checks marked `testnet` live against each testnet every day; the
-5 marked `fixtures only` script faults no testnet produces on
+6 marked `fixtures only` script faults no testnet produces on
 demand, so they run against hand-written fixtures alone.
 
 This page is generated: refresh it with
@@ -43,17 +43,18 @@ an exchange, see [adding-an-exchange.md](adding-an-exchange.md).
 | `errors.unknown_symbol`: an unlisted symbol fails as `unknown_symbol` | testnet | pass |
 | `errors.unknown_order`: looking up or cancelling an order that never existed fails as `unknown_order` | testnet | pass |
 | `errors.unauthorized`: credentials the exchange never issued fail as `unauthorized` | testnet | pass |
-| `errors.clock_skew`: a request outside the exchange's time window fails as `clock_skew` | fixtures only | pass |
+| `errors.clock_skew`: a request outside the exchange's time window is sent once more after the clock is read again, and refused again fails as `clock_skew` | fixtures only | pass |
 | `errors.rate_limited`: rate-limit and ban responses fail as `rate_limited` | fixtures only | pass |
-| `errors.unavailable`: an exchange refusing work it did not start fails as `unavailable`, safe to retry | fixtures only | pass |
-| `errors.outcome_unknown`: an exchange failing mid-request fails as `outcome_unknown`, even when its code asks for a retry, so an order is looked up before it is sent again | fixtures only | pass |
+| `errors.rate_limit_backoff`: a pause the exchange asks for is waited out and a read sent again, an order answered with one fails and is never sent again, and a ban refuses every request until it ends, sending none | fixtures only | pass |
+| `errors.unavailable`: an exchange refusing work it did not start is sent the request again, an order too, and refusing each time fails as `unavailable` | fixtures only | pass |
+| `errors.outcome_unknown`: an exchange failing mid-request fails as `outcome_unknown`, even when its code asks for a retry, and an order is never sent again, a read at most three times | fixtures only | pass |
 | `errors.malformed_response`: a response that cannot be read fails as `invalid_response` | fixtures only | pass |
 
 ## Fixtures
 
 | Exchange | Recorded | Hand-written | Recorded from | Last recorded |
 | --- | --- | --- | --- | --- |
-| binance | 13 | 5 | `https://testnet.binance.vision/` | 2026-10-20 |
+| binance | 13 | 6 | `https://testnet.binance.vision/` | 2026-12-14 |
 
 A recorded fixture is the transcript of a passing live run against the
 testnet, replayed request for request. A hand-written one scripts a fault
@@ -66,6 +67,7 @@ checks run against fixtures only.
 - Applying the price tick to orders: the connectors place market orders
   only, so no order carries a price. The tick is checked against candle
   prices instead.
-- Compensating clock drift: a request outside the exchange's time window
-  fails as `clock_skew`, and resynchronizing is the caller's job.
+- The request-weight budget: a read that waits for the next minute once
+  the minute has used 90% of the exchange's weight. A transcript states no
+  weight, so the transport's own tests hold it.
 - Streams: no connector pushes candles or account updates yet.

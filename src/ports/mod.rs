@@ -19,13 +19,15 @@
 //! obtain connectors from the registry in [`crate::exchange`].
 //!
 //! The futures contract's connector ports, split by what each may do, are
-//! in [`futures`]; [`Clock`] is the time source automation is given.
+//! in [`futures`]; [`Clock`] is the time source automation is given, and
+//! [`KlinePages`] walks a window of candles a page at a time.
 
 pub mod futures;
 
 mod clock;
 mod execution;
 mod jobs;
+pub(crate) mod klines;
 mod policy;
 mod storage;
 mod transfer;
@@ -33,6 +35,7 @@ mod transfer;
 pub use clock::{Clock, SystemClock};
 pub use execution::ExecutionStore;
 pub use jobs::JobStore;
+pub use klines::KlinePages;
 pub use policy::PolicyStore;
 pub use storage::{
     CandleQuery, CandleStore, RunJournalStore, SegmentStore, StorageError, StorageErrorKind,
@@ -114,9 +117,10 @@ impl ExchangeError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ExchangeErrorKind {
-    /// No response arrived: connecting, TLS, or the transfer failed. Unless
-    /// the connection was never made, an order sent this way may still
-    /// have reached the exchange.
+    /// No response arrived: connecting, TLS, or the transfer failed. An
+    /// order or a cancel that may have reached the exchange is
+    /// [`Self::OutcomeUnknown`] instead, so one fails this way only where
+    /// its connection was never made.
     Transport,
     /// The exchange answered with something the connector could not read.
     InvalidResponse,
@@ -139,9 +143,10 @@ pub enum ExchangeErrorKind {
     /// only when the exchange guarantees nothing was done, so never for a
     /// server error.
     Unavailable,
-    /// The exchange failed while handling the request, which may still have
-    /// taken effect: look an order up before sending it again, or it may be
-    /// placed twice.
+    /// The exchange failed while handling the request, or no answer came
+    /// back to an order or a cancel that may have reached it: the request
+    /// may still have taken effect, so look an order up before sending it
+    /// again, or it may be placed twice.
     OutcomeUnknown,
     /// The exchange does not list the symbol.
     UnknownSymbol,

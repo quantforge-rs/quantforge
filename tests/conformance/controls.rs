@@ -76,7 +76,7 @@ fn control(check: Check) -> (Corruption, String) {
         Check::UnknownOrder => return rekind(UnknownOrder, Other),
         Check::Unauthorized => return rekind(Unauthorized, Other),
         Check::ClockSkew => return rekind(ClockSkew, Other),
-        Check::RateLimited => return rekind(RateLimited, Other),
+        Check::RateLimited | Check::RateLimitBackoff => return rekind(RateLimited, Other),
         Check::Unavailable => return rekind(Unavailable, Other),
         Check::OutcomeUnknown => return rekind(OutcomeUnknown, Other),
         Check::MalformedResponse => return rekind(InvalidResponse, Other),

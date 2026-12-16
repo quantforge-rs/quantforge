@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""An independent model of Binance Spot's REST request signing, as it stands
+since 2026-01-15.
+
+It writes the shared cases the Rust signer is held to:
+
+    python3 -I spikes/binance-signing/signing_cases.py --write tests/fixtures/binance_signing_cases.json
+
+The model shares no code with the Rust one. It knows the signing sequence of
+Binance's "SIGNED Endpoint security" section and of the Spot API changelog's
+entry of 2025-12-17, effective 2026-01-15 07:00 UTC: the parameters are
+written `name=value` and joined with `&`, in the order they are sent, with
+`recvWindow` and then `timestamp` last; each name and value is
+percent-encoded before the signature is computed, as RFC 3986 encodes a
+component (the unreserved `A-Z a-z 0-9 - . _ ~` left as they are, every other
+byte of the UTF-8 text written `%XX` in uppercase hex, a space `%20`); the
+signature is the hex HMAC-SHA-256 of that encoded string under the secret;
+and the request sends that string, then `&signature=` and the signature.
+
+Two cases are Binance's own worked examples, and the model checks itself
+against their documented signatures before it writes anything. The rest
+hold the encoder to what the examples leave open: spaces, reserved
+characters, the unreserved ones, a literal `%`, text of every UTF-8 length,
+the testnet's own Unicode symbol, and the order the parameters are given in.
+
+Standard library only. Run it with `python3 -I`, from the repository root.
+"""
+
+import argparse
+import hashlib
+import hmac
+import json
+import sys
+import urllib.parse
+
+FIXTURE_FORMAT = 1
+
+# The signing key of Binance's worked examples, published in its Spot API
+# documentation; not a key of any account.
+DOCUMENTED_SIGNER = "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j"
+# The model's own signing key: plain text, so that no secret scanner takes a
+# fixture for a credential.
+MODEL_SIGNER = "quantforge-signing-model"
+
+# The order of Binance's worked examples, before recvWindow and timestamp.
+DOCUMENTED_ORDER = [
+    ("side", "BUY"),
+    ("type", "LIMIT"),
+    ("timeInForce", "GTC"),
+    ("quantity", "1"),
+    ("price", "0.1"),
+]
+DOCUMENTED_RECV_WINDOW_MS = 5000
+DOCUMENTED_TIMESTAMP_MS = 1499827319559
+
+# Binance's documented signatures for its two examples, which the model must
+# reproduce before it writes a case.
+DOCUMENTED = {
+    "binance_documented_ascii": "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71",
+    "binance_documented_unicode": "e1353ec6b14d888f1164ae9af8228a3dbd508bc82eb867db8ab6046442f33ef3",
+}
+
+SOURCE_DOCS = (
+    "Binance Spot API docs, General REST API Information, SIGNED Endpoint Examples "
+    "for POST /api/v3/order, HMAC; read 2026-12-14"
+)
+SOURCE_MODEL = "this model, from the signing sequence above"
+
+
+def encode(text):
+    """`text` percent-encoded as an RFC 3986 component: Python's `quote`
+    with nothing marked safe leaves exactly the unreserved characters."""
+    return urllib.parse.quote(text, safe="", encoding="utf-8", errors="strict")
+
+
+def payload(params, recv_window_ms, timestamp_ms):
+    """The string a request signs and sends, before its signature."""
+    pairs = list(params) + [("recvWindow", str(recv_window_ms)), ("timestamp", str(timestamp_ms))]
+    return "&".join(encode(name) + "=" + encode(value) for name, value in pairs)
+
+
+def signature(signer, signed):
+    return hmac.new(signer.encode("utf-8"), signed.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def case(name, what, source, signer, params, recv_window_ms, timestamp_ms):
+    signed = payload(params, recv_window_ms, timestamp_ms)
+    return {
+        "name": name,
+        "what": what,
+        "source": source,
+        "signer": signer,
+        "params": [[key, value] for key, value in params],
+        "recv_window_ms": recv_window_ms,
+        "timestamp_ms": timestamp_ms,
+        "payload": signed,
+        "signature": signature(signer, signed),
+    }
+
+
+def cases():
+    documented = [
+        case(
+            "binance_documented_ascii",
+            "Binance's worked example, whose every value is ASCII and needs no encoding",
+            SOURCE_DOCS,
+            DOCUMENTED_SIGNER,
+            [("symbol", "LTCBTC")] + DOCUMENTED_ORDER,
+            DOCUMENTED_RECV_WINDOW_MS,
+            DOCUMENTED_TIMESTAMP_MS,
+        ),
+        case(
+            "binance_documented_unicode",
+            "Binance's worked example for a symbol of fullwidth digits, U+FF11 to U+FF16: "
+            "its UTF-8 bytes in uppercase hex",
+            SOURCE_DOCS,
+            DOCUMENTED_SIGNER,
+            [("symbol", "１２３４５６")] + DOCUMENTED_ORDER,
+            DOCUMENTED_RECV_WINDOW_MS,
+            DOCUMENTED_TIMESTAMP_MS,
+        ),
+    ]
+    for found in documented:
+        expected = DOCUMENTED[found["name"]]
+        if found["signature"] != expected:
+            sys.exit(
+                f"{found['name']}: the model signs {found['signature']}, but Binance documents "
+                f"{expected}; the model is wrong, so no case was written"
+            )
+
+    modelled = [
+        case(
+            "testnet_unicode_symbol",
+            "the Unicode symbol the Spot testnet lists for such tests (changelog, 2025-12-18): "
+            "Chinese characters and ASCII digits",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "这是测试币456")],
+            5000,
+            1765000000000,
+        ),
+        case(
+            "space",
+            "a space is %20, never +, so the value reads back the same however + is decoded",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "BTCUSDT"), ("newClientOrderId", "qf entry 1")],
+            5000,
+            1765000000001,
+        ),
+        case(
+            "reserved",
+            "every reserved character of RFC 3986, the delimiters of a query among them, is "
+            "encoded inside a value",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "BTCUSDT"), ("newClientOrderId", ":/?#[]@!$&'()*+,;=")],
+            5000,
+            1765000000002,
+        ),
+        case(
+            "unreserved",
+            "the unreserved characters stay as they are, ~ among them",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "BTCUSDT"), ("newClientOrderId", "AZaz09-._~")],
+            5000,
+            1765000000003,
+        ),
+        case(
+            "percent",
+            "a literal % is encoded as %25, so text that looks encoded is never decoded",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "BTCUSDT"), ("newClientOrderId", "%41%20")],
+            5000,
+            1765000000004,
+        ),
+        case(
+            "utf8_lengths",
+            "text of two, three and four UTF-8 bytes a character",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "BTCUSDT"), ("newClientOrderId", "é€\U0001f680")],
+            5000,
+            1765000000005,
+        ),
+        case(
+            "order",
+            "the parameters are written in the order they are given, never sorted",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("type", "MARKET"), ("symbol", "BTCUSDT"), ("side", "SELL"), ("quantity", "0.001")],
+            5000,
+            1765000000006,
+        ),
+        case(
+            "unicode_name",
+            "a name is encoded as a value is",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("sýmbol", "BTCUSDT")],
+            5000,
+            1765000000007,
+        ),
+    ]
+    return documented + modelled
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--write", metavar="PATH", help="write the cases to PATH")
+    arguments = parser.parse_args()
+    document = {
+        "format": FIXTURE_FORMAT,
+        "written_by": "spikes/binance-signing/signing_cases.py",
+        "note": (
+            "Binance Spot's signing sequence since 2026-01-15: each name and value "
+            "percent-encoded as an RFC 3986 component, joined in order with recvWindow and "
+            "timestamp last, and signed as that string. Regenerate with the script, never "
+            "from the Rust code."
+        ),
+        "cases": cases(),
+    }
+    text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+    if arguments.write:
+        with open(arguments.write, "w", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+    else:
+        sys.stdout.write(text)
+
+
+if __name__ == "__main__":
+    main()

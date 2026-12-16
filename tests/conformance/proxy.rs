@@ -4,6 +4,7 @@
 
 use quantforge::ExchangeId;
 use quantforge::exchange::{self, ConnectorConfig};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use url::Url;
@@ -30,23 +31,29 @@ struct Forwarding {
 impl Handle for Forwarding {
     async fn handle(&self, request: Captured) -> Answer {
         let observed = fixture::observe(&request, &self.profile);
-        let (status, body) = self.forward(&request).await;
-        // The connector gets the redacted body too, so a live run and its
-        // replay read the same bytes.
+        let (status, headers, body) = self.forward(&request).await;
+        // The connector gets the redacted body too, and only the headers
+        // kept, so a live run and its replay read the same answer.
         let body = fixture::redact(&body, self.profile.account_fields);
         self.recorded
             .lock()
             .expect("proxy transcript")
             .push(Interaction {
                 request: observed,
-                response: Response::recorded(status, body.clone()),
+                response: Response::recorded(status, headers.clone(), body.clone()),
             });
-        Answer { status, body }
+        Answer {
+            status,
+            headers,
+            body,
+        }
     }
 }
 
 impl Forwarding {
-    async fn forward(&self, request: &Captured) -> (u16, String) {
+    /// The upstream's status, the response headers the profile keeps, and
+    /// its body.
+    async fn forward(&self, request: &Captured) -> (u16, BTreeMap<String, String>, String) {
         // The path and query go upstream as sent: the signature covers
         // their exact bytes.
         let mut target = format!(
@@ -64,6 +71,7 @@ impl Forwarding {
         ) else {
             return (
                 502,
+                BTreeMap::new(),
                 "conformance proxy: an unforwardable request".to_string(),
             );
         };
@@ -79,12 +87,21 @@ impl Forwarding {
         match upstream.send().await {
             Ok(response) => {
                 let status = response.status().as_u16();
+                let headers = self
+                    .profile
+                    .kept_headers
+                    .iter()
+                    .filter_map(|name| {
+                        let value = response.headers().get(*name)?.to_str().ok()?;
+                        Some((name.to_string(), value.to_string()))
+                    })
+                    .collect();
                 match response.text().await {
-                    Ok(body) => (status, body),
-                    Err(err) => (502, upstream_failed(err)),
+                    Ok(body) => (status, headers, body),
+                    Err(err) => (502, BTreeMap::new(), upstream_failed(err)),
                 }
             }
-            Err(err) => (502, upstream_failed(err)),
+            Err(err) => (502, BTreeMap::new(), upstream_failed(err)),
         }
     }
 }

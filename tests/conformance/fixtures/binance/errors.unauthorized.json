@@ -2,9 +2,21 @@
   "check": "errors.unauthorized",
   "exchange": "binance",
   "source": "recorded",
-  "recorded_on": "2026-10-20",
+  "recorded_on": "2026-12-14",
   "recorded_from": "https://testnet.binance.vision/",
   "interactions": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/api/v3/time",
+        "query": [],
+        "credentials": false
+      },
+      "response": {
+        "status": 200,
+        "json": {"serverTime":1797218155470}
+      }
+    },
     {
       "request": {
         "method": "GET",

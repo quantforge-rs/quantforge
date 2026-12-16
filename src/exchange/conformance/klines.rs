@@ -4,7 +4,7 @@
 use rust_decimal::Decimal;
 
 use super::support::{Anchor, Ctx, Fault, Verdict, ensure, same_candles};
-use crate::{Candle, TimestampMs};
+use crate::{Candle, KlinePages, TimestampMs};
 
 /// Bars in the window most checks read.
 const WINDOW_BARS: i64 = 12;
@@ -120,30 +120,33 @@ pub(super) async fn kline_paging(ctx: &Ctx<'_>) -> Verdict {
     let whole = ctx.klines(Some(start), Some(end), None).await?;
     ctx.well_formed(&whole)?;
 
-    // Walked the way data sync walks a range.
+    // Walked as data sync walks a range: a page that does not advance ends
+    // the walk short of the whole.
+    let mut pages = KlinePages::new(
+        ctx.market_data,
+        ctx.target.symbol.clone(),
+        ctx.target.interval,
+        start,
+        end,
+        PAGE,
+    );
     let mut paged: Vec<Candle> = Vec::new();
-    let mut cursor = start;
-    let mut pages = 0;
-    while cursor <= end {
-        pages += 1;
+    let mut walked = 0;
+    while let Some(page) = pages
+        .next_page()
+        .await
+        .map_err(|err| ctx.unexpected("paging the klines", err))?
+    {
+        walked += 1;
         ensure!(
-            pages <= MAX_PAGES,
+            walked <= MAX_PAGES,
             "paging {start} to {end} did not finish within {MAX_PAGES} pages"
         );
-        let page = ctx.klines(Some(cursor), Some(end), Some(PAGE)).await?;
         ensure!(
             page.len() <= usize::from(PAGE),
             "a page of {PAGE} returned {} candles",
             page.len()
         );
-        let Some(last) = page.last() else { break };
-        let next = last.open_time_ms.saturating_add(ctx.step);
-        ensure!(
-            next > cursor,
-            "the page from {cursor} did not advance: its last candle opens at {}",
-            last.open_time_ms
-        );
-        cursor = next;
         paged.extend(page);
     }
     ensure!(
