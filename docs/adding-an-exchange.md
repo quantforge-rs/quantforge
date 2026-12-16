@@ -73,13 +73,12 @@ matter most to a caller are `Unavailable`, a request the exchange refused
 before processing it and so safe to resend, and `OutcomeUnknown`, a request
 that may have taken effect, so an order is looked up before it is sent
 again. Where the exchange's documentation leaves doubt — a server error,
-say, even one whose code asks for a retry or refuses the request's
-timestamp — report `OutcomeUnknown`. So too for an order or a cancel that
-no answer came back to, a timeout or a connection lost once it was sent:
-only one whose connection was never made is a `Transport` failure. A cancel
-that names its order by the client's ID alone goes once, even where the
-exchange proves it unprocessed: by the time it went again, that ID could
-name a later order.
+say, whatever its code says — report `OutcomeUnknown`. So too for an order
+or a cancel that no answer came back to, a timeout or a connection lost
+once it was sent: only one whose connection was never made is a `Transport`
+failure. A cancel that names its order by the client's ID alone goes once,
+even where the exchange proves it unprocessed: by the time it went again,
+that ID could name a later order.
 
 ## 3. Register it
 

@@ -299,7 +299,7 @@ src/
 │       ├── errors.rs           Binance error codes and HTTP statuses to ExchangeErrorKind
 │       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
-│       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read
+│       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read; no redirect followed
 │       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one
 │       │   ├── answer/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, the signature taken out
@@ -312,7 +312,7 @@ src/
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
-│       │       └── wire.rs     what is sent again, a lost answer, a clock that cannot be read, and what reaches the wire and the errors
+│       │       └── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
 │       ├── types.rs            wire DTOs, the shapes the REST API returns
 │       └── venue.rs            the connector implementations and declared capabilities
 ├── storage/                    persistence: one namespace per backend, the segment format, and opening one

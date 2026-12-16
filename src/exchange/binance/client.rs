@@ -47,7 +47,9 @@ impl BinanceSpotClient {
 
     /// Swaps in a caller-built HTTP client. One built with reqwest's
     /// `connection_verbose(true)` logs raw request bytes at trace level,
-    /// including the `X-MBX-APIKEY` header.
+    /// including the `X-MBX-APIKEY` header. It keeps its own redirect
+    /// policy, where the default client follows none: one that follows
+    /// redirects carries that header to whatever host a redirect names.
     pub fn with_http(mut self, http: reqwest::Client) -> Self {
         self.transport.set_http(http);
         self

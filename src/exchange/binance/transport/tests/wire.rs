@@ -151,6 +151,27 @@ async fn a_pause_or_a_ban_met_reading_the_clock_refuses_the_order_unsent() {
     }
 }
 
+// The base URL answers a signed request with a redirect to another host:
+// it is not followed, so the API key's header goes to the base URL's host
+// alone, and the request fails with the redirect's status.
+#[tokio::test]
+async fn a_redirect_is_never_followed_so_the_api_key_stays_with_the_base_url() {
+    let (elsewhere, other) = serve(Script::default()).await;
+    let redirect = Answer {
+        status: 307,
+        ..ok()
+    }
+    .with("location", &format!("{elsewhere}api/v3/account"));
+    let (transport, server, _) = start(vec![("GET", "/api/v3/account", redirect)]).await;
+    let error = transport
+        .send(read("api/v3/account"))
+        .await
+        .expect_err("not followed");
+    assert!(error.to_string().contains("307"), "{error}");
+    assert_eq!(paths(&server), ["GET /api/v3/time", "GET /api/v3/account"]);
+    assert!(seen(&other).is_empty());
+}
+
 /// A transport that sends to `url`, giving up on an answer after 200 ms,
 /// and whose clock was read from a scripted server, so that a signed
 /// request goes straight to `url`.

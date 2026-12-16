@@ -50,7 +50,9 @@ use crate::{ExchangeError, ExchangeErrorKind, TimestampMs};
 pub(super) struct Transport {
     product: &'static Product,
     base_url: Url,
-    http: reqwest::Client,
+    /// The HTTP client, or why it could not be built, which fails every
+    /// request unsent.
+    http: Result<reqwest::Client, Arc<reqwest::Error>>,
     credentials: Option<ApiCredentials>,
     recv_window_ms: u64,
     shared: Arc<Mutex<Shared>>,
@@ -76,8 +78,13 @@ impl Transport {
             product,
             base_url,
             // reqwest honors the HTTP(S)_PROXY/ALL_PROXY/NO_PROXY convention;
-            // nothing else in the environment reaches the client.
-            http: reqwest::Client::new(),
+            // nothing else in the environment reaches the client. It follows
+            // no redirect, since reqwest would carry the API key's header to
+            // another host: the key goes to the base URL's host or nowhere.
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(Arc::new),
             credentials: None,
             recv_window_ms: 5_000,
             shared: Arc::new(Mutex::new(Shared {
@@ -103,7 +110,7 @@ impl Transport {
     }
 
     pub(super) fn set_http(&mut self, http: reqwest::Client) {
-        self.http = http;
+        self.http = Ok(http);
     }
 
     pub(super) fn set_recv_window_ms(&mut self, recv_window_ms: u64) {
@@ -291,7 +298,12 @@ impl Transport {
             path = url.path(),
             "sending a binance request"
         );
-        let mut builder = self.http.request(method, url);
+        let http = self.http.as_ref().map_err(|err| Failure {
+            error: ExchangeError::transport(Arc::clone(err)),
+            status: None,
+            retry_after_ms: None,
+        })?;
+        let mut builder = http.request(method, url);
         if let Some(credentials) = credentials {
             builder = builder.header("X-MBX-APIKEY", &credentials.api_key);
         }
