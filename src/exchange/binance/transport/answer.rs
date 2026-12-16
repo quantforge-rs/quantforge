@@ -20,12 +20,14 @@ use super::clock::Now;
 use crate::{ExchangeError, ExchangeErrorKind, TimestampMs, ms_to_rfc3339};
 
 /// A failed send: its error, the status Binance answered with, if it did,
-/// and the pause it asked for.
+/// the pause it asked for, and the moment its answer's headers arrived, by
+/// the steady clock, where an answer came.
 #[derive(Debug)]
 pub(super) struct Failure {
     pub(super) error: ExchangeError,
     pub(super) status: Option<StatusCode>,
     pub(super) retry_after_ms: Option<u64>,
+    pub(super) answered_ms: Option<i64>,
 }
 
 impl Failure {
@@ -53,7 +55,22 @@ impl Failure {
             error,
             status: None,
             retry_after_ms: None,
+            answered_ms: None,
         }
+    }
+
+    /// What is left at steady time `steady_ms` of a wait of `after_ms`
+    /// before the request goes again. A 429's pause runs from the moment its
+    /// headers arrived, as the budget holds it, however long its body took;
+    /// any other wait runs from now.
+    pub(super) fn wait_left(&self, after_ms: u64, steady_ms: i64) -> u64 {
+        let waited_ms = match (self.status, self.answered_ms) {
+            (Some(StatusCode::TOO_MANY_REQUESTS), Some(answered_ms)) => {
+                steady_ms.saturating_sub(answered_ms)
+            }
+            _ => 0,
+        };
+        after_ms.saturating_sub(u64::try_from(waited_ms).unwrap_or(0))
     }
 }
 
@@ -139,6 +156,7 @@ pub(super) fn read(
             },
             status: Some(status),
             retry_after_ms: None,
+            answered_ms: Some(now.steady_ms),
         });
         return Answer {
             used_weight,
@@ -192,6 +210,7 @@ pub(super) fn read(
             error: ExchangeError::api(kind, code, message),
             status: Some(status),
             retry_after_ms,
+            answered_ms: Some(now.steady_ms),
         }),
     }
 }

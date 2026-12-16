@@ -35,11 +35,11 @@
 //!   before its first signed request and times every signed request by it,
 //!   so the local clock's drift does not matter. A request the exchange
 //!   still refuses for its timestamp is sent once more after the clock is
-//!   read again, and refused again fails as
-//!   [`crate::ExchangeErrorKind::ClockSkew`]. Where the clock cannot be
-//!   read, a signed request is timed by the local clock, with a warning,
-//!   and the next one reads the clock again; a rate limit met reading it
-//!   refuses the request unsent.
+//!   read again; refused again, or where the clock cannot be read again,
+//!   it fails as [`crate::ExchangeErrorKind::ClockSkew`]. Where the clock
+//!   cannot be read before a signed request, that request is timed by the
+//!   local clock, with a warning, and the next one reads the clock again;
+//!   a rate limit met reading it refuses the request unsent.
 //! - **Symbol rules** report positive limits, an exchange's "no limit" as
 //!   absent rather than zero, minimums no larger than maximums, a quantity
 //!   step and a price tick, and limits that leave a market order a quantity

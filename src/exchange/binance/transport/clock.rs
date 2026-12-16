@@ -1,14 +1,15 @@
 //! Binance's clock as this process knows it: the offset of the exchange's
 //! time from the local clock. The transport reads it from the product's
-//! time endpoint before the first signed request, again after Binance
-//! refuses a request's timestamp (-1021), and whenever a caller asks for
-//! the server time; every signed request is then timed by it. Where that
-//! first reading fails, for any cause but a rate limit, which refuses the
-//! request, the request is timed by the local clock, and the next signed
-//! request reads the clock again. The local clock, the steady clock that
-//! times pauses and bans, and the timer the transport waits on are a
-//! [`Pause`]; a moment read by the steady clock and by the exchange's is a
-//! [`Now`].
+//! time endpoint, as `read_clock` below does, before the first signed
+//! request, again after Binance refuses a request's timestamp (-1021), and
+//! whenever a caller asks for the server time; every signed request is then
+//! timed by it. Where that first reading fails, for any cause but a rate
+//! limit, which refuses the request, the request is timed by the local
+//! clock, and the next signed request reads the clock again; where the
+//! reading after a -1021 fails, the request fails with that refusal. The
+//! local clock, the steady clock that times pauses and bans, and the timer
+//! the transport waits on are a [`Pause`]; a moment read by the steady
+//! clock and by the exchange's is a [`Now`].
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -16,7 +17,9 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use tracing::warn;
 
-use crate::{TimestampMs, now_utc_ms};
+use super::super::types::BinanceServerTime;
+use super::{Effect, Transport};
+use crate::{ExchangeError, TimestampMs, now_utc_ms};
 
 /// Where the transport reads the time and waits: the system's clocks and
 /// tokio's timer, or a test's own. `now_ms` is the local clock, which the
@@ -134,6 +137,31 @@ impl ServerClock {
             exchange_ms: self.exchange_ms(local_ms),
             synced: self.is_read(),
         }
+    }
+}
+
+impl Transport {
+    /// Reads the exchange's clock, records the offset every signed request
+    /// is then timed by, and returns the exchange's time. A clock read is
+    /// held back by a pause or a ban, never by the weight budget: an order
+    /// may be waiting on it.
+    pub(in super::super) async fn read_clock(&self) -> Result<TimestampMs, ExchangeError> {
+        self.wait_turn(Effect::Read, false).await?;
+        let url = self.join(self.product.time_path)?;
+        let sent_ms = self.pause.now_ms();
+        let raw = self
+            .send_once(Effect::Read, &url, "", None)
+            .await
+            .map_err(|failure| failure.error)?;
+        let received_ms = self.pause.now_ms();
+        let time: BinanceServerTime =
+            serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
+                message: format!("failed to decode time response: {err}"),
+            })?;
+        self.shared()
+            .clock
+            .record(time.server_time, sent_ms, received_ms);
+        Ok(time.server_time)
     }
 }
 

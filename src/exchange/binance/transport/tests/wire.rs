@@ -151,6 +151,43 @@ async fn a_pause_or_a_ban_met_reading_the_clock_refuses_the_order_unsent() {
     }
 }
 
+// Binance refuses an order's timestamp, which proves it unprocessed, and
+// its clock then answers a 500: the order fails with that refusal, never
+// with the clock's failure, which would leave its outcome in doubt, and it
+// is not sent again.
+#[tokio::test]
+async fn a_refused_timestamp_is_the_error_where_the_clock_cannot_be_read_again() {
+    let (transport, server, _) = start(vec![
+        (
+            "POST",
+            "/api/v3/order",
+            Answer::error(
+                400,
+                -1021,
+                "Timestamp for this request was 1000ms ahead of the server's time.",
+            ),
+        ),
+        (
+            "GET",
+            "/api/v3/time",
+            Answer::json(json!({ "serverTime": SERVER_MS })),
+        ),
+        (
+            "GET",
+            "/api/v3/time",
+            Answer::error(500, -1000, "An unknown error occurred."),
+        ),
+    ])
+    .await;
+    let error = transport.send(order()).await.expect_err("refused");
+    assert_eq!(error.kind(), ExchangeErrorKind::ClockSkew);
+    assert!(error.to_string().contains("1000ms ahead"), "{error}");
+    assert_eq!(
+        paths(&server),
+        ["GET /api/v3/time", "POST /api/v3/order", "GET /api/v3/time"]
+    );
+}
+
 // The base URL answers a signed request with a redirect to another host:
 // it is not followed, so the API key's header goes to the base URL's host
 // alone, and the request fails with the redirect's status.

@@ -126,6 +126,42 @@ fn a_429_holds_back_every_request_or_for_the_order_count_new_orders_alone() {
     assert_eq!(answer.limit, None);
 }
 
+// A 429 asks for 7 seconds, and its body takes 5 of them to arrive: the
+// request it answered waits the 2 left, as the budget holds every other.
+// Any other wait, a backoff or one after no answer, runs from now.
+#[test]
+fn a_429s_pause_is_left_from_its_headers_and_any_other_wait_from_now() {
+    let paused = read(
+        status(429),
+        &headers(&[("Retry-After", "7")]),
+        r#"{"code":-1003,"msg":"Too many requests."}"#.to_string(),
+        WEIGHT,
+        at(NOW),
+    )
+    .result
+    .expect_err("a pause");
+    assert_eq!(paused.wait_left(7_000, NOW), 7_000);
+    assert_eq!(paused.wait_left(7_000, NOW + 5_000), 2_000);
+    assert_eq!(paused.wait_left(7_000, NOW + 9_000), 0);
+    let refused = read(
+        status(400),
+        &HeaderMap::new(),
+        r#"{"code":-1008,"msg":"Server is currently overloaded."}"#.to_string(),
+        WEIGHT,
+        at(NOW),
+    )
+    .result
+    .expect_err("a refusal");
+    assert_eq!(refused.wait_left(500, NOW + 5_000), 500);
+    let unanswered = Failure {
+        error: ExchangeError::transport(std::io::Error::other("reset")),
+        status: None,
+        retry_after_ms: None,
+        answered_ms: None,
+    };
+    assert_eq!(unanswered.wait_left(500, NOW + 5_000), 500);
+}
+
 #[test]
 fn a_418_bans_until_its_retry_after_else_its_message_else_two_minutes() {
     let message = "Way too much request weight used; IP banned until 1800000200000. \

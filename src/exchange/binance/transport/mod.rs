@@ -41,10 +41,9 @@ use self::clock::{Now, Pause, ServerClock, SystemPause};
 pub(super) use self::request::{Effect, Product, Request, Signing};
 use self::retry::Next;
 use super::signing;
-use super::types::BinanceServerTime;
 use crate::exchange::ApiCredentials;
 use crate::model::KeyFingerprint;
-use crate::{ExchangeError, ExchangeErrorKind, TimestampMs};
+use crate::{ExchangeError, ExchangeErrorKind};
 
 #[derive(Clone, Debug)]
 pub(super) struct Transport {
@@ -196,9 +195,21 @@ impl Transport {
                          and sending the request again"
                     );
                     resynced = true;
-                    self.read_clock().await?;
+                    // Binance's refusal proves the request unprocessed, so it
+                    // stands where the clock cannot be read again.
+                    if let Err(err) = self.read_clock().await {
+                        warn!(
+                            product = self.product.name,
+                            method = %method,
+                            path = request.path,
+                            "binance's clock could not be read again, so the request fails \
+                             with binance's refusal of its timestamp: {err}"
+                        );
+                        return Err(failure.error);
+                    }
                 }
                 Next::Resend { after_ms } => {
+                    let after_ms = failure.wait_left(after_ms, self.pause.steady_ms());
                     warn!(
                         product = self.product.name,
                         method = %method,
@@ -212,29 +223,6 @@ impl Transport {
                 }
             }
         }
-    }
-
-    /// Reads the exchange's clock, records the offset every signed request
-    /// is then timed by, and returns the exchange's time. A clock read is
-    /// held back by a pause or a ban, never by the weight budget: an order
-    /// may be waiting on it.
-    pub(super) async fn read_clock(&self) -> Result<TimestampMs, ExchangeError> {
-        self.wait_turn(Effect::Read, false).await?;
-        let url = self.join(self.product.time_path)?;
-        let sent_ms = self.pause.now_ms();
-        let raw = self
-            .send_once(Effect::Read, &url, "", None)
-            .await
-            .map_err(|failure| failure.error)?;
-        let received_ms = self.pause.now_ms();
-        let time: BinanceServerTime =
-            serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
-                message: format!("failed to decode time response: {err}"),
-            })?;
-        self.shared()
-            .clock
-            .record(time.server_time, sent_ms, received_ms);
-        Ok(time.server_time)
     }
 
     /// Waits until the budget lets a request that does `effect` go, or
@@ -302,6 +290,7 @@ impl Transport {
             error: ExchangeError::transport(Arc::clone(err)),
             status: None,
             retry_after_ms: None,
+            answered_ms: None,
         })?;
         let mut builder = http.request(method, url);
         if let Some(credentials) = credentials {

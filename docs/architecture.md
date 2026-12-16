@@ -300,13 +300,13 @@ src/
 │       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
 │       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read; no redirect followed
-│       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one
+│       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one; what is left of a wait
 │       │   ├── answer/         its unit tests, beside it for the line budget
-│       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, the signature taken out
+│       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, what is left of a 429's pause, the signature taken out
 │       │   ├── budget.rs       WeightBudget: reads wait at 90% of a minute's weight; pauses and bans by the steady clock; an API key's pause of new orders
 │       │   ├── budget/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    the read share, a weight's minute by the latest clock reading, a pause of a minute and a longer one, a ban, an account's pause of orders
-│       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock
+│       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock; the read of Binance's clock
 │       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again
 │       │   ├── retry.rs        what is sent again: proven unprocessed, or a read; at most three sends
 │       │   └── tests/          the transport against a scripted server, on a paused clock
