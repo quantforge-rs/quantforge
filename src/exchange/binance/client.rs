@@ -45,6 +45,12 @@ impl BinanceSpotClient {
         is_production_binance_url(self.transport.base_url())
     }
 
+    /// The REST endpoint this client sends to, from which the stream of its
+    /// market data is found ([`super::ws::stream_base`]).
+    pub(super) fn base_url(&self) -> &Url {
+        self.transport.base_url()
+    }
+
     /// Swaps in a caller-built HTTP client. One built with reqwest's
     /// `connection_verbose(true)` logs raw request bytes at trace level,
     /// including the `X-MBX-APIKEY` header. It keeps its own redirect

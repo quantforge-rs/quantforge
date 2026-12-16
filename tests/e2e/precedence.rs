@@ -15,6 +15,12 @@
 //! runs end at a server that is not QuantForge, which records the token
 //! each run sent.
 //!
+//! `--transport` follows that order as well: its flag goes after `data
+//! sync`, and its variable is read only when the flag is absent. Its runs
+//! sync from the stand-in of `streams`, which records every connection to
+//! its stream, and end after two iterations: a sync by the stream connects
+//! after its first pass, and one over the pages never does.
+//!
 //! The renamed `--binance-base-url` and `QF_BINANCE_BASE_URL` are refused
 //! here too, from either source.
 //!
@@ -32,10 +38,12 @@
 use crate::harness::{TestBed, unpinned_cmd};
 use crate::serve::{Served, get};
 use crate::stand_in;
+use crate::streams::StandIn;
 use assert_cmd::Command;
 use predicates::prelude::*;
-use quantforge::exchange;
+use quantforge::{exchange, ms_to_rfc3339, now_utc_ms};
 use std::ffi::OsString;
+use std::time::Duration;
 
 const DATA_VALIDATE: [&str; 6] = [
     "data",
@@ -833,6 +841,18 @@ fn an_exported_but_empty_variable_never_falls_back_to_the_default() {
         !bed.db_path().exists(),
         "an empty QF_JOB_PYTHON created a database"
     );
+
+    // An empty transport is none, and never the default's pages.
+    let bed = TestBed::new();
+    let mut cmd = transport_cmd(&bed, UNROUTABLE_URL);
+    cmd.env("QF_TRANSPORT", "");
+    cmd.assert().code(2).stderr(predicate::str::contains(
+        "a value is required for '--transport <TRANSPORT>'",
+    ));
+    assert!(
+        !bed.db_path().exists(),
+        "an empty QF_TRANSPORT created a database"
+    );
 }
 
 /// The `Authorization` header of the one request a `--remote` run sends to
@@ -944,6 +964,69 @@ fn remote_token_flag_beats_its_variable_and_an_empty_one_sends_none() {
             authorization.as_deref(),
             sent,
             "flag {flag:?}, variable {variable:?}"
+        );
+    }
+}
+
+// --transport: a sync by the stream connects to it, which the stand-in of
+// `streams` records; a sync over the pages connects to nothing.
+
+/// Every setting but `--transport` pinned: a sync from `base_url` of the
+/// seconds from five ago, ended after two iterations, which a sync by the
+/// stream spends on its first pass and on the pass after it connects.
+fn transport_cmd(bed: &TestBed, base_url: &str) -> Command {
+    let mut cmd = unpinned_cmd(bed);
+    cmd.args(["--log-level", "error", "--base-url", base_url, "--db"])
+        .arg(bed.db_path())
+        .args(["data", "sync", "--symbol", "BTCUSDT", "--interval", "1s"])
+        .args(["--start", &ms_to_rfc3339(now_utc_ms() - 5_000)])
+        .args(["--max-loops", "2", "--poll-secs", "1"]);
+    cmd
+}
+
+#[test]
+fn transport_flag_beats_qf_transport_and_qf_transport_beats_the_default() {
+    for (flag, variable, streamed) in [
+        (None, None, false),
+        (None, Some("ws"), true),
+        (None, Some("rest"), false),
+        (Some("rest"), Some("ws"), false),
+        (Some("ws"), Some("rest"), true),
+        // Read only where the flag is absent, the variable is not checked
+        // beside it either.
+        (Some("rest"), Some("nonsense"), false),
+    ] {
+        let stand_in = StandIn::pushing();
+        let bed = TestBed::new();
+        let mut cmd = transport_cmd(&bed, &stand_in.url);
+        if let Some(variable) = variable {
+            cmd.env("QF_TRANSPORT", variable);
+        }
+        if let Some(flag) = flag {
+            cmd.args(["--transport", flag]);
+        }
+        cmd.timeout(Duration::from_secs(60)).assert().success();
+        assert_eq!(
+            !stand_in.upgrades().is_empty(),
+            streamed,
+            "flag {flag:?}, variable {variable:?}"
+        );
+    }
+
+    // Without its flag, a value the flag would refuse fails the command
+    // before anything is created: only the wire form names a transport.
+    for variable in ["nonsense", "WS"] {
+        let bed = TestBed::new();
+        let mut cmd = transport_cmd(&bed, UNROUTABLE_URL);
+        cmd.env("QF_TRANSPORT", variable);
+        cmd.assert()
+            .code(2)
+            .stderr(predicate::str::contains(format!(
+                "invalid value '{variable}' for '--transport <TRANSPORT>'"
+            )));
+        assert!(
+            !bed.db_path().exists(),
+            "QF_TRANSPORT={variable} created a database"
         );
     }
 }

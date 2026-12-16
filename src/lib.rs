@@ -210,10 +210,11 @@ pub use model::{
 /// `ExchangeError`.
 pub use ports::{
     AccountConnector, CandleQuery, CandleStore, ExchangeCapabilities, ExchangeConnector,
-    ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages, MarketDataCapabilities,
-    MarketDataConnector, OrderCapabilities, PolicyStore, RunJournalStore, SegmentStore,
-    SignedConnectors, StorageError, StorageErrorKind, StoreControl, StreamCapabilities,
-    TradingConnector, TransferBegun, TransferSnapshot, TransferSource, TransferTarget,
+    ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages, KlineStream,
+    MarketDataCapabilities, MarketDataConnector, OrderCapabilities, PolicyStore, RunJournalStore,
+    SegmentStore, SignedConnectors, StorageError, StorageErrorKind, StoreControl,
+    StreamCapabilities, TradingConnector, TransferBegun, TransferSnapshot, TransferSource,
+    TransferTarget,
 };
 
 /// What building an exchange's connectors takes and returns. The registry
@@ -253,7 +254,7 @@ pub use engine::ENGINE_VERSION;
 pub use engine::EngineError;
 pub use engine::Interrupts;
 pub use engine::backtest::{BacktestConfig, BacktestEngine, BacktestResult, EquityPoint};
-pub use engine::data_sync::{DataSyncConfig, DataSyncEngine, DataSyncSummary};
+pub use engine::data_sync::{DataSyncConfig, DataSyncEngine, DataSyncSummary, SyncTransport};
 pub use engine::live::{FillJournal, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 pub use engine::transfer::{
     CopyStart, DEFAULT_BATCH_ROWS, Difference, DifferenceKind, Digest, ScopeReport, TableCopy,

@@ -13,7 +13,7 @@ use postgres_bridge_spike::store::PgCandleStore;
 use quantforge::{
     Candle, CandleQuery, CandleStore, DataSyncConfig, DataSyncEngine, ExchangeCapabilities,
     ExchangeConnector, ExchangeError, ExchangeId, KlineRequest, MarketCoverage,
-    MarketDataConnector, SqliteStore, Symbol, SymbolRules, TimestampMs,
+    MarketDataConnector, SqliteStore, Symbol, SymbolRules, SyncTransport, TimestampMs,
 };
 
 use common::{Observer, T, candle, market, texts, tricky_candles, unique};
@@ -190,6 +190,7 @@ async fn poll(store: &dyn CandleStore) -> usize {
             follow: false,
             poll_interval: Duration::from_millis(10),
             max_loops: Some(3),
+            transport: SyncTransport::Rest,
         })
         .await
         .expect("the poll loop")

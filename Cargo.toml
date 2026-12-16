@@ -63,8 +63,9 @@ async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 clap = { version = "4", features = ["derive", "env"] }
 deadpool-postgres = { version = "0.14", optional = true }
-# Reads the WebSocket stream of a remote job's log; in the lock already.
-futures-util = { version = "0.3", default-features = false }
+# Reads WebSocket streams, a remote job's log and an exchange's candles, and
+# closes them; in the lock already, with the sink tokio-tungstenite enables.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 hex = "0.4"
 hmac = "0.12"
 percent-encoding = "2"
@@ -84,9 +85,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal
 tokio-postgres = { version = "0.7", optional = true }
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"], optional = true }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
-# The client of a remote job's log stream: the tungstenite axum's ws feature
-# already brings, so no package joins the lock for it.
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+# The client of a remote job's log stream, and of an exchange's candle
+# stream: the tungstenite axum's ws feature already brings, over the rustls,
+# ring and webpki roots reqwest's rustls-tls uses. Only webpki-roots 0.26, a
+# shim over the 1.x in the lock, joins it.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
@@ -109,9 +112,6 @@ seccompiler = "0.5"
 
 [dev-dependencies]
 assert_cmd = "2"
-# Reads and writes a WebSocket stream in the log stream's tests; in the
-# lock already.
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -119,7 +119,9 @@ predicates = "3"
 # raw_value keeps a recorded response body byte for byte in a fixture.
 serde_json = { version = "1", features = ["raw_value"] }
 tempfile = "3"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync"] }
+# test-util: the data sync's stream tests wait out its reconnects on a paused
+# clock.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "test-util"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 
 [profile.release]

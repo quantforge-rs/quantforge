@@ -11,8 +11,9 @@ Options:
       --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --follow                 When --end is set, keep polling until that end boundary is reached
       --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
-      --poll-secs <POLL_SECS>  [default: 5]
+      --transport <TRANSPORT>  How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes [env: QF_TRANSPORT=] [default: rest] [possible values: rest, ws]
       --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
+      --poll-secs <POLL_SECS>  [default: 5]
       --max-loops <MAX_LOOPS>  
   -h, --help                   Print help
 

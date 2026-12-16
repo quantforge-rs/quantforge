@@ -1,5 +1,6 @@
-//! Binance wire DTOs: the exact shapes the REST API returns. Field names are
-//! camelCase on the wire and always bridged with `#[serde(rename)]`; the
+//! Binance wire DTOs: the exact shapes the REST API returns, and the frames
+//! of its market streams. Field names are camelCase on the wire, single
+//! letters on a stream, and always bridged with `#[serde(rename)]`; the
 //! mapping onto domain types lives in [`super::convert`].
 
 use serde::{Deserialize, Serialize};
@@ -113,4 +114,54 @@ pub(super) struct BinanceKlineRow(
 pub(super) struct BinanceServerTime {
     #[serde(rename = "serverTime")]
     pub(super) server_time: i64,
+}
+
+/// A frame of a combined stream: the stream it belongs to, and that
+/// stream's own event.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceStreamFrame {
+    pub(super) stream: String,
+    pub(super) data: Value,
+}
+
+/// What every event on a stream says first: what kind of event it is.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceStreamEvent {
+    #[serde(rename = "e")]
+    pub(super) event_type: String,
+}
+
+/// A `kline` event: the candle of `<symbol>@kline_<interval>` as it stands.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceKlineEvent {
+    #[serde(rename = "s")]
+    pub(super) symbol: String,
+    #[serde(rename = "k")]
+    pub(super) kline: BinanceStreamKline,
+}
+
+/// A candle on the kline stream, `x` saying whether it has closed. The
+/// fields the klines page also carries are read; the rest are left.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceStreamKline {
+    #[serde(rename = "t")]
+    pub(super) open_time: i64,
+    #[serde(rename = "T")]
+    pub(super) close_time: i64,
+    #[serde(rename = "i")]
+    pub(super) interval: String,
+    #[serde(rename = "o")]
+    pub(super) open: String,
+    #[serde(rename = "c")]
+    pub(super) close: String,
+    #[serde(rename = "h")]
+    pub(super) high: String,
+    #[serde(rename = "l")]
+    pub(super) low: String,
+    #[serde(rename = "v")]
+    pub(super) volume: String,
+    #[serde(rename = "n")]
+    pub(super) trades: u64,
+    #[serde(rename = "x")]
+    pub(super) closed: bool,
 }

@@ -14,9 +14,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 
 use crate::ports::{
-    Clock, ExchangeCapabilities, ExchangeConnector, ExchangeError, MarketDataConnector, SystemClock,
+    Clock, ExchangeCapabilities, ExchangeConnector, ExchangeError, KlineStream,
+    MarketDataConnector, SystemClock,
 };
-use crate::{Candle, ExchangeId, KlineRequest, Symbol, SymbolRules, TimestampMs};
+use crate::{Candle, ExchangeId, Interval, KlineRequest, Symbol, SymbolRules, TimestampMs};
 
 /// How long a symbol's rules are kept before they are read again.
 /// Exchanges change a market's rules rarely, and announce it ahead; a live
@@ -184,6 +185,14 @@ impl MarketDataConnector for RulesCache {
     async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
         self.inner.server_time().await
     }
+
+    async fn stream_klines(
+        &self,
+        symbol: &Symbol,
+        interval: Interval,
+    ) -> Result<Box<dyn KlineStream>, ExchangeError> {
+        self.inner.stream_klines(symbol, interval).await
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +296,25 @@ mod tests {
         async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
             self.other_reads.fetch_add(1, Ordering::SeqCst);
             Ok(42)
+        }
+
+        async fn stream_klines(
+            &self,
+            _: &Symbol,
+            _: Interval,
+        ) -> Result<Box<dyn KlineStream>, ExchangeError> {
+            self.other_reads.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Ended))
+        }
+    }
+
+    /// A stream whose connection ends at once.
+    struct Ended;
+
+    #[async_trait]
+    impl KlineStream for Ended {
+        async fn next_closed(&mut self) -> Result<Option<Candle>, ExchangeError> {
+            Ok(None)
         }
     }
 
@@ -483,7 +511,13 @@ mod tests {
         assert_eq!(cache.capabilities(), ExchangeCapabilities::default());
         assert_eq!(cache.server_time().await.expect("time"), 42);
         assert_eq!(cache.server_time().await.expect("time"), 42);
-        assert_eq!(exchange.other_reads.load(Ordering::SeqCst), 2);
+        // The exchange's own stream, not the refusal of one that has none.
+        let mut stream = cache
+            .stream_klines(&btc(), Interval::M1)
+            .await
+            .expect("the exchange's stream");
+        assert!(stream.next_closed().await.expect("ended").is_none());
+        assert_eq!(exchange.other_reads.load(Ordering::SeqCst), 3);
         assert_eq!(exchange.rule_reads(), 0);
     }
 }

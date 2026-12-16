@@ -1,11 +1,12 @@
-//! Binance Spot REST adapter. The work is split across private sibling
-//! modules — `transport` sends every request, by Binance's clock, within
-//! its request weight, and again only where that is safe; `client` names
-//! the Spot product it sends for; `venue` implements the [`crate::ports`]
-//! connector traits on top of it; `signing` percent-encodes a query and
-//! signs it with HMAC-SHA256; `errors` classifies Binance's error codes;
-//! and `types` and `convert` hold the wire DTOs and their mapping onto
-//! domain types. Only [`BinanceSpotClient`] leaves this namespace; the
+//! Binance Spot adapter, over its REST API and its market streams. The work
+//! is split across private sibling modules — `transport` sends every
+//! request, by Binance's clock, within its request weight, and again only
+//! where that is safe; `client` names the Spot product it sends for;
+//! `venue` implements the [`crate::ports`] connector traits on top of it;
+//! `ws` reads a market's candles from its kline stream; `signing`
+//! percent-encodes a query and signs it with HMAC-SHA256; `errors`
+//! classifies Binance's error codes; and `types` and `convert` hold the
+//! wire DTOs and their mapping onto domain types. Only [`BinanceSpotClient`] leaves this namespace; the
 //! registry reaches the rest through its `REGISTRATION` entry.
 //!
 //! # Sources
@@ -22,6 +23,15 @@
 //!   minutes to 3 days; and a 5xx, whose execution status is unknown;
 //! - the [error codes](https://developers.binance.com/docs/binance-spot-api-docs/errors),
 //!   last modified 2026-12-11.
+//!
+//! And, read on 2026-12-16, [WebSocket Streams](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams),
+//! last modified 2026-12-16: the stream hosts, the testnet's at
+//! `wss://stream.testnet.binance.vision`; the combined stream's
+//! `{"stream":…,"data":…}` frame; a connection that lasts 24 hours at most;
+//! a ping every 20 seconds, and a disconnection where no pong comes within
+//! a minute; the `serverShutdown` event that comes before a connection is
+//! ended; 300 connections every 5 minutes for each IP; and the kline
+//! stream's payload, whose `x` says whether its candle has closed.
 
 mod client;
 mod convert;
@@ -30,6 +40,7 @@ mod signing;
 mod transport;
 mod types;
 mod venue;
+mod ws;
 
 pub use client::BinanceSpotClient;
 

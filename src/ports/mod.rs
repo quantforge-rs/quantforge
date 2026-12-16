@@ -19,8 +19,9 @@
 //! obtain connectors from the registry in [`crate::exchange`].
 //!
 //! The futures contract's connector ports, split by what each may do, are
-//! in [`futures`]; [`Clock`] is the time source automation is given, and
-//! [`KlinePages`] walks a window of candles a page at a time.
+//! in [`futures`]; [`Clock`] is the time source automation is given,
+//! [`KlinePages`] walks a window of candles a page at a time, and a
+//! [`KlineStream`] brings the candles an exchange pushes as each closes.
 
 pub mod futures;
 
@@ -30,6 +31,7 @@ mod jobs;
 pub(crate) mod klines;
 mod policy;
 mod storage;
+mod stream;
 mod transfer;
 
 pub use clock::{Clock, SystemClock};
@@ -41,6 +43,7 @@ pub use storage::{
     CandleQuery, CandleStore, RunJournalStore, SegmentStore, StorageError, StorageErrorKind,
     StoreControl,
 };
+pub use stream::KlineStream;
 pub use transfer::{TransferBegun, TransferSnapshot, TransferSource, TransferTarget};
 
 use async_trait::async_trait;
@@ -49,7 +52,7 @@ use std::fmt;
 use thiserror::Error;
 
 use crate::model::{
-    AccountTrade, AssetBalance, CancelOrderRequest, Candle, ExchangeId, ExchangeOrder,
+    AccountTrade, AssetBalance, CancelOrderRequest, Candle, ExchangeId, ExchangeOrder, Interval,
     KlineRequest, MarketOrderRequest, ModelError, OrderQueryRequest, Symbol, SymbolRules,
     TimestampMs,
 };
@@ -248,13 +251,15 @@ pub struct MarketDataCapabilities {
     pub server_time: bool,
 }
 
-/// Pushed updates, as opposed to polling. No connector streams yet.
+/// Pushed updates, as opposed to polling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StreamCapabilities {
-    /// Candle updates pushed as they form.
+    /// Candles pushed as each one closes:
+    /// [`MarketDataConnector::stream_klines`].
     pub klines: bool,
-    /// Account and order updates pushed as they happen.
+    /// Account and order updates pushed as they happen. No connector pushes
+    /// them yet.
     pub user_data: bool,
 }
 
@@ -289,6 +294,25 @@ pub trait MarketDataConnector: ExchangeConnector {
     }
 
     async fn server_time(&self) -> Result<TimestampMs, ExchangeError>;
+
+    /// `symbol`'s `interval` candles as the exchange pushes each one that
+    /// closes, over a connection opened now ([`KlineStream`]), where
+    /// [`StreamCapabilities::klines`] says the exchange pushes them. A
+    /// connector whose exchange does not refuses it as an invalid request,
+    /// which is what this method does unless a connector says otherwise.
+    async fn stream_klines(
+        &self,
+        symbol: &Symbol,
+        interval: Interval,
+    ) -> Result<Box<dyn KlineStream>, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!(
+                "{} pushes no candles, so {symbol} {interval} cannot be followed by a stream: \
+                 poll its pages instead",
+                self.exchange_id()
+            ),
+        })
+    }
 }
 
 /// Placing, cancelling, and looking up orders. Needs credentials.

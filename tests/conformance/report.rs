@@ -85,7 +85,10 @@ const NOT_COVERED: &str = "
 - The request-weight budget: a read that waits for the next minute once
   the minute has used 90% of the exchange's weight. A transcript states no
   weight, so the transport's own tests hold it.
-- Streams: no connector pushes candles or account updates yet.
+- The candle stream: a transcript of requests holds no WebSocket
+  connection, so the connector's own tests hold its stream to a local
+  server, and `data sync --transport ws` is held to the rows a sync over
+  the pages stores. No connector pushes account updates yet.
 ";
 
 /// The feature matrix doc.
