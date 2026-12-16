@@ -38,7 +38,10 @@ connector implementations. One type, or several, implements:
 - `ExchangeConnector`: the `ExchangeId`, the capabilities, and whether the
   endpoint trades real funds (`is_production`, which the order checks and
   the live CLI's `(PRODUCTION)` marker rely on);
-- `MarketDataConnector`: klines, symbol rules, and the exchange clock;
+- `MarketDataConnector`: klines, symbol rules, and the exchange clock, and,
+  where the exchange pushes candles and declares `streams.klines`, a
+  `KlineStream` of one market's candles as they close (`stream_klines`),
+  which `data sync --transport ws` follows;
 - `TradingConnector`: market orders, cancels, lookups, and open orders;
 - `AccountConnector`: balances and the account's trades.
 

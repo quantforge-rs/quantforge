@@ -49,6 +49,11 @@
 //! run` on PostgreSQL crashing under it, on the server the tests may
 //! restart.
 //!
+//! [`streams`] follows a market with `data sync --transport ws` against a
+//! stand-in that serves the klines pages and the kline stream on one
+//! loopback port: a lost network, a daily cut and a shutdown waited out,
+//! and every candle stored once, as a sync over the pages stores it.
+//!
 //! `interrupts` stops `trade run`, `data sync`, `monitor watch` and `trade
 //! close` with Ctrl-C or SIGTERM outside a sleep, sent as the mock serves
 //! one of their requests. Unix only, as no signal asks a process to stop on
@@ -106,6 +111,7 @@ mod server;
 mod snapshot;
 mod stand_in;
 mod storage;
+mod streams;
 mod testnet;
 #[allow(dead_code, reason = "the storage tests use the rest of it")]
 #[path = "../storage/transfer/fixture.rs"]

@@ -201,6 +201,9 @@ cargo run -- data sync --symbol BTCUSDT --interval 1m \
 cargo run -- data sync --symbol BTCUSDT --interval 1m \
   --start 2026-11-01T00:00:00Z --end 2027-01-01T00:00:00Z --follow
 
+# follow by the candle stream, each candle as it closes, not by the pages
+cargo run -- data sync --symbol BTCUSDT --interval 1m --transport ws
+
 # hourly candles of another market, in the same database
 cargo run -- data sync --symbol ETHUSDT --interval 1h \
   --start 2026-10-01T00:00:00Z --end 2026-11-01T00:00:00Z
@@ -221,6 +224,12 @@ cargo run -- data validate --symbol BTCUSDT --interval 1m \
   runs until Ctrl-C.
 - Only settled candles are stored: a candle is written a second after it
   closes, so every stored candle is final.
+- A sync that follows reads the pages again every `--poll-secs`, 5 by
+  default. With `--transport ws`, or `QF_TRANSPORT=ws` exported, it takes
+  each candle from the exchange's stream as it closes instead, which counts
+  as settled, fills from the pages whatever the stream did not bring, and
+  connects again by itself:
+  [configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#following-a-market-by-its-stream).
 - `written` counts the candles sent to the store, so repeating a sync
   reports them again and changes nothing.
 - Each pass packs closed windows, such as one UTC day of `1m` candles, into

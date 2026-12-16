@@ -77,8 +77,8 @@ enum Streamed {
 impl RemoteClient {
     /// Follows `job`'s log from the line after `after` until the job has
     /// ended and its last line was handed to `on`. Over `http` it takes the
-    /// WebSocket stream; over `https`, which this build's stream does not
-    /// speak, and wherever the stream fails, it reads pages.
+    /// WebSocket stream; over `https`, and wherever the stream fails, it
+    /// reads pages.
     pub async fn follow(
         &self,
         job: &JobId,

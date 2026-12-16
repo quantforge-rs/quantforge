@@ -33,6 +33,7 @@ fn quantforge() -> Command {
         "QF_POSTGRES_POOL_SIZE",
         "QF_POSTGRES_CONNECT_TIMEOUT_SECS",
         "QF_REMOTE_TOKEN",
+        "QF_TRANSPORT",
     ] {
         cmd.env_remove(variable);
     }

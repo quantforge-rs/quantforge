@@ -1,6 +1,6 @@
 //! The connector implementations on top of the [`super::client`] transport:
 //! `ExchangeConnector` (identity, capabilities, endpoint),
-//! `MarketDataConnector` (klines, symbol rules, server time),
+//! `MarketDataConnector` (klines, their stream, symbol rules, server time),
 //! `TradingConnector` (orders), and `AccountConnector` (balances and trades).
 
 use async_trait::async_trait;
@@ -12,19 +12,20 @@ use super::transport::Effect;
 use super::types::{
     BinanceAccountResponse, BinanceAccountTrade, BinanceExchangeInfoResponse, BinanceKlineRow,
 };
+use super::ws;
 use crate::ports::{
-    AccountConnector, ExchangeCapabilities, ExchangeConnector, MarketDataCapabilities,
+    AccountConnector, ExchangeCapabilities, ExchangeConnector, KlineStream, MarketDataCapabilities,
     MarketDataConnector, OrderCapabilities, StreamCapabilities, TradingConnector,
 };
 use crate::{
     AccountTrade, AssetBalance, CancelOrderRequest, Candle, ExchangeError, ExchangeId,
-    ExchangeOrder, KlineRequest, MarketOrderRequest, OrderQueryRequest, Side, Symbol, SymbolRules,
-    TimestampMs, VenueOrderId, VenueTradeId,
+    ExchangeOrder, Interval, KlineRequest, MarketOrderRequest, OrderQueryRequest, Side, Symbol,
+    SymbolRules, TimestampMs, VenueOrderId, VenueTradeId,
 };
 
 /// What Binance Spot supports through this adapter: market orders sized
-/// either way, client order ids, and the REST market data. Streams come
-/// later.
+/// either way, client order ids, the REST market data, and the candles of
+/// its kline streams ([`ws`]). The account's own updates are not streamed.
 const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
     orders: OrderCapabilities {
         market_by_base_quantity: true,
@@ -37,7 +38,7 @@ const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
         server_time: true,
     },
     streams: StreamCapabilities {
-        klines: false,
+        klines: true,
         user_data: false,
     },
 };
@@ -132,6 +133,15 @@ impl MarketDataConnector for BinanceSpotClient {
     // Every reading also times the signed requests after it.
     async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
         self.read_clock().await
+    }
+
+    async fn stream_klines(
+        &self,
+        symbol: &Symbol,
+        interval: Interval,
+    ) -> Result<Box<dyn KlineStream>, ExchangeError> {
+        let stream = ws::open(self.base_url(), symbol, interval, ws::Limits::BINANCE).await?;
+        Ok(Box::new(stream))
     }
 }
 
@@ -337,7 +347,7 @@ mod tests {
                     server_time: true,
                 },
                 streams: StreamCapabilities {
-                    klines: false,
+                    klines: true,
                     user_data: false,
                 },
             }

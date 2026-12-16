@@ -9,7 +9,7 @@ use quantforge::{
     Candle, CandleQuery, CandleStore, DataSyncConfig, DataSyncEngine, ExchangeCapabilities,
     ExchangeConnector, ExchangeError, ExchangeId, Interrupts, Interval, KlineRequest,
     MarketDataConnector, MarketId, SegmentPlan, SegmentStore, SqliteStore, Symbol, SymbolRules,
-    TimestampMs, now_utc_ms,
+    SyncTransport, TimestampMs, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use tempfile::TempDir;
@@ -135,6 +135,7 @@ fn config(start: i64, end: Option<i64>) -> DataSyncConfig {
         follow: false,
         poll_interval: Duration::from_millis(1),
         max_loops: Some(1),
+        transport: SyncTransport::Rest,
     }
 }
 

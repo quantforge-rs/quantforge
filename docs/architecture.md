@@ -269,6 +269,7 @@ src/
 ├── ports/                      the seams: connector and storage traits, capabilities, error kinds
 │   ├── mod.rs                  Spot connector traits, their capabilities and errors; re-exports the storage ports
 │   ├── klines.rs               KlinePages: a window of candles walked page by page, each candle once
+│   ├── stream.rs               KlineStream: a market's candles pushed as they close, over a connection that ends
 │   ├── clock.rs                Clock, the injected time source, and SystemClock
 │   ├── storage.rs              CandleStore, SegmentStore, RunJournalStore, StoreControl, StorageError
 │   ├── jobs.rs                 JobStore: a server's bundles, jobs and their results, each move of a job one guarded change
@@ -292,7 +293,7 @@ src/
 │   │   ├── errors.rs           the error kinds a live exchange can be made to answer with
 │   │   ├── faults.rs           the scripted faults: clock skew, rate limits, pauses and bans, outages, garbled answers
 │   │   └── matrix.rs           the feature matrix: capabilities beside the results
-│   └── binance/                Binance Spot REST adapter
+│   └── binance/                Binance Spot adapter: its REST API and its candle stream
 │       ├── mod.rs              module root and Binance's registry entry
 │       ├── client.rs           BinanceSpotClient: the Spot product the transport serves, production-host check
 │       ├── convert.rs          wire DTOs to domain types
@@ -314,7 +315,10 @@ src/
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
 │       │       └── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
 │       ├── types.rs            wire DTOs, the shapes the REST API returns
-│       └── venue.rs            the connector implementations and declared capabilities
+│       ├── venue.rs            the connector implementations and declared capabilities
+│       ├── ws.rs               BinanceKlineStream: one market's closed candles over a combined-stream connection, from the stream host of its REST host
+│       └── ws/                 its unit tests, beside it for the line budget
+│           └── tests.rs        each stream host, the frames read, and connections to a local server: pings, closes, a shutdown, silence, refusals
 ├── storage/                    persistence: one namespace per backend, the segment format, and opening one
 │   ├── mod.rs                  declares them; re-exports SqliteStore, AnyStore and CandleReader
 │   ├── settings/               which backend, and how to reach it: resolved, checked, never shown
@@ -428,8 +432,16 @@ src/
 │   ├── backtest.rs             BacktestEngine: fills at the next bar's open
 │   ├── interrupts.rs           Interrupts: how many times a run was asked to stop, which the engines check and a strategy's session heeds
 │   ├── data_sync/              DataSyncEngine: historical and incremental ingestion
-│   │   ├── mod.rs              the engine and its pass loop, which keeps the segments packed
-│   │   └── range.rs            fetching one range, settled candles only; live trading shares it
+│   │   ├── mod.rs              the engine, its first pass, and how it follows: the pages again, or the stream; the segments kept packed
+│   │   ├── range.rs            fetching one range, settled candles only, or closed by the exchange's word; live trading shares it
+│   │   ├── range/              its unit tests, beside it for the line budget
+│   │   │   └── tests.rs        when a candle settles, what a page writes and holds back, the cutoff, an interrupt, three days of minutes
+│   │   ├── stream.rs           following a market by its stream: each candle once, gaps filled from the pages, a connection opened again
+│   │   ├── stream/             its unit tests, beside it for the line budget
+│   │   │   ├── tests.rs        on a paused clock: each candle once, gaps filled, an outage, the daily cut, the waits, an interrupt
+│   │   │   └── tests/          what those tests run against
+│   │   │       └── stand_in.rs StandIn: an exchange whose pages and connections follow a script, on the paused clock
+│   │   └── tests.rs            the engine's unit tests: a range's start and end, when a sync goes on, what is left uncovered
 │   ├── transfer/               TransferEngine: a store copied into another, and the copy verified
 │   │   ├── mod.rs              the copy: batches that stand alone, the record, resuming
 │   │   ├── checks.rs           what a copy refuses before it writes anything
@@ -662,6 +674,9 @@ code.
   tests take past that start (below), `interrupts.rs` for
   `trade run`, `data sync`, `monitor watch` and `trade close` stopped by
   Ctrl-C or SIGTERM outside a sleep, on Unix,
+  `streams.rs` for `data sync --transport ws` against an exchange of the
+  test's own that pushes its candles: a lost network, the daily cut and a
+  shutdown taken in turn, and every row held to a REST sync of the window,
   `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
 - `tests/e2e/stand_in/`: what stands in for a Python interpreter, which the

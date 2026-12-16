@@ -1,16 +1,31 @@
 //! Wire-to-domain mapping: turns the [`super::types`] DTOs into `SymbolRules`,
-//! `ExchangeOrder` and the decimal fields they carry, reporting every
-//! malformed field as an `ExchangeError::InvalidResponse`.
+//! `ExchangeOrder`, a stream's `Candle` and the decimal fields they carry,
+//! reporting every malformed field as an `ExchangeError::InvalidResponse`.
 
 use rust_decimal::Decimal;
 use serde_json::Value;
 use tracing::warn;
 
-use super::types::{BinanceOrderResponse, BinanceSymbolInfo};
+use super::types::{BinanceOrderResponse, BinanceStreamKline, BinanceSymbolInfo};
 use crate::{
-    ExchangeError, ExchangeOrder, Fill, OrderStatus, Side, Symbol, SymbolRules, VenueOrderId,
-    VenueTradeId,
+    Candle, ExchangeError, ExchangeOrder, Fill, OrderStatus, Side, Symbol, SymbolRules,
+    VenueOrderId, VenueTradeId,
 };
+
+/// A candle of the kline stream, with the fields the klines page gives it,
+/// each decimal its text read exactly.
+pub(super) fn parse_stream_candle(kline: &BinanceStreamKline) -> Result<Candle, ExchangeError> {
+    Ok(Candle {
+        open_time_ms: kline.open_time,
+        close_time_ms: kline.close_time,
+        open: parse_decimal(&kline.open, "k.o")?,
+        high: parse_decimal(&kline.high, "k.h")?,
+        low: parse_decimal(&kline.low, "k.l")?,
+        close: parse_decimal(&kline.close, "k.c")?,
+        volume: parse_decimal(&kline.volume, "k.v")?,
+        trades: Some(kline.trades),
+    })
+}
 
 pub(super) fn parse_symbol_rules(info: BinanceSymbolInfo) -> Result<SymbolRules, ExchangeError> {
     let mut rules = SymbolRules {

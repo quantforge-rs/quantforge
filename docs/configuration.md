@@ -1,13 +1,13 @@
 # Configuration
 
 Every QuantForge setting is a command-line flag. The ten global settings, the
-seven settings of `serve run`, and two of `backtest`, the token of a `--remote`
+seven settings of `serve run`, two of `backtest`, the token of a `--remote`
 run and the Python interpreter of a local one, which `trade run` reads too,
-also read a `QF_*` environment variable as a fallback; every other
-per-command option is a flag only. A job's ID, the one argument that is no
-flag, is not a setting and is not listed below. QuantForge reads no
-other environment variable itself — the few its dependencies honor are listed
-at the end.
+and the transport of `data sync` also read a `QF_*` environment variable as
+a fallback; every other per-command option is a flag only. A job's ID, the
+one argument that is no flag, is not a setting and is not listed below.
+QuantForge reads no other environment variable itself — the few its
+dependencies honor are listed at the end.
 
 ## Precedence
 
@@ -23,10 +23,10 @@ An exported variable is checked even when its flag is given: a value the
 setting rejects, such as `QF_EXCHANGE=nosuch`, fails the command until it is
 fixed or unset, whatever the flag says.
 
-`serve run`'s settings, `--remote-token` and `--python` follow the same
-order, with two differences: their flags go after their command, and their
-variables are read, and checked, only when the flag is absent, so
-`QF_LISTEN=nonsense` is ignored beside `--listen 127.0.0.1:9600`.
+`serve run`'s settings, `--remote-token`, `--python` and `--transport`
+follow the same order, with two differences: their flags go after their
+command, and their variables are read, and checked, only when the flag is
+absent, so `QF_LISTEN=nonsense` is ignored beside `--listen 127.0.0.1:9600`.
 
 A variable that is exported but empty is still set, so it never falls back to
 the default:
@@ -56,7 +56,9 @@ the default:
 - without its flag, `QF_PYTHON=` is a usage error (exit status 2, reported
   against `--python`) for every `backtest`, one on a server and
   `backtest jobs` among them, and for every `trade run`: an empty path
-  names no interpreter.
+  names no interpreter;
+- without its flag, `QF_TRANSPORT=` is a usage error (exit status 2,
+  reported against `--transport`) for every `data sync`.
 
 ## Matrix
 
@@ -92,8 +94,9 @@ Explanations belong in the Setting cell.
 | RFC3339 end of the window over stored candles; omitted, through the last one | `--end <rfc3339>` | — | none | `data validate`, `backtest` |
 | Candles requested per klines call, capped at the exchange's page size | `--limit <count>` | — | `1000` | `data sync`, `trade run` |
 | With `--end`, keep polling until the end time is reached instead of stopping after one pass | `--follow` | — | `false` | `data sync` |
-| Seconds to wait between polls; at least 1 | `--poll-secs <seconds>` | — | `5` | `data sync`, `trade run`, `monitor watch` |
-| Stop after this many loop iterations; omitted, no limit | `--max-loops <count>` | — | none | `data sync`, `trade run`, `monitor watch` |
+| How a sync that follows learns of new candles: `rest` reads the exchange's pages again every `--poll-secs`; `ws` takes each candle from the exchange's stream as it closes, and reads from the pages what the stream did not bring; `ws` needs an exchange that pushes its candles; see [Following a market by its stream](#following-a-market-by-its-stream) | `--transport <transport>` | `QF_TRANSPORT` | `rest` | `data sync` |
+| Seconds to wait between polls; at least 1; `data sync --transport ws` does not poll, and leaves it unread | `--poll-secs <seconds>` | — | `5` | `data sync`, `trade run`, `monitor watch` |
+| Stop after this many loop iterations; omitted, no limit; for `data sync --transport ws`, each pass over the pages and each candle taken from the stream is one | `--max-loops <count>` | — | none | `data sync`, `trade run`, `monitor watch` |
 | SQLite database to copy into the selected PostgreSQL store, opened read-only and never changed; it must be at the schema this build writes | `--from <path>` | — | `required` | `data migrate` |
 | After copying, compare every row of the copy with the source; any difference is listed and exits with status 1 | `--verify` | — | `false` | `data migrate` |
 | Rows read and written at a time, at least 1; a batch holds at most 64 segments | `--batch-size <rows>` | — | `5000` | `data migrate` |
@@ -290,6 +293,66 @@ which is the same for every run made there, a backtest's or the bot's,
 and it touches no account. A run on a server, which takes no interpreter,
 leaves the variable unread, unless it is empty: an
 empty one is a usage error for every `backtest` and every `trade run`.
+`--transport` is the fourth: whether `data sync` can follow a market by the
+exchange's stream depends on the machine, on a firewall that lets the
+stream's host through, and on whether the machine reaches the exchange
+only through a proxy, which the stream does not use. That is the same for
+every sync made there, and a sync stores the same rows by either
+transport, so `QF_TRANSPORT` changes nothing that is kept and touches no
+account.
+
+## Following a market by its stream
+
+`data sync --transport ws`, or `QF_TRANSPORT=ws` where the flag is left
+out, follows a market by the candles its exchange pushes as each one
+closes, where `--transport rest`, the default, reads the exchange's pages
+again every `--poll-secs`. Both store the same rows, digit for digit: a
+candle from the stream is read as one from the pages is, and what the
+stream does not bring is read from the pages. A sync that makes one pass,
+bounded by `--end` without `--follow` or by `--max-loops 1`, reads the
+pages alone and opens no stream.
+
+- **Each connection starts from the pages.** After the first pass, the
+  sync opens a connection, reads the pages once more for what closed while
+  it was opening, and then takes each candle as the stream brings it. A
+  candle that opens before the next one the sync lacks, one stored already
+  or one before `--start`, is passed over; one that comes after a gap, a
+  candle the stream did not bring, is stored once the gap has been filled
+  from the pages. The stream's word that a candle has closed is final, so
+  the candle is stored at once, with the ones before it, where a pass over
+  the pages waits a second after a candle's close.
+- **A connection ends, and the next opens at once.** Binance ends every
+  connection after 24 hours, so the sync ends its own after 23 hours and
+  30 minutes; the exchange may also close one, or say that it is shutting
+  down. The sync then reads the pages again, and opens the next
+  connection.
+- **A lost connection is waited out.** One that fails or cannot be opened,
+  one on which nothing has come for 60 seconds, and one that ends before
+  it brought a candle or lasted a minute, is opened again after a wait: a
+  second after the first failure in a row, twice the one before after each
+  failure more, up to a minute, every wait cut at random to between half
+  of that and all of it. A page that fails after the first pass is waited
+  out in the same way, where its failure is one that passes: a connection
+  lost or never made, or an exchange that is busy, that answered nothing
+  it vouches for, or that asks for a pause. Any other failure, such as an
+  answer that cannot be read or a store that refuses a write, ends the
+  sync with exit status 1, and so does any failure in the first pass. A
+  sync over the pages ends on the failures a stream waits out as well.
+- **The stream's host** is the one that serves the market data of the
+  host `--base-url` names, and the connection goes to it directly, through
+  no proxy ([below](#environment-variables-quantforge-does-not-own)):
+
+  | `--base-url` host | Stream |
+  | --- | --- |
+  | `api.binance.com`, or any other host under `binance.com` | `wss://stream.binance.com:9443/` |
+  | `testnet.binance.vision`, the Spot testnet | `wss://stream.testnet.binance.vision/` |
+  | `data-api.binance.vision`, market data only | `wss://data-stream.binance.vision/` |
+  | `demo-api.binance.com`, the demo exchange | `wss://demo-stream.binance.com:9443/` |
+  | any host under `binance.us` | `wss://stream.binance.us:9443/` |
+  | any other host, such as a stand-in of your own | the same host, port and path, `http` read as `ws` and `https` as `wss` |
+
+- **An exchange that pushes no candles** refuses `--transport ws` before
+  the sync's first request, and names `--transport rest`.
 
 ## Stopping a command
 
@@ -320,9 +383,10 @@ next check, where nothing it began is under way:
   the order was on its way, does not end it: the fill is recorded first. A
   second signal stops nothing the first did not: it ends such a wait, as
   any signal does, and never the process.
-- **`data sync`** stops between two pages, with what it stored: the pass
-  in hand packs its segments and the summary is printed, with exit status
-  0.
+- **`data sync`** stops between two pages, with what it stored, and with
+  `--transport ws` also as it waits for the stream's next candle, for a
+  connection to open, or before it connects again: the pass in hand packs
+  its segments and the summary is printed, with exit status 0.
 - **`monitor watch`** stops once the report in hand is printed, with exit
   status 0.
 - **`trade close`** stopped before its sell is sent sends nothing, and
@@ -625,7 +689,7 @@ with no QuantForge-specific meaning, so they have no flags:
 | --- | --- | --- |
 | `NO_COLOR` | tracing-subscriber, clap | set and non-empty, removes ANSI colors; log lines carry them even when stdout is not a terminal |
 | `CLICOLOR`, `CLICOLOR_FORCE`, `TERM`, `CI` | clap | color choice for help and usage errors |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests and `--remote` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests and `--remote` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI; the candle stream of `data sync --transport ws` connects directly, through none of them |
 | `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` | Rust standard library, anyhow | add backtraces to panics and error reports |
 | `TOKIO_WORKER_THREADS` | tokio | async runtime worker threads; a value that is not a positive integer makes QuantForge panic at startup |
 | `SQLITE_TMPDIR`, `TMPDIR` | SQLite | directory for SQLite's temporary files |
