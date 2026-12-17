@@ -215,12 +215,8 @@ impl ExecutionLedger<'_> {
                  alone checks it"
             ),
         }
-        // A resume counts from the new order's record: an order sent a
-        // window or more after it could still be on its way when a resume
-        // takes its absence for proof that it was never placed.
-        if let Some(recorded_ms) = self.recorded_ms(&operation)?
-            && self.clock.now_ms().saturating_sub(recorded_ms) >= windows_ms(lookup, 1)
-        {
+        // The last step before the send.
+        if self.too_late_to_send(&operation, lookup)? {
             let note = format!(
                 "the order was cancelled, and the new order was not sent: {} s had passed since \
                  it was recorded, and a lookup could not tell one sent so late from one never \
@@ -322,6 +318,20 @@ impl ExecutionLedger<'_> {
             self.clock.now_ms().saturating_sub(recorded_ms) >= windows_ms(lookup, 2)
         });
         self.look(signed, operation, waited).await
+    }
+
+    /// Whether `lookup`'s window has passed since the replacement's new
+    /// order was recorded. A resume counts from that record, so an order
+    /// sent so late could still be on its way when a resume takes its
+    /// absence for proof that it was never placed: it is not sent.
+    pub(super) fn too_late_to_send(
+        &self,
+        operation: &Stored<OperationRecord>,
+        lookup: Lookup,
+    ) -> Result<bool, LedgerError> {
+        Ok(self.recorded_ms(operation)?.is_some_and(|recorded_ms| {
+            self.clock.now_ms().saturating_sub(recorded_ms) >= windows_ms(lookup, 1)
+        }))
     }
 
     /// When the replacement's new order was recorded, where it has one.

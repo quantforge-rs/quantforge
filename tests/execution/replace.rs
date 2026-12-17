@@ -312,6 +312,54 @@ fn a_part_filled_original_is_cancelled_then_replaced_by_what_is_left<B: Backend>
     );
 }
 
+/// A clock that moves on by `step` each time it is read: time that passes
+/// between one step of a replacement and the next, as a store slow to
+/// commit or a process held still lets it.
+struct Ticking {
+    now_ms: std::sync::atomic::AtomicI64,
+    step_ms: i64,
+}
+
+impl quantforge::ports::Clock for Ticking {
+    fn now_ms(&self) -> i64 {
+        self.now_ms
+            .fetch_add(self.step_ms, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+// A window passes between the new order's record and the cancel-replace
+// that would carry it: a resume, which counts from that record, could take
+// it for never placed while it is still on its way. Nothing is sent, and
+// the change is rejected.
+fn a_cancel_replace_a_window_after_its_record_is_not_sent<B: Backend>(backend: &B) {
+    let store = backend.open();
+    let clock = Ticking {
+        now_ms: std::sync::atomic::AtomicI64::new(T),
+        step_ms: 30_000,
+    };
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let fixture = Fixture::new();
+    let venue = SpotVenue::new(&store, &fixture.scope);
+    venue.answers("venue:7", vec![Ok(resting(OrderStatus::New, "0"))]);
+    let replaced = block_on(ledger.replace_spot(
+        signed(&venue),
+        &fixture.ask("49000", "1"),
+        Lookup::PROPAGATION,
+    ))
+    .expect("answered");
+
+    assert_eq!(state(&replaced), SpotReplaceState::Rejected);
+    assert!(venue.sent().is_empty(), "nothing sent: {:?}", venue.sent());
+    assert_eq!(
+        replaced.note.as_deref(),
+        Some(
+            "nothing was sent: 30 s had passed since the new order was recorded, and a lookup \
+             could not tell one sent so late from one never placed; run the command again"
+        )
+    );
+    assert!(store.unsettled_replacements().expect("a read").is_empty());
+}
+
 // The cancel took a whole window to answer, so the new order would leave a
 // window after its client ID was recorded: a resume, which counts from that
 // record, could take it for never placed while it is still on its way. It
@@ -758,6 +806,7 @@ on_each_backend!(
     a_cancel_beside_a_refused_new_order_is_partially_applied,
     a_failed_cancel_places_nothing,
     a_part_filled_original_is_cancelled_then_replaced_by_what_is_left,
+    a_cancel_replace_a_window_after_its_record_is_not_sent,
     a_new_order_a_window_after_its_record_is_not_sent,
     a_change_its_fills_already_meet_cancels_the_rest_and_places_nothing,
     a_lost_answer_is_looked_up_and_never_sent_again,

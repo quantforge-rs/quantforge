@@ -12,10 +12,11 @@
 //!   placed only once the cancel has taken effect. An original that has
 //!   filled in part, or that fills while the change is on its way, is
 //!   cancelled first; its final state and fills are read back, and only
-//!   what is left of the new quantity is placed, under the same client ID,
-//!   within a lookup's window of that ID's record or not at all, since a
-//!   resume counts from the record. A change its fills already meet
-//!   cancels what is left and places nothing.
+//!   what is left of the new quantity is placed, under the same client ID.
+//!   Either way the new order is sent within a lookup's window of that
+//!   ID's record or not at all, since a resume counts from the record. A
+//!   change its fills already meet cancels what is left and places
+//!   nothing.
 //! - **Nothing is sent twice.** A request that ends with no answer is
 //!   looked up by its client ID, never sent again; a cancel that fails
 //!   places nothing; and an order of an unsettled replacement is resumed,
@@ -188,7 +189,8 @@ impl ExecutionLedger<'_> {
     /// The venue's own cancel-replace, for an original that has filled
     /// nothing: each half as it answered. A cancel refused because the
     /// original has filled in part since is followed by the controlled
-    /// path; any other failed cancel places nothing.
+    /// path; any other failed cancel places nothing. Nothing is sent once a
+    /// window has passed since the new order was recorded.
     async fn native(
         &self,
         signed: SignedConnectors<'_>,
@@ -214,6 +216,24 @@ impl ExecutionLedger<'_> {
                 new_client_order_id: Some(id.to_string()),
             },
         };
+        // The last step before the send: its new order goes out within a
+        // window of its record, or nothing does.
+        if self.too_late_to_send(&operation, lookup)? {
+            let note = format!(
+                "nothing was sent: {} s had passed since the new order was recorded, and a \
+                 lookup could not tell one sent so late from one never placed; run the command \
+                 again",
+                lookup.window_ms / 1_000
+            );
+            let operation = self.reject(&operation, "not_sent", &note)?;
+            return Ok(Replaced {
+                operation,
+                original: None,
+                replacement: None,
+                note: Some(note),
+                resumed: false,
+            });
+        }
         let outcome = match signed.trading.cancel_replace_order(&request).await {
             Ok(outcome) => outcome,
             Err(error) if settle::unknowable(error.kind()) => {

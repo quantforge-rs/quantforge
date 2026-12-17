@@ -587,8 +587,10 @@ records, each step one unit.
   cancel-replace, whose new order is placed only once the cancel took
   effect. Otherwise the original is cancelled, its final state and fills
   read back, and only what is left of the new quantity placed under the
-  recorded ID, within the propagation delay of that record: past it,
-  nothing is sent and the replacement is `partially_applied`. A replacement
+  recorded ID. Either way the new order is sent within the propagation
+  delay of its record, or not at all: a cancel-replace that late is not
+  sent, and the replacement is `rejected`; what is left after a cancel is
+  not placed, and the replacement is `partially_applied`. A replacement
   of the same order still open is resumed, never started again, and the
   answer says so, since the terms asked for were not sent:
   **`resume_replacement`** looks the new order up by its recorded client
@@ -596,7 +598,12 @@ records, each step one unit.
   proves it was never placed only once twice the propagation delay has
   passed since it was recorded, since it may be sent up to one delay after
   its record and reach the books one delay after that; until then the
-  replacement stays `outcome_unknown`.
+  replacement stays `outcome_unknown`. A change whose fills already meet
+  the quantity asked for cancels what is left and records no new order,
+  so nothing in the store says when its cancel was sent: a resume soon
+  after an interrupted command may read the order still resting while
+  that cancel is on its way, and record `rejected` before it lands.
+  Nothing is placed either way. QUA-673 stores the time to wait from.
 
 An intent's operation is the one its latest attempt was sent under, which
 its client order ID names.
