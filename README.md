@@ -482,7 +482,8 @@ cargo run -- monitor orders --symbol BTCUSDT
 cargo run -- monitor trades --symbol BTCUSDT --limit 50
 
 # rest one limit buy, good till cancelled unless --time-in-force says ioc
-# or fok: without --yes nothing is sent
+# or fok: without --yes nothing is sent, and run again under the same
+# --client-order-id it places no second order
 cargo run -- monitor place-order --symbol BTCUSDT --side buy \
   --quantity 0.001 --price 50000
 cargo run -- monitor place-order --symbol BTCUSDT --side buy \
@@ -511,9 +512,11 @@ anything, so bind the store first (`store bind`). It prints the change's
 state: `accepted`, `partially_applied` where the order was cancelled and
 its new one refused, `rejected` where neither took effect, and
 `outcome_unknown` where an answer was lost. It never sends a change twice:
-run the same command again and it asks the exchange what became of it.
-`monitor status` lists the changes still open. A replaced order loses its
-place in the queue ([execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md#operations)).
+run the same command again and it asks the exchange what became of it,
+sending nothing, and exits 1 whatever that was, since the price and
+quantity it was given were not sent. Run one such command per order at a
+time. `monitor status` lists the changes still open. A replaced order loses
+its place in the queue ([execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md#operations)).
 
 The first report with every setting as a flag and no `QF_*` variable set:
 

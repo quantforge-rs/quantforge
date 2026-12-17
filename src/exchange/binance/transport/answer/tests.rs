@@ -30,14 +30,14 @@ fn error(answer: Answer) -> ExchangeError {
 
 #[test]
 fn a_success_is_its_json_and_states_the_weight_used() {
+    let weighed = headers(&[("X-MBX-USED-WEIGHT-1M", "42")]);
+    assert_eq!(used_weight(&weighed, WEIGHT), Some(42));
     let answer = read(
         status(200),
-        &headers(&[("X-MBX-USED-WEIGHT-1M", "42")]),
+        &weighed,
         r#"{"serverTime":1}"#.to_string(),
-        WEIGHT,
         at(NOW),
     );
-    assert_eq!(answer.used_weight, Some(42));
     assert_eq!(answer.limit, None);
     assert_eq!(
         answer.result.expect("json"),
@@ -47,14 +47,9 @@ fn a_success_is_its_json_and_states_the_weight_used() {
 
 #[test]
 fn an_unreadable_weight_is_no_weight_and_unreadable_json_names_its_body() {
-    let answer = read(
-        status(200),
-        &headers(&[(WEIGHT, "lots")]),
-        "<html>".to_string(),
-        WEIGHT,
-        at(NOW),
-    );
-    assert_eq!(answer.used_weight, None);
+    let unweighed = headers(&[(WEIGHT, "lots")]);
+    assert_eq!(used_weight(&unweighed, WEIGHT), None);
+    let answer = read(status(200), &unweighed, "<html>".to_string(), at(NOW));
     let error = error(answer);
     assert_eq!(error.kind(), ExchangeErrorKind::InvalidResponse);
     assert!(error.to_string().contains("body=<html>"), "{error}");
@@ -66,7 +61,6 @@ fn binances_error_body_is_classified_with_its_code_and_message() {
         status(400),
         &HeaderMap::new(),
         r#"{"code":-1121,"msg":"Invalid symbol."}"#.to_string(),
-        WEIGHT,
         at(NOW),
     );
     assert_eq!(answer.limit, None);
@@ -85,7 +79,6 @@ fn another_body_keeps_the_status_as_its_code() {
         status(503),
         &HeaderMap::new(),
         "<html>503</html>".to_string(),
-        WEIGHT,
         at(NOW),
     ));
     assert_eq!(
@@ -102,7 +95,6 @@ fn a_429_holds_back_every_request_or_for_the_order_count_new_orders_alone() {
             status(429),
             &headers(&[("Retry-After", "7")]),
             format!(r#"{{"code":{code},"msg":"Too many."}}"#),
-            WEIGHT,
             at(NOW),
         );
         assert_eq!(
@@ -116,13 +108,7 @@ fn a_429_holds_back_every_request_or_for_the_order_count_new_orders_alone() {
         assert_eq!(failure.retry_after_ms, Some(7_000));
         assert_eq!(failure.error.kind(), ExchangeErrorKind::RateLimited);
     }
-    let answer = read(
-        status(429),
-        &HeaderMap::new(),
-        String::new(),
-        WEIGHT,
-        at(NOW),
-    );
+    let answer = read(status(429), &HeaderMap::new(), String::new(), at(NOW));
     assert_eq!(answer.limit, None);
 }
 
@@ -135,7 +121,6 @@ fn a_429s_pause_is_left_from_its_headers_and_any_other_wait_from_now() {
         status(429),
         &headers(&[("Retry-After", "7")]),
         r#"{"code":-1003,"msg":"Too many requests."}"#.to_string(),
-        WEIGHT,
         at(NOW),
     )
     .result
@@ -147,7 +132,6 @@ fn a_429s_pause_is_left_from_its_headers_and_any_other_wait_from_now() {
         status(400),
         &HeaderMap::new(),
         r#"{"code":-1008,"msg":"Server is currently overloaded."}"#.to_string(),
-        WEIGHT,
         at(NOW),
     )
     .result
@@ -171,7 +155,7 @@ fn a_418_bans_until_its_retry_after_else_its_message_else_two_minutes() {
         (headers(&[("Retry-After", "60")]), NOW + 60_000),
         (HeaderMap::new(), 1_800_000_200_000),
     ] {
-        let answer = read(status(418), &headers, body.clone(), WEIGHT, at(NOW));
+        let answer = read(status(418), &headers, body.clone(), at(NOW));
         assert_eq!(answer.limit, Some(Limit::Ban { until_ms }));
         let error = error(answer);
         assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
@@ -179,13 +163,7 @@ fn a_418_bans_until_its_retry_after_else_its_message_else_two_minutes() {
         assert!(text.contains(&ms_to_rfc3339(until_ms)), "{text}");
         assert!(text.ends_with(message), "{text}");
     }
-    let answer = read(
-        status(418),
-        &HeaderMap::new(),
-        String::new(),
-        WEIGHT,
-        at(NOW),
-    );
+    let answer = read(status(418), &HeaderMap::new(), String::new(), at(NOW));
     assert_eq!(
         answer.limit,
         Some(Limit::Ban {
@@ -212,7 +190,6 @@ fn a_pause_or_a_ban_ends_by_the_steady_clock_and_is_named_by_the_exchanges() {
         status(429),
         &headers(&[("Retry-After", "7")]),
         r#"{"code":-1003,"msg":"Too many."}"#.to_string(),
-        WEIGHT,
         now,
     );
     assert_eq!(
@@ -227,7 +204,7 @@ fn a_pause_or_a_ban_ends_by_the_steady_clock_and_is_named_by_the_exchanges() {
         (headers(&[("Retry-After", "60")]), NOW + 60_000),
         (HeaderMap::new(), 1_800_000_200_000),
     ] {
-        let answer = read(status(418), &headers, body.to_string(), WEIGHT, now);
+        let answer = read(status(418), &headers, body.to_string(), now);
         assert_eq!(
             answer.limit,
             Some(Limit::Ban {
@@ -256,7 +233,7 @@ fn before_the_clock_is_read_a_ban_its_message_dates_lasts_at_least_the_shortest_
         (NOW + 300_000, NOW + 300_000),
     ] {
         let body = format!(r#"{{"code":-1003,"msg":"IP banned until {until_ms}."}}"#);
-        let answer = read(status(418), &HeaderMap::new(), body, WEIGHT, unsynced);
+        let answer = read(status(418), &HeaderMap::new(), body, unsynced);
         assert_eq!(answer.limit, Some(Limit::Ban { until_ms: ends_ms }));
     }
 }

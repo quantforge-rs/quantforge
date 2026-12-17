@@ -5,7 +5,9 @@
 use crate::cli::context::AppContext;
 use anyhow::Result;
 use clap::Subcommand;
+// The execution vocabulary is used through its module (src/lib.rs).
 use quantforge::SignedConnectors;
+use quantforge::model::execution::ExecutionScope;
 
 mod cancel_order;
 mod close_position;
@@ -52,17 +54,38 @@ pub(crate) enum MonitorCommand {
     ClosePosition(MonitorClosePositionArgs),
 }
 
+impl MonitorCommand {
+    /// Whether the command records what it sends in the store before it
+    /// sends it, so that the store must keep its commits: `replace-order`,
+    /// whose record is what a lost answer is settled from.
+    pub(crate) fn records_orders(&self) -> bool {
+        matches!(self, Self::ReplaceOrder(_))
+    }
+}
+
 pub(crate) async fn dispatch(
     ctx: &AppContext,
     signed: SignedConnectors<'_>,
     command: MonitorCommand,
 ) -> Result<()> {
     let (store, market_data) = (&ctx.store, ctx.exchange.market_data.as_ref());
+    // The scope the credentials' account records its operations under, as
+    // `monitor replace-order` records them: a store bound to no
+    // environment holds none.
+    let account =
+        ctx.identity
+            .environment
+            .zip(ctx.venue_account())
+            .map(|(environment, account)| {
+                ExecutionScope::of_account(ctx.exchange_id(), environment, account)
+            });
     match command {
         MonitorCommand::Status(args) => {
-            handle_monitor_status(store, market_data, signed, args).await
+            handle_monitor_status(store, market_data, signed, account.as_ref(), args).await
         }
-        MonitorCommand::Watch(args) => handle_monitor_watch(store, market_data, signed, args).await,
+        MonitorCommand::Watch(args) => {
+            handle_monitor_watch(store, market_data, signed, account.as_ref(), args).await
+        }
         MonitorCommand::Orders(args) => handle_monitor_orders(signed.trading, args).await,
         MonitorCommand::Trades(args) => handle_monitor_trades(signed.account, args).await,
         MonitorCommand::PlaceOrder(args) => {

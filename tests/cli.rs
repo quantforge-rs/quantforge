@@ -476,6 +476,33 @@ fn trade_close_refuses_a_store_that_cannot_keep_its_commits() {
     ));
 }
 
+// A replacement is recorded before it is sent, and settled from that
+// record where its answer is lost.
+#[cfg(unix)]
+#[test]
+fn monitor_replace_order_refuses_a_store_that_cannot_keep_its_commits() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut command = quantforge();
+    command
+        .current_dir(dir.path())
+        .args(["--db", WEAK_DB, "--log-level", "error"])
+        .args(["--base-url", "http://127.0.0.1:9/"])
+        .args(["--api-key", "key", "--api-secret", "secret"])
+        .args(["monitor", "replace-order", "--symbol", "BTCUSDT"])
+        .args([
+            "--order-id",
+            "7001",
+            "--price",
+            "49000",
+            "--quantity",
+            "0.002",
+        ])
+        .arg("--yes");
+    command.assert().failure().stderr(predicate::str::contains(
+        "storage cannot keep its commits: journal_mode is delete, and needs wal",
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn any_other_command_on_such_a_store_runs_and_warns() {
@@ -747,7 +774,7 @@ fn place_order(extra: &[&str]) -> Command {
 fn monitor_place_order_refuses_each_argument_it_cannot_send_before_any_network() {
     let order = ["--side", "buy", "--quantity", "0.001", "--price", "50000"];
     let too_long = "x".repeat(37);
-    let cases: [(Vec<&str>, &str); 6] = [
+    let cases: [(Vec<&str>, &str); 7] = [
         (
             vec!["--side", "buy", "--quantity", "0", "--price", "50000"],
             "--quantity must be greater than 0, got 0",
@@ -771,6 +798,11 @@ fn monitor_place_order_refuses_each_argument_it_cannot_send_before_any_network()
         (
             [&order[..], &["--client-order-id", &too_long]].concat(),
             "invalid client order id",
+        ),
+        (
+            [&order[..], &["--client-order-id", "qf-repl-abcdefgh-z"]].concat(),
+            "qf-entry-, qf-exit-, qf-dry-, manual-close- and qf-repl- begin the IDs of the \
+             orders that runs, closes and replacements send; choose another",
         ),
     ];
     for (extra, refusal) in cases {

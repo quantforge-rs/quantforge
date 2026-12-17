@@ -14,9 +14,9 @@ use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
-    BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, Lookup, MarketOrderRequest,
-    PositionState, RunStatus, Side, SpotClientOrderId, SpotOrderLeg, SymbolRules, TargetPosition,
-    VenueOrderId, now_utc_ms, submit_once,
+    AccountConnector, BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, Fill, Lookup,
+    MarketOrderRequest, PositionState, RunStatus, Side, SpotClientOrderId, SpotOrderLeg,
+    SymbolRules, TargetPosition, VenueOrderId, now_utc_ms, submit_once,
 };
 use rust_decimal::Decimal;
 use tracing::{info, warn};
@@ -77,14 +77,15 @@ impl<'a> LiveTradeEngine<'a> {
                             quote_order_qty: Some(quote_order_qty),
                             new_client_order_id: Some(id.to_string()),
                         };
-                        submit_once(
+                        let order = submit_once(
                             venue.trading,
                             &cfg.market.symbol,
                             id.as_str(),
-                            Lookup::PROPAGATION,
+                            Lookup::PROPAGATION.until_final(),
                             venue.trading.submit_market_order(&request),
                         )
-                        .await?
+                        .await?;
+                        with_fills(venue.account, order).await
                     }
                     TargetPosition::Flat => {
                         // A position too small to sell under the rules as
@@ -125,7 +126,7 @@ impl<'a> LiveTradeEngine<'a> {
                             venue.trading,
                             &cfg.market.symbol,
                             id.as_str(),
-                            Lookup::PROPAGATION,
+                            Lookup::PROPAGATION.until_final(),
                             venue.trading.submit_market_order(&request),
                         )
                         .await?
@@ -302,6 +303,67 @@ impl<'a> LiveTradeEngine<'a> {
 /// The venue's order ID for a message, or `none` where it reported none.
 fn id_text(id: &Option<VenueOrderId>) -> &str {
     id.as_ref().map_or("none", |id| id.as_str())
+}
+
+/// How many of the account's latest trades on the market are read for an
+/// entry's fills: the most one request returns.
+const RECENT_TRADES: usize = 1_000;
+
+/// `order` with its fills read back from the account's trades, where it
+/// executed and its answer carried none, as an order found by its client
+/// ID does: a fee in the base asset comes off the position only through
+/// them. Trades that cannot be read, or that do not add up to what the
+/// order executed, leave it as it was, and the position is recorded gross,
+/// with the warning that says so.
+async fn with_fills(account: &dyn AccountConnector, order: ExchangeOrder) -> ExchangeOrder {
+    let (Some(executed), Some(order_id), None) = (
+        order.executed_qty,
+        order.order_id.clone(),
+        order.fills.as_ref(),
+    ) else {
+        return order;
+    };
+    if executed <= Decimal::ZERO {
+        return order;
+    }
+    let trades = match account.recent_trades(&order.symbol, RECENT_TRADES).await {
+        Ok(trades) => trades,
+        Err(error) => {
+            warn!(
+                order_id = order_id.as_str(),
+                %error,
+                "the entry's trades could not be read, so its fills are unknown"
+            );
+            return order;
+        }
+    };
+    let fills: Vec<Fill> = trades
+        .into_iter()
+        .filter(|trade| trade.order_id == order_id)
+        .map(|trade| Fill {
+            price: trade.price,
+            qty: trade.qty,
+            commission: trade.commission,
+            commission_asset: trade.commission_asset,
+            trade_id: Some(trade.trade_id),
+        })
+        .collect();
+    let traded = fills
+        .iter()
+        .try_fold(Decimal::ZERO, |sum, fill| sum.checked_add(fill.qty));
+    if traded != Some(executed) {
+        warn!(
+            order_id = order_id.as_str(),
+            %executed,
+            traded = ?traded,
+            "the entry's trades do not add up to what it executed, so its fills are unknown"
+        );
+        return order;
+    }
+    ExchangeOrder {
+        fills: Some(fills),
+        ..order
+    }
 }
 
 /// The quote amount an entry spends: `quote_order_qty`, refused where the

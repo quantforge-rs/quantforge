@@ -142,7 +142,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         signed.trading,
         &market.symbol,
         id.as_str(),
-        Lookup::PROPAGATION,
+        Lookup::PROPAGATION.until_final(),
         signed.trading.submit_market_order(&request),
     )
     .await?;

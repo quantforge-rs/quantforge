@@ -349,20 +349,38 @@ async fn a_418_whose_body_is_lost_still_bans_and_nothing_is_sent_again() {
     assert_eq!(*taken.lock().expect("the count"), 1);
 }
 
+// A 200 whose body is lost on its way: the weight its headers state
+// counts all the same, and a read after it waits for the next minute.
+#[tokio::test]
+async fn the_weight_an_answer_states_counts_though_its_body_is_lost() {
+    let head = "HTTP/1.1 200 OK\r\nx-mbx-used-weight-1m: 5400\r\ncontent-length: 64\r\n\r\n{";
+    let (url, taken) = cut_short(head.to_string(), None).await;
+    let paused = Paused::at(LOCAL_MS);
+    let mut transport = Transport::new(&SPOT, url);
+    transport.set_credentials(ApiCredentials {
+        api_key: API_KEY.to_string(),
+        secret: SECRET.to_string(),
+    });
+    transport.set_pause(paused.clone());
+
+    let error = transport.send(order()).await.expect_err("no whole answer");
+    assert_eq!(error.kind(), ExchangeErrorKind::OutcomeUnknown);
+    assert!(paused.slept().is_empty());
+    transport
+        .wait_turn(Effect::Read, true)
+        .await
+        .expect("a read's turn");
+    assert_eq!(paused.slept(), [40_500]);
+    // The clock's request and the order's, each sent once.
+    assert_eq!(*taken.lock().expect("the count"), 2);
+}
+
 /// A server that answers each request with the head of a 418, with a
 /// `Retry-After` of two minutes where `retry_after` says so, and the start
 /// of its body, and that ends the connection there: at once, or once
 /// `release` is notified. It returns its URL and the count of the
 /// connections it took.
 async fn teapot(retry_after: bool, release: Option<Arc<Notify>>) -> (Url, Arc<Mutex<u32>>) {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("a listener");
-    let url = Url::parse(&format!(
-        "http://{}/",
-        listener.local_addr().expect("its address")
-    ))
-    .expect("a url");
     let head = format!(
         "HTTP/1.1 418 I'm a teapot\r\n{}content-length: 64\r\n\r\n{{\"code\":-1003,",
         if retry_after {
@@ -371,6 +389,22 @@ async fn teapot(retry_after: bool, release: Option<Arc<Notify>>) -> (Url, Arc<Mu
             ""
         }
     );
+    cut_short(head, release).await
+}
+
+/// A server that answers each request with `head`, an answer's head and
+/// the start of its body, and ends the connection there: at once, or once
+/// `release` is notified. It returns its URL and the count of the
+/// connections it took.
+async fn cut_short(head: String, release: Option<Arc<Notify>>) -> (Url, Arc<Mutex<u32>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let url = Url::parse(&format!(
+        "http://{}/",
+        listener.local_addr().expect("its address")
+    ))
+    .expect("a url");
     let taken = Arc::new(Mutex::new(0_u32));
     let count = taken.clone();
     tokio::spawn(async move {

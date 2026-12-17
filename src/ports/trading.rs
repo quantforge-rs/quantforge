@@ -66,6 +66,10 @@ impl ReplaceLeg {
 pub struct Lookup {
     pub window_ms: u64,
     pub pause_ms: u64,
+    /// Whether only an order that can fill no more is the answer: a market
+    /// order passes through `NEW` and `PARTIALLY_FILLED` on its way, where
+    /// a limit order found resting is its answer.
+    pub final_only: bool,
 }
 
 impl Lookup {
@@ -73,18 +77,30 @@ impl Lookup {
     pub const PROPAGATION: Self = Self {
         window_ms: 30_000,
         pause_ms: 2_000,
+        final_only: false,
     };
+
+    /// The same lookup, answered only by an order that can fill no more:
+    /// a market order's.
+    pub const fn until_final(self) -> Self {
+        Self {
+            final_only: true,
+            ..self
+        }
+    }
 }
 
 /// Sends the order `submit` places, once, and answers it as the exchange
 /// reported it. Where its request ends with no answer
-/// ([`ExchangeErrorKind::OutcomeUnknown`]), the order is looked up by
+/// ([`ExchangeErrorKind::OutcomeUnknown`]), or with one that cannot be read
+/// ([`ExchangeErrorKind::InvalidResponse`]), the order is looked up by
 /// `client_order_id` on `symbol` instead of being sent again, until
 /// `lookup`'s window has passed since the request: the order found is the
-/// answer. One still not found then fails as
-/// [`ExchangeErrorKind::OutcomeUnknown`], naming the client ID it is to be
-/// looked up by: nothing was sent again, and it may still have been placed.
-/// Every other answer is returned as it came.
+/// answer, once it can fill no more where `lookup` is
+/// [`final_only`](Lookup::final_only). One still not found, or not final,
+/// then fails as [`ExchangeErrorKind::OutcomeUnknown`], naming the client
+/// ID it is to be looked up by: nothing was sent again, and it may still
+/// have been placed. Every other answer is returned as it came.
 pub async fn submit_once<F>(
     trading: &dyn TradingConnector,
     symbol: &Symbol,
@@ -96,15 +112,24 @@ where
     F: Future<Output = Result<ExchangeOrder, ExchangeError>>,
 {
     let sent = Instant::now();
+    // An answer that cannot be read came from an exchange that took the
+    // request: what it did is as unknown as where none came.
     let unanswered = match submit.await {
-        Err(error) if error.kind() == ExchangeErrorKind::OutcomeUnknown => error,
+        Err(error)
+            if matches!(
+                error.kind(),
+                ExchangeErrorKind::OutcomeUnknown | ExchangeErrorKind::InvalidResponse
+            ) =>
+        {
+            error
+        }
         answered => return answered,
     };
     warn!(
         client_order_id,
         %symbol,
-        "the order's request ended with no answer, so it is looked up by its client order id \
-         and not sent again: {unanswered}"
+        "the order's request ended with no answer that could be read, so it is looked up by its \
+         client order id and not sent again: {unanswered}"
     );
     let window = Duration::from_millis(lookup.window_ms);
     let query = OrderQueryRequest {
@@ -115,7 +140,7 @@ where
     loop {
         let last = sent.elapsed() >= window;
         match trading.query_order(&query).await {
-            Ok(order) => {
+            Ok(order) if !lookup.final_only || order.status.is_terminal() => {
                 warn!(
                     client_order_id,
                     status = order.status.as_str(),
@@ -123,6 +148,20 @@ where
                 );
                 return Ok(order);
             }
+            Ok(order) if last => {
+                return Err(ExchangeError::api(
+                    ExchangeErrorKind::OutcomeUnknown,
+                    None,
+                    format!(
+                        "the order's request ended with no answer ({unanswered}), and order \
+                         {client_order_id} on {symbol} was still {} {} s after it; nothing was \
+                         sent again: look it up by that client order id before sending it again",
+                        order.status.as_str(),
+                        lookup.window_ms / 1_000
+                    ),
+                ));
+            }
+            Ok(_) => tokio::time::sleep(Duration::from_millis(lookup.pause_ms)).await,
             Err(error) if last => {
                 return Err(ExchangeError::api(
                     ExchangeErrorKind::OutcomeUnknown,

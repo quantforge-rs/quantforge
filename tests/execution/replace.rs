@@ -21,6 +21,7 @@ use crate::support::{Backend, Manual, T, block_on, on_each_backend};
 const QUICK: Lookup = Lookup {
     window_ms: 200,
     pause_ms: 20,
+    final_only: false,
 };
 
 fn scope() -> ExecutionScope {
@@ -471,6 +472,7 @@ fn a_replacement_found_after_a_restart_is_settled_by_queries<B: Backend>(backend
     let soon = Lookup {
         window_ms: 60_000,
         pause_ms: 0,
+        final_only: false,
     };
 
     // It shows: the replacement took effect.
@@ -504,7 +506,39 @@ fn a_restart_long_after_finds_a_cancel_without_its_new_order<B: Backend>(backend
     let settled = block_on(ledger.resume_replacement(signed(&venue), &held, Lookup::PROPAGATION))
         .expect("asked");
     assert_eq!(state(&settled), SpotReplaceState::PartiallyApplied);
+    let note = settled.note.expect("a note");
+    assert!(
+        note.starts_with("the order is CANCELED, and no new order"),
+        "{note}"
+    );
     assert!(venue.sent().is_empty());
+}
+
+// An original that expired is named as it read, never as cancelled: the
+// replacement did not cancel it.
+fn a_restart_long_after_names_the_original_as_it_reads<B: Backend>(backend: &B) {
+    let clock = Manual::at(T);
+    let fixture = Fixture::new();
+    crashed_while_sending(backend, &clock, &fixture);
+    let store = backend.open();
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let [held] = store
+        .unsettled_replacements()
+        .expect("a read")
+        .try_into()
+        .expect("one unsettled replacement");
+    let venue = SpotVenue::new(&store, &fixture.scope);
+    venue.answers("venue:7", vec![Ok(resting(OrderStatus::Expired, "0"))]);
+    clock.advance(60_000);
+    let settled = block_on(ledger.resume_replacement(signed(&venue), &held, Lookup::PROPAGATION))
+        .expect("asked");
+    assert_eq!(state(&settled), SpotReplaceState::PartiallyApplied);
+    let note = settled.note.expect("a note");
+    assert!(
+        note.starts_with("the order is EXPIRED, and no new order"),
+        "{note}"
+    );
+    assert!(!note.contains("cancelled"), "{note}");
 }
 
 // The same command again while the first is unsettled resumes the first,
@@ -525,11 +559,79 @@ fn a_second_command_for_an_order_being_replaced_resumes_the_first<B: Backend>(ba
         SpotReplaceState::Rejected,
         "neither took effect"
     );
+    assert!(again.resumed, "the first was resumed in its place");
     let note = again.note.expect("a note");
     assert!(note.contains("was already replacing this order"), "{note}");
     assert!(venue.sent().is_empty(), "nothing new: {:?}", venue.sent());
     let operation = again.operation.record.id();
     assert_eq!(operation.get(), 1, "the first operation, and no second one");
+}
+
+// The first took effect: the second command's answer is the first's, and
+// says it was resumed, since its own terms were never sent.
+fn a_second_command_finding_the_first_accepted_says_it_resumed_the_first<B: Backend>(backend: &B) {
+    let clock = Manual::at(T);
+    let fixture = Fixture::new();
+    crashed_while_sending(backend, &clock, &fixture);
+    let store = backend.open();
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let [held] = store
+        .unsettled_replacements()
+        .expect("a read")
+        .try_into()
+        .expect("one unsettled replacement");
+    let id = held
+        .record
+        .replacement()
+        .and_then(|replacement| replacement.replacement())
+        .and_then(OrderRef::client_order_id)
+        .expect("its new order")
+        .to_string();
+    let venue = SpotVenue::new(&store, &fixture.scope);
+    venue.answers(
+        &format!("client:{id}"),
+        vec![Ok(limit_order("9", &id, Side::Buy, OrderStatus::New, "0"))],
+    );
+    let again = block_on(ledger.replace_spot(signed(&venue), &fixture.ask("48000", "2"), QUICK))
+        .expect("resumed");
+    assert_eq!(state(&again), SpotReplaceState::Accepted);
+    assert!(again.resumed, "the terms asked for were not sent");
+    assert!(venue.sent().is_empty(), "nothing new: {:?}", venue.sent());
+}
+
+// The cancel took effect, and the original reads back without its fills:
+// what is left to place cannot be told, so nothing is, and the change is
+// partially applied, never a refusal that claims nothing was sent.
+fn a_cancel_whose_fills_go_unreported_places_nothing_and_is_partially_applied<B: Backend>(
+    backend: &B,
+) {
+    let store = backend.open();
+    let clock = Manual::at(T);
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let fixture = Fixture::new();
+    let venue = SpotVenue::new(&store, &fixture.scope);
+    let mut unreported = resting(OrderStatus::Canceled, "0.4");
+    unreported.executed_qty = None;
+    venue.answers(
+        "venue:7",
+        vec![
+            Ok(resting(OrderStatus::PartiallyFilled, "0.4")),
+            Ok(unreported),
+        ],
+    );
+    venue.on_cancel(Ok(resting(OrderStatus::Canceled, "0.4")));
+    let replaced =
+        block_on(ledger.replace_spot(signed(&venue), &fixture.ask("49000", "0.8"), QUICK))
+            .expect("answered");
+
+    assert_eq!(state(&replaced), SpotReplaceState::PartiallyApplied);
+    assert_eq!(venue.sent(), ["cancel"], "no new order");
+    let note = replaced.note.expect("a note");
+    assert!(
+        note.contains("the order was cancelled, and the venue did not report what it filled"),
+        "{note}"
+    );
+    assert!(store.unsettled_replacements().expect("a read").is_empty());
 }
 
 fn what_cannot_be_replaced_is_refused_before_anything_is_recorded<B: Backend>(backend: &B) {
@@ -587,6 +689,9 @@ on_each_backend!(
     a_lost_answer_never_found_beside_a_cancelled_original_is_partially_applied,
     a_replacement_found_after_a_restart_is_settled_by_queries,
     a_restart_long_after_finds_a_cancel_without_its_new_order,
+    a_restart_long_after_names_the_original_as_it_reads,
     a_second_command_for_an_order_being_replaced_resumes_the_first,
+    a_second_command_finding_the_first_accepted_says_it_resumed_the_first,
+    a_cancel_whose_fills_go_unreported_places_nothing_and_is_partially_applied,
     what_cannot_be_replaced_is_refused_before_anything_is_recorded,
 );

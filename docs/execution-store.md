@@ -367,16 +367,18 @@ ID and by the venue's ID once learned, and it has the parity matrix's
 `outcome_unknown`, are listed for whoever resumes them.
 
 `monitor replace-order` records one, through the ledger service's
-`replace_spot` below, and `monitor status` lists the open ones of its
-market. Each state says one thing wherever it is shown:
+`replace_spot` below, on a store whose commits are kept, and `monitor
+status` lists the open ones of its account on its market. Each state says
+one thing wherever it is shown:
 
 - `pending`: recorded, and the venue's answer not read yet;
 - `accepted`: the original is cancelled and the new order placed, or,
   where the original's fills already met the new quantity, what was left
   of it cancelled and nothing placed;
 - `partially_applied`: one half took effect and not the other, as where
-  the original was cancelled and the new order refused: nothing rests,
-  and what the original filled stands;
+  the original was cancelled and the new order refused, or never placed
+  because what the original filled was not read back: nothing rests, and
+  what the original filled stands;
 - `rejected`: neither took effect: the cancel failed, as it does for an
   order that filled or closed meanwhile, or the change was refused, and
   the original stands as the venue reports it;
@@ -392,6 +394,14 @@ has no cancel-replace, leaves nothing resting between the two. Nothing
 promises a request reaches the venue exactly once: an unanswered one is
 looked up, never sent again, and stays `outcome_unknown` until a lookup
 settles it.
+
+**One replacement of an order runs at a time.** Nothing claims an order for
+the command that replaces it: two commands for one order at once can each
+record a replacement, and one that resumes the other's while that one is
+still sending can settle it before its new order is placed. The venue
+cancels the order once, so one change takes effect at most, but the record
+of the other may not say what became of it. A hold on the order being
+replaced, kept in the store, is QUA-673's.
 
 ## Leases
 
@@ -578,8 +588,9 @@ records, each step one unit.
   effect. Otherwise the original is cancelled, its final state and fills
   read back, and only what is left of the new quantity placed under the
   recorded ID. A replacement of the same order still open is resumed, never
-  started again: **`resume_replacement`** looks the new order up by its
-  recorded client order ID and reads the original, and sends nothing. A
+  started again, and the answer says so, since the terms asked for were not
+  sent: **`resume_replacement`** looks the new order up by its recorded
+  client order ID and reads the original, and sends nothing. A
   new order not found proves it was never placed only once the
   propagation delay has passed since it was recorded; until then the
   replacement stays `outcome_unknown`.

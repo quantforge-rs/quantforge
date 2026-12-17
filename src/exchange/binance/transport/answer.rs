@@ -112,12 +112,15 @@ fn chain(err: &dyn StdError) -> String {
     text
 }
 
+/// The request weight the IP used in the current minute, as an answer's
+/// `weight_header` states it.
+pub(super) fn used_weight(headers: &HeaderMap, weight_header: &str) -> Option<u32> {
+    header_number::<u32>(headers, weight_header)
+}
+
 /// An answer, read.
 #[derive(Debug)]
 pub(super) struct Answer {
-    /// The request weight the IP used in the current minute, as the
-    /// product's header states it.
-    pub(super) used_weight: Option<u32>,
     /// The pause or ban the answer announces.
     pub(super) limit: Option<Limit>,
     pub(super) result: Result<Value, Failure>,
@@ -132,21 +135,14 @@ pub(super) enum Limit {
     Ban { until_ms: i64 },
 }
 
-/// Reads an answer of `status`, `headers` and `body` that arrived at `now`;
-/// `weight_header` names the header that reports the used weight. A 418's
+/// Reads an answer of `status`, `headers` and `body` that arrived at `now`,
+/// whose weight [`used_weight`] reads from its headers alone. A 418's
 /// ban ends when its `Retry-After` says, or else when its message says, by
 /// the exchange's clock, or else after Binance's shortest ban; its error
 /// names that end by the exchange's clock. Until that clock is read, the
 /// exchange's time is the local clock's guess, so a ban its message dates
 /// lasts at least Binance's shortest.
-pub(super) fn read(
-    status: StatusCode,
-    headers: &HeaderMap,
-    body: String,
-    weight_header: &str,
-    now: Now,
-) -> Answer {
-    let used_weight = header_number::<u32>(headers, weight_header);
+pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: Now) -> Answer {
     let retry_after_ms = asked_pause_ms(headers);
 
     if status.is_success() {
@@ -159,7 +155,6 @@ pub(super) fn read(
             answered_ms: Some(now.steady_ms),
         });
         return Answer {
-            used_weight,
             limit: None,
             result,
         };
@@ -204,7 +199,6 @@ pub(super) fn read(
         None
     };
     Answer {
-        used_weight,
         limit,
         result: Err(Failure {
             error: ExchangeError::api(kind, code, message),

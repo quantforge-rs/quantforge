@@ -9,7 +9,8 @@
 use crate::harness::{FAKE_API_KEY, TestBed, offline_cmd};
 use crate::mock_binance::{CannedResponse, MockBinance, Scenario, exchange_info_btcusdt};
 use quantforge::model::execution::{
-    ExecutionScope, NewOperation, OperationKind, OrderRef, Replacement,
+    Change, ExecutionScope, ExecutionUnit, NewOperation, OperationKind, OperationRecord,
+    OrderRecord, OrderRef, Record, Replacement, Stored,
 };
 use quantforge::model::{Asset, InstrumentId};
 use quantforge::{
@@ -218,11 +219,13 @@ fn place_order_sends_one_limit_order_with_its_time_in_force_price_quantity_and_c
     }
 }
 
+// The rules are not read: a minimum raised since the first command placed
+// the order cannot refuse the same command again.
 #[test]
-fn place_order_again_under_its_client_id_shows_the_order_placed_and_sends_nothing() {
+fn place_order_again_under_its_client_id_shows_the_order_placed_before_any_rule_and_sends_nothing()
+{
     let bed = TestBed::new();
     let mut scenario = Scenario::new();
-    scenario.exchange_info(exchange_info_btcusdt());
     scenario.order_query_response(limit_order(7_001, "operator-order", "NEW", "0.00000000"));
     let mock = MockBinance::start(scenario);
 
@@ -253,6 +256,13 @@ fn place_order_again_under_its_client_id_shows_the_order_placed_and_sends_nothin
     );
     assert!(stdout.contains("order: id=7001"), "{stdout}");
     assert!(sent(&mock).is_empty(), "{:?}", mock.requests());
+    assert!(
+        mock.requests()
+            .iter()
+            .all(|request| request.path != "/api/v3/exchangeInfo"),
+        "{:?}",
+        mock.requests()
+    );
 }
 
 #[test]
@@ -432,10 +442,11 @@ fn replace_order_whose_cancel_fails_places_nothing_and_fails_naming_its_state() 
     assert_eq!(sent(&mock), ["POST /api/v3/order/cancelReplace"]);
 }
 
-/// Records a replacement of order 7001 that stopped before anything was
-/// sent for it, as a process that died there leaves one.
-fn seed_stopped_replacement(bed: &TestBed) {
-    let account = VenueAccountId::KeyFingerprint(KeyFingerprint::of(FAKE_API_KEY));
+/// Records a replacement of order 7001, by the account `api_key` reaches,
+/// that stopped before anything was sent for it, as a process that died
+/// there leaves one.
+fn seed_stopped_replacement(bed: &TestBed, api_key: &str) -> Stored<OperationRecord> {
+    let account = VenueAccountId::KeyFingerprint(KeyFingerprint::of(api_key));
     let scope = ExecutionScope::of_account(ExchangeId::BinanceSpot, Environment::Testnet, account);
     let instrument = InstrumentId::new(
         ExchangeId::BinanceSpot,
@@ -457,7 +468,31 @@ fn seed_stopped_replacement(bed: &TestBed) {
             },
             1_786_066_000_000,
         )
-        .expect("the operation");
+        .expect("the operation")
+}
+
+/// Records a replacement of order 7001, by the bed's account, that named
+/// its new order `new_order` and stopped before an answer came for it.
+fn seed_named_replacement(bed: &TestBed, new_order: &str) {
+    let operation = seed_stopped_replacement(bed, FAKE_API_KEY);
+    let record = &operation.record;
+    let replacement = record.replacement().expect("a replacement");
+    let named = OrderRef::new(Some(new_order.to_string()), None).expect("its new order");
+    let next = record
+        .with_replacement(replacement.replaced_by(named))
+        .expect("named");
+    let order = OrderRecord::recorded(
+        record.scope().clone(),
+        record.id(),
+        new_order,
+        record.instrument().clone(),
+        1_786_066_000_000,
+    )
+    .expect("its record");
+    let unit = ExecutionUnit::at(1_786_066_000_000)
+        .with(Change::replace(Record::Operation(next), operation.revision))
+        .with(Change::new(Record::Order(order)));
+    bed.store().commit(&unit).expect("committed");
 }
 
 /// What `monitor status` answers, scripted.
@@ -478,7 +513,7 @@ fn status_lists_an_open_replacement_and_a_second_command_resumes_it_sending_noth
     script_status(&mut scenario);
     let mock = MockBinance::start(scenario);
     bind_to_testnet(&bed, &mock);
-    seed_stopped_replacement(&bed);
+    seed_stopped_replacement(&bed, FAKE_API_KEY);
 
     let status = offline_cmd(&bed, &mock)
         .args(["monitor", "status", "--symbol", "BTCUSDT"])
@@ -515,4 +550,62 @@ fn status_lists_an_open_replacement_and_a_second_command_resumes_it_sending_noth
         "{}",
         stdout_of(&after)
     );
+}
+
+// Two accounts share the store: the report shows the replacements of the
+// one its credentials reach, never the other's beside its balances.
+#[test]
+fn status_lists_the_open_replacements_of_its_own_account_alone() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    script_status(&mut scenario);
+    let mock = MockBinance::start(scenario);
+    bind_to_testnet(&bed, &mock);
+    seed_stopped_replacement(&bed, "another-accounts-key");
+    seed_stopped_replacement(&bed, FAKE_API_KEY);
+
+    let status = offline_cmd(&bed, &mock)
+        .args(["monitor", "status", "--symbol", "BTCUSDT"])
+        .output()
+        .expect("the command runs");
+    assert!(status.status.success(), "{}", stderr_of(&status));
+    let report = stdout_of(&status);
+    assert!(
+        report.ends_with(
+            "open_replacements: 1\n  operation_id=2 state=pending replaces=7001 replaced_by=none\n"
+        ),
+        "{report}"
+    );
+}
+
+// An earlier replacement of the order took effect: the command resumes it,
+// sends nothing, and fails, since the terms it was given were never sent.
+#[test]
+fn replace_order_resuming_an_earlier_replacement_fails_though_that_one_took_effect() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.order_query_response(limit_order(7_002, "qf-repl-seeded", "NEW", "0.00000000"));
+    let mock = MockBinance::start(scenario);
+    bind_to_testnet(&bed, &mock);
+    seed_named_replacement(&bed, "qf-repl-seeded");
+
+    let output = replace_order(&bed, &mock);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout_of(&output));
+    let stdout = stdout_of(&output);
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line == "replacement_state: accepted"),
+        "{stdout}"
+    );
+    let stderr = stderr_of(&output);
+    assert!(
+        stderr.contains(
+            "the replacement is accepted: operation 1 was already replacing this order, so it \
+             was resumed and nothing new was sent"
+        ),
+        "{stderr}"
+    );
+    assert!(sent(&mock).is_empty(), "{:?}", mock.requests());
 }

@@ -7,6 +7,8 @@
 use crate::cli::common::{MarketArgs, parse_market, venue_id};
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
+// The execution vocabulary is used through its module (src/lib.rs).
+use quantforge::model::execution::ExecutionScope;
 use quantforge::{
     AnyStore, BotRunState, ExecutionStore, MarketDataConnector, MarketId, RunJournalStore,
     SignedConnectors, ms_to_rfc3339, now_utc_ms,
@@ -41,12 +43,14 @@ pub(crate) async fn handle_monitor_status(
     store: &AnyStore,
     market_data: &dyn MarketDataConnector,
     signed: SignedConnectors<'_>,
+    account: Option<&ExecutionScope>,
     args: MonitorStatusArgs,
 ) -> Result<()> {
     render_status(
         store,
         market_data,
         signed,
+        account,
         &args.market,
         &args.run,
         args.recent_trades,
@@ -55,11 +59,15 @@ pub(crate) async fn handle_monitor_status(
 }
 
 /// Fetches and prints the whole status report. Shared by `monitor status`
-/// and every iteration of `monitor watch`.
+/// and every iteration of `monitor watch`. `account` is the scope the
+/// credentials' account records its operations under, where the store is
+/// bound to an environment: the report lists that account's replacements
+/// alone, and none where the store is bound to none.
 pub(super) async fn render_status(
     store: &AnyStore,
     market_data: &dyn MarketDataConnector,
     signed: SignedConnectors<'_>,
+    account: Option<&ExecutionScope>,
     market_args: &MarketArgs,
     run_args: &ReportedRunArgs,
     recent_trades: usize,
@@ -173,14 +181,18 @@ pub(super) async fn render_status(
         );
     }
 
-    // The replacements on the market that are still pending or of unknown
-    // outcome: `monitor replace-order` for the same order resumes one.
+    // The account's replacements on the market that are still pending or
+    // of unknown outcome: `monitor replace-order` for the same order
+    // resumes one. Another account's are not shown beside this one's
+    // balances and orders.
     let open: Vec<_> = store
         .unsettled_replacements()?
         .into_iter()
         .filter(|operation| {
             let instrument = operation.record.instrument();
-            instrument.exchange == market.exchange && instrument.symbol == market.symbol
+            account.is_some_and(|account| operation.record.scope() == account)
+                && instrument.exchange == market.exchange
+                && instrument.symbol == market.symbol
         })
         .collect();
     println!("open_replacements: {}", open.len());

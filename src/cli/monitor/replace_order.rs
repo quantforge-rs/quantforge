@@ -4,8 +4,10 @@
 //! and recorded before anything is sent, so the store must be bound to the
 //! endpoint's environment. It ends `accepted`, `partially_applied`,
 //! `rejected` or `outcome_unknown` (`docs/execution-store.md`); anything but
-//! `accepted` fails the command, and an unsettled replacement of the same
-//! order is resumed by queries, never sent again.
+//! `accepted` fails the command. An unsettled replacement of the same order
+//! is resumed by queries, never sent again, in place of the change asked
+//! for, and fails the command whatever it ends as: the command succeeds only
+//! where its own change took effect.
 
 use crate::cli::common::{ConfirmArgs, SymbolArgs, order_text, parse_positive_decimal};
 use crate::cli::context::AppContext;
@@ -122,10 +124,11 @@ pub(crate) async fn handle_monitor_replace_order(
         .record
         .replacement()
         .map(|replacement| replacement.state());
-    // Only an accepted change ends well; the note of any other is the
-    // error's.
+    // Only the change asked for, accepted, ends well: an earlier one
+    // resumed in its place had terms of its own. The note of any other is
+    // the error's.
     match (state, replaced.note) {
-        (Some(SpotReplaceState::Accepted), note) => {
+        (Some(SpotReplaceState::Accepted), note) if !replaced.resumed => {
             if let Some(note) = note {
                 println!("note: {note}");
             }

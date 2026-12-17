@@ -79,7 +79,10 @@ impl SpotClientOrderId {
 
     /// An ID an operator chose: 1 to 36 characters, each a letter, a
     /// digit, or one of `.`, `:`, `/`, `_` and `-`, which is what the
-    /// exchanges take.
+    /// exchanges take. One that begins as the IDs of a run's, a close's or
+    /// a replacement's orders do is refused: a lookup by such an ID would
+    /// take the operator's order for its own. `qf-place-`, which an
+    /// operator's own placement derives, is the operator's.
     pub fn parse(raw: &str) -> Result<Self, ModelError> {
         let allowed =
             |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '/' | '_' | '-');
@@ -88,6 +91,25 @@ impl SpotClientOrderId {
                 what: "client order id",
                 value: raw.to_string(),
                 rule: "1 to 36 letters, digits, '.', ':', '/', '_' or '-'",
+            });
+        }
+        let reserved = [
+            SpotOrderLeg::Entry,
+            SpotOrderLeg::Exit,
+            SpotOrderLeg::Dry,
+            SpotOrderLeg::Close,
+            SpotOrderLeg::Replacement,
+        ];
+        let kept = |leg: &SpotOrderLeg| {
+            raw.strip_prefix(leg.prefix())
+                .is_some_and(|rest| rest.starts_with('-'))
+        };
+        if reserved.iter().any(kept) {
+            return Err(ModelError::InvalidIdentifier {
+                what: "client order id",
+                value: raw.to_string(),
+                rule: "qf-entry-, qf-exit-, qf-dry-, manual-close- and qf-repl- begin the IDs of \
+                       the orders that runs, closes and replacements send; choose another",
             });
         }
         Ok(Self(raw.to_string()))
@@ -197,6 +219,33 @@ mod tests {
                 error.to_string().contains("1 to 36 letters, digits"),
                 "{raw:?}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn an_operators_id_never_begins_as_the_ids_of_runs_closes_and_replacements_do() {
+        for leg in LEGS {
+            let generated = SpotClientOrderId::new(leg, "any owner", 7);
+            let chosen = SpotClientOrderId::parse(generated.as_str());
+            if leg == SpotOrderLeg::Placement {
+                assert_eq!(chosen.expect("the operator's").as_str(), generated.as_str());
+            } else {
+                let error = chosen.expect_err("refused");
+                assert!(
+                    error
+                        .to_string()
+                        .contains("begin the IDs of the orders that runs"),
+                    "{generated}: {error}"
+                );
+            }
+        }
+        for raw in [
+            "qf-entryway",
+            "QF-REPL-abc",
+            "my-qf-repl-1",
+            "manual-closer",
+        ] {
+            SpotClientOrderId::parse(raw).expect("not reserved");
         }
     }
 

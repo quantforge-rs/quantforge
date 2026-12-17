@@ -71,11 +71,13 @@ impl AppContext {
             Command::Serve { .. } => StoreOwner::Server,
             _ => StoreOwner::Command,
         };
-        // A command that sends orders opens a store whose every connection
-        // is checked; any other can run on a weaker one, and warns below.
+        // A command that records the orders it sends opens a store whose
+        // every connection is checked: a live run, a close, a replacement;
+        // any other can run on a weaker one, and warns below.
         let mut request = cli.storage.request();
         request.durability = Some(match &cli.command {
             Command::Trade { command } if command.is_live() => Durability::Enforced,
+            Command::Monitor { command } if command.records_orders() => Durability::Enforced,
             _ => Durability::Reported,
         });
         let storage = StorageSettings::resolve(request, owner).map_err(storage_refusal)?;

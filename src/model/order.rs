@@ -101,6 +101,9 @@ pub enum OrderStatus {
 }
 
 impl OrderStatus {
+    /// A status as an exchange words it. An order that self-trade
+    /// prevention ended, `EXPIRED_IN_MATCH`, can fill no more: it is
+    /// expired.
     pub fn from_exchange(value: &str) -> Self {
         match value.trim().to_ascii_uppercase().as_str() {
             "NEW" => Self::New,
@@ -108,7 +111,7 @@ impl OrderStatus {
             "FILLED" => Self::Filled,
             "CANCELED" => Self::Canceled,
             "REJECTED" => Self::Rejected,
-            "EXPIRED" => Self::Expired,
+            "EXPIRED" | "EXPIRED_IN_MATCH" => Self::Expired,
             "PENDING_NEW" => Self::PendingNew,
             _ => Self::Unknown,
         }
@@ -238,6 +241,18 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             "invalid time in force \"gtd\": expected gtc, ioc or fok"
+        );
+    }
+
+    #[test]
+    fn an_order_self_trade_prevention_ended_reads_as_expired_and_final() {
+        let status = OrderStatus::from_exchange("EXPIRED_IN_MATCH");
+        assert_eq!(status, OrderStatus::Expired);
+        assert!(status.is_terminal());
+        assert_eq!(OrderStatus::from_exchange("NEW"), OrderStatus::New);
+        assert_eq!(
+            OrderStatus::from_exchange("SOMETHING"),
+            OrderStatus::Unknown
         );
     }
 

@@ -278,11 +278,11 @@ impl Transport {
 
     /// One send of a request that does `effect`, and its answer read, as of
     /// the moment its headers arrive: the weight and any pause or ban it
-    /// reports are recorded before a failure is returned, a ban that a
-    /// 418's `Retry-After` dates as soon as those headers arrive, before its
-    /// body is read, and a pause or a ban runs from then, however long the
-    /// body takes. Where `data_answers`, a 400 or a 409 whose body carries
-    /// `data` is the answer, its weight recorded all the same.
+    /// reports are recorded before a failure is returned, the weight and a
+    /// ban that a 418's `Retry-After` dates as soon as those headers arrive,
+    /// before its body is read, and a pause or a ban runs from then, however
+    /// long the body takes. Where `data_answers`, a 400 or a 409 whose body
+    /// carries `data` is the answer, its weight recorded all the same.
     async fn send_once(
         &self,
         effect: Effect,
@@ -319,9 +319,17 @@ impl Transport {
         let status = response.status();
         let headers = response.headers().clone();
         let now = self.now();
-        // No request goes out while the body of such a 418 is on its way.
+        // No request goes out while the body of such a 418 is on its way,
+        // and the weight its headers state counts though the body is lost.
         if let Some(until_ms) = answer::announced_ban(status, &headers, now) {
             self.shared().budget.ban(until_ms);
+        }
+        if let Some(weight) = answer::used_weight(&headers, self.product.used_weight_header) {
+            let mut shared = self.shared();
+            // Dated by the latest reading of the clock, which another
+            // request may have taken since the headers came.
+            let latest = self.now_in(&shared);
+            shared.budget.record_used(latest, now.steady_ms, weight);
         }
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
@@ -339,18 +347,12 @@ impl Transport {
             ))
         .then(|| answer::refusal_data(&body))
         .flatten();
-        let mut answer = answer::read(status, &headers, body, self.product.used_weight_header, now);
+        let mut answer = answer::read(status, &headers, body, now);
         if let Some(value) = data {
             answer.result = Ok(value);
         }
         {
             let mut shared = self.shared();
-            if let Some(weight) = answer.used_weight {
-                // Dated by the latest reading of the clock, which another
-                // request may have taken since the headers came.
-                let latest = self.now_in(&shared);
-                shared.budget.record_used(latest, now.steady_ms, weight);
-            }
             match answer.limit {
                 Some(Limit::Hold {
                     until_ms,

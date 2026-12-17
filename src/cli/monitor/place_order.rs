@@ -4,15 +4,16 @@
 //! rules, and the account's free balance is checked, before it is sent. A
 //! request that ends with no answer is looked up by the order's client ID
 //! and never sent again; an order already placed under the ID
-//! `--client-order-id` names is shown, and nothing is sent.
+//! `--client-order-id` names is shown, before any rule that may have
+//! changed since is applied, and nothing is sent.
 
 use crate::cli::common::{ConfirmArgs, SymbolArgs, parse_positive_decimal, print_order};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    ExchangeErrorKind, LimitOrderRequest, Lookup, MarketDataConnector, OrderQueryRequest,
-    Shortfall, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, StoreId, Symbol,
-    TimeInForce, now_utc_ms, submit_once,
+    ExchangeErrorKind, ExchangeOrder, LimitOrderRequest, Lookup, MarketDataConnector,
+    OrderQueryRequest, Shortfall, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, StoreId,
+    Symbol, TimeInForce, now_utc_ms, submit_once,
 };
 
 #[derive(Args, Debug)]
@@ -58,6 +59,16 @@ pub(crate) async fn handle_monitor_place_order(
         .as_deref()
         .map(SpotClientOrderId::parse)
         .transpose()?;
+    // The same command again finds the order the first one placed, before
+    // a rule or a capability that has changed since could refuse it.
+    if args.confirm.yes
+        && let Some(id) = &chosen
+        && let Some(order) = placed_as(signed, &symbol, id).await?
+    {
+        println!("An order is already placed as {id}, so nothing was sent.");
+        print_order(&order);
+        return Ok(());
+    }
     if !signed
         .trading
         .capabilities()
@@ -93,27 +104,6 @@ pub(crate) async fn handle_monitor_place_order(
         return Ok(());
     }
 
-    // The same command again finds the order the first one placed.
-    if chosen.is_some() {
-        let query = OrderQueryRequest {
-            symbol: symbol.clone(),
-            order_id: None,
-            client_order_id: Some(id.to_string()),
-        };
-        match signed.trading.query_order(&query).await {
-            Ok(order) => {
-                println!("An order is already placed as {id}, so nothing was sent.");
-                print_order(&order);
-                return Ok(());
-            }
-            Err(error) if error.kind() == ExchangeErrorKind::UnknownOrder => {}
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("failed to look for an order placed as {id}; nothing was sent")
-                });
-            }
-        }
-    }
     let (asset, required) = rules
         .limit_order_cost(side, price, quantity)
         .ok_or_else(|| anyhow!("the order's worth overflows; nothing was sent"))?;
@@ -140,4 +130,24 @@ pub(crate) async fn handle_monitor_place_order(
     .await?;
     print_order(&order);
     Ok(())
+}
+
+/// The order placed as `id` on `symbol`, where there is one.
+async fn placed_as(
+    signed: SignedConnectors<'_>,
+    symbol: &Symbol,
+    id: &SpotClientOrderId,
+) -> Result<Option<ExchangeOrder>> {
+    let query = OrderQueryRequest {
+        symbol: symbol.clone(),
+        order_id: None,
+        client_order_id: Some(id.to_string()),
+    };
+    match signed.trading.query_order(&query).await {
+        Ok(order) => Ok(Some(order)),
+        Err(error) if error.kind() == ExchangeErrorKind::UnknownOrder => Ok(None),
+        Err(error) => Err(error).with_context(|| {
+            format!("failed to look for an order placed as {id}; nothing was sent")
+        }),
+    }
 }

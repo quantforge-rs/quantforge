@@ -345,6 +345,47 @@ async fn a_cancel_replace_whose_cancel_failed_never_tries_the_new_order() {
     );
 }
 
+// -1021 refuses a request's timestamp, which proves it unprocessed: a
+// cancel-replace that names its order by venue ID is signed again by
+// Binance's clock and sent again, and one that names it by client ID alone
+// is sent once all the same.
+#[tokio::test]
+async fn a_cancel_replace_naming_its_order_by_client_id_alone_is_never_sent_again() {
+    let skew = || {
+        refused(
+            400,
+            json!({ "code": -1021, "msg": "Timestamp for this request is outside of the recvWindow." }),
+        )
+    };
+    let both = ok(json!({
+        "cancelResult": "SUCCESS",
+        "newOrderResult": "SUCCESS",
+        "cancelResponse": order(7, "qf-place-old", "BUY", "CANCELED", "0.00000000"),
+        "newOrderResponse": order(8, "qf-repl-new", "BUY", "NEW", "0.00000000"),
+    }));
+    let path = "/api/v3/order/cancelReplace";
+    let (url, server) = serve(vec![
+        ("POST", path, skew()),
+        ("POST", path, skew()),
+        ("POST", path, both),
+    ])
+    .await;
+    let trading = client(url);
+    let once = trading
+        .cancel_replace_order(&replace(None, Some("qf-place-old")))
+        .await
+        .expect_err("refused");
+    assert_eq!(once.kind(), ExchangeErrorKind::ClockSkew);
+    assert_eq!(seen(&server, "POST", path).len(), 1, "sent once");
+
+    let outcome = trading
+        .cancel_replace_order(&replace(Some("7"), None))
+        .await
+        .expect("answered once the clock was read again");
+    assert!(outcome.new_order.done().is_some(), "{outcome:?}");
+    assert_eq!(seen(&server, "POST", path).len(), 3);
+}
+
 // A refusal that carries no halves answers for none of them.
 #[tokio::test]
 async fn a_cancel_replace_refused_without_its_halves_is_an_error() {
@@ -378,6 +419,7 @@ fn impatient(url: Url, timeout_ms: u64) -> BinanceSpotClient {
 const QUICK: Lookup = Lookup {
     window_ms: 1_500,
     pause_ms: 100,
+    final_only: false,
 };
 
 // The order's request times out after Binance took it: the order is looked
@@ -490,4 +532,41 @@ async fn a_refused_order_is_not_looked_up() {
     .expect_err("refused");
     assert_eq!(refusal.kind(), ExchangeErrorKind::InsufficientBalance);
     assert!(seen(&server, "GET", "/api/v3/order").is_empty());
+}
+
+// Binance took the order, and its answer cannot be read: what it did is as
+// unknown as where no answer came, so the order is looked up by its client
+// ID, and never sent again.
+#[tokio::test]
+async fn an_order_whose_answer_cannot_be_read_is_looked_up_by_its_client_id() {
+    let (url, server) = serve(vec![
+        ("POST", "/api/v3/order", ok(json!("<html>taken</html>"))),
+        (
+            "GET",
+            "/api/v3/order",
+            ok(order(9, "qf-place-garbled", "BUY", "NEW", "0.00000000")),
+        ),
+    ])
+    .await;
+    let trading = client(url);
+    let request = limit("qf-place-garbled", TimeInForce::Gtc);
+    let found = submit_once(
+        &trading,
+        &request.symbol,
+        "qf-place-garbled",
+        QUICK,
+        trading.submit_limit_order(&request),
+    )
+    .await
+    .expect("found");
+    assert_eq!(found.order_id.as_ref().map(VenueOrderId::as_str), Some("9"));
+    assert_eq!(seen(&server, "POST", "/api/v3/order").len(), 1, "sent once");
+    let lookups = seen(&server, "GET", "/api/v3/order");
+    let [lookup] = lookups.as_slice() else {
+        panic!("one lookup: {lookups:?}");
+    };
+    assert_eq!(
+        lookup.get("origClientOrderId").map(String::as_str),
+        Some("qf-place-garbled")
+    );
 }

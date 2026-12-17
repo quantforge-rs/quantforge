@@ -62,7 +62,7 @@ pub(crate) async fn handle_monitor_close_position(
         signed.trading,
         &symbol,
         id.as_str(),
-        Lookup::PROPAGATION,
+        Lookup::PROPAGATION.until_final(),
         signed.trading.submit_market_order(&request),
     )
     .await?;

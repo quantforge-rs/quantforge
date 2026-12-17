@@ -76,6 +76,10 @@ pub struct Replaced {
     /// What the state does not say: why the change did not take effect,
     /// or took effect in part, or what is still unknown.
     pub note: Option<String>,
+    /// Whether an earlier replacement of the same order was resumed in
+    /// place of the one asked for, which was not sent: the state is the
+    /// earlier one's, whose terms the ledger does not keep.
+    pub resumed: bool,
 }
 
 /// What the change comes to on the venue, decided from the original.
@@ -92,7 +96,7 @@ impl ExecutionLedger<'_> {
     /// in the ledger before the request it leads to, and answers what it
     /// came to. An unsettled replacement of the same order is resumed
     /// instead, and nothing new is sent ([`LedgerError::NotSent`] is never
-    /// its answer). An order that is not an open limit order, new amounts
+    /// its answer, and [`Replaced::resumed`] says so). An order that is not an open limit order, new amounts
     /// the market's rules refuse, and a balance that cannot fund the new
     /// order are refused before anything is recorded or sent.
     pub async fn replace_spot(
@@ -113,6 +117,7 @@ impl ExecutionLedger<'_> {
                 "operation {id} was already replacing this order, so it was resumed and nothing \
                  new was sent{said}"
             ));
+            resumed.resumed = true;
             return Ok(resumed);
         }
         let symbol = &ask.instrument.symbol;
@@ -229,6 +234,7 @@ impl ExecutionLedger<'_> {
                     original: Some(cancelled.as_ref().clone()),
                     replacement: Some(placed.as_ref().clone()),
                     note: None,
+                    resumed: false,
                 })
             }
             (ReplaceLeg::Done(cancelled), ReplaceLeg::Failed { kind, message, .. }) => {
@@ -242,6 +248,7 @@ impl ExecutionLedger<'_> {
                     original: Some(cancelled.as_ref().clone()),
                     replacement: None,
                     note: Some(note),
+                    resumed: false,
                 })
             }
             (_, ReplaceLeg::Done(placed)) => {
@@ -254,6 +261,7 @@ impl ExecutionLedger<'_> {
                     original: None,
                     replacement: Some(placed.as_ref().clone()),
                     note: Some(note),
+                    resumed: false,
                 })
             }
             (cancel, _) => {
@@ -277,6 +285,7 @@ impl ExecutionLedger<'_> {
                     original: Some(original),
                     replacement: None,
                     note: Some(note),
+                    resumed: false,
                 })
             }
         }
@@ -329,31 +338,54 @@ impl ExecutionLedger<'_> {
                      nothing was placed yet: resume the replacement to settle it"
                         .to_string(),
                 ),
+                resumed: false,
             });
         };
-        let executed = original
-            .executed_qty
-            .ok_or_else(|| not_sent("the venue did not report what the cancelled order filled"))?;
-        let remaining = ask
-            .quantity
-            .checked_sub(executed)
-            .ok_or_else(|| not_sent("the new quantity less the fills overflows"))?;
-        let Some(id) = id.filter(|_| remaining > Decimal::ZERO) else {
-            let operation = self.accept_filled(&operation)?;
-            return Ok(Replaced {
-                operation,
-                original: Some(original),
-                replacement: None,
-                note: Some(format!(
-                    "the order's fills, {executed}, meet the new quantity: what was left of it \
-                     was cancelled, and nothing was placed"
-                )),
-            });
+        // The cancel has taken effect: what is left to place, where it
+        // cannot be told, is never guessed at, and nothing is placed.
+        let remaining = match original.executed_qty {
+            Some(executed) => ask
+                .quantity
+                .checked_sub(executed)
+                .ok_or("the new quantity less its fills overflows"),
+            None => Err("the venue did not report what it filled"),
         };
-        self.place_rest(
-            signed, ask, operation, original, side, id, remaining, lookup,
-        )
-        .await
+        match (id, remaining) {
+            (Some(id), Ok(remaining)) if remaining > Decimal::ZERO => {
+                self.place_rest(
+                    signed, ask, operation, original, side, id, remaining, lookup,
+                )
+                .await
+            }
+            (Some(_), Err(why)) => {
+                let note =
+                    format!("the order was cancelled, and {why}, so no new order was placed");
+                let operation = self.partially_applied(&operation, "not_placed", &note)?;
+                Ok(Replaced {
+                    operation,
+                    original: Some(original),
+                    replacement: None,
+                    note: Some(note),
+                    resumed: false,
+                })
+            }
+            _ => {
+                let operation = self.accept_filled(&operation)?;
+                let fills = original
+                    .executed_qty
+                    .map_or_else(String::new, |executed| format!(", {executed},"));
+                Ok(Replaced {
+                    operation,
+                    original: Some(original),
+                    replacement: None,
+                    note: Some(format!(
+                        "the order's fills{fills} meet the new quantity: what was left of it \
+                         was cancelled, and nothing was placed"
+                    )),
+                    resumed: false,
+                })
+            }
+        }
     }
 }
 

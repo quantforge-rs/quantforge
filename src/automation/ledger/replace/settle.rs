@@ -120,6 +120,7 @@ impl ExecutionLedger<'_> {
             original,
             replacement: None,
             note: Some(note),
+            resumed: false,
         })
     }
 
@@ -169,6 +170,7 @@ impl ExecutionLedger<'_> {
             original: Some(original.clone()),
             replacement: None,
             note: Some(note),
+            resumed: false,
         };
         let fitted = ask.rules.limit_order(side, ask.price, remaining);
         let (price, quantity) = match fitted {
@@ -232,6 +234,7 @@ impl ExecutionLedger<'_> {
                     original: Some(original),
                     replacement: Some(placed),
                     note: None,
+                    resumed: false,
                 })
             }
             Err(error) if unknowable(error.kind()) => {
@@ -338,6 +341,7 @@ impl ExecutionLedger<'_> {
                 original: None,
                 replacement: None,
                 note: None,
+                resumed: false,
             });
         }
         let original = replacement.original().clone();
@@ -347,6 +351,7 @@ impl ExecutionLedger<'_> {
                 original: None,
                 replacement: None,
                 note: Some(note),
+                resumed: false,
             })
         };
         let new_order = replacement
@@ -363,6 +368,7 @@ impl ExecutionLedger<'_> {
                 original: None,
                 replacement: None,
                 note: Some(note),
+                resumed: false,
             });
         }
         if let Some(id) = &new_order {
@@ -379,6 +385,7 @@ impl ExecutionLedger<'_> {
                         original: None,
                         replacement: Some(placed),
                         note: None,
+                        resumed: false,
                     });
                 }
                 Err(error) if error.kind() != ExchangeErrorKind::UnknownOrder => {
@@ -420,8 +427,9 @@ impl ExecutionLedger<'_> {
             (Some(id), true, _) => (
                 SpotReplaceState::PartiallyApplied,
                 Some(format!(
-                    "the order was cancelled, and no new order {id} was ever placed; nothing \
-                     rests in its place"
+                    "the order is {}, and no new order {id} was ever placed; nothing rests in \
+                     its place",
+                    status.as_str()
                 )),
             ),
             (_, false, true) => (
@@ -460,6 +468,7 @@ impl ExecutionLedger<'_> {
             original: Some(original_now),
             replacement: None,
             note,
+            resumed: false,
         })
     }
 }
