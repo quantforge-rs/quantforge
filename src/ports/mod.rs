@@ -20,8 +20,10 @@
 //!
 //! The futures contract's connector ports, split by what each may do, are
 //! in [`futures`]; [`Clock`] is the time source automation is given,
-//! [`KlinePages`] walks a window of candles a page at a time, and a
-//! [`KlineStream`] brings the candles an exchange pushes as each closes.
+//! [`KlinePages`] walks a window of candles a page at a time, a
+//! [`KlineStream`] brings the candles an exchange pushes as each closes,
+//! and [`submit_once`] looks an order up by its client ID where its request
+//! ended with no answer, and never sends it again.
 
 pub mod futures;
 
@@ -32,6 +34,7 @@ pub(crate) mod klines;
 mod policy;
 mod storage;
 mod stream;
+mod trading;
 mod transfer;
 
 pub use clock::{Clock, SystemClock};
@@ -44,6 +47,7 @@ pub use storage::{
     StoreControl,
 };
 pub use stream::KlineStream;
+pub use trading::{CancelReplaceOutcome, Lookup, ReplaceLeg, submit_once};
 pub use transfer::{TransferBegun, TransferSnapshot, TransferSource, TransferTarget};
 
 use async_trait::async_trait;
@@ -52,9 +56,9 @@ use std::fmt;
 use thiserror::Error;
 
 use crate::model::{
-    AccountTrade, AssetBalance, CancelOrderRequest, Candle, ExchangeId, ExchangeOrder, Interval,
-    KlineRequest, MarketOrderRequest, ModelError, OrderQueryRequest, Symbol, SymbolRules,
-    TimestampMs,
+    AccountTrade, AssetBalance, CancelOrderRequest, CancelReplaceRequest, Candle, ExchangeId,
+    ExchangeOrder, Interval, KlineRequest, LimitOrderRequest, MarketOrderRequest, ModelError,
+    OrderQueryRequest, Symbol, SymbolRules, TimeInForce, TimestampMs,
 };
 
 #[derive(Error, Debug)]
@@ -235,6 +239,33 @@ pub struct OrderCapabilities {
     /// Caller-chosen client order ids on new orders, and cancelling or
     /// querying an order by one.
     pub client_order_ids: bool,
+    /// Limit orders: [`TradingConnector::submit_limit_order`], with each
+    /// time in force the three flags below allow.
+    pub limit: bool,
+    /// A limit order that rests until it is cancelled: [`TimeInForce::Gtc`].
+    pub time_in_force_gtc: bool,
+    /// A limit order whose unfilled rest expires at once:
+    /// [`TimeInForce::Ioc`].
+    pub time_in_force_ioc: bool,
+    /// A limit order that fills whole at once or not at all:
+    /// [`TimeInForce::Fok`].
+    pub time_in_force_fok: bool,
+    /// A resting order cancelled and a limit order placed in its stead in
+    /// one request, each half answered:
+    /// [`TradingConnector::cancel_replace_order`].
+    pub cancel_replace: bool,
+}
+
+impl OrderCapabilities {
+    /// Whether a limit order may rest as `time_in_force` says.
+    pub const fn time_in_force(&self, time_in_force: TimeInForce) -> bool {
+        self.limit
+            && match time_in_force {
+                TimeInForce::Gtc => self.time_in_force_gtc,
+                TimeInForce::Ioc => self.time_in_force_ioc,
+                TimeInForce::Fok => self.time_in_force_fok,
+            }
+    }
 }
 
 /// What [`MarketDataConnector`] can serve.
@@ -316,16 +347,64 @@ pub trait MarketDataConnector: ExchangeConnector {
 }
 
 /// Placing, cancelling, and looking up orders. Needs credentials.
+///
+/// An order or a cancel whose request ends with no answer fails as
+/// [`ExchangeErrorKind::OutcomeUnknown`], and is never sent again by the
+/// connector: its caller looks the order up by its client ID instead
+/// ([`submit_once`]).
 #[async_trait]
 pub trait TradingConnector: ExchangeConnector {
     async fn submit_market_order(
         &self,
         request: &MarketOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError>;
+
+    /// Places a limit order, where [`OrderCapabilities::limit`] and the
+    /// order's time in force say the exchange takes one. A connector whose
+    /// exchange does not refuses it as an invalid request, which is what
+    /// this method does unless a connector says otherwise.
+    async fn submit_limit_order(
+        &self,
+        request: &LimitOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!(
+                "{} takes no limit order through this connector, so {} {} {} at {} was not sent",
+                self.exchange_id(),
+                request.side,
+                request.quantity,
+                request.symbol,
+                request.price
+            ),
+        })
+    }
+
     async fn cancel_order(
         &self,
         request: &CancelOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError>;
+
+    /// Cancels a resting order and places a limit order in its stead, in
+    /// one request, where [`OrderCapabilities::cancel_replace`] says the
+    /// exchange takes one. Each half is answered on its own, so `Ok` holds
+    /// a cancel that took effect beside a new order that was refused; an
+    /// `Err` is a request that no half answered for, an
+    /// [`ExchangeErrorKind::OutcomeUnknown`] among them. A connector whose
+    /// exchange takes none refuses it as an invalid request, which is what
+    /// this method does unless a connector says otherwise.
+    async fn cancel_replace_order(
+        &self,
+        request: &CancelReplaceRequest,
+    ) -> Result<CancelReplaceOutcome, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!(
+                "{} cancels and replaces no order in one request through this connector, so \
+                 nothing was sent for {}",
+                self.exchange_id(),
+                request.cancel.symbol
+            ),
+        })
+    }
     async fn query_order(
         &self,
         request: &OrderQueryRequest,

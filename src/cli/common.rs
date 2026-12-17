@@ -127,13 +127,18 @@ pub(crate) fn venue_id(id: Option<&quantforge::VenueOrderId>) -> &str {
 }
 
 pub(crate) fn print_order(order: &quantforge::ExchangeOrder) {
+    println!("order: {}", order_text(order));
+}
+
+/// An order as an `order:` line shows it, after its key.
+pub(crate) fn order_text(order: &quantforge::ExchangeOrder) -> String {
     let display_decimal = |value: Option<Decimal>| {
         value
             .map(|value| value.to_string())
             .unwrap_or_else(|| "n/a".to_string())
     };
-    println!(
-        "order: id={} client_id={:?} symbol={} side={} status={} executed_qty={} cumulative_quote_qty={} avg_price={}",
+    format!(
+        "id={} client_id={:?} symbol={} side={} status={} executed_qty={} cumulative_quote_qty={} avg_price={}",
         venue_id(order.order_id.as_ref()),
         order.client_order_id,
         order.symbol,
@@ -142,7 +147,7 @@ pub(crate) fn print_order(order: &quantforge::ExchangeOrder) {
         display_decimal(order.executed_qty),
         display_decimal(order.cumulative_quote_qty),
         display_decimal(order.average_price())
-    );
+    )
 }
 
 /// A store's copy as a `transfer:` line shows it: `none`, `copying from

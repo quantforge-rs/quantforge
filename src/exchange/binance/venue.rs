@@ -1,13 +1,13 @@
 //! The connector implementations on top of the [`super::client`] transport:
 //! `ExchangeConnector` (identity, capabilities, endpoint),
 //! `MarketDataConnector` (klines, their stream, symbol rules, server time),
-//! `TradingConnector` (orders), and `AccountConnector` (balances and trades).
+//! and `AccountConnector` (balances and trades). `TradingConnector` is in
+//! [`super::orders`].
 
 use async_trait::async_trait;
-use serde_json::Value;
 
 use super::client::BinanceSpotClient;
-use super::convert::{parse_decimal, parse_order, parse_symbol_rules};
+use super::convert::{parse_decimal, parse_symbol_rules};
 use super::transport::Effect;
 use super::types::{
     BinanceAccountResponse, BinanceAccountTrade, BinanceExchangeInfoResponse, BinanceKlineRow,
@@ -15,22 +15,28 @@ use super::types::{
 use super::ws;
 use crate::ports::{
     AccountConnector, ExchangeCapabilities, ExchangeConnector, KlineStream, MarketDataCapabilities,
-    MarketDataConnector, OrderCapabilities, StreamCapabilities, TradingConnector,
+    MarketDataConnector, OrderCapabilities, StreamCapabilities,
 };
 use crate::{
-    AccountTrade, AssetBalance, CancelOrderRequest, Candle, ExchangeError, ExchangeId,
-    ExchangeOrder, Interval, KlineRequest, MarketOrderRequest, OrderQueryRequest, Side, Symbol,
-    SymbolRules, TimestampMs, VenueOrderId, VenueTradeId,
+    AccountTrade, AssetBalance, Candle, ExchangeError, ExchangeId, Interval, KlineRequest, Side,
+    Symbol, SymbolRules, TimestampMs, VenueOrderId, VenueTradeId,
 };
 
 /// What Binance Spot supports through this adapter: market orders sized
-/// either way, client order ids, the REST market data, and the candles of
-/// its kline streams ([`ws`]). The account's own updates are not streamed.
-const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
+/// either way, limit orders of each time in force, a cancel-replace that
+/// answers for each half, client order ids, the REST market data, and the
+/// candles of its kline streams ([`ws`]). The account's own updates are not
+/// streamed. The trading connector itself is in [`super::orders`].
+pub(super) const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
     orders: OrderCapabilities {
         market_by_base_quantity: true,
         market_by_quote_quantity: true,
         client_order_ids: true,
+        limit: true,
+        time_in_force_gtc: true,
+        time_in_force_ioc: true,
+        time_in_force_fok: true,
+        cancel_replace: true,
     },
     market_data: MarketDataCapabilities {
         max_klines_per_request: 1000,
@@ -146,116 +152,6 @@ impl MarketDataConnector for BinanceSpotClient {
 }
 
 #[async_trait]
-impl TradingConnector for BinanceSpotClient {
-    async fn submit_market_order(
-        &self,
-        request: &MarketOrderRequest,
-    ) -> Result<ExchangeOrder, ExchangeError> {
-        if request.quantity.is_none() && request.quote_order_qty.is_none() {
-            return Err(ExchangeError::InvalidRequest {
-                message: "submit_market_order requires quantity or quote_order_qty".to_string(),
-            });
-        }
-
-        let mut params = vec![
-            ("symbol", request.symbol.as_str().to_string()),
-            ("side", request.side.as_str().to_string()),
-            ("type", "MARKET".to_string()),
-            ("newOrderRespType", "FULL".to_string()),
-        ];
-
-        if let Some(quantity) = request.quantity {
-            params.push(("quantity", quantity.to_string()));
-        }
-        if let Some(quote_order_qty) = request.quote_order_qty {
-            params.push(("quoteOrderQty", quote_order_qty.to_string()));
-        }
-        if let Some(client_order_id) = &request.new_client_order_id {
-            params.push(("newClientOrderId", client_order_id.clone()));
-        }
-
-        let raw = self
-            .send_signed(Effect::Order, "api/v3/order", params)
-            .await?;
-        parse_order(raw)
-    }
-
-    async fn cancel_order(
-        &self,
-        request: &CancelOrderRequest,
-    ) -> Result<ExchangeOrder, ExchangeError> {
-        let mut params = vec![("symbol", request.symbol.as_str().to_string())];
-        if let Some(order_id) = &request.order_id {
-            params.push(("orderId", order_id.as_str().to_string()));
-        }
-        if let Some(client_order_id) = &request.client_order_id {
-            params.push(("origClientOrderId", client_order_id.clone()));
-        }
-        if request.order_id.is_none() && request.client_order_id.is_none() {
-            return Err(ExchangeError::InvalidRequest {
-                message: "cancel_order requires order_id or client_order_id".to_string(),
-            });
-        }
-
-        // Binance lets a client order ID name a later order once this one
-        // closes, so a cancel that names its order by that ID alone is sent
-        // once: sent again, even where Binance proved the first unprocessed,
-        // it could cancel the later order.
-        let raw = if request.order_id.is_some() {
-            self.send_signed(Effect::Cancel, "api/v3/order", params)
-                .await?
-        } else {
-            self.send_signed_once(Effect::Cancel, "api/v3/order", params)
-                .await?
-        };
-        parse_order(raw)
-    }
-
-    async fn query_order(
-        &self,
-        request: &OrderQueryRequest,
-    ) -> Result<ExchangeOrder, ExchangeError> {
-        let mut params = vec![("symbol", request.symbol.as_str().to_string())];
-        if let Some(order_id) = &request.order_id {
-            params.push(("orderId", order_id.as_str().to_string()));
-        }
-        if let Some(client_order_id) = &request.client_order_id {
-            params.push(("origClientOrderId", client_order_id.clone()));
-        }
-        if request.order_id.is_none() && request.client_order_id.is_none() {
-            return Err(ExchangeError::InvalidRequest {
-                message: "query_order requires order_id or client_order_id".to_string(),
-            });
-        }
-
-        let raw = self
-            .send_signed(Effect::Read, "api/v3/order", params)
-            .await?;
-        parse_order(raw)
-    }
-
-    async fn open_orders(
-        &self,
-        symbol: Option<&Symbol>,
-    ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
-        let mut params = Vec::new();
-        if let Some(symbol) = symbol {
-            params.push(("symbol", symbol.as_str().to_string()));
-        }
-
-        let raw = self
-            .send_signed(Effect::Read, "api/v3/openOrders", params)
-            .await?;
-        let raw_items: Vec<Value> =
-            serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
-                message: format!("failed to decode openOrders response: {err}"),
-            })?;
-
-        raw_items.into_iter().map(parse_order).collect()
-    }
-}
-
-#[async_trait]
 impl AccountConnector for BinanceSpotClient {
     async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
         let raw = self
@@ -340,6 +236,11 @@ mod tests {
                     market_by_base_quantity: true,
                     market_by_quote_quantity: true,
                     client_order_ids: true,
+                    limit: true,
+                    time_in_force_gtc: true,
+                    time_in_force_ioc: true,
+                    time_in_force_fok: true,
+                    cancel_replace: true,
                 },
                 market_data: MarketDataCapabilities {
                     max_klines_per_request: 1000,

@@ -59,7 +59,7 @@ pub fn render_matrix(reports: &[ExchangeReport]) -> String {
 }
 
 /// The matrix's capability rows, labelled.
-fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, String); 8] {
+fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, String); 13] {
     // Destructured whole: a capability added to the descriptor does not
     // compile here until the matrix has a row for it.
     let ExchangeCapabilities {
@@ -68,6 +68,11 @@ fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, Strin
                 market_by_base_quantity,
                 market_by_quote_quantity,
                 client_order_ids,
+                limit,
+                time_in_force_gtc,
+                time_in_force_ioc,
+                time_in_force_fok,
+                cancel_replace,
             },
         market_data:
             MarketDataCapabilities {
@@ -87,6 +92,17 @@ fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, Strin
             yes_no(market_by_quote_quantity),
         ),
         ("client order ids", yes_no(client_order_ids)),
+        ("limit orders", yes_no(limit)),
+        (
+            "limit orders good till cancelled (GTC)",
+            yes_no(time_in_force_gtc),
+        ),
+        (
+            "limit orders immediate or cancel (IOC)",
+            yes_no(time_in_force_ioc),
+        ),
+        ("limit orders fill or kill (FOK)", yes_no(time_in_force_fok)),
+        ("cancel-replace, each half answered", yes_no(cancel_replace)),
         (
             "candles per request, at most",
             max_klines_per_request.to_string(),
@@ -153,7 +169,7 @@ mod tests {
     fn every_capability_and_every_check_gets_a_row_with_a_cell_per_exchange() {
         let matrix = render_matrix(&[report("first", Vec::new()), report("second", Vec::new())]);
         let (capabilities, checks) = matrix.split_once("## Conformance").expect("two sections");
-        for (table, rows, cells) in [(capabilities, 8, 3), (checks, Check::ALL.len(), 4)] {
+        for (table, rows, cells) in [(capabilities, 13, 3), (checks, Check::ALL.len(), 4)] {
             let lines: Vec<&str> = table.lines().filter(|line| line.starts_with('|')).collect();
             // A heading row and a rule row above the rows themselves.
             assert_eq!(lines.len(), rows + 2, "{table}");

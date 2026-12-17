@@ -54,8 +54,9 @@ impl Effect {
 }
 
 /// One request: what it does, its path under the base URL, its parameters
-/// in the order they are sent, whether it is signed, and whether a failed
-/// send may go again where [`super::retry`] allows.
+/// in the order they are sent, whether it is signed, whether a failed send
+/// may go again where [`super::retry`] allows, and whether a refusal
+/// that carries `data` is its answer.
 #[derive(Debug)]
 pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) effect: Effect,
@@ -63,6 +64,7 @@ pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) params: Vec<(&'a str, String)>,
     pub(super) signed: bool,
     pub(super) resend: bool,
+    pub(super) data_answers: bool,
 }
 
 impl<'a> Request<'a> {
@@ -77,6 +79,7 @@ impl<'a> Request<'a> {
             params,
             signed: false,
             resend: true,
+            data_answers: false,
         }
     }
 
@@ -92,6 +95,7 @@ impl<'a> Request<'a> {
             params,
             signed: true,
             resend: true,
+            data_answers: false,
         }
     }
 
@@ -100,6 +104,17 @@ impl<'a> Request<'a> {
     pub(in crate::exchange::binance) fn once(self) -> Self {
         Self {
             resend: false,
+            ..self
+        }
+    }
+
+    /// The same request, answered by the body of a 400 or a 409 that
+    /// carries `data`, as a cancel-replace's is: the halves it answers for
+    /// each, one of which may have taken effect. Such an answer is never
+    /// sent again.
+    pub(in crate::exchange::binance) fn answered_by_data(self) -> Self {
+        Self {
+            data_answers: true,
             ..self
         }
     }

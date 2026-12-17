@@ -12,6 +12,20 @@ pub(super) struct BinanceApiError {
     pub(super) msg: String,
 }
 
+/// A cancel-replace's halves: each one's result, `SUCCESS`, `FAILURE` or
+/// `NOT_ATTEMPTED`, with its order, its error, or nothing.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceCancelReplace {
+    #[serde(rename = "cancelResult")]
+    pub(super) cancel_result: String,
+    #[serde(rename = "newOrderResult")]
+    pub(super) new_order_result: String,
+    #[serde(rename = "cancelResponse")]
+    pub(super) cancel_response: Option<Value>,
+    #[serde(rename = "newOrderResponse")]
+    pub(super) new_order_response: Option<Value>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct BinanceExchangeInfoResponse {
     pub(super) symbols: Vec<BinanceSymbolInfo>,

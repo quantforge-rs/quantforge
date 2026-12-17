@@ -2,17 +2,27 @@
 //! exchange-rule gates, and the journal/position writes that follow a
 //! filled order. Every amount an order carries is fitted to the market's
 //! rules ([`SymbolRules`]) before it is sent or simulated.
+//!
+//! An order's client ID comes from the run, what the order is, and the bar
+//! the run decided on ([`SpotClientOrderId`]), so the same decision asks
+//! for the same order. A request that ends with no answer is looked up by
+//! that ID for as long as an order may take to reach the books, and never
+//! sent again ([`submit_once`]); one still not found fails the run, which
+//! names it. An entry whose answer carried no fills reads them from the
+//! account's trades; where they never add up to what it executed, it
+//! records the gross quantity and stops the run.
 
 use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
-    BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, MarketOrderRequest,
-    PositionState, RunStatus, Side, SymbolRules, TargetPosition, VenueOrderId, now_utc_ms,
+    AccountConnector, BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, Fill, Lookup,
+    MarketOrderRequest, PositionState, RunStatus, Side, SpotClientOrderId, SpotOrderLeg,
+    SymbolRules, TargetPosition, VenueOrderId, now_utc_ms, submit_once,
 };
 use rust_decimal::Decimal;
+use std::time::Duration;
 use tracing::{info, warn};
-use uuid::Uuid;
 
 impl<'a> LiveTradeEngine<'a> {
     pub(super) async fn execute_target(
@@ -62,19 +72,23 @@ impl<'a> LiveTradeEngine<'a> {
                 })?;
                 match target {
                     TargetPosition::LongAllIn => {
-                        venue
-                            .trading
-                            .submit_market_order(&MarketOrderRequest {
-                                symbol: cfg.market.symbol.clone(),
-                                side: Side::Buy,
-                                quantity: None,
-                                quote_order_qty: Some(quote_order_qty),
-                                new_client_order_id: Some(new_client_order_id(
-                                    "entry",
-                                    &run_state.run_id,
-                                )),
-                            })
-                            .await?
+                        let id = client_order_id(SpotOrderLeg::Entry, run_state, reference_bar);
+                        let request = MarketOrderRequest {
+                            symbol: cfg.market.symbol.clone(),
+                            side: Side::Buy,
+                            quantity: None,
+                            quote_order_qty: Some(quote_order_qty),
+                            new_client_order_id: Some(id.to_string()),
+                        };
+                        let order = submit_once(
+                            venue.trading,
+                            &cfg.market.symbol,
+                            id.as_str(),
+                            Lookup::PROPAGATION.until_final(),
+                            venue.trading.submit_market_order(&request),
+                        )
+                        .await?;
+                        with_fills(venue.account, order).await
                     }
                     TargetPosition::Flat => {
                         // A position too small to sell under the rules as
@@ -103,19 +117,22 @@ impl<'a> LiveTradeEngine<'a> {
                             return Ok(());
                         };
 
-                        venue
-                            .trading
-                            .submit_market_order(&MarketOrderRequest {
-                                symbol: cfg.market.symbol.clone(),
-                                side: Side::Sell,
-                                quantity: Some(requested_qty),
-                                quote_order_qty: None,
-                                new_client_order_id: Some(new_client_order_id(
-                                    "exit",
-                                    &run_state.run_id,
-                                )),
-                            })
-                            .await?
+                        let id = client_order_id(SpotOrderLeg::Exit, run_state, reference_bar);
+                        let request = MarketOrderRequest {
+                            symbol: cfg.market.symbol.clone(),
+                            side: Side::Sell,
+                            quantity: Some(requested_qty),
+                            quote_order_qty: None,
+                            new_client_order_id: Some(id.to_string()),
+                        };
+                        submit_once(
+                            venue.trading,
+                            &cfg.market.symbol,
+                            id.as_str(),
+                            Lookup::PROPAGATION.until_final(),
+                            venue.trading.submit_market_order(&request),
+                        )
+                        .await?
                     }
                 }
             }
@@ -159,20 +176,17 @@ impl<'a> LiveTradeEngine<'a> {
                 }
 
                 // The buy has executed: the position must be recorded even
-                // when parts of the response are missing. Missing fills mean
-                // the gross quantity is recorded (no fee deduction can be
-                // computed); a missing price is recorded as None and will
-                // fail the exit explicitly instead of fabricating PnL.
-                let qty = match order.net_base_qty_after_base_fees(&rules.base_asset) {
+                // when parts of the response are missing. Fills neither
+                // answered nor read from the account's trades mean the gross
+                // quantity is recorded, since no fee deduction can be
+                // computed, and the run then stops (below) rather than trade
+                // on a quantity a fee may not have come off. A missing price
+                // is recorded as None and will fail the exit explicitly
+                // instead of fabricating PnL.
+                let net = order.net_base_qty_after_base_fees(&rules.base_asset);
+                let qty = match net {
                     Some(net) => net,
-                    None => {
-                        warn!(
-                            order_id = id_text(&order.order_id),
-                            "exchange did not report fills; recording gross executed \
-                             quantity without fee deduction"
-                        );
-                        executed_qty
-                    }
+                    None => executed_qty,
                 };
                 if qty <= Decimal::ZERO {
                     warn!("entry order netted zero quantity after fees");
@@ -199,6 +213,18 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
+                if net.is_none() {
+                    return Err(EngineError::InvalidState(format!(
+                        "the fills of entry order {}, which executed {executed_qty} {base}, \
+                         could not be read, so the position records all {executed_qty}, though \
+                         a fee paid in {base} would have come off it: the run stops before it \
+                         trades on that; see what the order paid with `monitor trades --symbol \
+                         {symbol}`",
+                        id_text(&order.order_id),
+                        base = rules.base_asset,
+                        symbol = cfg.market.symbol,
+                    )));
+                }
                 Ok(())
             }
             TargetPosition::Flat => {
@@ -289,6 +315,80 @@ impl<'a> LiveTradeEngine<'a> {
 /// The venue's order ID for a message, or `none` where it reported none.
 fn id_text(id: &Option<VenueOrderId>) -> &str {
     id.as_ref().map_or("none", |id| id.as_str())
+}
+
+/// How many of the account's latest trades on the market are read for an
+/// entry's fills: the most one request returns.
+const RECENT_TRADES: usize = 1_000;
+
+/// How often the account's trades are read for an entry's fills, and the
+/// pause between two reads: a trade may be listed a moment after its order
+/// reads as filled.
+const TRADE_READS: u32 = 3;
+const TRADE_PAUSE: Duration = Duration::from_secs(2);
+
+/// `order` with its fills read back from the account's trades, where it
+/// executed and its answer carried none, as an order found by its client
+/// ID does: a fee in the base asset comes off the position only through
+/// them. The trades are read up to [`TRADE_READS`] times, until they add up
+/// to what the order executed; where they never do, the order is left as it
+/// was, and the entry records the gross quantity and stops the run.
+async fn with_fills(account: &dyn AccountConnector, order: ExchangeOrder) -> ExchangeOrder {
+    let (Some(executed), Some(order_id), None) = (
+        order.executed_qty,
+        order.order_id.clone(),
+        order.fills.as_ref(),
+    ) else {
+        return order;
+    };
+    if executed <= Decimal::ZERO {
+        return order;
+    }
+    for read in 1..=TRADE_READS {
+        if read > 1 {
+            tokio::time::sleep(TRADE_PAUSE).await;
+        }
+        let trades = match account.recent_trades(&order.symbol, RECENT_TRADES).await {
+            Ok(trades) => trades,
+            Err(error) => {
+                warn!(
+                    order_id = order_id.as_str(),
+                    read,
+                    %error,
+                    "the entry's trades could not be read"
+                );
+                continue;
+            }
+        };
+        let fills: Vec<Fill> = trades
+            .into_iter()
+            .filter(|trade| trade.order_id == order_id)
+            .map(|trade| Fill {
+                price: trade.price,
+                qty: trade.qty,
+                commission: trade.commission,
+                commission_asset: trade.commission_asset,
+                trade_id: Some(trade.trade_id),
+            })
+            .collect();
+        let traded = fills
+            .iter()
+            .try_fold(Decimal::ZERO, |sum, fill| sum.checked_add(fill.qty));
+        if traded == Some(executed) {
+            return ExchangeOrder {
+                fills: Some(fills),
+                ..order
+            };
+        }
+        warn!(
+            order_id = order_id.as_str(),
+            read,
+            %executed,
+            traded = ?traded,
+            "the entry's trades do not add up to what it executed"
+        );
+    }
+    order
 }
 
 /// The quote amount an entry spends: `quote_order_qty`, refused where the
@@ -382,7 +482,9 @@ fn synthetic_market_order(
         order_type: "MARKET".to_string(),
         status: crate::OrderStatus::Filled,
         order_id: None,
-        client_order_id: Some(new_client_order_id("dry", &run_state.run_id)),
+        client_order_id: Some(
+            client_order_id(SpotOrderLeg::Dry, run_state, reference_bar).into_string(),
+        ),
         requested_qty,
         requested_quote_qty,
         executed_qty: Some(executed_qty),
@@ -400,34 +502,18 @@ fn synthetic_market_order(
     })
 }
 
-fn sanitize_client_order_id_fragment(input: &str, max_len: usize) -> String {
-    let out: String = input
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(max_len)
-        .collect();
-
-    if out.is_empty() {
-        "run".to_string()
-    } else {
-        out
-    }
-}
-
-fn new_client_order_id(tag: &str, run_id: &str) -> String {
-    let tag = sanitize_client_order_id_fragment(tag, 5);
-    let prefix = sanitize_client_order_id_fragment(run_id, 8);
-
-    let nonce = Uuid::new_v4().simple().to_string();
-    let nonce = &nonce[..8];
-
-    // keep timestamp short so total length stays <= 36
-    let ts = (now_utc_ms() % 100_000_000).to_string();
-
-    // qf-<tag>-<prefix>-<ts>-<nonce>
-    let id = format!("qf-{tag}-{prefix}-{ts}-{nonce}");
-    debug_assert!(id.len() <= 36);
-    id
+/// The client ID of the run's `leg` decided on `reference_bar`: the same
+/// run deciding on the same bar asks for the same order.
+fn client_order_id(
+    leg: SpotOrderLeg,
+    run_state: &BotRunState,
+    reference_bar: &Candle,
+) -> SpotClientOrderId {
+    SpotClientOrderId::new(
+        leg,
+        &run_state.run_id,
+        reference_bar.open_time_ms.unsigned_abs(),
+    )
 }
 
 #[cfg(test)]

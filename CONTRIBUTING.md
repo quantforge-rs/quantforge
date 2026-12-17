@@ -99,14 +99,22 @@ builds it; before one target alone, build it yourself:
 cargo build --example stand-in-worker
 ```
 
-Those tests only read. The Python package's suite has a testnet session
-that trades: a Python strategy's live `trade run` that buys and sells
-about 20 USDT of BTCUSDT, and one whose position `trade close` sells
+Those tests only read, but one: the e2e tier's limit order, a buy of about
+20 USDT of BTCUSDT resting well below the market, placed, looked up,
+replaced and cancelled through `monitor` (`tests/e2e/testnet.rs`). The
+Python package's suite has a testnet session that trades too: a Python
+strategy's live `trade run` that buys and sells about 20 USDT of BTCUSDT,
+and one whose position `trade close` sells
 (`quantforge-py/tests/test_cli_trade.py`). Exported keys alone never place
-an order: the session runs only where `QUANTFORGE_TEST_TESTNET_ORDERS=1`
-is set beside them, and is skipped anywhere else.
+an order: both run only where `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set
+beside them, and are skipped anywhere else.
 
 ```bash
+QUANTFORGE_TEST_TESTNET_ORDERS=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/testnet-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/testnet-api-secret)" \
+  cargo test --test e2e testnet::
+
 cd quantforge-py
 QUANTFORGE_TEST_TESTNET_ORDERS=1 \
   QF_API_KEY="$(cat ~/.config/quantforge/testnet-api-key)" \
@@ -128,7 +136,9 @@ each check against every registered exchange.
 - `CONFORMANCE_MODE=testnet` runs the checks live against the testnet of the
   exchange `CONFORMANCE_EXCHANGE` names, signing with that exchange's testnet
   keys. The order checks place small market orders there, sized from the
-  symbol's minimum notional, and sell back what they buy. The `conformance`
+  symbol's minimum notional, and sell back what they buy; the limit-order
+  checks rest buys well below the market, replace them and cancel them, so
+  nothing they place fills or is left resting. The `conformance`
   workflow runs this every day; it never runs on pull requests.
 - `CONFORMANCE_MODE=record` does the same, and rewrites the fixture of every
   check that passes and then replays exactly as it ran.

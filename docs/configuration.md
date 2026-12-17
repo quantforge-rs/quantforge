@@ -86,7 +86,7 @@ Explanations belong in the Setting cell.
 | Log filter: `trace`, `debug`, `info`, `warn`, `error`, or a full tracing filter expression; log lines go to stdout | `--log-level <filter>` | `QF_LOG` | `info` | global |
 | API key for the exchange's signed endpoints (`monitor`, `trade close`, `trade run --mode live`); set both credentials or neither, and prefer the variable, since command-line values can land in shell history and process listings | `--api-key <key>` | `QF_API_KEY` | none | global |
 | API secret paired with the key; same rules | `--api-secret <secret>` | `QF_API_SECRET` | none | global |
-| Trading pair such as `BTCUSDT`, trimmed and uppercased | `--symbol <symbol>` | — | required | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch`, `monitor orders`, `monitor trades`, `monitor cancel-order`, `monitor close-position` |
+| Trading pair such as `BTCUSDT`, trimmed and uppercased | `--symbol <symbol>` | — | required | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch`, `monitor orders`, `monitor trades`, `monitor place-order`, `monitor replace-order`, `monitor cancel-order`, `monitor close-position` |
 | Candle interval: `1s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `8h`, `12h`, `1d`, `3d`, or `1w`; with `--entry` it also selects the run that `trade close`, `monitor status`, and `monitor watch` act on, while one that `--run-id` names is found whatever its interval | `--interval <interval>` | — | `1m` | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch` |
 | RFC3339 time to start syncing from; omitted, syncing starts at the current time with no backfill | `--start <rfc3339>` | — | none | `data sync` |
 | RFC3339 time to stop syncing at; omitted, syncing runs until Ctrl-C or SIGTERM | `--end <rfc3339>` | — | none | `data sync` |
@@ -116,7 +116,7 @@ Explanations belong in the Setting cell.
 | Follow the job's log until the job ends, then print its report; Ctrl-C leaves the job running | `--follow` | — | `false` | `backtest jobs status` |
 | Quote amount spent per entry; a positive decimal, no less than the market's minimum notional: a run that holds nothing is refused a smaller one right after it reads the market's rules, its first request, before it asks for anything else, and any other run at its next entry, with a message that names the rule and the smallest amount the market takes | `--quote-order-qty <decimal>` | — | `100` | `trade run` |
 | Execution mode: `dry-run` runs the strategy without any trading venue, `live` places real orders | `--mode <mode>` | — | `dry-run` | `trade run` |
-| Confirm a live run, an account change, or a change to the store's record; without it the command only previews the action, except that a live `trade run` on an interactive terminal asks instead | `--yes` | — | `false` | `trade run`, `trade close`, `monitor cancel-order`, `monitor close-position`, `store bind`, `store adopt-run` |
+| Confirm a live run, an account change, or a change to the store's record; without it the command only previews the action, except that a live `trade run` on an interactive terminal asks instead | `--yes` | — | `false` | `trade run`, `trade close`, `monitor place-order`, `monitor replace-order`, `monitor cancel-order`, `monitor close-position`, `store bind`, `store adopt-run` |
 | Closed candles loaded to warm up the strategy before the first poll | `--bootstrap-bars <count>` | — | `300` | `trade run` |
 | Act on the warm-up signal in the first loop, which may place an order immediately | `--bootstrap-enter` | — | `false` | `trade run` |
 | Run to resume, under the market, strategy bundle, mode, environment and account it started with; omitted, a new run starts with a flat position | `--run-id <id>` | — | none | `trade run` |
@@ -131,6 +131,14 @@ Explanations belong in the Setting cell.
 | Recent account trades listed | `--limit <count>` | — | `20` | `monitor trades` |
 | Exchange order id of the order to cancel, as the exchange spells it; pass it or `--client-order-id` | `--order-id <id>` | — | none | `monitor cancel-order` |
 | Client order id of the order to cancel; pass it or `--order-id` | `--client-order-id <id>` | — | none | `monitor cancel-order` |
+| Side of the limit order: `buy` or `sell`, in any case | `--side <side>` | — | required | `monitor place-order` |
+| Quantity of the limit order in the base asset, floored onto the market's step; a positive decimal | `--quantity <decimal>` | — | required | `monitor place-order` |
+| The order's new total quantity in the base asset, what it has filled included: only what is left of it is placed, and nothing where its fills already meet it; a positive decimal | `--quantity <decimal>` | — | required | `monitor replace-order` |
+| Limit price in the quote asset, moved onto the market's tick toward the better price; a positive decimal | `--price <decimal>` | — | required | `monitor place-order`, `monitor replace-order` |
+| How long the limit order rests: `gtc` until it is cancelled, `ioc` for what fills at once while the rest expires, or `fok` whole at once or not at all; in any case | `--time-in-force <tif>` | — | `gtc` | `monitor place-order`, `monitor replace-order` |
+| Client order id the new order carries: 1 to 36 letters, digits, `.`, `:`, `/`, `_` or `-`, and not beginning `qf-entry-`, `qf-exit-`, `qf-dry-`, `manual-close-` or `qf-repl-`, which runs, closes and replacements use; omitted, one derived from the store and the time, which the preview prints. With `--yes`, an order already placed under it, open or not, is shown before the market's rules are read, nothing is sent, and the command exits 1, so the same command again under the same id never places a second order, unless the exchange has archived the first, as Binance does 90 days after an order was cancelled or expired with nothing filled; that lookup reserves nothing, and finds an order only once it reaches the books, up to 30 seconds after its request, and the exchange takes a repeated id once the first order is no longer open, so two such commands at once may both place theirs, as may one run again at once after a run that stopped before printing its `order:` line, such as one interrupted: run one at a time per id, and wait 30 seconds after such a stop before running it again; without the flag, each run derives a new id and may place another | `--client-order-id <id>` | — | none | `monitor place-order` |
+| Exchange order id of the resting limit order to replace, as the exchange spells it; pass it, `--client-order-id`, or both | `--order-id <id>` | — | none | `monitor replace-order` |
+| Client order id of the resting limit order to replace; pass it, `--order-id`, or both | `--client-order-id <id>` | — | none | `monitor replace-order` |
 | Address to listen on: an IP address and a port, such as `0.0.0.0:9600` for every interface; a host name is refused; the default accepts connections from this machine only, and port 0 picks a free port, which the `listening:` line shows | `--listen <addr>` | `QF_LISTEN` | `127.0.0.1:9600` | `serve run` |
 | Most bars one `/v1/candles` answer or one backtest job may span, counted at the range's interval; at least 1, and a longer range is refused as `invalid_request`. The default is a leap year of `1m` bars | `--max-span-bars <count>` | `QF_MAX_SPAN_BARS` | `527040` | `serve run` |
 | Backtest jobs that run at once; the others wait in the queue, the first submitted first. At least 1; omitted, half the machine's CPU cores, at least 1, which the `job_concurrency:` line shows. The server keeps a worker process started for each | `--job-concurrency <count>` | `QF_JOB_CONCURRENCY` | none | `serve run` |
@@ -249,9 +257,10 @@ fixed:
 A commit is flushed before the store answers when the store has the settings
 that promise it: SQLite in WAL with `synchronous=FULL` and `fullfsync`, and
 PostgreSQL committing with `synchronous_commit` at `local` or stronger, on a
-server with `fsync` and `full_page_writes` on. `trade run --mode live` and
-`trade close` refuse a store without them, before any request; other commands
-log a warning and run, and their commits then carry no such promise.
+server with `fsync` and `full_page_writes` on. `trade run --mode live`,
+`trade close` and `monitor replace-order` refuse a store without them, before
+any request; other commands log a warning and run, and their commits then
+carry no such promise.
 `quantforge store status` prints `durability: met`, or `durability: weakened`,
 with what it read back.
 [storage-durability.md](storage-durability.md) is the contract: what a

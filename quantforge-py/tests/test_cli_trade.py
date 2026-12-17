@@ -223,8 +223,8 @@ def journal(place, run_id: str, made=("qf-dry-",)) -> Journal:
         f"WHERE run_id = '{run_id}' ORDER BY seq"
     ):
         raw = json.loads(raw)
-        # The one part of an order that is the run's own: a random part, and
-        # the clock's last digits.
+        # The one part of an order that is the run's own: its leg, a digest of
+        # the run, and the bar it was decided on or, for a close, the time.
         assert raw.pop("client_order_id") == client_id
         assert client_id.startswith(made) and len(client_id) <= 36, client_id
         clients.append(client_id)

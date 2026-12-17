@@ -5,7 +5,7 @@ against the conformance suite in
 [`src/exchange/conformance/`](../src/exchange/conformance/mod.rs), whose
 module docs state the contract. The results below replay each exchange's
 committed fixtures. The scheduled `conformance` workflow also runs the
-13 checks marked `testnet` live against each testnet every day; the
+15 checks marked `testnet` live against each testnet every day; the
 6 marked `fixtures only` script faults no testnet produces on
 demand, so they run against hand-written fixtures alone.
 
@@ -20,6 +20,11 @@ an exchange, see [adding-an-exchange.md](adding-an-exchange.md).
 | market orders sized by base quantity | yes |
 | market orders sized by quote quantity | yes |
 | client order ids | yes |
+| limit orders | yes |
+| limit orders good till cancelled (GTC) | yes |
+| limit orders immediate or cancel (IOC) | yes |
+| limit orders fill or kill (FOK) | yes |
+| cancel-replace, each half answered | yes |
 | candles per request, at most | 1000 |
 | symbol rules | yes |
 | server time | yes |
@@ -38,6 +43,8 @@ an exchange, see [adding-an-exchange.md](adding-an-exchange.md).
 | `market_data.kline_gaps`: a window without bars is empty, and one opening before the first bar skips to the oldest | testnet | pass |
 | `market_data.symbol_rules`: rule limits are positive, minimums stay within maximums, a quantity step and a price tick are present, and the smallest market quantity the rules name passes them | testnet | pass |
 | `orders.lifecycle`: a market buy fills with its fills reported, reads back by both ids, is not open, refuses a cancel, shows in trades and balances, and sells back rounded to the step | testnet | pass |
+| `orders.limit`: a limit buy below the market rests unfilled, reads back by both ids, is listed open, cancels by its client id and reads back cancelled; an immediate-or-cancel and a fill-or-kill buy there expire unfilled | testnet | pass |
+| `orders.cancel_replace`: a resting limit order cancel-replaced answers each half: the old order cancelled and the new one resting under its client id; replacing a cancelled order fails its cancel and never tries its new order | testnet | pass |
 | `orders.rule_violations`: an order below the minimum notional or off the quantity step fails as `rule_violation`, and the symbol rules refuse it before it is sent | testnet | pass |
 | `errors.insufficient_balance`: an order beyond the free balance fails as `insufficient_balance` | testnet | pass |
 | `errors.unknown_symbol`: an unlisted symbol fails as `unknown_symbol` | testnet | pass |
@@ -54,7 +61,7 @@ an exchange, see [adding-an-exchange.md](adding-an-exchange.md).
 
 | Exchange | Recorded | Hand-written | Recorded from | Last recorded |
 | --- | --- | --- | --- | --- |
-| binance | 13 | 6 | `https://testnet.binance.vision/` | 2026-12-14 |
+| binance | 15 | 6 | `https://testnet.binance.vision/` | 2026-12-17 |
 
 A recorded fixture is the transcript of a passing live run against the
 testnet, replayed request for request. A hand-written one scripts a fault

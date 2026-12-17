@@ -12,7 +12,9 @@
 //! - [`ledger`], what admission and an executor keep a signal's progress
 //!   through: a delivery recorded with what became of it, an order's
 //!   identity recorded before it is sent, the venue's evidence that
-//!   settles it, and the query that resumes an intent after a restart.
+//!   settles it, and the query that resumes an intent after a restart; and
+//!   a Spot replacement an operator asks for, recorded as one operation of
+//!   the same ledger, with no signal and no position.
 //!
 //! The webhook route, the executor and monitoring arrive with their own
 //! stories.
@@ -21,6 +23,8 @@ pub mod ledger;
 pub mod policy;
 pub mod signal;
 
-pub use ledger::{Admission, Evidence, ExecutionLedger, LedgerError, Resumed};
+pub use ledger::{
+    Admission, Evidence, ExecutionLedger, LedgerError, Replaced, Resumed, SpotReplacement,
+};
 pub use policy::{AssetSettings, PolicyCheck, PolicyError, PolicyOutcome, PolicyService};
 pub use signal::{SignalError, SignalService};

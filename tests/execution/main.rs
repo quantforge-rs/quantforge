@@ -18,6 +18,10 @@
 //!   write, and the second look an entry gets before its order is recorded.
 //! - `workers`: two workers on one intent, a lease that was taken, and a
 //!   store that is not active.
+//! - `replace`: Spot replacements, each one operation recorded before its
+//!   request, every half of the change as `spot_venue`, a venue a test
+//!   scripts, answered it, and a replacement found unsettled resumed by
+//!   queries alone.
 //! - `isolation`: the same alert on two venues.
 //! - `crash`: a writer that dies right after each step of a signal's
 //!   life, and one killed at no step in particular, with what each left
@@ -32,7 +36,9 @@ mod docs;
 mod fixtures;
 mod isolation;
 mod orders;
+mod replace;
 mod smoke;
+mod spot_venue;
 mod support;
 mod venue;
 mod workers;
