@@ -1,9 +1,10 @@
 //! Normalized domain types shared by every layer: market identity with its
 //! venues, product families and product lines, the candle grid and its
 //! validation, the columnar candle batch, the candle segments a store packs,
-//! exchange orders and the exchange-agnostic requests that produce them,
-//! bot-run state, and the timestamp and decimal helpers they are built
-//! from, including the decimal ↔ float64 conversions. Execution identity,
+//! exchange orders, the exchange-agnostic requests that produce them and
+//! the client IDs a Spot order is sent and looked up by, bot-run state, and
+//! the timestamp and decimal helpers they are built from, including the
+//! decimal ↔ float64 conversions. Execution identity,
 //! units and refusals are shared too; the futures contract of ADR 0002
 //! lives in [`futures`], and the records an execution store keeps of it,
 //! with the unit every write to one is made in, in [`execution`].
@@ -11,6 +12,7 @@
 pub mod account;
 pub mod candle;
 pub mod candle_batch;
+pub mod client_order_id;
 pub mod decimal;
 pub mod durability;
 mod exact;
@@ -38,6 +40,7 @@ use thiserror::Error;
 pub use account::{AccountRef, IssuedAccountId, KeyFingerprint, VenueAccountId};
 pub use candle::{Candle, MarketCoverage, ValidationIssue, ValidationReport, validate_candles};
 pub use candle_batch::{CandleBatch, CandleColumns};
+pub use client_order_id::{SpotClientOrderId, SpotOrderLeg};
 pub use decimal::{decimal_from_f64, decimal_to_f64, round_down_to_step};
 pub use durability::{DurabilityReport, DurabilitySetting};
 pub use identity::{
@@ -49,11 +52,14 @@ pub use job::{
 };
 pub use market::{Category, ExchangeId, MarketId, Symbol, Venue};
 pub use money::{Asset, Money};
-pub use order::{AccountTrade, ExchangeOrder, Fill, OrderStatus, Side};
+pub use order::{AccountTrade, ExchangeOrder, Fill, OrderStatus, Side, TimeInForce};
 pub use provenance::{InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord};
 pub use refusal::Refusal;
-pub use request::{CancelOrderRequest, KlineRequest, MarketOrderRequest, OrderQueryRequest};
-pub use rules::{AssetBalance, RuleBreach, SymbolRule, SymbolRules};
+pub use request::{
+    CancelOrderRequest, CancelReplaceRequest, KlineRequest, LimitOrderRequest, MarketOrderRequest,
+    OrderQueryRequest,
+};
+pub use rules::{AssetBalance, RuleBreach, Shortfall, SymbolRule, SymbolRules};
 pub use run::{
     BotRunState, ClosedTrade, ExecutionMode, PositionState, RunStatus, RunStrategy, TargetPosition,
 };
@@ -111,6 +117,9 @@ pub enum ModelError {
 
     #[error("invalid side: {0}")]
     InvalidSide(String),
+
+    #[error("invalid time in force {0:?}: expected gtc, ioc or fok")]
+    InvalidTimeInForce(String),
 
     #[error("invalid segment hash {0:?}: expected sha256: and 64 lowercase hex digits")]
     InvalidSegmentHash(String),

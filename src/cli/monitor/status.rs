@@ -1,14 +1,15 @@
 //! `quantforge monitor status` — one-shot report of balances, run state,
-//! open orders, and recent trades. The run is the latest on the market of
-//! the strategy `--entry` names, or the one `--run-id` does; with neither,
-//! the report shows the account alone, and says so.
+//! open orders, recent trades, and the replacements still open. The run is
+//! the latest on the market of the strategy `--entry` names, or the one
+//! `--run-id` does; with neither, the report shows the account alone, and
+//! says so.
 
 use crate::cli::common::{MarketArgs, parse_market, venue_id};
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    AnyStore, BotRunState, MarketDataConnector, MarketId, RunJournalStore, SignedConnectors,
-    ms_to_rfc3339, now_utc_ms,
+    AnyStore, BotRunState, ExecutionStore, MarketDataConnector, MarketId, RunJournalStore,
+    SignedConnectors, ms_to_rfc3339, now_utc_ms,
 };
 
 /// `--entry` or `--run-id`, and at most one of them: the run a report shows
@@ -170,6 +171,32 @@ pub(super) async fn render_status(
             trade.commission_asset.as_deref().unwrap_or("?"),
             ms_to_rfc3339(trade.time_ms),
         );
+    }
+
+    // The replacements on the market that are still pending or of unknown
+    // outcome: `monitor replace-order` for the same order resumes one.
+    let open: Vec<_> = store
+        .unsettled_replacements()?
+        .into_iter()
+        .filter(|operation| {
+            let instrument = operation.record.instrument();
+            instrument.exchange == market.exchange && instrument.symbol == market.symbol
+        })
+        .collect();
+    println!("open_replacements: {}", open.len());
+    for operation in &open {
+        let record = &operation.record;
+        if let Some(replacement) = record.replacement() {
+            println!(
+                "  operation_id={} state={} replaces={} replaced_by={}",
+                record.id(),
+                replacement.state().as_str(),
+                replacement.original(),
+                replacement
+                    .replacement()
+                    .map_or_else(|| "none".to_string(), ToString::to_string)
+            );
+        }
     }
 
     Ok(())

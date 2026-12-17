@@ -2,17 +2,24 @@
 //! exchange-rule gates, and the journal/position writes that follow a
 //! filled order. Every amount an order carries is fitted to the market's
 //! rules ([`SymbolRules`]) before it is sent or simulated.
+//!
+//! An order's client ID comes from the run, what the order is, and the bar
+//! the run decided on ([`SpotClientOrderId`]), so the same decision asks
+//! for the same order. A request that ends with no answer is looked up by
+//! that ID for as long as an order may take to reach the books, and never
+//! sent again ([`submit_once`]); one still not found fails the run, which
+//! names it.
 
 use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
-    BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, MarketOrderRequest,
-    PositionState, RunStatus, Side, SymbolRules, TargetPosition, VenueOrderId, now_utc_ms,
+    BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, Lookup, MarketOrderRequest,
+    PositionState, RunStatus, Side, SpotClientOrderId, SpotOrderLeg, SymbolRules, TargetPosition,
+    VenueOrderId, now_utc_ms, submit_once,
 };
 use rust_decimal::Decimal;
 use tracing::{info, warn};
-use uuid::Uuid;
 
 impl<'a> LiveTradeEngine<'a> {
     pub(super) async fn execute_target(
@@ -62,19 +69,22 @@ impl<'a> LiveTradeEngine<'a> {
                 })?;
                 match target {
                     TargetPosition::LongAllIn => {
-                        venue
-                            .trading
-                            .submit_market_order(&MarketOrderRequest {
-                                symbol: cfg.market.symbol.clone(),
-                                side: Side::Buy,
-                                quantity: None,
-                                quote_order_qty: Some(quote_order_qty),
-                                new_client_order_id: Some(new_client_order_id(
-                                    "entry",
-                                    &run_state.run_id,
-                                )),
-                            })
-                            .await?
+                        let id = client_order_id(SpotOrderLeg::Entry, run_state, reference_bar);
+                        let request = MarketOrderRequest {
+                            symbol: cfg.market.symbol.clone(),
+                            side: Side::Buy,
+                            quantity: None,
+                            quote_order_qty: Some(quote_order_qty),
+                            new_client_order_id: Some(id.to_string()),
+                        };
+                        submit_once(
+                            venue.trading,
+                            &cfg.market.symbol,
+                            id.as_str(),
+                            Lookup::PROPAGATION,
+                            venue.trading.submit_market_order(&request),
+                        )
+                        .await?
                     }
                     TargetPosition::Flat => {
                         // A position too small to sell under the rules as
@@ -103,19 +113,22 @@ impl<'a> LiveTradeEngine<'a> {
                             return Ok(());
                         };
 
-                        venue
-                            .trading
-                            .submit_market_order(&MarketOrderRequest {
-                                symbol: cfg.market.symbol.clone(),
-                                side: Side::Sell,
-                                quantity: Some(requested_qty),
-                                quote_order_qty: None,
-                                new_client_order_id: Some(new_client_order_id(
-                                    "exit",
-                                    &run_state.run_id,
-                                )),
-                            })
-                            .await?
+                        let id = client_order_id(SpotOrderLeg::Exit, run_state, reference_bar);
+                        let request = MarketOrderRequest {
+                            symbol: cfg.market.symbol.clone(),
+                            side: Side::Sell,
+                            quantity: Some(requested_qty),
+                            quote_order_qty: None,
+                            new_client_order_id: Some(id.to_string()),
+                        };
+                        submit_once(
+                            venue.trading,
+                            &cfg.market.symbol,
+                            id.as_str(),
+                            Lookup::PROPAGATION,
+                            venue.trading.submit_market_order(&request),
+                        )
+                        .await?
                     }
                 }
             }
@@ -382,7 +395,9 @@ fn synthetic_market_order(
         order_type: "MARKET".to_string(),
         status: crate::OrderStatus::Filled,
         order_id: None,
-        client_order_id: Some(new_client_order_id("dry", &run_state.run_id)),
+        client_order_id: Some(
+            client_order_id(SpotOrderLeg::Dry, run_state, reference_bar).into_string(),
+        ),
         requested_qty,
         requested_quote_qty,
         executed_qty: Some(executed_qty),
@@ -400,34 +415,18 @@ fn synthetic_market_order(
     })
 }
 
-fn sanitize_client_order_id_fragment(input: &str, max_len: usize) -> String {
-    let out: String = input
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(max_len)
-        .collect();
-
-    if out.is_empty() {
-        "run".to_string()
-    } else {
-        out
-    }
-}
-
-fn new_client_order_id(tag: &str, run_id: &str) -> String {
-    let tag = sanitize_client_order_id_fragment(tag, 5);
-    let prefix = sanitize_client_order_id_fragment(run_id, 8);
-
-    let nonce = Uuid::new_v4().simple().to_string();
-    let nonce = &nonce[..8];
-
-    // keep timestamp short so total length stays <= 36
-    let ts = (now_utc_ms() % 100_000_000).to_string();
-
-    // qf-<tag>-<prefix>-<ts>-<nonce>
-    let id = format!("qf-{tag}-{prefix}-{ts}-{nonce}");
-    debug_assert!(id.len() <= 36);
-    id
+/// The client ID of the run's `leg` decided on `reference_bar`: the same
+/// run deciding on the same bar asks for the same order.
+fn client_order_id(
+    leg: SpotOrderLeg,
+    run_state: &BotRunState,
+    reference_bar: &Candle,
+) -> SpotClientOrderId {
+    SpotClientOrderId::new(
+        leg,
+        &run_state.run_id,
+        reference_bar.open_time_ms.unsigned_abs(),
+    )
 }
 
 #[cfg(test)]

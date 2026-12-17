@@ -54,6 +54,18 @@
 //!   and above the minimums is accepted; an order that breaks the rules
 //!   fails as [`crate::ExchangeErrorKind::RuleViolation`], and is one that
 //!   [`crate::SymbolRules`] refuses before it is sent.
+//! - **Limit orders** rest where they cannot fill: a good-till-cancelled
+//!   buy below the market comes back `NEW` with nothing executed, under
+//!   the client order ID it was sent with, reads back by either ID, is
+//!   listed as open, and cancels by its client ID, reading back
+//!   `CANCELED`. An immediate-or-cancel or a fill-or-kill buy there comes
+//!   back `EXPIRED`, nothing executed.
+//! - **Cancel-replace** answers for each half on its own. Where the cancel
+//!   takes effect, the old order reads back `CANCELED` and the new one
+//!   rests under its own client ID; where the cancel fails, as it does for
+//!   an order no longer open, the new order is never tried and no order
+//!   holds its client ID. An exchange that cannot replace in one request
+//!   declares no [`crate::OrderCapabilities::cancel_replace`].
 //! - **Errors** carry the [`crate::ExchangeErrorKind`] every exchange
 //!   shares: unknown symbols and orders, a short balance, rejected
 //!   credentials, clock skew, rate limits, an exchange refusing work, an
@@ -91,6 +103,7 @@ mod clock;
 mod errors;
 mod faults;
 mod klines;
+mod limits;
 mod matrix;
 mod orders;
 mod rules;

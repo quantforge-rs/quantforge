@@ -263,6 +263,36 @@ fn a_limit_price_outside_the_price_filter_names_it() {
 }
 
 #[test]
+fn a_limit_order_is_fitted_toward_the_better_price_and_held_to_the_minimum_notional() {
+    let rules = btcusdt();
+    // A buy's price floors, a sell's ceils, and the quantity floors.
+    assert_eq!(
+        rules.limit_order(Side::Buy, d("50000.019"), d("0.001239")),
+        Ok((d("50000.01"), d("0.00123")))
+    );
+    assert_eq!(
+        rules.limit_order(Side::Sell, d("50000.011"), d("0.001239")),
+        Ok((d("50000.02"), d("0.00123")))
+    );
+    // Fitted, 0.00009 at 50000 is worth 4.5: below the minimum of 5.
+    let breach = rules
+        .limit_order(Side::Buy, d("50000"), d("0.000099"))
+        .expect_err("below the minimum notional");
+    assert_eq!(breach.rule, SymbolRule::MinNotional);
+    assert_eq!(breach.asked, d("4.50000"));
+    assert_eq!(
+        breach.worded("limit order's notional"),
+        "limit order's notional 4.5 is below BTCUSDT's minimum notional of 5 (min_notional); the \
+         nearest valid limit order's notional is 5"
+    );
+    // A breach of the price or the quantity comes first.
+    let breach = rules
+        .limit_order(Side::Buy, d("0.001"), d("1"))
+        .expect_err("below the minimum price");
+    assert_eq!(breach.rule, SymbolRule::MinPrice);
+}
+
+#[test]
 fn limits_that_leave_no_amount_say_so() {
     let crossed = SymbolRules {
         min_qty: Some(d("10")),
@@ -397,4 +427,49 @@ fn each_rule_is_named_after_its_field() {
         assert!(fields.get(name).is_some(), "{name} is no field");
         assert!(described.insert(rule.describe()), "{name}");
     }
+}
+
+#[test]
+fn a_shortfall_names_what_the_order_needs_and_what_the_account_holds() {
+    let rules = btcusdt();
+    let balances = [
+        AssetBalance {
+            asset: "USDT".to_string(),
+            free: d("100.50"),
+            locked: d("20.00"),
+        },
+        AssetBalance {
+            asset: "BTC".to_string(),
+            free: d("0.5"),
+            locked: d("0"),
+        },
+    ];
+    let (asset, required) = rules
+        .limit_order_cost(Side::Buy, d("50000"), d("0.0025"))
+        .expect("a cost");
+    assert_eq!((asset, required), ("USDT", d("125.0000")));
+    let short = Shortfall::of(&balances, asset, required, false).expect("short");
+    assert_eq!(
+        short.to_string(),
+        "insufficient balance: the order needs 125 USDT, and the account holds 100.5 free"
+    );
+    let counting_locked = Shortfall::of(&balances, asset, required, true).expect("short");
+    assert_eq!(
+        counting_locked.to_string(),
+        "insufficient balance: the order needs 125 USDT, and the account holds 100.5 free and \
+         20 locked, which a cancel may release"
+    );
+    assert_eq!(
+        Shortfall::of(&balances, asset, d("120.50"), true),
+        None,
+        "free and locked together fund it"
+    );
+
+    let (asset, required) = rules
+        .limit_order_cost(Side::Sell, d("50000"), d("0.5"))
+        .expect("a cost");
+    assert_eq!((asset, required), ("BTC", d("0.5")));
+    assert_eq!(Shortfall::of(&balances, asset, required, false), None);
+    let unlisted = Shortfall::of(&[], "ETH", d("1"), false).expect("short");
+    assert_eq!(unlisted.free, Decimal::ZERO);
 }

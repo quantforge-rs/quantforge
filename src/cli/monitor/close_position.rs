@@ -4,7 +4,10 @@
 use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order, sell_quantity};
 use anyhow::{Result, bail};
 use clap::Args;
-use quantforge::{MarketDataConnector, Side, SignedConnectors, Symbol, now_utc_ms};
+use quantforge::{
+    Lookup, MarketDataConnector, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, StoreId,
+    Symbol, now_utc_ms, submit_once,
+};
 use rust_decimal::Decimal;
 
 #[derive(Args, Debug)]
@@ -16,6 +19,7 @@ pub(crate) struct MonitorClosePositionArgs {
 }
 
 pub(crate) async fn handle_monitor_close_position(
+    store_id: &StoreId,
     market_data: &dyn MarketDataConnector,
     signed: SignedConnectors<'_>,
     args: MonitorClosePositionArgs,
@@ -41,16 +45,27 @@ pub(crate) async fn handle_monitor_close_position(
     }
     let qty = sell_quantity(free_base_qty, &rules)?;
 
-    let order = signed
-        .trading
-        .submit_market_order(&quantforge::MarketOrderRequest {
-            symbol,
-            side: Side::Sell,
-            quantity: Some(qty),
-            quote_order_qty: None,
-            new_client_order_id: Some(format!("manual-close-{}", now_utc_ms())),
-        })
-        .await?;
+    // A lost answer is looked up by the ID, never sent again.
+    let id = SpotClientOrderId::new(
+        SpotOrderLeg::Close,
+        store_id.as_str(),
+        now_utc_ms().unsigned_abs(),
+    );
+    let request = quantforge::MarketOrderRequest {
+        symbol: symbol.clone(),
+        side: Side::Sell,
+        quantity: Some(qty),
+        quote_order_qty: None,
+        new_client_order_id: Some(id.to_string()),
+    };
+    let order = submit_once(
+        signed.trading,
+        &symbol,
+        id.as_str(),
+        Lookup::PROPAGATION,
+        signed.trading.submit_market_order(&request),
+    )
+    .await?;
     print_order(&order);
     Ok(())
 }

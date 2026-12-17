@@ -100,6 +100,20 @@ impl BinanceSpotClient {
             .await
     }
 
+    /// A cancel-replace with `params`, whose 400 or 409 that carries
+    /// `data` answers for its halves. Sent again only where Binance proves it
+    /// unprocessed, and never where `once`.
+    pub(super) async fn send_cancel_replace(
+        &self,
+        params: Vec<(&str, String)>,
+        once: bool,
+    ) -> Result<Value, ExchangeError> {
+        let request =
+            Request::signed(Effect::Order, "api/v3/order/cancelReplace", params).answered_by_data();
+        let request = if once { request.once() } else { request };
+        self.transport.send(request).await
+    }
+
     /// Binance's time, read from its clock, which also times every signed
     /// request after it.
     pub(super) async fn read_clock(&self) -> Result<TimestampMs, ExchangeError> {

@@ -46,6 +46,48 @@ impl FromStr for Side {
     }
 }
 
+/// How long a limit order rests on the book: until it is cancelled
+/// (`GTC`), for what fills at once and no longer (`IOC`, the rest
+/// expires), or not at all unless it fills whole at once (`FOK`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TimeInForce {
+    Gtc,
+    Ioc,
+    Fok,
+}
+
+impl TimeInForce {
+    pub const ALL: [Self; 3] = [Self::Gtc, Self::Ioc, Self::Fok];
+
+    /// The wire form: `GTC`, `IOC` or `FOK`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gtc => "GTC",
+            Self::Ioc => "IOC",
+            Self::Fok => "FOK",
+        }
+    }
+}
+
+impl fmt::Display for TimeInForce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for TimeInForce {
+    type Err = ModelError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_uppercase().as_str() {
+            "GTC" => Ok(Self::Gtc),
+            "IOC" => Ok(Self::Ioc),
+            "FOK" => Ok(Self::Fok),
+            _ => Err(ModelError::InvalidTimeInForce(value.to_string())),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OrderStatus {
     New,
@@ -183,6 +225,21 @@ pub struct AccountTrade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_in_force_reads_its_wire_form_in_any_case_and_refuses_anything_else() {
+        for tif in TimeInForce::ALL {
+            assert_eq!(tif.as_str().parse::<TimeInForce>().expect("parsed"), tif);
+            let lower = format!(" {} ", tif.as_str().to_ascii_lowercase());
+            assert_eq!(lower.parse::<TimeInForce>().expect("parsed"), tif);
+            assert_eq!(tif.to_string(), tif.as_str());
+        }
+        let refused = "gtd".parse::<TimeInForce>().expect_err("refused");
+        assert_eq!(
+            refused.to_string(),
+            "invalid time in force \"gtd\": expected gtc, ioc or fok"
+        );
+    }
 
     #[test]
     fn order_average_price_falls_back_to_ratio() {

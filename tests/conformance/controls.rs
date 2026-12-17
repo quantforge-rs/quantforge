@@ -8,10 +8,11 @@ use async_trait::async_trait;
 use quantforge::exchange::conformance::{Check, Factory, Outcome};
 use quantforge::exchange::{self, ExchangeConnectors};
 use quantforge::{
-    AccountConnector, AccountTrade, AssetBalance, CancelOrderRequest, Candle, ExchangeCapabilities,
-    ExchangeConnector, ExchangeError, ExchangeErrorKind, ExchangeId, ExchangeOrder, KlineRequest,
-    MarketDataConnector, MarketOrderRequest, OrderQueryRequest, Symbol, SymbolRules, TimestampMs,
-    TradingConnector,
+    AccountConnector, AccountTrade, AssetBalance, CancelOrderRequest, CancelReplaceOutcome,
+    CancelReplaceRequest, Candle, ExchangeCapabilities, ExchangeConnector, ExchangeError,
+    ExchangeErrorKind, ExchangeId, ExchangeOrder, KlineRequest, LimitOrderRequest,
+    MarketDataConnector, MarketOrderRequest, OrderQueryRequest, OrderStatus, ReplaceLeg, Symbol,
+    SymbolRules, TimestampMs, TradingConnector,
 };
 use rust_decimal::Decimal;
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,11 @@ enum Corruption {
     MinAboveMax,
     /// A placed order reports no fills.
     DropFills,
+    /// A limit order comes back filled the moment it is placed.
+    LimitFills,
+    /// A cancel-replace whose cancel took effect reports its new order
+    /// never tried.
+    DropNewOrder,
     /// Errors of one kind are reported as another.
     Rekind {
         from: ExchangeErrorKind,
@@ -70,6 +76,8 @@ fn control(check: Check) -> (Corruption, String) {
         ),
         Check::SymbolRules => (Corruption::MinAboveMax, "exceeds"),
         Check::OrderLifecycle => (Corruption::DropFills, "reported no fills"),
+        Check::LimitOrders => (Corruption::LimitFills, "not resting"),
+        Check::CancelReplace => (Corruption::DropNewOrder, "the new order was not placed"),
         Check::RuleViolations => return rekind(RuleViolation, Rejected),
         Check::InsufficientBalance => return rekind(InsufficientBalance, Rejected),
         Check::UnknownSymbol => return rekind(UnknownSymbol, Other),
@@ -245,12 +253,41 @@ impl TradingConnector for Corrupted {
         }))
     }
 
+    async fn submit_limit_order(
+        &self,
+        request: &LimitOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        let result = self.trading()?.submit_limit_order(request).await;
+        self.rekind(result.map(|mut order| {
+            if let Corruption::LimitFills = self.corruption {
+                order.status = OrderStatus::Filled;
+                order.executed_qty = order.requested_qty;
+            }
+            order
+        }))
+    }
+
     async fn cancel_order(
         &self,
         request: &CancelOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
         let result = self.trading()?.cancel_order(request).await;
         self.rekind(result)
+    }
+
+    async fn cancel_replace_order(
+        &self,
+        request: &CancelReplaceRequest,
+    ) -> Result<CancelReplaceOutcome, ExchangeError> {
+        let result = self.trading()?.cancel_replace_order(request).await;
+        self.rekind(result.map(|mut outcome| {
+            if let (Corruption::DropNewOrder, ReplaceLeg::Done(_)) =
+                (self.corruption, &outcome.cancel)
+            {
+                outcome.new_order = ReplaceLeg::NotAttempted;
+            }
+            outcome
+        }))
     }
 
     async fn query_order(

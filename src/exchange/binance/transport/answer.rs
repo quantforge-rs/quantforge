@@ -215,6 +215,14 @@ pub(super) fn read(
     }
 }
 
+/// The JSON of an error body that carries `data`, as the 400 and the 409
+/// answering a cancel-replace's halves do; `None` for any other body.
+pub(super) fn refusal_data(body: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .filter(|value| value.get("data").is_some_and(Value::is_object))
+}
+
 /// `text` without the signature `query` carries or `api_key`: for an
 /// answer, such as a proxy's error page, that echoes the request it got.
 pub(super) fn scrub(mut text: String, query: &str, api_key: Option<&str>) -> String {

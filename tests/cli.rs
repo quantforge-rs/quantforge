@@ -726,3 +726,88 @@ fn a_run_is_named_by_one_of_entry_and_run_id_and_a_close_names_one_before_the_st
 
     assert!(!db_path.exists(), "a refused command opened the store");
 }
+
+/// `monitor place-order` with `extra` after its symbol, against an
+/// unroutable endpoint: a refusal it reaches is decided before any request.
+fn place_order(extra: &[&str]) -> Command {
+    let tempdir = tempdir().expect("tempdir");
+    let mut cmd = quantforge();
+    cmd.arg("--db")
+        .arg(tempdir.path().join("market.sqlite"))
+        .args(["--log-level", "error"])
+        .args(["--base-url", "http://127.0.0.1:9/"])
+        .args(["--api-key", "key", "--api-secret", "secret"])
+        .args(["monitor", "place-order", "--symbol", "BTCUSDT"])
+        .args(extra)
+        .arg("--yes");
+    cmd
+}
+
+#[test]
+fn monitor_place_order_refuses_each_argument_it_cannot_send_before_any_network() {
+    let order = ["--side", "buy", "--quantity", "0.001", "--price", "50000"];
+    let too_long = "x".repeat(37);
+    let cases: [(Vec<&str>, &str); 6] = [
+        (
+            vec!["--side", "buy", "--quantity", "0", "--price", "50000"],
+            "--quantity must be greater than 0, got 0",
+        ),
+        (
+            vec!["--side", "buy", "--quantity", "0.001", "--price=-1"],
+            "--price must be greater than 0, got -1",
+        ),
+        (
+            vec!["--side", "hold", "--quantity", "0.001", "--price", "50000"],
+            "invalid side: HOLD",
+        ),
+        (
+            [&order[..], &["--time-in-force", "gtd"]].concat(),
+            "invalid time in force \"gtd\": expected gtc, ioc or fok",
+        ),
+        (
+            [&order[..], &["--client-order-id", "with space"]].concat(),
+            "invalid client order id \"with space\": 1 to 36 letters, digits",
+        ),
+        (
+            [&order[..], &["--client-order-id", &too_long]].concat(),
+            "invalid client order id",
+        ),
+    ];
+    for (extra, refusal) in cases {
+        place_order(&extra)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(refusal))
+            .stderr(predicate::str::contains("127.0.0.1:9").not());
+    }
+}
+
+#[test]
+fn monitor_replace_order_refuses_an_order_named_by_neither_id_and_a_zero_quantity_before_any_network()
+ {
+    let tempdir = tempdir().expect("tempdir");
+    let base = |extra: &[&str]| {
+        let mut cmd = quantforge();
+        cmd.arg("--db")
+            .arg(tempdir.path().join("market.sqlite"))
+            .args(["--log-level", "error"])
+            .args(["--base-url", "http://127.0.0.1:9/"])
+            .args(["--api-key", "key", "--api-secret", "secret"])
+            .args(["monitor", "replace-order", "--symbol", "BTCUSDT"])
+            .args(extra)
+            .arg("--yes");
+        cmd
+    };
+    base(&["--price", "50000", "--quantity", "0.001"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "the following required arguments were not provided",
+        ));
+    base(&["--order-id", "7001", "--price", "50000", "--quantity", "0"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "--quantity must be greater than 0, got 0",
+        ));
+}

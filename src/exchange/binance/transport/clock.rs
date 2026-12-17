@@ -150,7 +150,7 @@ impl Transport {
         let url = self.join(self.product.time_path)?;
         let sent_ms = self.pause.now_ms();
         let raw = self
-            .send_once(Effect::Read, &url, "", None)
+            .send_once(Effect::Read, &url, "", None, false)
             .await
             .map_err(|failure| failure.error)?;
         let received_ms = self.pause.now_ms();

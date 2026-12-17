@@ -2,13 +2,16 @@
 //! manually when needed. Every subcommand requires credentials, gated by
 //! the caller before dispatch.
 
+use crate::cli::context::AppContext;
 use anyhow::Result;
 use clap::Subcommand;
-use quantforge::{AnyStore, MarketDataConnector, SignedConnectors};
+use quantforge::SignedConnectors;
 
 mod cancel_order;
 mod close_position;
 mod orders;
+mod place_order;
+mod replace_order;
 mod status;
 mod trades;
 mod watch;
@@ -16,6 +19,8 @@ mod watch;
 use cancel_order::{MonitorCancelOrderArgs, handle_monitor_cancel_order};
 use close_position::{MonitorClosePositionArgs, handle_monitor_close_position};
 use orders::{MonitorOrdersArgs, handle_monitor_orders};
+use place_order::{MonitorPlaceOrderArgs, handle_monitor_place_order};
+use replace_order::{MonitorReplaceOrderArgs, handle_monitor_replace_order};
 use status::{MonitorStatusArgs, handle_monitor_status};
 use trades::{MonitorTradesArgs, handle_monitor_trades};
 use watch::{MonitorWatchArgs, handle_monitor_watch};
@@ -34,6 +39,12 @@ pub(crate) enum MonitorCommand {
     /// List the account's recent trades on the symbol.
     Trades(MonitorTradesArgs),
 
+    /// Place one limit order: good till cancelled, immediate or cancel, or fill or kill.
+    PlaceOrder(MonitorPlaceOrderArgs),
+
+    /// Change a resting limit order's price or quantity, recorded in the store as one replacement.
+    ReplaceOrder(MonitorReplaceOrderArgs),
+
     /// Cancel a specific order manually.
     CancelOrder(MonitorCancelOrderArgs),
 
@@ -42,11 +53,11 @@ pub(crate) enum MonitorCommand {
 }
 
 pub(crate) async fn dispatch(
-    store: &AnyStore,
-    market_data: &dyn MarketDataConnector,
+    ctx: &AppContext,
     signed: SignedConnectors<'_>,
     command: MonitorCommand,
 ) -> Result<()> {
+    let (store, market_data) = (&ctx.store, ctx.exchange.market_data.as_ref());
     match command {
         MonitorCommand::Status(args) => {
             handle_monitor_status(store, market_data, signed, args).await
@@ -54,11 +65,15 @@ pub(crate) async fn dispatch(
         MonitorCommand::Watch(args) => handle_monitor_watch(store, market_data, signed, args).await,
         MonitorCommand::Orders(args) => handle_monitor_orders(signed.trading, args).await,
         MonitorCommand::Trades(args) => handle_monitor_trades(signed.account, args).await,
+        MonitorCommand::PlaceOrder(args) => {
+            handle_monitor_place_order(&ctx.identity.store_id, market_data, signed, args).await
+        }
+        MonitorCommand::ReplaceOrder(args) => handle_monitor_replace_order(ctx, signed, args).await,
         MonitorCommand::CancelOrder(args) => {
             handle_monitor_cancel_order(signed.trading, args).await
         }
         MonitorCommand::ClosePosition(args) => {
-            handle_monitor_close_position(market_data, signed, args).await
+            handle_monitor_close_position(&ctx.identity.store_id, market_data, signed, args).await
         }
     }
 }

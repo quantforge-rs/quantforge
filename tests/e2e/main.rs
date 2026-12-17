@@ -65,6 +65,12 @@
 //! always, everything else on a real PostgreSQL when
 //! `QUANTFORGE_TEST_POSTGRES_URL` names a server.
 //!
+//! [`limit_orders`] places and replaces limit orders with `monitor
+//! place-order` and `monitor replace-order` against the mock exchange: the
+//! rules and the balance checked first, one client ID never placed twice,
+//! and each replacement one operation of the store's ledger, which
+//! `monitor status` lists while it is open.
+//!
 //! [`snapshot`] locks the CLI surface itself: committed `--help`
 //! snapshots plus a check that the module tree mirrors the command tree.
 //! [`layout`] keeps the annotated source tree in `docs/architecture.md` in
@@ -95,6 +101,7 @@ mod history;
 mod interrupts;
 mod jobs;
 mod layout;
+mod limit_orders;
 mod local;
 mod migrate;
 mod mock_binance;

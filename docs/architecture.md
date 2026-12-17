@@ -81,10 +81,12 @@ src/
 │   │   └── close.rs            quantforge trade close: market-sell the bot's position
 │   ├── monitor/                account commands; every one needs credentials
 │   │   ├── mod.rs              quantforge monitor: subcommand enum and dispatch
-│   │   ├── status.rs           quantforge monitor status: balances, run, orders, trades
+│   │   ├── status.rs           quantforge monitor status: balances, run, orders, trades, open replacements
 │   │   ├── watch.rs            quantforge monitor watch: repeat the status report
 │   │   ├── orders.rs           quantforge monitor orders: open orders on a symbol
 │   │   ├── trades.rs           quantforge monitor trades: recent account trades
+│   │   ├── place_order.rs      quantforge monitor place-order: one limit order, fitted, funded, and looked up rather than sent again
+│   │   ├── replace_order.rs    quantforge monitor replace-order: a resting limit order changed, as one replacement of the store's ledger
 │   │   ├── cancel_order.rs     quantforge monitor cancel-order: cancel one order
 │   │   └── close_position.rs   quantforge monitor close-position: market-sell the free balance
 │   ├── serve/                  the server other instances connect to
@@ -160,6 +162,7 @@ src/
 │   ├── account.rs              VenueAccountId (issued, or a key fingerprint outside mainnet) and AccountRef
 │   ├── candle.rs               Candle and validate_candles
 │   ├── candle_batch.rs         CandleBatch: candles as columns, the Python interchange
+│   ├── client_order_id.rs      SpotClientOrderId, SpotOrderLeg: a Spot order's client ID, chosen before its request from what the order is
 │   ├── decimal.rs              round_down_to_step and the decimal ↔ float64 conversions
 │   ├── durability.rs           DurabilityReport: the settings a store's commits rely on, read back
 │   ├── exact.rs                Exact: fractions of whole numbers of any size, for the arithmetic that must not round
@@ -172,13 +175,14 @@ src/
 │   ├── market/                 its unit tests, beside it for the line budget
 │   │   └── tests.rs            a symbol's normalization, each product line's spellings, and names read back or refused
 │   ├── money.rs                Asset and Money: amounts that never mix assets
-│   ├── order.rs                Side, OrderStatus, Fill, ExchangeOrder, AccountTrade
+│   ├── order.rs                Side, TimeInForce, OrderStatus, Fill, ExchangeOrder, AccountTrade
 │   ├── provenance.rs           InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord: a job's provenance as a store keeps it
 │   ├── refusal.rs              Refusal: why a request stops short of a venue
 │   ├── request.rs              the exchange-agnostic requests a connector serves
 │   ├── rules.rs                SymbolRules and AssetBalance: a market's rules, and every amount an order carries fitted to them
-│   ├── rules/                  the rules' names and refusals, and its unit tests beside it for the line budget
+│   ├── rules/                  the rules' names and refusals, what an order costs, and its unit tests beside it for the line budget
 │   │   ├── breach.rs           SymbolRule and RuleBreach: the rule an amount breaks, in words, with the nearest amount the market takes
+│   │   ├── funding.rs          what a limit order costs the account, and Shortfall: what the order needs beside what the account holds
 │   │   └── tests.rs            awkward steps and ticks, the exactness a decimal division lacks, and every refusal's wording
 │   ├── run.rs                  BotRunState, PositionState, ClosedTrade, TargetPosition, and RunStrategy: what a run records of its strategy
 │   ├── segment.rs              SegmentHash, SegmentRef, SegmentPlan: what the segment store hands out
@@ -271,6 +275,7 @@ src/
 │   ├── klines.rs               KlinePages: a window of candles walked page by page, each candle once
 │   ├── stream.rs               KlineStream: a market's candles pushed as they close, over a connection that ends
 │   ├── clock.rs                Clock, the injected time source, and SystemClock
+│   ├── trading.rs              CancelReplaceOutcome and ReplaceLeg: each half as answered; Lookup and submit_once: an order sent once, then looked up
 │   ├── storage.rs              CandleStore, SegmentStore, RunJournalStore, StoreControl, StorageError
 │   ├── jobs.rs                 JobStore: a server's bundles, jobs and their results, each move of a job one guarded change
 │   ├── policy.rs               PolicyStore: automation profiles and every revision of their policies, appended
@@ -290,6 +295,7 @@ src/
 │   │   ├── klines.rs           candle shape, window bounds and limit, paging, and gaps
 │   │   ├── rules.rs            the symbol rules, and the trading rules orders must meet
 │   │   ├── orders.rs           a filled market order, from the buy to the sell-back
+│   │   ├── limits.rs           limit orders resting, expiring and cancelled, and cancel-replace half by half
 │   │   ├── errors.rs           the error kinds a live exchange can be made to answer with
 │   │   ├── faults.rs           the scripted faults: clock skew, rate limits, pauses and bans, outages, garbled answers
 │   │   └── matrix.rs           the feature matrix: capabilities beside the results
@@ -298,6 +304,9 @@ src/
 │       ├── client.rs           BinanceSpotClient: the Spot product the transport serves, production-host check
 │       ├── convert.rs          wire DTOs to domain types
 │       ├── errors.rs           Binance error codes and HTTP statuses to ExchangeErrorKind
+│       ├── orders.rs           the trading connector: market and limit orders, cancel-replace half by half, cancels, queries
+│       ├── orders/             its unit tests, beside it for the line budget
+│       │   └── tests.rs        each order's parameters, both halves of a cancel-replace, and a lost answer looked up, never sent again
 │       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
 │       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read; no redirect followed
@@ -315,7 +324,7 @@ src/
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
 │       │       └── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
 │       ├── types.rs            wire DTOs, the shapes the REST API returns
-│       ├── venue.rs            the connector implementations and declared capabilities
+│       ├── venue.rs            the market-data and account connectors, and the declared capabilities
 │       ├── ws.rs               BinanceKlineStream: one market's closed candles over a combined-stream connection, from the stream host of its REST host
 │       └── ws/                 its unit tests, beside it for the line budget
 │           └── tests.rs        each stream host, the frames read, and connections to a local server: pings, closes, a shutdown, silence, refusals
@@ -466,6 +475,10 @@ src/
 │       ├── mod.rs              the ledger, LedgerError, and a unit applied or answered
 │       ├── admission.rs        a delivery recorded and judged: admitted, rejected, a no-op, a duplicate or a conflict
 │       ├── orders.rs           an attempt recorded before it is sent, and the venue's evidence that settles it
+│       ├── replace.rs          a Spot replacement: one operation, the venue's cancel-replace or a controlled cancel-then-new
+│       ├── replace/            what a replacement writes, and what settles it
+│       │   ├── record.rs       each move one unit: the operation, the new order's record, and the event that tells of it
+│       │   └── settle.rs       a lost answer reconciled, a replacement resumed, what is left placed once, and the balance check
 │       └── resume.rs           an unknown outcome asked of the venue before anything is sent again
 ├── net/                        asking other instances as a client, in the protocol's wire format
 │   ├── mod.rs                  what the module is for; it uses the protocol and nothing else of the crate

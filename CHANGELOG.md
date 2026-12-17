@@ -6,6 +6,22 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `monitor place-order` places one limit order, its `--side`, `--quantity` and `--price` fitted to the market's rules before anything is sent, good till cancelled unless `--time-in-force` says `ioc` or `fok`; without `--yes` it prints the order it would place and exits 0
+- `monitor place-order --client-order-id <id>` first looks the order up by that ID and, where one is placed already, prints it and sends nothing, so that a command run again after a lost answer places no second order; left out, the ID is the command's own, `qf-place-…`
+- `monitor place-order` refuses an order the account's free balance cannot pay for before it is sent: `insufficient balance: the order needs <amount> <asset>, and the account holds <free> free; nothing was sent`
+- `monitor replace-order` changes a resting limit order, named by `--order-id`, `--client-order-id` or both, to `--price` and `--quantity`, the order's new total with what it has filled, behind `--yes`, and records the change in the store as one `spot_replace` operation before anything is sent: bind the store to its environment first, `store bind --environment <testnet, demo or mainnet>`
+- `monitor replace-order` replaces an order that has filled nothing through the exchange's cancel-replace, which places the new order only once the cancel took effect; an order that has filled in part is cancelled, its fills read back, and only what is left of the new quantity placed, and one whose fills already meet the new quantity is cancelled and nothing placed
+- `monitor replace-order` prints the change's `operation_id:`, its `replacement_state:` (`pending`, `accepted`, `partially_applied`, `rejected` or `outcome_unknown`), the order that replaced it, and both orders as the exchange reported them, and exits 1 for every state but `accepted`, saying why
+- a replacement whose outcome is unknown, or whose command stopped, is never sent again: the same `monitor replace-order` run again resumes it, asking the exchange about both orders before anything else, and sends nothing new
+- a replaced order gives up its place in the queue, since its new order rests behind every order already at its price, and one replaced as a cancel and a new order leaves nothing resting between the two ([execution-store.md](docs/execution-store.md#operations))
+- `monitor status` prints `open_replacements: <n>` and a line for each replacement on its market whose outcome is open, `pending` or `outcome_unknown`
+- `TradingConnector::submit_limit_order` places a limit order with a `TimeInForce`, and `cancel_replace_order` replaces a resting one in one request, answering each half in a `CancelReplaceOutcome`; a connector that has neither refuses both as `invalid_request`
+- `OrderCapabilities` declares `limit`, `time_in_force_gtc`, `time_in_force_ioc`, `time_in_force_fok` and `cancel_replace`, all of which Binance Spot declares, and `docs/exchange-feature-matrix.md` lists them
+- `submit_once` sends an order once and, where its request ends with no answer, looks it up by its client order ID every 2 seconds for 30, `Lookup::PROPAGATION`, instead of sending it again; one still not found fails as `outcome_unknown`, naming that ID
+- `ExecutionLedger::replace_spot` records a Spot replacement in the shared ledger and carries it out, and `resume_replacement` settles one found unsettled by asking the exchange alone, on SQLite and PostgreSQL alike
+- the conformance checks `orders.limit` and `orders.cancel_replace` hold an exchange's resting limit orders, each time in force, a cancel by client order ID, and cancel-replace half by half to the contract, from fixtures recorded on the Binance Spot testnet
+- `SpotClientOrderId` makes an order's client order ID from its leg, its owner and a sequence, at most 35 characters, and `SymbolRules::limit_order_cost` and `Shortfall` say what a limit order costs and what the account lacks for it
+
 - `data sync --transport ws` follows a market by the candles its exchange pushes as each one closes, where `--transport rest`, the default, reads its pages again every `--poll-secs`, and stores the same rows digit for digit: each connection starts with a pass over the pages for what closed while it opened, a candle stored already is passed over, and the candles the stream did not bring before one it brings are read from the pages first ([configuration.md](docs/configuration.md#following-a-market-by-its-stream))
 - a candle the exchange's stream says has closed is stored at once, with the ones the pages fill before it, where a pass over the pages stores a candle a second after its close
 - `QF_TRANSPORT` chooses the transport of `data sync` where `--transport` is left out, so that a machine that reaches the exchange's stream follows every sync by it: the flag wins and leaves the variable unread, and without the flag an empty or unknown value, such as `QF_TRANSPORT=` or `QF_TRANSPORT=WS`, is a usage error, with exit status 2, before anything is created
@@ -451,6 +467,10 @@ All notable changes to this project will be documented in this file.
 - ci, codeql, and gitleaks status badges in `README.md`
 
 ### Changed
+
+- a live run's entry, exit and dry-run order carry a client order ID made of the run and the bar it was decided on, `qf-entry-…`, `qf-exit-…` or `qf-dry-…`, where it held a random part, so that an order whose request ends with no answer is found by it: it is looked up for 30 seconds and never sent again, and fails as `outcome_unknown` naming that ID where it is not found, so look it up with `monitor orders` before acting
+- `trade close` and `monitor close-position` send their sell under a `manual-close-…` ID made of the run or the store and the time, and look it up by that ID, never sending it again, where its request ends with no answer
+- a request to Binance that gets no answer within 10 seconds is given up, where it waited as long as the connection held: a read is sent again, as after a lost connection, and an order or a cancel fails as `outcome_unknown`
 
 - `DataSyncConfig` has a `transport`, a `SyncTransport`: `Rest` reads the pages again every `poll_interval`, as every sync did, and `Stream` follows the exchange's stream of closed candles; a struct literal names it
 

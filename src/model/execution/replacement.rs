@@ -116,6 +116,20 @@ impl OrderRef {
     }
 }
 
+/// An order as a message names it: `<venue id> (<client id>)`, or the one
+/// of the two it is known by.
+impl fmt::Display for OrderRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.venue_order_id, &self.client_order_id) {
+            (Some(venue), Some(client)) => write!(f, "{venue} ({client})"),
+            (Some(venue), None) => write!(f, "{venue}"),
+            (None, Some(client)) => f.write_str(client),
+            // `new` refuses a reference that names neither.
+            (None, None) => f.write_str("n/a"),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OrderRefParts {

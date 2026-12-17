@@ -366,6 +366,33 @@ ID and by the venue's ID once learned, and it has the parity matrix's
 `spot_replace` states. Replacements whose outcome is open, `pending` or
 `outcome_unknown`, are listed for whoever resumes them.
 
+`monitor replace-order` records one, through the ledger service's
+`replace_spot` below, and `monitor status` lists the open ones of its
+market. Each state says one thing wherever it is shown:
+
+- `pending`: recorded, and the venue's answer not read yet;
+- `accepted`: the original is cancelled and the new order placed, or,
+  where the original's fills already met the new quantity, what was left
+  of it cancelled and nothing placed;
+- `partially_applied`: one half took effect and not the other, as where
+  the original was cancelled and the new order refused: nothing rests,
+  and what the original filled stands;
+- `rejected`: neither took effect: the cancel failed, as it does for an
+  order that filled or closed meanwhile, or the change was refused, and
+  the original stands as the venue reports it;
+- `outcome_unknown`: a request ended with no answer, and the lookups by
+  client order ID since have not settled it. Nothing is sent again: the
+  next `replace-order` of the same order resumes the replacement, and
+  asks the venue before anything else.
+
+A replacement gives up the original's place in the queue: the new order
+rests behind every order already at its price. One that goes as a cancel
+and then a new order, because the original has filled in part or the venue
+has no cancel-replace, leaves nothing resting between the two. Nothing
+promises a request reaches the venue exactly once: an unanswered one is
+looked up, never sent again, and stays `outcome_unknown` until a lookup
+settles it.
+
 ## Leases
 
 A futures position is one account's one instrument, whoever's profile acts
@@ -543,6 +570,19 @@ records, each step one unit.
   flat), and short of that stays unknown, blocking its position. An exit
   may be sent again, as a new attempt recorded first, since a close can
   only reduce. An entry is never sent twice.
+
+- **`replace_spot`** replaces a resting Spot limit order: the operation and
+  the new order's client order ID are recorded before any request. An
+  original that has filled nothing is replaced by the venue's
+  cancel-replace, whose new order is placed only once the cancel took
+  effect. Otherwise the original is cancelled, its final state and fills
+  read back, and only what is left of the new quantity placed under the
+  recorded ID. A replacement of the same order still open is resumed, never
+  started again: **`resume_replacement`** looks the new order up by its
+  recorded client order ID and reads the original, and sends nothing. A
+  new order not found proves it was never placed only once the
+  propagation delay has passed since it was recorded; until then the
+  replacement stays `outcome_unknown`.
 
 An intent's operation is the one its latest attempt was sent under, which
 its client order ID names.

@@ -231,13 +231,18 @@ impl AppContext {
     /// use. A dry run has no account.
     pub(crate) fn run_identity(&self, mode: ExecutionMode) -> RunIdentity {
         let account = match mode {
-            ExecutionMode::Live => self
-                .credentials
-                .as_ref()
-                .map(|credentials| VenueAccountId::KeyFingerprint(credentials.key_fingerprint())),
+            ExecutionMode::Live => self.venue_account(),
             ExecutionMode::DryRun => None,
         };
         RunIdentity::recorded(self.identity.environment, account)
+    }
+
+    /// The account the credentials in use reach, by their key's
+    /// fingerprint: what a command's operations are recorded under.
+    pub(crate) fn venue_account(&self) -> Option<VenueAccountId> {
+        self.credentials
+            .as_ref()
+            .map(|credentials| VenueAccountId::KeyFingerprint(credentials.key_fingerprint()))
     }
 
     /// `mainnet`, `testnet`, `demo`, or `undeclared`.
