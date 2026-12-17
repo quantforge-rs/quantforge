@@ -511,9 +511,12 @@ asset and records nothing.
 which is what keeps a second run under that ID from placing a second order.
 The lookup finds the order open, filled or cancelled, until the exchange
 archives it, as Binance does 90 days after an order was cancelled or
-expired with nothing filled. It reserves nothing, though, and the exchange
-takes a repeated ID once the first order is no longer open: run one such
-command per ID at a time.
+expired with nothing filled. It reserves nothing, though, and finds an
+order only once it reaches the books, up to 30 seconds after its request,
+while the exchange takes a repeated ID once the first order is no longer
+open: run one such command per ID at a time, and after one that stopped
+before printing its `order:` line, such as one interrupted, wait 30 seconds
+before running it again.
 
 `monitor replace-order` records each change in the store before it sends
 anything, so bind the store first (`store bind`). It prints the change's
