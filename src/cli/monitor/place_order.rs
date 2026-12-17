@@ -5,7 +5,9 @@
 //! request that ends with no answer is looked up by the order's client ID
 //! and never sent again; an order already placed under the ID
 //! `--client-order-id` names is shown, before any rule that may have
-//! changed since is applied, and nothing is sent.
+//! changed since is applied, nothing is sent, and the command fails, since
+//! the terms it was given were not sent: it succeeds only where its own
+//! order was placed.
 
 use crate::cli::common::{ConfirmArgs, SymbolArgs, parse_positive_decimal, print_order};
 use anyhow::{Context, Result, anyhow, bail};
@@ -35,8 +37,8 @@ pub(crate) struct MonitorPlaceOrderArgs {
     #[arg(long, default_value = "gtc")]
     time_in_force: String,
     /// The order's client ID; omitted, one is derived from the store and
-    /// the time. An order already placed under it is shown, and nothing is
-    /// sent
+    /// the time. An order already placed under it is shown, nothing is
+    /// sent, and the command fails
     #[arg(long)]
     client_order_id: Option<String>,
     #[command(flatten)]
@@ -60,14 +62,19 @@ pub(crate) async fn handle_monitor_place_order(
         .map(SpotClientOrderId::parse)
         .transpose()?;
     // The same command again finds the order the first one placed, before
-    // a rule or a capability that has changed since could refuse it.
+    // a rule or a capability that has changed since could refuse it. It
+    // fails all the same: what it was asked to send was not sent, and the
+    // order found may carry other terms.
     if args.confirm.yes
         && let Some(id) = &chosen
         && let Some(order) = placed_as(signed, &symbol, id).await?
     {
         println!("An order is already placed as {id}, so nothing was sent.");
         print_order(&order);
-        return Ok(());
+        bail!(
+            "nothing was sent, since {id} names the order shown above: to place a new one, give \
+             another --client-order-id"
+        );
     }
     if !signed
         .trading

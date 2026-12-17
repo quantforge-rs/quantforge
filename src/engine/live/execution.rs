@@ -8,7 +8,9 @@
 //! for the same order. A request that ends with no answer is looked up by
 //! that ID for as long as an order may take to reach the books, and never
 //! sent again ([`submit_once`]); one still not found fails the run, which
-//! names it.
+//! names it. An entry whose answer carried no fills reads them from the
+//! account's trades; where they never add up to what it executed, it
+//! records the gross quantity and stops the run.
 
 use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
@@ -19,6 +21,7 @@ use crate::{
     SymbolRules, TargetPosition, VenueOrderId, now_utc_ms, submit_once,
 };
 use rust_decimal::Decimal;
+use std::time::Duration;
 use tracing::{info, warn};
 
 impl<'a> LiveTradeEngine<'a> {
@@ -173,20 +176,17 @@ impl<'a> LiveTradeEngine<'a> {
                 }
 
                 // The buy has executed: the position must be recorded even
-                // when parts of the response are missing. Missing fills mean
-                // the gross quantity is recorded (no fee deduction can be
-                // computed); a missing price is recorded as None and will
-                // fail the exit explicitly instead of fabricating PnL.
-                let qty = match order.net_base_qty_after_base_fees(&rules.base_asset) {
+                // when parts of the response are missing. Fills neither
+                // answered nor read from the account's trades mean the gross
+                // quantity is recorded, since no fee deduction can be
+                // computed, and the run then stops (below) rather than trade
+                // on a quantity a fee may not have come off. A missing price
+                // is recorded as None and will fail the exit explicitly
+                // instead of fabricating PnL.
+                let net = order.net_base_qty_after_base_fees(&rules.base_asset);
+                let qty = match net {
                     Some(net) => net,
-                    None => {
-                        warn!(
-                            order_id = id_text(&order.order_id),
-                            "exchange did not report fills; recording gross executed \
-                             quantity without fee deduction"
-                        );
-                        executed_qty
-                    }
+                    None => executed_qty,
                 };
                 if qty <= Decimal::ZERO {
                     warn!("entry order netted zero quantity after fees");
@@ -213,6 +213,18 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
+                if net.is_none() {
+                    return Err(EngineError::InvalidState(format!(
+                        "the fills of entry order {}, which executed {executed_qty} {base}, \
+                         could not be read, so the position records all {executed_qty}, though \
+                         a fee paid in {base} would have come off it: the run stops before it \
+                         trades on that; see what the order paid with `monitor trades --symbol \
+                         {symbol}`",
+                        id_text(&order.order_id),
+                        base = rules.base_asset,
+                        symbol = cfg.market.symbol,
+                    )));
+                }
                 Ok(())
             }
             TargetPosition::Flat => {
@@ -309,12 +321,18 @@ fn id_text(id: &Option<VenueOrderId>) -> &str {
 /// entry's fills: the most one request returns.
 const RECENT_TRADES: usize = 1_000;
 
+/// How often the account's trades are read for an entry's fills, and the
+/// pause between two reads: a trade may be listed a moment after its order
+/// reads as filled.
+const TRADE_READS: u32 = 3;
+const TRADE_PAUSE: Duration = Duration::from_secs(2);
+
 /// `order` with its fills read back from the account's trades, where it
 /// executed and its answer carried none, as an order found by its client
 /// ID does: a fee in the base asset comes off the position only through
-/// them. Trades that cannot be read, or that do not add up to what the
-/// order executed, leave it as it was, and the position is recorded gross,
-/// with the warning that says so.
+/// them. The trades are read up to [`TRADE_READS`] times, until they add up
+/// to what the order executed; where they never do, the order is left as it
+/// was, and the entry records the gross quantity and stops the run.
 async fn with_fills(account: &dyn AccountConnector, order: ExchangeOrder) -> ExchangeOrder {
     let (Some(executed), Some(order_id), None) = (
         order.executed_qty,
@@ -326,44 +344,51 @@ async fn with_fills(account: &dyn AccountConnector, order: ExchangeOrder) -> Exc
     if executed <= Decimal::ZERO {
         return order;
     }
-    let trades = match account.recent_trades(&order.symbol, RECENT_TRADES).await {
-        Ok(trades) => trades,
-        Err(error) => {
-            warn!(
-                order_id = order_id.as_str(),
-                %error,
-                "the entry's trades could not be read, so its fills are unknown"
-            );
-            return order;
+    for read in 1..=TRADE_READS {
+        if read > 1 {
+            tokio::time::sleep(TRADE_PAUSE).await;
         }
-    };
-    let fills: Vec<Fill> = trades
-        .into_iter()
-        .filter(|trade| trade.order_id == order_id)
-        .map(|trade| Fill {
-            price: trade.price,
-            qty: trade.qty,
-            commission: trade.commission,
-            commission_asset: trade.commission_asset,
-            trade_id: Some(trade.trade_id),
-        })
-        .collect();
-    let traded = fills
-        .iter()
-        .try_fold(Decimal::ZERO, |sum, fill| sum.checked_add(fill.qty));
-    if traded != Some(executed) {
+        let trades = match account.recent_trades(&order.symbol, RECENT_TRADES).await {
+            Ok(trades) => trades,
+            Err(error) => {
+                warn!(
+                    order_id = order_id.as_str(),
+                    read,
+                    %error,
+                    "the entry's trades could not be read"
+                );
+                continue;
+            }
+        };
+        let fills: Vec<Fill> = trades
+            .into_iter()
+            .filter(|trade| trade.order_id == order_id)
+            .map(|trade| Fill {
+                price: trade.price,
+                qty: trade.qty,
+                commission: trade.commission,
+                commission_asset: trade.commission_asset,
+                trade_id: Some(trade.trade_id),
+            })
+            .collect();
+        let traded = fills
+            .iter()
+            .try_fold(Decimal::ZERO, |sum, fill| sum.checked_add(fill.qty));
+        if traded == Some(executed) {
+            return ExchangeOrder {
+                fills: Some(fills),
+                ..order
+            };
+        }
         warn!(
             order_id = order_id.as_str(),
+            read,
             %executed,
             traded = ?traded,
-            "the entry's trades do not add up to what it executed, so its fills are unknown"
+            "the entry's trades do not add up to what it executed"
         );
-        return order;
     }
-    ExchangeOrder {
-        fills: Some(fills),
-        ..order
-    }
+    order
 }
 
 /// The quote amount an entry spends: `quote_order_qty`, refused where the

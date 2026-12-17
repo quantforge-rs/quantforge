@@ -511,10 +511,12 @@ asset and records nothing.
 anything, so bind the store first (`store bind`). It prints the change's
 state: `accepted`, `partially_applied` where the order was cancelled and
 its new one refused, `rejected` where neither took effect, and
-`outcome_unknown` where an answer was lost. It never sends a change twice:
-run the same command again and it asks the exchange what became of it,
-sending nothing, and exits 1 whatever that was, since the price and
-quantity it was given were not sent. Run one such command per order at a
+`outcome_unknown` where an answer was lost. It never sends an open change
+twice: while one is `pending` or `outcome_unknown`, the same command run
+again asks the exchange what became of it, sends nothing, and exits 1
+whatever that was, since the price and quantity it was given were not
+sent. A change that has settled is not resumed: the command then sends a
+new one, where the order still rests. Run one such command per order at a
 time. `monitor status` lists the changes still open. A replaced order loses
 its place in the queue ([execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md#operations)).
 

@@ -14,7 +14,7 @@ Options:
       --time-in-force <TIME_IN_FORCE>
           How long the order rests: gtc (until cancelled), ioc (what fills at once; the rest expires) or fok (whole at once, or not at all) [default: gtc]
       --client-order-id <CLIENT_ORDER_ID>
-          The order's client ID; omitted, one is derived from the store and the time. An order already placed under it is shown, and nothing is sent
+          The order's client ID; omitted, one is derived from the store and the time. An order already placed under it is shown, nothing is sent, and the command fails
       --exchange <EXCHANGE>
           Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --base-url <BASE_URL>

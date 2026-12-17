@@ -222,7 +222,7 @@ fn place_order_sends_one_limit_order_with_its_time_in_force_price_quantity_and_c
 // The rules are not read: a minimum raised since the first command placed
 // the order cannot refuse the same command again.
 #[test]
-fn place_order_again_under_its_client_id_shows_the_order_placed_before_any_rule_and_sends_nothing()
+fn place_order_again_under_its_client_id_shows_that_order_before_any_rule_sends_nothing_and_fails()
 {
     let bed = TestBed::new();
     let mut scenario = Scenario::new();
@@ -248,13 +248,23 @@ fn place_order_again_under_its_client_id_shows_the_order_placed_before_any_rule_
         .output()
         .expect("the command runs");
 
-    assert!(output.status.success(), "{}", stderr_of(&output));
+    // What it was asked to send was not sent: it fails, so that only an
+    // order of its own reads as success.
+    assert_eq!(output.status.code(), Some(1), "{}", stderr_of(&output));
     let stdout = stdout_of(&output);
     assert!(
         stdout.contains("An order is already placed as operator-order, so nothing was sent."),
         "{stdout}"
     );
     assert!(stdout.contains("order: id=7001"), "{stdout}");
+    assert!(
+        stderr_of(&output).contains(
+            "nothing was sent, since operator-order names the order shown above: to place a new \
+             one, give another --client-order-id"
+        ),
+        "{}",
+        stderr_of(&output)
+    );
     assert!(sent(&mock).is_empty(), "{:?}", mock.requests());
     assert!(
         mock.requests()
