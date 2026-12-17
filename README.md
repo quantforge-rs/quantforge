@@ -509,8 +509,11 @@ asset and records nothing.
 
 `monitor place-order` looks its `--client-order-id` up before it sends,
 which is what keeps a second run under that ID from placing a second order.
-The lookup reserves nothing, though, and the exchange takes a repeated ID
-once the first order has filled: run one such command per ID at a time.
+The lookup finds the order open, filled or cancelled, until the exchange
+archives it, as Binance does 90 days after an order was cancelled or
+expired with nothing filled. It reserves nothing, though, and the exchange
+takes a repeated ID once the first order is no longer open: run one such
+command per ID at a time.
 
 `monitor replace-order` records each change in the store before it sends
 anything, so bind the store first (`store bind`). It prints the change's
