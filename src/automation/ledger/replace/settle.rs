@@ -3,8 +3,8 @@
 //! looking the new order up by its client ID and reading the original;
 //! a replacement found unsettled after a restart is resumed the same way;
 //! and what is left of a controlled replacement is placed once, under the
-//! client ID recorded for it, within a lookup's window of that record or
-//! not at all.
+//! client ID recorded for it, handed to the connector within a lookup's
+//! window of that record or not at all.
 
 use std::time::Duration;
 
@@ -304,9 +304,10 @@ impl ExecutionLedger<'_> {
     /// order is looked up by the client ID recorded for it, and the
     /// original is read. Nothing is sent. Until twice `lookup`'s window
     /// has passed since the new order was recorded, an order not found
-    /// proves nothing, and the replacement stays unsettled: a controlled
-    /// replacement sends its new order up to one window after recording
-    /// it, and the order may reach the books one window after its request.
+    /// proves nothing, and the replacement stays unsettled: a replacement
+    /// hands its new order to the connector up to one window after
+    /// recording it, and the order may reach the books one window after
+    /// that, or later where the connector waited out a pause (QUA-686).
     pub async fn resume_replacement(
         &self,
         signed: SignedConnectors<'_>,

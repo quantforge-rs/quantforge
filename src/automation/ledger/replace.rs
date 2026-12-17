@@ -13,10 +13,11 @@
 //!   filled in part, or that fills while the change is on its way, is
 //!   cancelled first; its final state and fills are read back, and only
 //!   what is left of the new quantity is placed, under the same client ID.
-//!   Either way the new order is sent within a lookup's window of that
-//!   ID's record or not at all, since a resume counts from the record. A
-//!   change its fills already meet cancels what is left and places
-//!   nothing.
+//!   Either way the new order is handed to the connector within a
+//!   lookup's window of that ID's record or not at all, since a resume
+//!   counts from the record; a pause the connector then waits out can
+//!   still delay its send (QUA-686). A change its fills already meet
+//!   cancels what is left and places nothing.
 //! - **Nothing is sent twice.** A request that ends with no answer is
 //!   looked up by its client ID, never sent again; a cancel that fails
 //!   places nothing; and an order of an unsettled replacement is resumed,
@@ -216,8 +217,8 @@ impl ExecutionLedger<'_> {
                 new_client_order_id: Some(id.to_string()),
             },
         };
-        // The last step before the send: its new order goes out within a
-        // window of its record, or nothing does.
+        // The last step before the send: its new order is handed over
+        // within a window of its record, or nothing is.
         if self.too_late_to_send(&operation, lookup)? {
             let note = format!(
                 "nothing was sent: {} s had passed since the new order was recorded, and a \

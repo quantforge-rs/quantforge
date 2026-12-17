@@ -517,8 +517,11 @@ again asks the exchange what became of it, sends nothing, and exits 1
 whatever that was, since the price and quantity it was given were not
 sent. A change that has settled is not resumed: the command then sends a
 new one, where the order still rests. Run one such command per order at a
-time. `monitor status` lists the changes still open. A replaced order loses
-its place in the queue ([execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md#operations)).
+time. `monitor status` lists the changes still open. Changes are kept under
+the API key that made them, as runs are: under another key of the same
+account, `monitor status` lists none of them and the command resumes none,
+so settle a key's open changes before trading the account under another
+key. A replaced order loses its place in the queue ([execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md#operations)).
 
 The first report with every setting as a flag and no `QF_*` variable set:
 

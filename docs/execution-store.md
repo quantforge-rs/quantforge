@@ -65,6 +65,14 @@ hold two orders under one client order ID or two events under one key: the
 second finds the first. An operation, its reservation and a cycle are known
 by the number the store gave the operation.
 
+For Spot the account is the fingerprint of the API key in use, as a run's
+is ([storage-schema.md](storage-schema.md#identities)): it identifies the
+key, not the account. Under another key of the same account,
+`monitor status` lists none of the first key's open replacements and
+`monitor replace-order` resumes none of them, so the order's next change
+starts a new operation. Settle a key's open replacements, which
+`monitor status` lists, before trading the account under another key.
+
 So what two venues share never meets: a profile named `main` that trades
 `SOLUSDT` on each has two inboxes, two positions, two leases and two margin
 pools, and an alert sent to both, byte for byte, is two signals, with the
@@ -587,23 +595,29 @@ records, each step one unit.
   cancel-replace, whose new order is placed only once the cancel took
   effect. Otherwise the original is cancelled, its final state and fills
   read back, and only what is left of the new quantity placed under the
-  recorded ID. Either way the new order is sent within the propagation
-  delay of its record, or not at all: a cancel-replace that late is not
-  sent, and the replacement is `rejected`; what is left after a cancel is
-  not placed, and the replacement is `partially_applied`. A replacement
-  of the same order still open is resumed, never started again, and the
-  answer says so, since the terms asked for were not sent:
-  **`resume_replacement`** looks the new order up by its recorded client
-  order ID and reads the original, and sends nothing. A new order not found
-  proves it was never placed only once twice the propagation delay has
-  passed since it was recorded, since it may be sent up to one delay after
-  its record and reach the books one delay after that; until then the
-  replacement stays `outcome_unknown`. A change whose fills already meet
-  the quantity asked for cancels what is left and records no new order,
-  so nothing in the store says when its cancel was sent: a resume soon
-  after an interrupted command may read the order still resting while
-  that cancel is on its way, and record `rejected` before it lands.
-  Nothing is placed either way. QUA-673 stores the time to wait from.
+  recorded ID. Either way the new order is handed to the connector within
+  the propagation delay of its record, or not at all: a cancel-replace
+  that late is not sent, and the replacement is `rejected`; what is left
+  after a cancel is not placed, and the replacement is
+  `partially_applied`. That bound is checked before the request reaches
+  the connector, not where it leaves: a pause the connector then waits
+  out, such as one a 429 asked for, can still delay the send past it
+  (QUA-686 checks it where the request leaves). A replacement of the same
+  order still open is resumed, never started again, and the answer says
+  so, since the terms asked for were not sent: **`resume_replacement`**
+  looks the new order up by its recorded client order ID and reads the
+  original, and sends nothing. A new order not found proves it was never
+  placed only once twice the propagation delay has passed since it was
+  recorded, since it may be handed over up to one delay after its record
+  and reach the books one delay after that; until then the replacement
+  stays `outcome_unknown`. An order such a pause delayed can reach the
+  books later still, and be taken for never placed. A change whose fills
+  already meet the quantity asked for cancels what is left and records no
+  new order, so nothing in the store says when its cancel was sent: a
+  resume soon after an interrupted command may read the order still
+  resting while that cancel is on its way, and record `rejected` before
+  it lands. Nothing is placed either way. QUA-673 stores the time to wait
+  from.
 
 An intent's operation is the one its latest attempt was sent under, which
 its client order ID names.
