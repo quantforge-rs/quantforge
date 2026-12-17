@@ -312,6 +312,45 @@ fn a_part_filled_original_is_cancelled_then_replaced_by_what_is_left<B: Backend>
     );
 }
 
+// The cancel took a whole window to answer, so the new order would leave a
+// window after its client ID was recorded: a resume, which counts from that
+// record, could take it for never placed while it is still on its way. It
+// is not sent, and the change is partially applied.
+fn a_new_order_a_window_after_its_record_is_not_sent<B: Backend>(backend: &B) {
+    let store = backend.open();
+    let clock = Manual::at(T);
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let fixture = Fixture::new();
+    let venue = SpotVenue::new(&store, &fixture.scope);
+    venue.answers(
+        "venue:7",
+        vec![
+            Ok(resting(OrderStatus::PartiallyFilled, "0.4")),
+            Ok(resting(OrderStatus::Canceled, "0.5")),
+        ],
+    );
+    venue.on_cancel(Ok(resting(OrderStatus::Canceled, "0.5")));
+    venue.cancels_take(&clock, 30_000);
+    let replaced = block_on(ledger.replace_spot(
+        signed(&venue),
+        &fixture.ask("49000", "0.8"),
+        Lookup::PROPAGATION,
+    ))
+    .expect("answered");
+
+    assert_eq!(state(&replaced), SpotReplaceState::PartiallyApplied);
+    assert_eq!(venue.sent(), ["cancel"], "no new order");
+    assert_eq!(
+        replaced.note.as_deref(),
+        Some(
+            "the order was cancelled, and the new order was not sent: 30 s had passed since it \
+             was recorded, and a lookup could not tell one sent so late from one never placed; \
+             place what is left, BUY 0.30000 at 49000.00, with `monitor place-order`"
+        )
+    );
+    assert!(store.unsettled_replacements().expect("a read").is_empty());
+}
+
 fn a_change_its_fills_already_meet_cancels_the_rest_and_places_nothing<B: Backend>(backend: &B) {
     let store = backend.open();
     let clock = Manual::at(T);
@@ -514,6 +553,41 @@ fn a_restart_long_after_finds_a_cancel_without_its_new_order<B: Backend>(backend
     assert!(venue.sent().is_empty());
 }
 
+// A controlled replacement may send its new order up to a window after its
+// record, and the order may reach the books a window after that: a resume
+// takes a new order not found as never placed only two windows after the
+// record.
+fn a_resume_takes_a_new_order_as_never_placed_only_two_windows_after_its_record<B: Backend>(
+    backend: &B,
+) {
+    let clock = Manual::at(T);
+    let fixture = Fixture::new();
+    crashed_while_sending(backend, &clock, &fixture);
+    let store = backend.open();
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let [held] = store
+        .unsettled_replacements()
+        .expect("a read")
+        .try_into()
+        .expect("one unsettled replacement");
+    let venue = SpotVenue::new(&store, &fixture.scope);
+    venue.answers("venue:7", vec![Ok(resting(OrderStatus::Canceled, "0"))]);
+
+    clock.advance(59_999);
+    let early = block_on(ledger.resume_replacement(signed(&venue), &held, Lookup::PROPAGATION))
+        .expect("asked");
+    assert_eq!(state(&early), SpotReplaceState::OutcomeUnknown);
+    let note = early.note.clone().expect("a note");
+    assert!(note.contains("is not found yet"), "{note}");
+
+    clock.advance(1);
+    let settled =
+        block_on(ledger.resume_replacement(signed(&venue), &early.operation, Lookup::PROPAGATION))
+            .expect("asked");
+    assert_eq!(state(&settled), SpotReplaceState::PartiallyApplied);
+    assert!(venue.sent().is_empty(), "nothing sent: {:?}", venue.sent());
+}
+
 // An original that expired is named as it read, never as cancelled: the
 // replacement did not cancel it.
 fn a_restart_long_after_names_the_original_as_it_reads<B: Backend>(backend: &B) {
@@ -684,11 +758,13 @@ on_each_backend!(
     a_cancel_beside_a_refused_new_order_is_partially_applied,
     a_failed_cancel_places_nothing,
     a_part_filled_original_is_cancelled_then_replaced_by_what_is_left,
+    a_new_order_a_window_after_its_record_is_not_sent,
     a_change_its_fills_already_meet_cancels_the_rest_and_places_nothing,
     a_lost_answer_is_looked_up_and_never_sent_again,
     a_lost_answer_never_found_beside_a_cancelled_original_is_partially_applied,
     a_replacement_found_after_a_restart_is_settled_by_queries,
     a_restart_long_after_finds_a_cancel_without_its_new_order,
+    a_resume_takes_a_new_order_as_never_placed_only_two_windows_after_its_record,
     a_restart_long_after_names_the_original_as_it_reads,
     a_second_command_for_an_order_being_replaced_resumes_the_first,
     a_second_command_finding_the_first_accepted_says_it_resumed_the_first,

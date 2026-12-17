@@ -20,6 +20,8 @@ use quantforge::{
 };
 use rust_decimal::Decimal;
 
+use crate::support::Manual;
+
 pub(crate) type Answer<T> = Result<T, ExchangeErrorKind>;
 
 #[derive(Default)]
@@ -42,6 +44,8 @@ pub(crate) struct SpotVenue<'s> {
     store: &'s dyn ExecutionStore,
     scope: ExecutionScope,
     script: Mutex<Script>,
+    /// The clock each cancel moves on, and by how much.
+    slow_cancels: Mutex<Option<(&'s Manual, i64)>>,
 }
 
 pub(crate) fn d(text: &str) -> Decimal {
@@ -84,6 +88,7 @@ impl<'s> SpotVenue<'s> {
             store,
             scope: scope.clone(),
             script: Mutex::new(Script::default()),
+            slow_cancels: Mutex::new(None),
         };
         venue.holds(&[("USDT", "100000", "0"), ("BTC", "10", "0")]);
         venue
@@ -126,6 +131,11 @@ impl<'s> SpotVenue<'s> {
 
     pub(crate) fn on_cancel(&self, answer: Answer<ExchangeOrder>) {
         self.script().cancels.push_back(answer);
+    }
+
+    /// Each cancel takes `ms` of `clock`'s time to answer.
+    pub(crate) fn cancels_take(&self, clock: &'s Manual, ms: i64) {
+        *self.slow_cancels.lock().expect("the slow cancels") = Some((clock, ms));
     }
 
     pub(crate) fn on_limit(&self, answer: Answer<ExchangeOrder>) {
@@ -205,6 +215,9 @@ impl TradingConnector for SpotVenue<'_> {
         _request: &CancelOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
         self.script().sent.push("cancel".to_string());
+        if let Some((clock, ms)) = *self.slow_cancels.lock().expect("the slow cancels") {
+            clock.advance(ms);
+        }
         self.script()
             .cancels
             .pop_front()

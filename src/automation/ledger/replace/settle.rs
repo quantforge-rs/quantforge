@@ -3,7 +3,8 @@
 //! looking the new order up by its client ID and reading the original;
 //! a replacement found unsettled after a restart is resumed the same way;
 //! and what is left of a controlled replacement is placed once, under the
-//! client ID recorded for it.
+//! client ID recorded for it, within a lookup's window of that record or
+//! not at all.
 
 use std::time::Duration;
 
@@ -45,6 +46,11 @@ pub(super) fn refusal_of(leg: &ReplaceLeg) -> (ExchangeErrorKind, String) {
 /// Whether an order can fill no more.
 fn closed(status: OrderStatus) -> bool {
     status.is_terminal()
+}
+
+/// `times` of `lookup`'s window, in the store's milliseconds.
+fn windows_ms(lookup: Lookup, times: u64) -> i64 {
+    i64::try_from(lookup.window_ms.saturating_mul(times)).unwrap_or(i64::MAX)
 }
 
 impl ExecutionLedger<'_> {
@@ -209,6 +215,22 @@ impl ExecutionLedger<'_> {
                  alone checks it"
             ),
         }
+        // A resume counts from the new order's record: an order sent a
+        // window or more after it could still be on its way when a resume
+        // takes its absence for proof that it was never placed.
+        if let Some(recorded_ms) = self.recorded_ms(&operation)?
+            && self.clock.now_ms().saturating_sub(recorded_ms) >= windows_ms(lookup, 1)
+        {
+            let note = format!(
+                "the order was cancelled, and the new order was not sent: {} s had passed since \
+                 it was recorded, and a lookup could not tell one sent so late from one never \
+                 placed; place what is left, {side} {quantity} at {price}, with `monitor \
+                 place-order`",
+                lookup.window_ms / 1_000
+            );
+            let operation = self.partially_applied(&operation, "not_sent", &note)?;
+            return Ok(left(operation, note));
+        }
         let symbol = &ask.instrument.symbol;
         let request = LimitOrderRequest {
             symbol: symbol.clone(),
@@ -284,9 +306,11 @@ impl ExecutionLedger<'_> {
     /// Settles a replacement found unsettled, as a process that starts does
     /// for each, and as a second command for the same order does: its new
     /// order is looked up by the client ID recorded for it, and the
-    /// original is read. Nothing is sent. Until `lookup`'s window has
-    /// passed since the new order was recorded, an order not found proves
-    /// nothing, and the replacement stays unsettled.
+    /// original is read. Nothing is sent. Until twice `lookup`'s window
+    /// has passed since the new order was recorded, an order not found
+    /// proves nothing, and the replacement stays unsettled: a controlled
+    /// replacement sends its new order up to one window after recording
+    /// it, and the order may reach the books one window after its request.
     pub async fn resume_replacement(
         &self,
         signed: SignedConnectors<'_>,
@@ -295,8 +319,7 @@ impl ExecutionLedger<'_> {
     ) -> Result<Replaced, LedgerError> {
         let recorded_ms = self.recorded_ms(operation)?;
         let waited = recorded_ms.is_none_or(|recorded_ms| {
-            self.clock.now_ms().saturating_sub(recorded_ms)
-                >= i64::try_from(lookup.window_ms).unwrap_or(i64::MAX)
+            self.clock.now_ms().saturating_sub(recorded_ms) >= windows_ms(lookup, 2)
         });
         self.look(signed, operation, waited).await
     }

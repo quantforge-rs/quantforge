@@ -12,9 +12,10 @@
 //!   placed only once the cancel has taken effect. An original that has
 //!   filled in part, or that fills while the change is on its way, is
 //!   cancelled first; its final state and fills are read back, and only
-//!   what is left of the new quantity is placed, under the same client ID.
-//!   A change its fills already meet cancels what is left and places
-//!   nothing.
+//!   what is left of the new quantity is placed, under the same client ID,
+//!   within a lookup's window of that ID's record or not at all, since a
+//!   resume counts from the record. A change its fills already meet
+//!   cancels what is left and places nothing.
 //! - **Nothing is sent twice.** A request that ends with no answer is
 //!   looked up by its client ID, never sent again; a cancel that fails
 //!   places nothing; and an order of an unsettled replacement is resumed,
