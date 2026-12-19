@@ -7,6 +7,8 @@ use crate::cli::common::{MarketArgs, PollArgs};
 use crate::cli::signals;
 use anyhow::Result;
 use clap::Args;
+// The execution vocabulary is used through its module (src/lib.rs).
+use quantforge::model::execution::ExecutionScope;
 use quantforge::{AnyStore, MarketDataConnector, SignedConnectors};
 use std::time::Duration;
 
@@ -26,6 +28,7 @@ pub(crate) async fn handle_monitor_watch(
     store: &AnyStore,
     market_data: &dyn MarketDataConnector,
     signed: SignedConnectors<'_>,
+    account: Option<&ExecutionScope>,
     args: MonitorWatchArgs,
 ) -> Result<()> {
     // Before the first request: from here on Ctrl-C and SIGTERM end the
@@ -38,6 +41,7 @@ pub(crate) async fn handle_monitor_watch(
             store,
             market_data,
             signed,
+            account,
             &args.market,
             &args.run,
             args.recent_trades,

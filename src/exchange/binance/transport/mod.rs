@@ -30,6 +30,7 @@ mod retry;
 mod tests;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use serde_json::Value;
 use tracing::{debug, info, warn};
@@ -44,6 +45,10 @@ use super::signing;
 use crate::exchange::ApiCredentials;
 use crate::model::KeyFingerprint;
 use crate::{ExchangeError, ExchangeErrorKind};
+
+/// How long a request waits for its whole answer: one still unanswered
+/// then fails as unanswered ([`Failure::unanswered`]).
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
 pub(super) struct Transport {
@@ -80,8 +85,11 @@ impl Transport {
             // nothing else in the environment reaches the client. It follows
             // no redirect, since reqwest would carry the API key's header to
             // another host: the key goes to the base URL's host or nowhere.
+            // A request unanswered after REQUEST_TIMEOUT fails as unanswered,
+            // so an order or a cancel it took is looked up, never resent.
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .timeout(REQUEST_TIMEOUT)
                 .build()
                 .map_err(Arc::new),
             credentials: None,
@@ -173,7 +181,13 @@ impl Transport {
             };
             sends += 1;
             let failure = match self
-                .send_once(request.effect, &url, &query, credentials)
+                .send_once(
+                    request.effect,
+                    &url,
+                    &query,
+                    credentials,
+                    request.data_answers,
+                )
                 .await
             {
                 Ok(value) => return Ok(value),
@@ -264,16 +278,18 @@ impl Transport {
 
     /// One send of a request that does `effect`, and its answer read, as of
     /// the moment its headers arrive: the weight and any pause or ban it
-    /// reports are recorded before a failure is returned, a ban that a
-    /// 418's `Retry-After` dates as soon as those headers arrive, before its
-    /// body is read, and a pause or a ban runs from then, however long the
-    /// body takes.
+    /// reports are recorded before a failure is returned, the weight and a
+    /// ban that a 418's `Retry-After` dates as soon as those headers arrive,
+    /// before its body is read, and a pause or a ban runs from then, however
+    /// long the body takes. Where `data_answers`, a 400 or a 409 whose body
+    /// carries `data` is the answer, its weight recorded all the same.
     async fn send_once(
         &self,
         effect: Effect,
         url: &Url,
         query: &str,
         credentials: Option<&ApiCredentials>,
+        data_answers: bool,
     ) -> Result<Value, Failure> {
         let method = effect.method();
         let mut url = url.clone();
@@ -303,9 +319,17 @@ impl Transport {
         let status = response.status();
         let headers = response.headers().clone();
         let now = self.now();
-        // No request goes out while the body of such a 418 is on its way.
+        // No request goes out while the body of such a 418 is on its way,
+        // and the weight its headers state counts though the body is lost.
         if let Some(until_ms) = answer::announced_ban(status, &headers, now) {
             self.shared().budget.ban(until_ms);
+        }
+        if let Some(weight) = answer::used_weight(&headers, self.product.used_weight_header) {
+            let mut shared = self.shared();
+            // Dated by the latest reading of the clock, which another
+            // request may have taken since the headers came.
+            let latest = self.now_in(&shared);
+            shared.budget.record_used(latest, now.steady_ms, weight);
         }
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
@@ -316,15 +340,19 @@ impl Transport {
             Err(err) => return Err(Failure::unanswered(err, effect)),
         };
 
-        let answer = answer::read(status, &headers, body, self.product.used_weight_header, now);
+        let data = (data_answers
+            && matches!(
+                status,
+                reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::CONFLICT
+            ))
+        .then(|| answer::refusal_data(&body))
+        .flatten();
+        let mut answer = answer::read(status, &headers, body, now);
+        if let Some(value) = data {
+            answer.result = Ok(value);
+        }
         {
             let mut shared = self.shared();
-            if let Some(weight) = answer.used_weight {
-                // Dated by the latest reading of the clock, which another
-                // request may have taken since the headers came.
-                let latest = self.now_in(&shared);
-                shared.budget.record_used(latest, now.steady_ms, weight);
-            }
             match answer.limit {
                 Some(Limit::Hold {
                     until_ms,

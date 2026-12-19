@@ -16,8 +16,10 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 mod breach;
+mod funding;
 
 pub use breach::{RuleBreach, SymbolRule};
+pub use funding::Shortfall;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AssetBalance {
@@ -140,6 +142,25 @@ impl SymbolRules {
             most: limit(SymbolRule::MaxPrice, self.max_price),
         };
         self.fit(price, side == Side::Sell, limits)
+    }
+
+    /// The price and quantity a limit order on `side` for `quantity` at
+    /// `price` sends: the price fitted as [`Self::limit_price`] fits it, the
+    /// quantity as [`Self::limit_quantity`] does, and what the two are worth
+    /// together held to the minimum notional.
+    pub fn limit_order(
+        &self,
+        side: Side,
+        price: Decimal,
+        quantity: Decimal,
+    ) -> Result<(Decimal, Decimal), RuleBreach> {
+        let price = self.limit_price(side, price)?;
+        let quantity = self.limit_quantity(quantity)?;
+        // A worth no decimal holds is above any minimum.
+        if let Some(notional) = price.checked_mul(quantity) {
+            self.market_quote(notional)?;
+        }
+        Ok((price, quantity))
     }
 
     /// Whether `quantity` is dust: something is held, but too little for a

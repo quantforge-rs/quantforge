@@ -11,8 +11,8 @@ use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, MarketId, PositionState,
-    RunJournalStore, Side, now_utc_ms,
+    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, Lookup, MarketId,
+    PositionState, RunJournalStore, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms, submit_once,
 };
 use rust_decimal::Decimal;
 use tracing::warn;
@@ -124,16 +124,28 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         bail!("interrupted before the sell was sent; no order sent");
     }
 
-    let order = signed
-        .trading
-        .submit_market_order(&quantforge::MarketOrderRequest {
-            symbol: market.symbol.clone(),
-            side: Side::Sell,
-            quantity: Some(qty),
-            quote_order_qty: None,
-            new_client_order_id: Some(format!("manual-close-{}", now_utc_ms())),
-        })
-        .await?;
+    // Each close is its own order, a later one for what an earlier left
+    // among them; a lost answer is looked up by the ID, never sent again.
+    let id = SpotClientOrderId::new(
+        SpotOrderLeg::Close,
+        &run_state.run_id,
+        now_utc_ms().unsigned_abs(),
+    );
+    let request = quantforge::MarketOrderRequest {
+        symbol: market.symbol.clone(),
+        side: Side::Sell,
+        quantity: Some(qty),
+        quote_order_qty: None,
+        new_client_order_id: Some(id.to_string()),
+    };
+    let order = submit_once(
+        signed.trading,
+        &market.symbol,
+        id.as_str(),
+        Lookup::PROPAGATION.until_final(),
+        signed.trading.submit_market_order(&request),
+    )
+    .await?;
 
     // Journal the order event, but defer any journaling failure until the
     // position mutation below is persisted: the executed sell must be

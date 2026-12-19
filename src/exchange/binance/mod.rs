@@ -2,7 +2,8 @@
 //! is split across private sibling modules — `transport` sends every
 //! request, by Binance's clock, within its request weight, and again only
 //! where that is safe; `client` names the Spot product it sends for;
-//! `venue` implements the [`crate::ports`] connector traits on top of it;
+//! `venue` implements the [`crate::ports`] connector traits on top of it,
+//! and `orders` the trading connector, a cancel-replace among its orders;
 //! `ws` reads a market's candles from its kline stream; `signing`
 //! percent-encodes a query and signs it with HMAC-SHA256; `errors`
 //! classifies Binance's error codes; and `types` and `convert` hold the
@@ -36,6 +37,7 @@
 mod client;
 mod convert;
 mod errors;
+mod orders;
 mod signing;
 mod transport;
 mod types;

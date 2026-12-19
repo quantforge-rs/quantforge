@@ -21,6 +21,11 @@
 //!   intent found with an attempt recorded and no outcome is settled by a
 //!   query for that attempt's client order ID. This never sends an order;
 //!   an entry is never sent twice, whatever the answer.
+//! - **A Spot replacement is one operation** ([`ExecutionLedger::replace_spot`]):
+//!   numbered before anything is sent, it names the order it replaces and
+//!   the new order's client ID, and each half of the change settles it as
+//!   the venue answered; one found unsettled is resumed by queries
+//!   ([`ExecutionLedger::resume_replacement`]), never sent again.
 //!
 //! Every write is one unit, so each of these either happened whole or did
 //! not happen, and none holds a transaction while a venue is asked. A
@@ -30,6 +35,7 @@
 
 mod admission;
 mod orders;
+mod replace;
 mod resume;
 
 use std::fmt;
@@ -43,6 +49,7 @@ use crate::ports::{Clock, ExchangeError, ExecutionStore, StorageError};
 
 pub use admission::Admission;
 pub use orders::Evidence;
+pub use replace::{Replaced, SpotReplacement};
 pub use resume::Resumed;
 
 /// Why the ledger did not do what it was asked.
@@ -77,6 +84,12 @@ pub enum LedgerError {
     /// A delivery kept meeting other deliveries of its signal.
     #[error("the signal kept changing while its delivery was recorded; deliver it again")]
     Busy,
+
+    /// A Spot replacement refused before anything was recorded or sent:
+    /// the order is not an open limit order, the new amounts break the
+    /// market's rules, or the account cannot fund the new order.
+    #[error("{0}; nothing was sent")]
+    NotSent(String),
 }
 
 /// The ledger over one store.

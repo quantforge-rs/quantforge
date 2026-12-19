@@ -2,7 +2,7 @@
 //! run.
 
 use super::support::{Ctx, Verdict};
-use super::{clock, errors, faults, klines, orders, rules};
+use super::{clock, errors, faults, klines, limits, orders, rules};
 use crate::ExchangeCapabilities;
 
 /// One check of the contract. [`Check::ALL`] lists them in report order.
@@ -17,6 +17,8 @@ pub enum Check {
     KlineGaps,
     SymbolRules,
     OrderLifecycle,
+    LimitOrders,
+    CancelReplace,
     RuleViolations,
     InsufficientBalance,
     UnknownSymbol,
@@ -42,6 +44,16 @@ const BY_BASE: Need = ("market orders sized by base quantity", |caps| {
     caps.orders.market_by_base_quantity
 });
 const CLIENT_IDS: Need = ("client order ids", |caps| caps.orders.client_order_ids);
+const LIMIT_GTC: Need = ("limit orders good till cancelled", |caps| {
+    caps.orders.time_in_force(crate::TimeInForce::Gtc)
+});
+const LIMIT_IOC: Need = ("limit orders immediate or cancel", |caps| {
+    caps.orders.time_in_force(crate::TimeInForce::Ioc)
+});
+const LIMIT_FOK: Need = ("limit orders fill or kill", |caps| {
+    caps.orders.time_in_force(crate::TimeInForce::Fok)
+});
+const CANCEL_REPLACE: Need = ("cancel-replace", |caps| caps.orders.cancel_replace);
 
 impl Check {
     /// Every check, in the order reports list them.
@@ -54,6 +66,8 @@ impl Check {
         Self::KlineGaps,
         Self::SymbolRules,
         Self::OrderLifecycle,
+        Self::LimitOrders,
+        Self::CancelReplace,
         Self::RuleViolations,
         Self::InsufficientBalance,
         Self::UnknownSymbol,
@@ -79,6 +93,8 @@ impl Check {
             Self::KlineGaps => "market_data.kline_gaps",
             Self::SymbolRules => "market_data.symbol_rules",
             Self::OrderLifecycle => "orders.lifecycle",
+            Self::LimitOrders => "orders.limit",
+            Self::CancelReplace => "orders.cancel_replace",
             Self::RuleViolations => "orders.rule_violations",
             Self::InsufficientBalance => "errors.insufficient_balance",
             Self::UnknownSymbol => "errors.unknown_symbol",
@@ -131,6 +147,16 @@ impl Check {
             Self::OrderLifecycle => {
                 "a market buy fills with its fills reported, reads back by both ids, is not open, \
                  refuses a cancel, shows in trades and balances, and sells back rounded to the step"
+            }
+            Self::LimitOrders => {
+                "a limit buy below the market rests unfilled, reads back by both ids, is listed \
+                 open, cancels by its client id and reads back cancelled; an immediate-or-cancel \
+                 and a fill-or-kill buy there expire unfilled"
+            }
+            Self::CancelReplace => {
+                "a resting limit order cancel-replaced answers each half: the old order cancelled \
+                 and the new one resting under its client id; replacing a cancelled order fails \
+                 its cancel and never tries its new order"
             }
             Self::RuleViolations => {
                 "an order below the minimum notional or off the quantity step fails as \
@@ -186,6 +212,8 @@ impl Check {
         matches!(
             self,
             Self::OrderLifecycle
+                | Self::LimitOrders
+                | Self::CancelReplace
                 | Self::RuleViolations
                 | Self::InsufficientBalance
                 | Self::UnknownOrder
@@ -208,6 +236,21 @@ impl Check {
             Self::CandleNormalization => &[SERVER_TIME, SYMBOL_RULES],
             Self::SymbolRules => &[SYMBOL_RULES],
             Self::OrderLifecycle => &[SERVER_TIME, SYMBOL_RULES, BY_QUOTE, BY_BASE],
+            Self::LimitOrders => &[
+                SERVER_TIME,
+                SYMBOL_RULES,
+                CLIENT_IDS,
+                LIMIT_GTC,
+                LIMIT_IOC,
+                LIMIT_FOK,
+            ],
+            Self::CancelReplace => &[
+                SERVER_TIME,
+                SYMBOL_RULES,
+                CLIENT_IDS,
+                LIMIT_GTC,
+                CANCEL_REPLACE,
+            ],
             Self::RuleViolations => &[SYMBOL_RULES, BY_QUOTE, BY_BASE],
             Self::InsufficientBalance => &[SYMBOL_RULES, BY_QUOTE],
             Self::UnknownOrder => &[SERVER_TIME, CLIENT_IDS],
@@ -243,6 +286,8 @@ impl Check {
             Self::KlineGaps => klines::kline_gaps(ctx).await,
             Self::SymbolRules => rules::symbol_rules(ctx).await,
             Self::OrderLifecycle => orders::lifecycle(ctx).await,
+            Self::LimitOrders => limits::limit_orders(ctx).await,
+            Self::CancelReplace => limits::cancel_replace(ctx).await,
             Self::RuleViolations => rules::rule_violations(ctx).await,
             Self::InsufficientBalance => errors::insufficient_balance(ctx).await,
             Self::UnknownSymbol => errors::unknown_symbol(ctx).await,
@@ -267,7 +312,7 @@ mod tests {
     fn every_check_is_listed_once_under_a_unique_id() {
         let listed: HashSet<Check> = Check::ALL.iter().copied().collect();
         assert_eq!(listed.len(), Check::ALL.len(), "a check is listed twice");
-        assert_eq!(listed.len(), 19);
+        assert_eq!(listed.len(), 21);
         let ids: HashSet<&str> = Check::ALL.iter().map(|check| check.id()).collect();
         assert_eq!(ids.len(), Check::ALL.len(), "two checks share an id");
 
@@ -284,6 +329,8 @@ mod tests {
                 | Check::KlineGaps
                 | Check::SymbolRules
                 | Check::OrderLifecycle
+                | Check::LimitOrders
+                | Check::CancelReplace
                 | Check::RuleViolations
                 | Check::InsufficientBalance
                 | Check::UnknownSymbol

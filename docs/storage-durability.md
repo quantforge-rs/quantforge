@@ -98,8 +98,9 @@ fails if that changes, and `SqliteStore::open` is where the setting goes.
 
 **A store in `Durability::Enforced` mode refuses a connection that falls
 short,** as `StorageError::DurabilityUnmet`, so no write ever goes through
-it. It is every store's default, and what `trade run --mode live` and `trade
-close` open: on a weaker store they stop before any request. Every other
+it. It is every store's default, and what `trade run --mode live`, `trade
+close` and `monitor replace-order` open: on a weaker store they stop before
+any request. Every other
 command opens in `Durability::Reported` mode, which applies the same settings
 and logs a warning, so a backtest against a development server with `fsync`
 off still runs. `quantforge store status` prints `durability: met` or

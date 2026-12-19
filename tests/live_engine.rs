@@ -10,13 +10,13 @@ use quantforge::server::{
 use quantforge::{
     AccountConnector, AccountTrade, AssetBalance, BotRunState, CancelOrderRequest, Candle,
     CandleQuery, CandleStore, ClosedTrade, EngineError, Environment, ExchangeCapabilities,
-    ExchangeConnector, ExchangeError, ExchangeId, ExchangeOrder, ExecutionMode, Interrupts,
-    Interval, KeyFingerprint, KlineRequest, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary,
-    MarketCoverage, MarketDataConnector, MarketId, MarketOrderRequest, OrderQueryRequest,
-    OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus, RunStrategy, Side,
-    SignedConnectors, SqliteStore, StorageError, Strategy, StrategyContext, StrategyError, Symbol,
-    SymbolRules, TargetPosition, TimestampMs, TradingConnector, VenueAccountId, VenueOrderId,
-    now_utc_ms,
+    ExchangeConnector, ExchangeError, ExchangeErrorKind, ExchangeId, ExchangeOrder, ExecutionMode,
+    Interrupts, Interval, KeyFingerprint, KlineRequest, LiveTradeConfig, LiveTradeEngine,
+    LiveTradeSummary, MarketCoverage, MarketDataConnector, MarketId, MarketOrderRequest,
+    OrderQueryRequest, OrderStatus, PositionState, RunIdentity, RunJournalStore, RunStatus,
+    RunStrategy, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, SqliteStore,
+    StorageError, Strategy, StrategyContext, StrategyError, Symbol, SymbolRules, TargetPosition,
+    TimestampMs, TradingConnector, VenueAccountId, VenueOrderId, VenueTradeId, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -118,6 +118,7 @@ test_exchange!(
     InterruptingMarketData,
     RefusingVenue,
     ScriptedVenue,
+    LostAnswerVenue,
     FaultingVenue,
     FillingVenue,
     NoRules,
@@ -4247,4 +4248,395 @@ mod postgres {
                 .await;
         }
     }
+}
+
+// A lost answer (QUA-367). The entry's request ends with no answer, and
+// the order it carried reached the books all the same: the engine looks
+// it up by the client ID it sent, finds it, and records it as filled,
+// having sent it once.
+
+/// A venue whose every order request ends with no answer, and whose
+/// queries find `fill`, whatever they ask for.
+struct LostAnswerVenue {
+    submitted: Mutex<Vec<MarketOrderRequest>>,
+    queried: Mutex<Vec<OrderQueryRequest>>,
+    /// What each lookup finds, in turn; the last is found from then on.
+    found: Mutex<VecDeque<ExchangeOrder>>,
+    /// What each read of the account's trades, which a lookup's order
+    /// carries none of, answers in turn, the last from then on: `None`
+    /// where the read fails.
+    trades: Mutex<VecDeque<Option<Vec<AccountTrade>>>>,
+    trade_reads: Mutex<usize>,
+}
+
+impl LostAnswerVenue {
+    fn finding(found: Vec<ExchangeOrder>, trades: Vec<AccountTrade>) -> Self {
+        Self::reading(found, vec![Some(trades)])
+    }
+
+    fn reading(found: Vec<ExchangeOrder>, trades: Vec<Option<Vec<AccountTrade>>>) -> Self {
+        Self {
+            submitted: Mutex::new(Vec::new()),
+            queried: Mutex::new(Vec::new()),
+            found: Mutex::new(found.into()),
+            trades: Mutex::new(trades.into()),
+            trade_reads: Mutex::new(0),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl AccountConnector for LostAnswerVenue {
+    async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
+        unreachable!("live entries size by quote_order_qty and never read balances")
+    }
+
+    async fn recent_trades(
+        &self,
+        _symbol: &Symbol,
+        _limit: usize,
+    ) -> Result<Vec<AccountTrade>, ExchangeError> {
+        *self.trade_reads.lock().expect("lock") += 1;
+        let mut trades = self.trades.lock().expect("lock");
+        let read = if trades.len() > 1 {
+            trades.pop_front()
+        } else {
+            trades.front().cloned()
+        };
+        read.expect("a scripted read").ok_or_else(|| {
+            ExchangeError::api(
+                ExchangeErrorKind::Unavailable,
+                None,
+                "the trades are out of reach",
+            )
+        })
+    }
+}
+
+/// A trade of the entry's order `order_id` on `poll_bar`'s market, which
+/// paid `fee` in the base asset.
+fn entry_trade(poll_bar: &Candle, id: &str, order_id: &str, qty: &str, fee: &str) -> AccountTrade {
+    AccountTrade {
+        symbol: Symbol::new("BTCUSDT").expect("symbol"),
+        trade_id: VenueTradeId::new(id).expect("trade id"),
+        order_id: VenueOrderId::new(order_id).expect("order id"),
+        side: Side::Buy,
+        price: Decimal::from(12_600),
+        qty: Decimal::from_str(qty).expect("decimal"),
+        quote_qty: Decimal::from(44),
+        commission: Decimal::from_str(fee).expect("decimal"),
+        commission_asset: Some("BTC".to_string()),
+        time_ms: poll_bar.close_time_ms + 1,
+    }
+}
+
+#[async_trait::async_trait]
+impl TradingConnector for LostAnswerVenue {
+    async fn open_orders(
+        &self,
+        _symbol: Option<&Symbol>,
+    ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
+        unreachable!("the trade engine submits market orders only")
+    }
+
+    async fn submit_market_order(
+        &self,
+        request: &MarketOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        self.submitted.lock().expect("lock").push(request.clone());
+        Err(ExchangeError::api(
+            ExchangeErrorKind::OutcomeUnknown,
+            None,
+            "the request timed out",
+        ))
+    }
+
+    async fn cancel_order(
+        &self,
+        _request: &CancelOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        unreachable!("the trade engine never cancels")
+    }
+
+    async fn query_order(
+        &self,
+        request: &OrderQueryRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        self.queried.lock().expect("lock").push(request.clone());
+        let mut found = self.found.lock().expect("lock");
+        let order = if found.len() > 1 {
+            found.pop_front()
+        } else {
+            found.front().cloned()
+        };
+        Ok(order.expect("an order to find"))
+    }
+}
+
+#[tokio::test]
+async fn a_live_entry_whose_answer_is_lost_is_found_by_its_client_id_and_never_sent_again() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let venue = LostAnswerVenue::finding(vec![live_fill(&poll_bar)], Vec::new());
+
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+    let summary = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-answer"),
+        enters(),
+    )
+    .await
+    .expect("live run");
+    assert_eq!(summary.submitted_orders, 1);
+
+    // The ID is the run's, the entry's and the decided bar's: the same
+    // decision asks for the same order.
+    let expected = SpotClientOrderId::new(
+        SpotOrderLeg::Entry,
+        "run-lost-answer",
+        poll_bar.open_time_ms.unsigned_abs(),
+    );
+    let submitted = venue.submitted.lock().expect("lock");
+    assert_eq!(submitted.len(), 1, "the order is sent once");
+    assert_eq!(
+        submitted[0].new_client_order_id.as_deref(),
+        Some(expected.as_str())
+    );
+    drop(submitted);
+    let queried = venue.queried.lock().expect("lock");
+    assert_eq!(queried.len(), 1, "found by the first lookup");
+    assert_eq!(
+        queried[0].client_order_id.as_deref(),
+        Some(expected.as_str())
+    );
+    assert_eq!(queried[0].order_id, None);
+    drop(queried);
+
+    let state = store
+        .load_run_state("run-lost-answer")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    assert_eq!(
+        state.position.entry_order_id,
+        Some(VenueOrderId::new("42").expect("order id"))
+    );
+    let events = store
+        .list_order_events("run-lost-answer", 10)
+        .expect("events");
+    assert_eq!(events.len(), 1);
+}
+
+// The entry's answer is lost. The lookup finds the order NEW, which a
+// market order passes through, then FILLED without its fills: the run
+// waits for the final status, reads the order's fills from the account's
+// trades, and nets the fee paid in the base asset off the position.
+#[tokio::test(start_paused = true)]
+async fn a_live_entry_whose_answer_is_lost_waits_until_final_and_nets_its_base_asset_fee() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let pending = ExchangeOrder {
+        status: OrderStatus::New,
+        executed_qty: Some(Decimal::ZERO),
+        cumulative_quote_qty: Some(Decimal::ZERO),
+        fills: None,
+        ..live_fill(&poll_bar)
+    };
+    let filled = ExchangeOrder {
+        fills: None,
+        ..live_fill(&poll_bar)
+    };
+    let trade = |id: &str, order_id: &str, qty: &str, fee: &str| {
+        entry_trade(&poll_bar, id, order_id, qty, fee)
+    };
+    let venue = LostAnswerVenue::finding(
+        vec![pending, filled],
+        vec![
+            trade("1", "41", "0.5", "0.0005"),
+            trade("2", "42", "0.003", "0.000003"),
+            trade("3", "42", "0.004", "0.000004"),
+        ],
+    );
+
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+    run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-pending"),
+        enters(),
+    )
+    .await
+    .expect("live run");
+
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1, "sent once");
+    assert_eq!(
+        venue.queried.lock().expect("lock").len(),
+        2,
+        "looked up until final"
+    );
+    let state = store
+        .load_run_state("run-lost-pending")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.006993").expect("decimal"),
+        "0.007 bought, less 0.000007 paid in BTC"
+    );
+}
+
+// The entry's answer is lost, and its order is still NEW when the lookups
+// end: the run fails naming the order and its status, records no position,
+// and never sends the order again.
+#[tokio::test(start_paused = true)]
+async fn a_live_entry_not_final_when_its_lookups_end_fails_naming_it_and_is_never_sent_again() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let pending = ExchangeOrder {
+        status: OrderStatus::New,
+        executed_qty: Some(Decimal::ZERO),
+        cumulative_quote_qty: Some(Decimal::ZERO),
+        fills: None,
+        ..live_fill(&poll_bar)
+    };
+    let venue = LostAnswerVenue::finding(vec![pending], Vec::new());
+
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-unfinished"),
+        enters(),
+    )
+    .await
+    .expect_err("an order never final");
+
+    let expected = SpotClientOrderId::new(
+        SpotOrderLeg::Entry,
+        "run-lost-unfinished",
+        poll_bar.open_time_ms.unsigned_abs(),
+    );
+    assert!(
+        error.to_string().contains(&format!(
+            "order {} on BTCUSDT was still NEW 30 s after it; nothing was sent again",
+            expected.as_str()
+        )),
+        "{error}"
+    );
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1, "sent once");
+    assert_eq!(
+        venue.queried.lock().expect("lock").len(),
+        16,
+        "a lookup every 2 s, from the request to 30 s after it"
+    );
+    let state = store
+        .load_run_state("run-lost-unfinished")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position),
+        (RunStatus::Failed, PositionState::flat())
+    );
+}
+
+// The entry's answer is lost, and the account's trades list only part of
+// its fills at first: the run reads them again until they add up to what
+// the order executed, and nets the fee paid in the base asset.
+#[tokio::test(start_paused = true)]
+async fn a_live_entry_whose_trades_add_up_on_a_later_read_nets_its_base_asset_fee() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let filled = ExchangeOrder {
+        fills: None,
+        ..live_fill(&poll_bar)
+    };
+    let first = entry_trade(&poll_bar, "2", "42", "0.003", "0.000003");
+    let second = entry_trade(&poll_bar, "3", "42", "0.004", "0.000004");
+    let venue = LostAnswerVenue::reading(
+        vec![filled],
+        vec![Some(vec![first.clone()]), Some(vec![first, second])],
+    );
+
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+    run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-late-trades"),
+        enters(),
+    )
+    .await
+    .expect("live run");
+
+    assert_eq!(*venue.trade_reads.lock().expect("lock"), 2);
+    let state = store
+        .load_run_state("run-lost-late-trades")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.006993").expect("decimal")
+    );
+}
+
+// The entry's answer is lost, and the account's trades cannot be read: the
+// buy executed, so the position records its gross quantity, and the run
+// stops rather than trade on a quantity a fee may not have come off.
+#[tokio::test(start_paused = true)]
+async fn a_live_entry_whose_fills_cannot_be_read_records_its_gross_quantity_and_stops_the_run() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let filled = ExchangeOrder {
+        fills: None,
+        ..live_fill(&poll_bar)
+    };
+    let venue = LostAnswerVenue::reading(vec![filled], vec![None]);
+
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-fills"),
+        enters(),
+    )
+    .await
+    .expect_err("fills never read");
+
+    assert_eq!(
+        error.to_string(),
+        "invalid state: the fills of entry order 42, which executed 0.007 BTC, could not be \
+         read, so the position records all 0.007, though a fee paid in BTC would have come off \
+         it: the run stops before it trades on that; see what the order paid with `monitor \
+         trades --symbol BTCUSDT`"
+    );
+    assert_eq!(venue.submitted.lock().expect("lock").len(), 1, "sent once");
+    assert_eq!(*venue.trade_reads.lock().expect("lock"), 3);
+    let state = store
+        .load_run_state("run-lost-fills")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(
+        state.position.qty,
+        Decimal::from_str("0.007").expect("decimal")
+    );
+    assert_eq!(
+        state.position.entry_order_id,
+        Some(VenueOrderId::new("42").expect("order id"))
+    );
+    assert_eq!(
+        store
+            .list_order_events("run-lost-fills", 10)
+            .expect("events")
+            .len(),
+        1
+    );
 }

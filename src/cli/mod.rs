@@ -130,13 +130,7 @@ pub(crate) async fn run(cli: Cli) -> Result<()> {
         Command::Monitor { command } => {
             ctx.verify_environment()?;
             let signed = ctx.require_signed("monitor commands require exchange credentials")?;
-            monitor::dispatch(
-                &ctx.store,
-                ctx.exchange.market_data.as_ref(),
-                signed,
-                command,
-            )
-            .await?
+            monitor::dispatch(&ctx, signed, command).await?
         }
         Command::Serve { command } => serve::dispatch(&ctx, command).await?,
         Command::Store { command } => store::dispatch(&ctx, command)?,

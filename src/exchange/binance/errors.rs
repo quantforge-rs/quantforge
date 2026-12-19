@@ -49,6 +49,11 @@ fn classify_code(code: i64, message: &str) -> Option<ExchangeErrorKind> {
         -1002 | -1022 | -2014 | -2015 => Unauthorized,
         -1121 => UnknownSymbol,
         -2013 | -2026 => UnknownOrder,
+        // A cancel-replace's halves, answered in its body's `data`: -2022
+        // took effect in neither, -2021 in one of them. Read without its
+        // halves, -2021 says something was done and not what.
+        -2022 => Rejected,
+        -2021 => OutcomeUnknown,
         -2011 if says("unknown order sent") => UnknownOrder,
         -2010 if says("insufficient balance") => InsufficientBalance,
         -1013 if says("filter failure") => RuleViolation,
@@ -118,6 +123,12 @@ mod tests {
                 UnknownOrder,
             ),
             (-2011, "Unknown order sent.", UnknownOrder),
+            (-2022, "Order cancel-replace failed.", Rejected),
+            (
+                -2021,
+                "Order cancel-replace partially failed.",
+                OutcomeUnknown,
+            ),
             (
                 -2011,
                 "Order was not canceled due to cancel restrictions.",

@@ -2,8 +2,8 @@ name: conformance
 
 # the conformance suite live against each exchange's testnet. never on pull
 # requests: a testnet outage must not block a merge, and the checks place
-# market orders on a testnet account. record mode never runs here; fixtures
-# are recorded by hand and reviewed in a pull request
+# market and limit orders on a testnet account. record mode never runs
+# here; fixtures are recorded by hand and reviewed in a pull request
 on:
   schedule:
     - cron: "43 4 * * *"

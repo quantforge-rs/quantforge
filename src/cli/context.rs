@@ -71,11 +71,13 @@ impl AppContext {
             Command::Serve { .. } => StoreOwner::Server,
             _ => StoreOwner::Command,
         };
-        // A command that sends orders opens a store whose every connection
-        // is checked; any other can run on a weaker one, and warns below.
+        // A command that records the orders it sends opens a store whose
+        // every connection is checked: a live run, a close, a replacement;
+        // any other can run on a weaker one, and warns below.
         let mut request = cli.storage.request();
         request.durability = Some(match &cli.command {
             Command::Trade { command } if command.is_live() => Durability::Enforced,
+            Command::Monitor { command } if command.records_orders() => Durability::Enforced,
             _ => Durability::Reported,
         });
         let storage = StorageSettings::resolve(request, owner).map_err(storage_refusal)?;
@@ -231,13 +233,18 @@ impl AppContext {
     /// use. A dry run has no account.
     pub(crate) fn run_identity(&self, mode: ExecutionMode) -> RunIdentity {
         let account = match mode {
-            ExecutionMode::Live => self
-                .credentials
-                .as_ref()
-                .map(|credentials| VenueAccountId::KeyFingerprint(credentials.key_fingerprint())),
+            ExecutionMode::Live => self.venue_account(),
             ExecutionMode::DryRun => None,
         };
         RunIdentity::recorded(self.identity.environment, account)
+    }
+
+    /// The account the credentials in use reach, by their key's
+    /// fingerprint: what a command's operations are recorded under.
+    pub(crate) fn venue_account(&self) -> Option<VenueAccountId> {
+        self.credentials
+            .as_ref()
+            .map(|credentials| VenueAccountId::KeyFingerprint(credentials.key_fingerprint()))
     }
 
     /// `mainnet`, `testnet`, `demo`, or `undeclared`.

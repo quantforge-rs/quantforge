@@ -65,6 +65,14 @@ hold two orders under one client order ID or two events under one key: the
 second finds the first. An operation, its reservation and a cycle are known
 by the number the store gave the operation.
 
+For Spot the account is the fingerprint of the API key in use, as a run's
+is ([storage-schema.md](storage-schema.md#identities)): it identifies the
+key, not the account. Under another key of the same account,
+`monitor status` lists none of the first key's open replacements and
+`monitor replace-order` resumes none of them, so the order's next change
+starts a new operation. Settle a key's open replacements, which
+`monitor status` lists, before trading the account under another key.
+
 So what two venues share never meets: a profile named `main` that trades
 `SOLUSDT` on each has two inboxes, two positions, two leases and two margin
 pools, and an alert sent to both, byte for byte, is two signals, with the
@@ -366,6 +374,43 @@ ID and by the venue's ID once learned, and it has the parity matrix's
 `spot_replace` states. Replacements whose outcome is open, `pending` or
 `outcome_unknown`, are listed for whoever resumes them.
 
+`monitor replace-order` records one, through the ledger service's
+`replace_spot` below, on a store whose commits are kept, and `monitor
+status` lists the open ones of its account on its market. Each state says
+one thing wherever it is shown:
+
+- `pending`: recorded, and the venue's answer not read yet;
+- `accepted`: the original is cancelled and the new order placed, or,
+  where the original's fills already met the new quantity, what was left
+  of it cancelled and nothing placed;
+- `partially_applied`: one half took effect and not the other, as where
+  the original was cancelled and the new order refused, or never placed
+  because what the original filled was not read back: nothing rests, and
+  what the original filled stands;
+- `rejected`: neither took effect: the cancel failed, as it does for an
+  order that filled or closed meanwhile, or the change was refused, and
+  the original stands as the venue reports it;
+- `outcome_unknown`: a request ended with no answer, and the lookups by
+  client order ID since have not settled it. Nothing is sent again: the
+  next `replace-order` of the same order resumes the replacement, and
+  asks the venue before anything else.
+
+A replacement gives up the original's place in the queue: the new order
+rests behind every order already at its price. One that goes as a cancel
+and then a new order, because the original has filled in part or the venue
+has no cancel-replace, leaves nothing resting between the two. Nothing
+promises a request reaches the venue exactly once: an unanswered one is
+looked up, never sent again, and stays `outcome_unknown` until a lookup
+settles it.
+
+**One replacement of an order runs at a time.** Nothing claims an order for
+the command that replaces it: two commands for one order at once can each
+record a replacement, and one that resumes the other's while that one is
+still sending can settle it before its new order is placed. The venue
+cancels the order once, so one change takes effect at most, but the record
+of the other may not say what became of it. A hold on the order being
+replaced, kept in the store, is QUA-673's.
+
 ## Leases
 
 A futures position is one account's one instrument, whoever's profile acts
@@ -543,6 +588,36 @@ records, each step one unit.
   flat), and short of that stays unknown, blocking its position. An exit
   may be sent again, as a new attempt recorded first, since a close can
   only reduce. An entry is never sent twice.
+
+- **`replace_spot`** replaces a resting Spot limit order: the operation and
+  the new order's client order ID are recorded before any request. An
+  original that has filled nothing is replaced by the venue's
+  cancel-replace, whose new order is placed only once the cancel took
+  effect. Otherwise the original is cancelled, its final state and fills
+  read back, and only what is left of the new quantity placed under the
+  recorded ID. Either way the new order is handed to the connector within
+  the propagation delay of its record, or not at all: a cancel-replace
+  that late is not sent, and the replacement is `rejected`; what is left
+  after a cancel is not placed, and the replacement is
+  `partially_applied`. That bound is checked before the request reaches
+  the connector, not where it leaves: a pause the connector then waits
+  out, such as one a 429 asked for, can still delay the send past it
+  (QUA-686 checks it where the request leaves). A replacement of the same
+  order still open is resumed, never started again, and the answer says
+  so, since the terms asked for were not sent: **`resume_replacement`**
+  looks the new order up by its recorded client order ID and reads the
+  original, and sends nothing. A new order not found proves it was never
+  placed only once twice the propagation delay has passed since it was
+  recorded, since it may be handed over up to one delay after its record
+  and reach the books one delay after that; until then the replacement
+  stays `outcome_unknown`. An order such a pause delayed can reach the
+  books later still, and be taken for never placed. A change whose fills
+  already meet the quantity asked for cancels what is left and records no
+  new order, so nothing in the store says when its cancel was sent: a
+  resume soon after an interrupted command may read the order still
+  resting while that cancel is on its way, and record `rejected` before
+  it lands. Nothing is placed either way. QUA-673 stores the time to wait
+  from.
 
 An intent's operation is the one its latest attempt was sent under, which
 its client order ID names.

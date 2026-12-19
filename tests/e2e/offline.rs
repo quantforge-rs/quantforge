@@ -1675,7 +1675,7 @@ fn a_report_with_no_run_named_shows_the_account_alone_and_says_how_to_name_one(b
         assert_eq!(
             account,
             "  BTC free=0.01000000 locked=0.00000000\n  USDT free=10000.00000000 \
-             locked=0.00000000\nopen_orders: 0\nrecent_trades: 0\n",
+             locked=0.00000000\nopen_orders: 0\nrecent_trades: 0\nopen_replacements: 0\n",
             "{command:?}"
         );
     }

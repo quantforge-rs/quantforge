@@ -42,7 +42,11 @@ connector implementations. One type, or several, implements:
   where the exchange pushes candles and declares `streams.klines`, a
   `KlineStream` of one market's candles as they close (`stream_klines`),
   which `data sync --transport ws` follows;
-- `TradingConnector`: market orders, cancels, lookups, and open orders;
+- `TradingConnector`: market orders, cancels, lookups, and open orders,
+  and, where the exchange has them and declares them, limit orders with
+  each time in force it takes (`submit_limit_order`) and a cancel-replace
+  in one request (`cancel_replace_order`); the defaults refuse both as an
+  invalid request, so an exchange without them declares neither;
 - `AccountConnector`: balances and the account's trades.
 
 The contract asks a few things most exchanges need help with:
@@ -63,7 +67,12 @@ The contract asks a few things most exchanges need help with:
   "no limit" reported as absent, never as zero. `fetch_symbol_rules` reads
   them from the exchange on every call: `connect` keeps what it reads for a
   while (`RulesCache`), and `SymbolRules` fits every order's amounts to them,
-  so the adapter neither caches nor rounds.
+  so the adapter neither caches nor rounds;
+- a cancel-replace answered half by half, as a `CancelReplaceOutcome`: the
+  cancel and the new order each done, refused or never tried, as the
+  exchange reported it, and a new order never placed where its cancel
+  failed. An answer that carries both halves is that outcome even where
+  the exchange sends it as an error, as Binance does with a 400 or a 409.
 
 Declare the capabilities as one full struct literal, and pin it in a test as
 `declared_capabilities_are_pinned` does in `src/exchange/binance/venue.rs`,

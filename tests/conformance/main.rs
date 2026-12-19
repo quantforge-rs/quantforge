@@ -8,7 +8,8 @@
 //!   that can run live against the testnet of the exchange
 //!   `CONFORMANCE_EXCHANGE` names,
 //!   signing with that exchange's testnet keys from `QF_API_KEY` and
-//!   `QF_API_SECRET`. The checks place small market orders there.
+//!   `QF_API_SECRET`. The checks place small market orders there, and rest,
+//!   replace and cancel limit buys well below the market.
 //! - **Record mode**, `CONFORMANCE_MODE=record`: testnet mode, and every
 //!   live check that passes, and replays exactly as it ran, rewrites its
 //!   fixture. `CONFORMANCE_CHECK=<id>` narrows a live run to one check.

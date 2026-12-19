@@ -481,6 +481,19 @@ cargo run -- monitor status --symbol BTCUSDT
 cargo run -- monitor orders --symbol BTCUSDT
 cargo run -- monitor trades --symbol BTCUSDT --limit 50
 
+# rest one limit buy, good till cancelled unless --time-in-force says ioc
+# or fok: without --yes nothing is sent, and run again under the same
+# --client-order-id it places no second order
+cargo run -- monitor place-order --symbol BTCUSDT --side buy \
+  --quantity 0.001 --price 50000
+cargo run -- monitor place-order --symbol BTCUSDT --side buy \
+  --quantity 0.001 --price 50000 --client-order-id my-first-order --yes
+
+# move it, recorded in the bound store as one replacement; --quantity is
+# the new total of the order, what it has filled included
+cargo run -- monitor replace-order --symbol BTCUSDT \
+  --client-order-id my-first-order --price 49500 --quantity 0.001 --yes
+
 # cancel one order: without --yes nothing is sent
 cargo run -- monitor cancel-order --symbol BTCUSDT --order-id 123456789
 cargo run -- monitor cancel-order --symbol BTCUSDT --order-id 123456789 --yes
@@ -493,6 +506,33 @@ cargo run -- monitor close-position --symbol BTCUSDT --yes
 `trade close` sells what a run holds and records the trade in its journal;
 `monitor close-position` sells the account's whole free balance of the base
 asset and records nothing.
+
+`monitor place-order` looks its `--client-order-id` up before it sends,
+which is what keeps a second run under that ID from placing a second order.
+The lookup finds the order open, filled or cancelled, until the exchange
+archives it, as Binance does 90 days after an order was cancelled or
+expired with nothing filled. It reserves nothing, though, and finds an
+order only once it reaches the books, up to 30 seconds after its request,
+while the exchange takes a repeated ID once the first order is no longer
+open: run one such command per ID at a time, and after one that stopped
+before printing its `order:` line, such as one interrupted, wait 30 seconds
+before running it again.
+
+`monitor replace-order` records each change in the store before it sends
+anything, so bind the store first (`store bind`). It prints the change's
+state: `accepted`, `partially_applied` where the order was cancelled and
+its new one refused, `rejected` where neither took effect, and
+`outcome_unknown` where an answer was lost. It never sends an open change
+twice: while one is `pending` or `outcome_unknown`, the same command run
+again asks the exchange what became of it, sends nothing, and exits 1
+whatever that was, since the price and quantity it was given were not
+sent. A change that has settled is not resumed: the command then sends a
+new one, where the order still rests. Run one such command per order at a
+time. `monitor status` lists the changes still open. Changes are kept under
+the API key that made them, as runs are: under another key of the same
+account, `monitor status` lists none of them and the command resumes none,
+so settle a key's open changes before trading the account under another
+key. A replaced order loses its place in the queue ([execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md#operations)).
 
 The first report with every setting as a flag and no `QF_*` variable set:
 
@@ -983,8 +1023,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   in the logs. That guards against operator mistakes; it is not a security
   boundary.
 - **Every command that changes something** asks the same way: `trade close`,
-  `monitor cancel-order`, `monitor close-position`, `store bind` and
-  `store adopt-run` say what they would do and exit 0 without `--yes`.
+  `monitor place-order`, `monitor replace-order`, `monitor cancel-order`,
+  `monitor close-position`, `store bind` and `store adopt-run` say what they
+  would do and exit 0 without `--yes`.
 - **Test on the testnet**, with a database of its own, bound to it.
 
 ## 🔐 Credentials
@@ -1041,7 +1082,7 @@ One Cargo package, layered as modules, innermost first:
 | `storage` | the `sqlite` and `postgres` backends, and the [segment format](https://github.com/quantforge-rs/quantforge/blob/main/docs/segment-spec.md) both pack candles into |
 | `sdk` | the `Strategy` trait a Python strategy is run behind, and indicator math |
 | `engine` | the drivers: `backtest`, `data_sync` and `live` |
-| `automation` | execution on external signals; so far the [policy service](https://github.com/quantforge-rs/quantforge/blob/main/docs/automation-policy.md), the [signal service](https://github.com/quantforge-rs/quantforge/blob/main/docs/signal-payload.md) and the ledger over the [execution store](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md), which no command reaches yet |
+| `automation` | execution on external signals; so far the [policy service](https://github.com/quantforge-rs/quantforge/blob/main/docs/automation-policy.md), the [signal service](https://github.com/quantforge-rs/quantforge/blob/main/docs/signal-payload.md) and the ledger over the [execution store](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md), which only `monitor replace-order` reaches yet, for a Spot replacement |
 | `protocol` | the versioned wire types between instances; it uses nothing else in the crate, so that it can become a crate of its own |
 | `server` | what `serve run` hosts: history, the job queue and its workers |
 

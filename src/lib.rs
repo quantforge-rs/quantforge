@@ -147,11 +147,12 @@
 //!   in the crate only [`server`] and [`net`] name it; [`net::client`], its
 //!   client, is used through its module too;
 //! - it is the futures contract, published ahead of the adapters and the
-//!   automation that will implement and use it: [`model::futures`] and
-//!   [`ports::futures`] are used through their modules, as is
-//!   [`automation`], the first part of the crate that drives them, which
-//!   no command reaches yet. [`Venue`] and [`Category`] are re-exported
-//!   here because [`ExchangeId`]'s methods return them.
+//!   automation that will implement and use it: [`model::futures`],
+//!   [`model::execution`] and [`ports::futures`] are used through their
+//!   modules, as is [`automation`], the first part of the crate that drives
+//!   them, whose ledger only `monitor replace-order` reaches yet, for a
+//!   Spot replacement. [`Venue`] and [`Category`] are re-exported here
+//!   because [`ExchangeId`]'s methods return them.
 //!
 //! Everything else is internal and moves without notice: the Binance wire
 //! DTOs, request signing and HTTP transport behind
@@ -183,18 +184,20 @@ pub mod storage;
 /// `CandleColumns`, `decimal_to_f64` and `decimal_from_f64` are the Python
 /// interchange, which no command uses yet.
 pub use model::{
-    AccountTrade, AssetBalance, BotRunState, BundleHash, CancelOrderRequest, Candle, CandleBatch,
-    CandleColumns, Category, ClosedTrade, ControlEvent, DurabilityReport, DurabilitySetting,
-    Environment, ExchangeId, ExchangeOrder, ExecutionMode, Fill, IdentitySource, InputsIdentity,
-    Interval, JobId, JobOutcome, JobPhase, JobRecord, KeyFingerprint, KlineRequest, LegacyRun,
-    MarketCoverage, MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance,
-    OrderQueryRequest, OrderStatus, PackedSegment, PositionState, ProvenanceRecord, ResultHash,
-    RuleBreach, RunIdentity, RunStatus, RunStrategy, SchemaMigration, SegmentHash, SegmentPlan,
-    SegmentRef, SegmentRefresh, SegmentTip, Side, StoreActivation, StoreId, StoreIdentity,
-    StoredResult, Symbol, SymbolRule, SymbolRules, TargetPosition, TimestampMs, TransferRecord,
-    TransferState, ValidationIssue, ValidationReport, Venue, VenueAccountId, VenueOrderId,
-    VenueTradeId, decimal_from_f64, decimal_to_f64, describe_account, describe_environment,
-    ms_to_rfc3339, now_utc_ms, parse_rfc3339_to_ms, round_down_to_step, validate_candles,
+    AccountTrade, Asset, AssetBalance, BotRunState, BundleHash, CancelOrderRequest,
+    CancelReplaceRequest, Candle, CandleBatch, CandleColumns, Category, ClosedTrade, ControlEvent,
+    DurabilityReport, DurabilitySetting, Environment, ExchangeId, ExchangeOrder, ExecutionMode,
+    Fill, IdentitySource, InputsIdentity, InstrumentId, Interval, JobId, JobOutcome, JobPhase,
+    JobRecord, KeyFingerprint, KlineRequest, LegacyRun, LimitOrderRequest, MarketCoverage,
+    MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance, OrderQueryRequest,
+    OrderStatus, PackedSegment, PositionState, ProvenanceRecord, ResultHash, RuleBreach,
+    RunIdentity, RunStatus, RunStrategy, SchemaMigration, SegmentHash, SegmentPlan, SegmentRef,
+    SegmentRefresh, SegmentTip, Shortfall, Side, SpotClientOrderId, SpotOrderLeg, StoreActivation,
+    StoreId, StoreIdentity, StoredResult, Symbol, SymbolRule, SymbolRules, TargetPosition,
+    TimeInForce, TimestampMs, TransferRecord, TransferState, ValidationIssue, ValidationReport,
+    Venue, VenueAccountId, VenueOrderId, VenueTradeId, decimal_from_f64, decimal_to_f64,
+    describe_account, describe_environment, ms_to_rfc3339, now_utc_ms, parse_rfc3339_to_ms,
+    round_down_to_step, validate_candles,
 };
 
 /// The seams. An out-of-tree exchange or storage backend implements the
@@ -209,12 +212,12 @@ pub use model::{
 /// the ports in `ports::futures` instead, and reports through the same
 /// `ExchangeError`.
 pub use ports::{
-    AccountConnector, CandleQuery, CandleStore, ExchangeCapabilities, ExchangeConnector,
-    ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages, KlineStream,
-    MarketDataCapabilities, MarketDataConnector, OrderCapabilities, PolicyStore, RunJournalStore,
-    SegmentStore, SignedConnectors, StorageError, StorageErrorKind, StoreControl,
-    StreamCapabilities, TradingConnector, TransferBegun, TransferSnapshot, TransferSource,
-    TransferTarget,
+    AccountConnector, CancelReplaceOutcome, CandleQuery, CandleStore, ExchangeCapabilities,
+    ExchangeConnector, ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages,
+    KlineStream, Lookup, MarketDataCapabilities, MarketDataConnector, OrderCapabilities,
+    PolicyStore, ReplaceLeg, RunJournalStore, SegmentStore, SignedConnectors, StorageError,
+    StorageErrorKind, StoreControl, StreamCapabilities, SystemClock, TradingConnector,
+    TransferBegun, TransferSnapshot, TransferSource, TransferTarget, submit_once,
 };
 
 /// What building an exchange's connectors takes and returns. The registry

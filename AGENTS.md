@@ -115,7 +115,8 @@ the product. It is engineering software, not investment advice.
   release time, never per pull request.
 - `main` also holds unreleased work: the backtest server (`serve run`),
   PostgreSQL storage, Python strategies, and the futures automation's model,
-  stores and services, which no command reaches yet.
+  stores and services, which no command reaches yet but for the ledger's
+  Spot replacement, behind `monitor replace-order`.
 
 ## Build, test and the quality gate
 
@@ -295,7 +296,8 @@ Never weaken any of these.
    account differ, or when it is a legacy run. A Python strategy's
    configuration holds its bundle's code hash. A dry-run position never
    leaks into live trading.
-4. Every operator mutation (`trade close`, `monitor cancel-order`,
+4. Every operator mutation (`trade close`, `monitor place-order`,
+   `monitor replace-order`, `monitor cancel-order`,
    `monitor close-position`) is gated on `--yes`; without it the command
    prints the intended action and exits 0.
 5. **After an order executes, the position is persisted first**, and a
@@ -422,8 +424,9 @@ the logic lives in both engines and in `trade close`.
   Testnet-tier commands carry real keys: run them through
   `assert_testnet_success`, never `.assert()`, whose failure report prints
   arguments and environment. Exported keys alone never place an order: the
-  Python suite's testnet session trades only with
-  `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through `on_the_testnet`.
+  e2e limit-order test and the Python suite's testnet session trade only
+  with `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through
+  `skip_unless_testnet_orders!` and `on_the_testnet`.
 - A command of the crate's tests that runs a strategy names
   `stand_in::python()` in `--python`: the example `stand-in-worker`, which
   plays `OnBars` in a Python worker's place. A whole `cargo test` builds it;

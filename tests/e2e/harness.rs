@@ -50,6 +50,11 @@
 //!   (runtime gating cannot change the summary line). Runners that
 //!   capture at the file-descriptor level (cargo-nextest) swallow the
 //!   marker; tests still pass there, only skip visibility is lost.
+//! - A testnet test that places orders is gated with
+//!   [`skip_unless_testnet_orders!`] instead: it runs only where
+//!   `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside the keys, as the
+//!   Python suite's trading session does, so exported keys alone never
+//!   place an order.
 //!
 //! # Output parsing
 //!
@@ -388,6 +393,40 @@ macro_rules! skip_unless_testnet {
     };
 }
 pub(crate) use skip_unless_testnet;
+
+/// What tells the tests to place orders on the testnet, beside its keys.
+pub const TESTNET_ORDERS: &str = "QUANTFORGE_TEST_TESTNET_ORDERS";
+
+/// The operator's testnet credentials where the runner has also told the
+/// tests to place orders there: [`TESTNET_ORDERS`] set to `1`.
+pub fn testnet_orders_env() -> Option<TestnetEnv> {
+    let told = std::env::var(TESTNET_ORDERS).is_ok_and(|value| value == "1");
+    told.then(testnet_env).flatten()
+}
+
+/// [`skip_unless_testnet!`] for a test that places orders: it evaluates
+/// to the [`TestnetEnv`] only where [`TESTNET_ORDERS`] is `1` beside the
+/// keys, and otherwise returns with a visible skip marker.
+macro_rules! skip_unless_testnet_orders {
+    () => {
+        match crate::harness::testnet_orders_env() {
+            Some(testnet) => testnet,
+            None => {
+                use std::io::Write as _;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "SKIP (testnet orders) {}:{}: places orders on the Binance Spot testnet; set \
+                     {}=1 beside QF_API_KEY/QF_API_SECRET to run",
+                    module_path!(),
+                    line!(),
+                    crate::harness::TESTNET_ORDERS,
+                );
+                return;
+            }
+        }
+    };
+}
+pub(crate) use skip_unless_testnet_orders;
 
 /// Runs each scenario named, a `fn(&TestBed)`, on each backend: see the
 /// module docs.
