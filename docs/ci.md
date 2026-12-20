@@ -132,7 +132,9 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   GitHub lists for a public repository, by its exact label
   (`ubuntu-latest`, `windows-2025`, `macos-15` and the others the test
   names), outright or as `${{ matrix.os }}` over a matrix that writes each
-  out. On `pull_request`, and where another workflow calls it, a job may
+  out. Each label counts whole, as GitHub reads it, so
+  `'ubuntu-latest windows-latest'` is one label, and no image's.
+  On `pull_request`, and where another workflow calls it, a job may
   instead ask first where the pull request comes from:
 
   ```yaml
@@ -149,7 +151,9 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   `matrix.runner || matrix.os` in place of the `format(…)`. The test takes
   the condition word for word, on one line or folded, and the runner a
   fork gets only as one of GitHub's images in quotes, or in that matrix
-  form. It reads a matrix only where the job's `strategy` writes out an
+  form, with the expression all the `runs-on` holds: GitHub would join
+  what a second `${{ … }}` gives to the first's.
+  It reads a matrix only where the job's `strategy` writes out an
   `os` at least, under that name in any case, as GitHub reads a matrix's
   variables, spells every key in ASCII letters, digits, `-` and `_`,
   quoted or not, with no escape such as `"\u006fs"`, and takes no part of

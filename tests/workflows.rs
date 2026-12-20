@@ -226,6 +226,7 @@ fn value(line: &str) -> &str {
 fn events<'a>(top: &[Entry<'a>]) -> Option<Vec<&'a str>> {
     let (_, line, below) = top.iter().find(|(name, _, _)| *name == "on")?;
     let events: Vec<&str> = labels(value(line))
+        .into_iter()
         .chain(
             entries(below)
                 .into_iter()
@@ -253,35 +254,82 @@ fn scalar(line: &str, below: &[&str]) -> String {
 
 /// Every value a matrix's variable `key` is given among `lines`, under its
 /// name in any case, as GitHub reads a matrix's variables: what follows its
-/// colon, and the lines below it, as a list writes them, deeper or, under an
-/// empty key, at its own depth.
-fn key_values<'a>(lines: &[&'a str], key: &str) -> Vec<&'a str> {
-    let mut values = Vec::new();
+/// colon, with the lines below it, deeper or, as a list under an empty key,
+/// at its own depth.
+fn key_values<'a>(lines: &[&'a str], key: &str) -> Vec<(&'a str, Vec<&'a str>)> {
+    let mut values: Vec<(&'a str, Vec<&'a str>)> = Vec::new();
     let mut under: Option<(usize, bool)> = None;
     for &line in lines {
         if let Some((depth, empty)) = under {
             let same_depth_item = empty && indent(line) == depth && list_item(line);
             if indent(line) > depth || same_depth_item {
-                values.push(line);
+                if let Some((_, below)) = values.last_mut() {
+                    below.push(line);
+                }
                 continue;
             }
         }
         under = None;
         let item = item(line);
         if let Some((_, value)) = key_of(item).filter(|(name, _)| name.eq_ignore_ascii_case(key)) {
-            values.push(value);
+            values.push((value.trim(), Vec::new()));
             under = Some((line.len() - item.len(), value.trim().is_empty()));
         }
     }
     values
 }
 
-/// The labels a value gives: `a`, `[a, b]` or a list's `- a`, quoted or not.
-fn labels(value: &str) -> impl Iterator<Item = &str> {
+/// A scalar without the one pair of quotes, of either kind, that YAML may
+/// write around it. What is inside stays as written, escapes and all.
+fn unquote(scalar: &str) -> &str {
+    let scalar = scalar.trim();
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| scalar.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(scalar)
+}
+
+/// The labels a value gives, each whole, as GitHub reads them: the items of
+/// `[a, b]`, or the value as one scalar, a list's `- a` among them, quoted
+/// or not. A scalar with a space in it, `'ubuntu-latest windows-latest'`, is
+/// one label, not two.
+fn labels(value: &str) -> Vec<&str> {
+    let value = item(value);
+    let labels: Vec<&str> = match value
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+    {
+        Some(inner) => inner.split(',').map(unquote).collect(),
+        None => vec![unquote(value)],
+    };
+    labels
+        .into_iter()
+        .filter(|label| !label.is_empty())
+        .collect()
+}
+
+/// The labels a key's value gives, as [`labels`] reads them: the value on
+/// the key's line, or the items of a list below it. `None` for any other
+/// value: a scalar that goes on below its key's line, which YAML joins into
+/// one label, or lines below an empty key that are not all a list's.
+fn value_labels<'a>(head: &'a str, below: &[&'a str]) -> Option<Vec<&'a str>> {
+    match (head, below) {
+        ("", below) if below.iter().all(|line| list_item(line)) => {
+            Some(below.iter().flat_map(|&line| labels(line)).collect())
+        }
+        (head, []) => Some(labels(head)),
+        _ => None,
+    }
+}
+
+/// What a value holds as one expression, if it holds one and nothing else:
+/// `${{ <expression> }}`, with no `}}` in it before its end. GitHub joins
+/// what several expressions give, and any text around them, into one label.
+fn expression(value: &str) -> Option<&str> {
     value
-        .split(|c: char| matches!(c, ',' | '[' | ']') || c.is_whitespace())
-        .map(|label| label.trim_matches(['"', '\'']))
-        .filter(|label| !label.is_empty() && *label != "-")
+        .strip_prefix("${{ ")?
+        .strip_suffix(" }}")
+        .filter(|inner| !inner.contains("}}"))
 }
 
 /// Whether a label names one of GitHub's own runner images.
@@ -325,8 +373,9 @@ fn mapping_key(line: &str) -> Option<&str> {
 /// nothing else: the job's `strategy` writes each value out, spells each key
 /// plainly, quoted or not, and takes no part of the matrix from an
 /// expression, an alias, an anchor, a tag, an explicit key or a flow
-/// collection, which could give another. A matrix in which the reader finds
-/// no value of `key`, or no matrix, fails, as one it cannot read would.
+/// collection, which could give another. Each value counts whole
+/// ([`value_labels`]). A matrix in which the reader finds no value of `key`,
+/// or no matrix, fails, as one it cannot read would.
 fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
     let Some((_, line, strategy)) = entries(job)
         .into_iter()
@@ -343,15 +392,19 @@ fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
                         && (!matches!(name, "matrix" | "include") || head.trim().is_empty())
                 })
         });
-    let mut images = key_values(&strategy, key)
-        .into_iter()
-        .flat_map(labels)
-        .peekable();
-    written_out && images.peek().is_some() && images.all(github_image)
+    let mut images = Vec::new();
+    for (head, below) in key_values(&strategy, key) {
+        let Some(labels) = value_labels(head, &below) else {
+            return false;
+        };
+        images.extend(labels);
+    }
+    written_out && !images.is_empty() && images.into_iter().all(github_image)
 }
 
 /// Whether a job's `runs-on` sends a fork's pull request to GitHub's
-/// runners: `${{ FROM_A_FORK && <a fork's runner> || <the others'> }}`. A
+/// runners: `${{ FROM_A_FORK && <a fork's runner> || <the others'> }}`, one
+/// expression and nothing else ([`expression`]). A
 /// fork's runner is one of GitHub's images, quoted, or `(matrix.<key> ||
 /// '<image>')` where the job's matrix gives `<key>` only GitHub's images: a
 /// leg whose `<key>` is empty takes `<image>`, not the others' runner.
@@ -361,9 +414,7 @@ fn sends_forks_to_github(runs_on: &str, job: &[&str]) -> bool {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let Some(fork_runner) = runs_on
-        .strip_prefix("${{ ")
-        .and_then(|expression| expression.strip_suffix(" }}"))
+    let Some(fork_runner) = expression(&runs_on)
         .and_then(|expression| expression.strip_prefix(FROM_A_FORK))
         .and_then(|rest| rest.strip_prefix(" && "))
     else {
@@ -382,21 +433,23 @@ fn sends_forks_to_github(runs_on: &str, job: &[&str]) -> bool {
         .is_some_and(|(image, _)| quoted_github_image(image))
 }
 
-/// Whether a job's `runs-on` names GitHub's images and nothing else: one or
-/// a list, quoted or not, or `${{ matrix.<key> }}` where the job's matrix
-/// gives `<key>` only GitHub's images. A leg whose `<key>` is empty has no
-/// runner, and does not start.
-fn github_runner(runs_on: &str, job: &[&str]) -> bool {
-    let runs_on = runs_on.split_whitespace().collect::<Vec<_>>().join(" ");
-    if let Some(key) = runs_on
-        .trim_matches(['"', '\''])
-        .strip_prefix("${{ matrix.")
-        .and_then(|rest| rest.strip_suffix(" }}"))
+/// Whether a job's `runs-on`, the key's `line` and the lines `below` it,
+/// names GitHub's images and nothing else: one or a list, quoted or not,
+/// each label whole ([`value_labels`]), or `${{ matrix.<key> }}` alone where
+/// the job's matrix gives `<key>` only GitHub's images. A leg whose `<key>`
+/// is empty has no runner, and does not start.
+fn github_runner(line: &str, below: &[&str], job: &[&str]) -> bool {
+    let runs_on = scalar(line, below)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(key) = expression(runs_on.trim_matches(['"', '\'']))
+        .and_then(|expression| expression.strip_prefix("matrix."))
     {
         return matrix_gives_github_images(job, key);
     }
-    let mut labels = labels(&runs_on).peekable();
-    labels.peek().is_some() && labels.all(github_image)
+    value_labels(value(line), below)
+        .is_some_and(|labels| !labels.is_empty() && labels.into_iter().all(github_image))
 }
 
 /// Why a job of a workflow on an event that can bring a fork's code could
@@ -407,13 +460,12 @@ fn fork_breach(job: &[&str], uncaught: Option<&str>) -> Option<String> {
     let keys = entries(job);
     let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
     let breach = if let Some((_, line, below)) = key("runs-on") {
-        let runs_on = scalar(line, below);
-        if github_runner(&runs_on, job) {
+        if github_runner(line, below, job) {
             return None;
         }
         match uncaught {
             Some(why) => format!("can run on a runner other than GitHub's, but {why}"),
-            None if sends_forks_to_github(&runs_on, job) => return None,
+            None if sends_forks_to_github(&scalar(line, below), job) => return None,
             None => "can run on a runner other than GitHub's, but its `runs-on` does not send a fork's pull request to GitHub's runners".to_string(),
         }
     } else if let Some((_, line, _)) = key("uses") {
@@ -876,6 +928,66 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
                 "job `call` calls a workflow of another repository, whose runners the check cannot see",
                 "job `odd` names no runner the check can read",
             ]),
+        ),
+        // each label counts whole, as GitHub reads it: a scalar with a space
+        // in it, quoted or not, one quoted twice over, or one that goes on
+        // below its key's line, is one label, and no image's, and an empty
+        // `runs-on` names none, while `[ubuntu-latest]` and `'ubuntu-latest'`
+        // are one of GitHub's images
+        (
+            format!(
+                "{header}on: pull_request\njobs:\n  build:\n    runs-on: 'ubuntu-latest windows-latest'\n  test:\n    runs-on: ubuntu-latest windows-latest\n  lint:\n    runs-on: \"'ubuntu-latest'\"\n  docs:\n    runs-on:\n      ubuntu-latest\n      windows-latest\n  empty:\n    runs-on:\n"
+            ),
+            fork_routing,
+            vec![
+                unsent("build"),
+                unsent("test"),
+                unsent("lint"),
+                unsent("docs"),
+                unsent("empty"),
+            ],
+        ),
+        (
+            format!(
+                "{header}on: pull_request\njobs:\n  lint:\n    runs-on: [ubuntu-latest]\n  docs:\n    runs-on: 'ubuntu-latest'\n"
+            ),
+            fork_routing,
+            vec![],
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        os: ['ubuntu-latest windows-latest']\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest]\n",
+                "        os: ubuntu-latest\n          windows-latest\n",
+            ),
+            fork_routing,
+            vec![unsent("matrix")],
+        ),
+        // the check is all a `runs-on` holds: GitHub joins what a second
+        // `${{ }}` gives to the first's, so a fork could get
+        // `ubuntu-latest-custom`, in either of the check's forms
+        (
+            KEPT.replace(
+                "github.run_id) }}\n    steps:\n      - run: echo",
+                "github.run_id) }}${{ '-custom' }}\n    steps:\n      - run: echo",
+            ),
+            fork_routing,
+            vec![unsent("build")],
+        ),
+        (
+            KEPT.replace(
+                "|| matrix.runner || matrix.os }}\n",
+                "|| matrix.runner || matrix.os }}${{ '-custom' }}\n",
+            ),
+            fork_routing,
+            vec![unsent("matrix")],
         ),
         // a matrix of runners without the check, one of them no image of GitHub's
         (
