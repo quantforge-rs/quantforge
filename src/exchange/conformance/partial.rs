@@ -5,7 +5,8 @@
 //! ([`OrderLifecycle`]), whose rows carry the order's totals, and the
 //! average price they come to, exactly. A buy whose answer is lost, or
 //! whose request fails in a way no adapter classified, is looked up by its
-//! client order id and settled, never placed again, and one that its
+//! client order id, never placed again, and settled where the lookup finds
+//! it; where none does, the check fails naming that id. One that its
 //! cancel leaves resting fails the check.
 //!
 //! The buy takes the whole best ask, so the target's market is one whose
@@ -145,7 +146,12 @@ async fn attempt(
         Err(err) if err.kind() == ExchangeErrorKind::Other => {
             match query(ctx, signed, None, Some(&id), "the buy whose request failed").await {
                 Ok(found) => found,
-                Err(_) => return Err(ctx.unexpected("placing the buy at the best ask", err)),
+                Err(_) => {
+                    return Err(unsettled(
+                        ctx.unexpected("placing the buy at the best ask", err),
+                        &id,
+                    ));
+                }
             }
         }
         Err(err) => return Err(ctx.unexpected("placing the buy at the best ask", err)),
@@ -163,6 +169,19 @@ async fn attempt(
         }
         (Err(fault), Ok(())) | (Ok(_), Err(fault)) => Err(fault),
         (Err(first), Err(then)) => Err(both(first, then)),
+    }
+}
+
+/// `fault`, saying that nothing of the buy `id` was settled, since no lookup
+/// found it, though it may rest all the same.
+fn unsettled(fault: Fault, id: &str) -> Fault {
+    let note = format!(
+        "; no buy was found by its client order id {id}, so nothing of it was settled: look it \
+         up by that id, and cancel it and sell what it bought, at the exchange"
+    );
+    match fault {
+        Fault::Failed(reason) => Fault::Failed(reason + &note),
+        Fault::Inconclusive(reason) => Fault::Inconclusive(reason + &note),
     }
 }
 

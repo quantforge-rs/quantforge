@@ -229,17 +229,19 @@ live run also appends, which are looked for first:
   records wait, and sends nothing where the store refuses it or the wait is
   ended. What the exchange then reports of the order is written the same
   way, after the position and the order event it left. A row the store
-  does not take fails `trade run` and `trade close` only once the order's
-  closed trade is written, never in its place, and `monitor place-order`,
-  `cancel-order` and `close-position`, whose order stands either way, warn
-  of it and succeed. A row lands once however often it is written: the
-  journal keeps one row per key, which names the order by where it was sent
-  and by the exchange's ID for it, the state it moved to and how much had
-  executed, so a write made again after an unknown outcome, a report
-  delivered twice, or a lookup that finds what an answer said adds nothing.
-  A request row, which no exchange ID names yet, is keyed by the moment it
-  was recorded, and is made again only by its own retry, which keeps that
-  moment. The order itself is never part of what is made again.
+  does not take fails `trade run` only once the order's closed trade is
+  written, never in its place. `trade close`, once that trade is written,
+  and `monitor place-order`, `cancel-order` and `close-position`, which
+  give the store 30 s to take the row, warn of it and succeed instead, as
+  the order stands either way. A row lands once however often it is
+  written: the journal keeps one row per key, which names the order by
+  where it was sent and by the exchange's ID for it, the state it moved to
+  and how much had executed, so a write made again after an unknown
+  outcome, a report delivered twice, or a lookup that finds what an answer
+  said adds nothing. A request row, which no exchange ID names yet, is
+  keyed by the moment it was recorded, and is made again only by its own
+  retry, which keeps that moment. The order itself is never part of what is
+  made again.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other

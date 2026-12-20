@@ -10,10 +10,12 @@
 //! order was placed. The order is in the store's order journal before it
 //! is sent, and is not sent where the store cannot take it; what the
 //! exchange answers, or what a lookup finds, moves it there, and where the
-//! store does not take that row, the command warns and still succeeds, as
-//! the order stands.
+//! store does not take that row within 30 s, the command warns and still
+//! succeeds, as the order stands.
 
-use crate::cli::common::{ConfirmArgs, SymbolArgs, parse_positive_decimal, print_order};
+use crate::cli::common::{
+    ConfirmArgs, SymbolArgs, journal_answer, parse_positive_decimal, print_order,
+};
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
@@ -151,9 +153,12 @@ pub(crate) async fn handle_monitor_place_order(
         Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
     };
     print_order(&order);
-    if let Err(unjournaled) = orders.report(&mut lifecycle, &order, source).await {
-        super::journal_lacks_answer(&unjournaled);
-    }
+    journal_answer(
+        orders.report(&mut lifecycle, &order, source),
+        &symbol,
+        id.as_str(),
+    )
+    .await;
     Ok(())
 }
 

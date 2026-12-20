@@ -49,6 +49,9 @@ enum Corruption {
     /// request failing as an error of this kind, and the order's next lookup
     /// by its symbol and client order id finds it as that answer had it.
     LoseLimitAnswer(ExchangeErrorKind),
+    /// A limit order's request fails with an error no adapter classifies,
+    /// and no lookup finds the order.
+    UnfoundLimitOrder,
     /// No cancel takes effect: each fails as unavailable, the first once
     /// it was sent, and a cancelled order reads back partly filled.
     CancelsFail,
@@ -287,6 +290,13 @@ impl TradingConnector for Corrupted {
                 "the answer to the order was lost",
             ));
         }
+        if let (Corruption::UnfoundLimitOrder, Ok(_)) = (self.corruption, &result) {
+            return Err(ExchangeError::api(
+                ExchangeErrorKind::Other,
+                None,
+                "the order's request failed in a way no adapter classifies",
+            ));
+        }
         self.rekind(result.map(|mut order| {
             if let Corruption::LimitFills = self.corruption {
                 order.status = OrderStatus::Filled;
@@ -346,6 +356,13 @@ impl TradingConnector for Corrupted {
         &self,
         request: &OrderQueryRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
+        if let Corruption::UnfoundLimitOrder = self.corruption {
+            return Err(ExchangeError::api(
+                ExchangeErrorKind::UnknownOrder,
+                None,
+                "no order matches the lookup",
+            ));
+        }
         {
             let mut lost = self.lost.lock().expect("lost answer");
             if let Some(order) = lost.take() {
@@ -492,6 +509,38 @@ async fn a_partial_fill_buy_whose_answer_is_lost_or_unclassified_is_looked_up_an
             );
             assert_eq!(replayed.problems, Vec::<String>::new(), "{name}, {kind}");
         }
+    }
+}
+
+// The partial-fill check's buy, whose request fails with an error no adapter
+// classifies and which no lookup then finds, fails the check naming its
+// client order id, so that it can be looked for at the exchange.
+#[tokio::test]
+async fn a_partial_fill_buy_no_lookup_finds_after_an_unclassified_error_fails_naming_its_id() {
+    if skip_while_recording(
+        "a_partial_fill_buy_no_lookup_finds_after_an_unclassified_error_fails_naming_its_id",
+    ) {
+        return;
+    }
+    for (exchange, interactions) in partial_fills() {
+        let replayed = replay_check(
+            exchange,
+            Check::PartialFill,
+            interactions,
+            corrupting(exchange, Corruption::UnfoundLimitOrder),
+        )
+        .await;
+        let name = exchange::name(exchange);
+        assert!(
+            matches!(
+                &replayed.outcome,
+                Outcome::Failed(reason) if reason.contains("placing the buy at the best ask failed as other")
+                    && reason.contains("no buy was found by its client order id qfc-")
+                    && reason.contains("nothing of it was settled")
+            ),
+            "{name}: {:?}",
+            replayed.outcome
+        );
     }
 }
 

@@ -115,15 +115,3 @@ pub(crate) async fn dispatch(
         }
     }
 }
-
-/// Warns that the order journal does not hold what the exchange answered
-/// of an order the command sent or cancelled: `unjournaled` names the row
-/// and the lookup that records it. What the exchange did stands, so the
-/// command still succeeds, and running it again would act again.
-fn journal_lacks_answer(unjournaled: &quantforge::EngineError) {
-    tracing::warn!(
-        error = %unjournaled,
-        "the exchange acted, but the order journal does not hold its answer; the lookup the \
-         error names records it"
-    );
-}

@@ -1,10 +1,10 @@
 //! `quantforge monitor cancel-order` — cancel one order manually, behind
 //! the `--yes` confirmation gate. What the exchange answers of the order is
 //! recorded in the store's order journal: the order's last state, which the
-//! cancel moved it to. Where the store does not take that row, the command
-//! warns and still succeeds, as the cancel stands.
+//! cancel moved it to. Where the store does not take that row within 30 s,
+//! the command warns and still succeeds, as the cancel stands.
 
-use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order};
+use crate::cli::common::{ConfirmArgs, SymbolArgs, journal_answer, print_order};
 use crate::cli::context::AppContext;
 use anyhow::Result;
 use clap::Args;
@@ -62,11 +62,12 @@ pub(crate) async fn handle_monitor_cancel_order(
         &order.order_type,
         client_order_id,
     );
-    if let Err(unjournaled) = OrderJournal::new(&ctx.store)
-        .observe(subject, &order, TransitionSource::Answer)
-        .await
-    {
-        super::journal_lacks_answer(&unjournaled);
-    }
+    let orders = OrderJournal::new(&ctx.store);
+    journal_answer(
+        orders.observe(subject, &order, TransitionSource::Answer),
+        &symbol,
+        client_order_id,
+    )
+    .await;
     Ok(())
 }

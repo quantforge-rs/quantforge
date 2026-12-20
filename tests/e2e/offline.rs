@@ -1590,9 +1590,11 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
 }
 
 // The store refuses the order journal's row of the filled sell: the trade
-// is recorded all the same, and the command fails naming the row the
-// journal lacks.
-fn trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row(bed: &TestBed) {
+// is recorded all the same, and since the sell and what it closed stand,
+// the command warns of the row the journal lacks and succeeds.
+fn trade_close_records_the_trade_warns_and_succeeds_where_the_store_refuses_the_sells_journal_row(
+    bed: &TestBed,
+) {
     let mut scenario = Scenario::new();
     scenario.exchange_info(exchange_info_btcusdt());
     scenario.account(account_response("BTC", "0.01000000"));
@@ -1608,29 +1610,35 @@ fn trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row(b
     seed_open_live_run(bed);
     refuse_journal_rows(bed, "FILLED");
 
-    let mut cmd = offline_cmd(bed, &mock);
-    cmd.args([
-        "trade",
-        "close",
-        "--symbol",
-        "BTCUSDT",
-        "--run-id",
-        CLOSE_RUN_ID,
-        "--yes",
-    ]);
-    let output = cmd.output().expect("the command runs");
-    assert_eq!(output.status.code(), Some(1));
-    let id = posted_client_id(&mock);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let output = offline_cmd_with_log(bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args([
+            "trade",
+            "close",
+            "--symbol",
+            "BTCUSDT",
+            "--run-id",
+            CLOSE_RUN_ID,
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stderr.starts_with(&format!(
-            "Error: invalid state: the store did not take the FILLED row of order {id} ("
-        )) && stderr.ends_with(&format!(
-            "): `monitor order-history --symbol BTCUSDT --client-order-id {id}` records it as \
-             the exchange holds it\n"
-        )),
-        "{stderr}"
+        output.status.success(),
+        "{}{stdout}",
+        String::from_utf8_lossy(&output.stderr)
     );
+    assert!(stdout.contains("order: id=1002 "), "{stdout}");
+    let id = posted_client_id(&mock);
+    let warned = journal_lacks_answer(&stdout);
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        format!("the store did not take the FILLED row of order {id}"),
+        format!("`monitor order-history --symbol BTCUSDT --client-order-id {id}`"),
+    ] {
+        assert!(warned[0].contains(&said), "{said}: {}", warned[0]);
+    }
 
     let store = bed.store();
     let trades = store.list_closed_trades(CLOSE_RUN_ID, 10).expect("trades");
@@ -2381,7 +2389,7 @@ on_each_backend!(
     trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request,
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
-    trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row,
+    trade_close_records_the_trade_warns_and_succeeds_where_the_store_refuses_the_sells_journal_row,
     close_position_warns_and_succeeds_where_the_store_refuses_its_sells_journal_row,
     trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it,
     monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides,

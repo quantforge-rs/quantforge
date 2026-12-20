@@ -551,6 +551,51 @@ fn cancel_order_warns_and_succeeds_where_the_store_refuses_its_answers_journal_r
     assert!(rows.is_empty(), "{rows:?}");
 }
 
+// The order journal cannot be read once the exchange has cancelled the
+// order: the cancel stands, so the command warns and succeeds, and its
+// warning names the lookup that records the cancel, which the store's own
+// error cannot.
+#[test]
+fn cancel_order_whose_journal_cannot_be_read_warns_naming_the_lookup_and_succeeds() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.order_cancel_response(order_cancel_answer(
+        7_005,
+        "unread-order",
+        "0.00000000",
+        "0.00000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    RunJournalStore::init(&bed.store()).expect("the store's tables");
+    bed.execute("ALTER TABLE order_transitions RENAME TO order_transitions_hidden;");
+
+    let output = offline_cmd_with_log(&bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args([
+            "monitor",
+            "cancel-order",
+            "--symbol",
+            "BTCUSDT",
+            "--order-id",
+            "7005",
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+
+    let stdout = stdout_of(&output);
+    assert!(output.status.success(), "{}{stdout}", stderr_of(&output));
+    assert!(stdout.contains("order: id=7005 "), "{stdout}");
+    let warned = journal_lacks_answer(&stdout);
+    assert_eq!(warned.len(), 1, "{stdout}");
+    assert!(
+        warned[0]
+            .contains("`monitor order-history --symbol BTCUSDT --client-order-id unread-order`"),
+        "{}",
+        warned[0]
+    );
+}
+
 // Binance refuses the order and keeps nothing of it: the journal keeps the
 // refusal, in Binance's words, and shows it by the order's client ID.
 #[test]

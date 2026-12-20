@@ -3,10 +3,14 @@
 //! the latest of the strategy `--entry` names on the market, or the one
 //! `--run-id` does, and one of the two is always given. The sell is in the
 //! order journal before it is sent, and is not sent where the store cannot
-//! take it. Ctrl-C or SIGTERM before the sell is sent stops it with nothing
-//! sent; one after it waits until the sell is recorded.
+//! take it; once the sell and what it closed are recorded, a journal row
+//! of its answer the store does not take is a warning. Ctrl-C or SIGTERM
+//! before the sell is sent stops it with nothing sent; one after it waits
+//! until the sell is recorded.
 
-use crate::cli::common::{ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity};
+use crate::cli::common::{
+    ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity, warn_unjournaled,
+};
 use crate::cli::context::AppContext;
 use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
@@ -217,8 +221,8 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
         // A row the order journal does not take never stands in the way of
-        // the closed trade: its failure is reported once the trade is
-        // written.
+        // the closed trade, and once the trade is written it is a warning:
+        // the sell and what it closed stand.
         let reported = orders.report(&mut lifecycle, &order, source).await;
         let closed = async {
             let entry_price = position_before.entry_price.ok_or_else(|| {
@@ -260,14 +264,16 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         match (closed, reported) {
             (Ok(()), Ok(_)) => {}
             (Err(closed), Ok(_)) => return Err(closed),
-            (Ok(()), Err(reported)) => return Err(reported.into()),
+            (Ok(()), Err(reported)) => warn_unjournaled(&reported, &market.symbol, id.as_str()),
             (Err(closed), Err(reported)) => bail!("{closed:#}; and {reported}"),
         }
     } else {
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
-        orders.report(&mut lifecycle, &order, source).await?;
+        if let Err(unjournaled) = orders.report(&mut lifecycle, &order, source).await {
+            warn_unjournaled(&unjournaled, &market.symbol, id.as_str());
+        }
     }
 
     print_order(&order);

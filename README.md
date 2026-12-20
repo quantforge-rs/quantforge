@@ -517,9 +517,11 @@ Every order that `trade run`, `trade close`, `monitor place-order` and
 sent, under its run for the first two, a dry run's simulated orders too;
 where the store cannot take it, nothing is sent. `monitor replace-order` and
 `monitor cancel-order` journal what the exchange answers them. Where the
-store does not take the row of an answer, `monitor place-order`,
-`monitor cancel-order` and `monitor close-position` warn, naming the lookup
-that records it, and succeed, since what the exchange did stands. What the
+store does not take the row of an answer, `trade close`, once its closed
+trade is written, and `monitor place-order`, `monitor cancel-order` and
+`monitor close-position`, which give the store 30 s to take it, warn,
+naming the lookup that records it, and succeed, since what the exchange did
+stands. What the
 exchange reports of an order, and what a later lookup finds, moves it
 through its states there, each once, with what it executed, the quote
 amount and their average price as exact decimals, and a refusal's reason as
