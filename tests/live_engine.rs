@@ -2034,12 +2034,14 @@ impl TradingConnector for SeenAtSubmit<'_> {
 }
 
 /// The store, but for its order journal, whose appends after the first
-/// `passing` fail with the next of `faults` while any are left.
+/// `passing` fail with the next of `faults` while any are left. Each
+/// append notes how many closed trades its order's run held as it came.
 struct TransitionFaults<'a> {
     inner: &'a SqliteStore,
     passing: Mutex<usize>,
     faults: Mutex<VecDeque<StorageError>>,
     appends: Mutex<usize>,
+    trades_at_append: Mutex<Vec<usize>>,
 }
 
 impl<'a> TransitionFaults<'a> {
@@ -2055,6 +2057,7 @@ impl<'a> TransitionFaults<'a> {
             passing: Mutex::new(passing),
             faults: Mutex::new(faults.into()),
             appends: Mutex::new(0),
+            trades_at_append: Mutex::new(Vec::new()),
         }
     }
 }
@@ -2066,6 +2069,10 @@ impl RunJournalStore for TransitionFaults<'_> {
 
     fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
         *self.appends.lock().expect("lock") += 1;
+        if let Some(run_id) = &transition.subject.run_id {
+            let trades = self.inner.list_closed_trades(run_id, 10)?.len();
+            self.trades_at_append.lock().expect("lock").push(trades);
+        }
         {
             let mut passing = self.passing.lock().expect("lock");
             if *passing > 0 {
@@ -2516,6 +2523,41 @@ async fn a_live_exit_that_records_no_closed_trade_and_no_journal_row_names_both(
     );
     assert!(exit.trades.is_empty(), "no PnL is fabricated");
     assert_eq!(exit.position, PositionState::flat());
+}
+
+// The store keeps an exit's order journal row waiting through two outages:
+// the closed trade is written before the row is first tried, so that the
+// wait never holds back the run's record of the round trip.
+#[tokio::test(start_paused = true)]
+async fn a_live_exit_writes_its_closed_trade_before_the_order_journal_row_it_waits_on() {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, "run-exit-waits");
+    let state = seeded_open_run_state(&cfg, anchor);
+    store.create_run(&state, &cfg.identity).expect("the run");
+    let venue = FillingVenue::at(&[12_400]);
+    *venue.held.lock().expect("lock") = state.position.qty;
+    let outage = || StorageError::Unavailable("scripted outage".to_string());
+    let journal = TransitionFaults::failing_after(&store, 1, vec![outage(), outage()]);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+
+    run(&engine, &cfg, exits()).await.expect("the exit");
+
+    // The request's row, before the sell; then the fill's, tried three
+    // times, each once the round trip was recorded.
+    assert_eq!(
+        *journal.trades_at_append.lock().expect("lock"),
+        [0, 1, 1, 1]
+    );
+    assert_eq!(
+        store
+            .list_closed_trades("run-exit-waits", 10)
+            .expect("trades")
+            .len(),
+        1
+    );
 }
 
 // An entry whose fills cannot be read stops the run before it trades on

@@ -4,7 +4,8 @@
 //! cancel moved it to. Where the store does not take that row within 30 s,
 //! the command warns and still succeeds, as the cancel stands.
 
-use crate::cli::common::{ConfirmArgs, SymbolArgs, journal_answer, print_order};
+use crate::cli::answer::{AnswerWindow, journal_answer};
+use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order};
 use crate::cli::context::AppContext;
 use anyhow::Result;
 use clap::Args;
@@ -62,9 +63,10 @@ pub(crate) async fn handle_monitor_cancel_order(
         &order.order_type,
         client_order_id,
     );
-    let orders = OrderJournal::new(&ctx.store);
+    let window = AnswerWindow::open(&ctx.store);
     journal_answer(
-        orders.observe(subject, &order, TransitionSource::Answer),
+        &window,
+        OrderJournal::new(&window).observe(subject, &order, TransitionSource::Answer),
         &symbol,
         client_order_id,
     )

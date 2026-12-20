@@ -311,13 +311,10 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
-                // A row the order journal does not take never stands in the
-                // way of the closed trade: its failure is reported once the
-                // trade is written.
-                let reported = orders
-                    .report(&mut lifecycle, &order, source)
-                    .await
-                    .map(drop);
+                // The closed trade is written before the order journal's
+                // row, which never stands in its way, not even while the
+                // store keeps it waiting; the row's failure is reported
+                // after it.
                 let closed = async {
                     let entry_price = position_before.entry_price.ok_or_else(|| {
                         EngineError::InvalidState(
@@ -358,6 +355,10 @@ impl<'a> LiveTradeEngine<'a> {
                     Ok::<(), EngineError>(())
                 }
                 .await;
+                let reported = orders
+                    .report(&mut lifecycle, &order, source)
+                    .await
+                    .map(drop);
                 together(closed, reported)
             }
         }

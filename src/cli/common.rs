@@ -130,50 +130,6 @@ pub(crate) fn print_order(order: &quantforge::ExchangeOrder) {
     println!("order: {}", order_text(order));
 }
 
-/// How long a `monitor` command that placed, cancelled or sold an order
-/// gives the store to take the order journal's row of the exchange's
-/// answer, before it warns and succeeds without it.
-pub(crate) const ANSWER_ROW_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Writes `row`, the order journal's row of what the exchange answered a
-/// command that acted, giving the store [`ANSWER_ROW_WAIT`] to take it. A
-/// row it does not take is a warning: what the exchange did stands.
-pub(crate) async fn journal_answer<T>(
-    row: impl std::future::Future<Output = Result<T, quantforge::EngineError>>,
-    symbol: &Symbol,
-    client_order_id: &str,
-) {
-    match tokio::time::timeout(ANSWER_ROW_WAIT, row).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(unjournaled)) => warn_unjournaled(&unjournaled, symbol, client_order_id),
-        Err(_) => warn_unjournaled(
-            &format!(
-                "the store did not take the row within {} s",
-                ANSWER_ROW_WAIT.as_secs()
-            ),
-            symbol,
-            client_order_id,
-        ),
-    }
-}
-
-/// Warns that the order journal does not hold what the exchange answered of
-/// order `client_order_id` on `symbol`, `unjournaled` saying why, and names
-/// the lookup that records it. The command still succeeds, since what the
-/// exchange did stands, and running it again would act again.
-pub(crate) fn warn_unjournaled(
-    unjournaled: &dyn std::fmt::Display,
-    symbol: &Symbol,
-    client_order_id: &str,
-) {
-    tracing::warn!(
-        error = %unjournaled,
-        "the exchange acted, but the order journal does not hold its answer: \
-         `monitor order-history --symbol {symbol} --client-order-id {client_order_id}` \
-         records it"
-    );
-}
-
 /// An order as an `order:` line shows it, after its key.
 pub(crate) fn order_text(order: &quantforge::ExchangeOrder) -> String {
     let display_decimal = |value: Option<Decimal>| {
@@ -217,25 +173,6 @@ pub(crate) fn describe_transfer(record: Option<&quantforge::TransferRecord>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // A store that never takes the row of the exchange's answer: the
-    // command gives it up once the wait has run, rather than hang after
-    // its order stands.
-    #[tokio::test(start_paused = true)]
-    async fn an_answer_row_the_store_never_takes_is_given_up_after_thirty_seconds() {
-        let started = tokio::time::Instant::now();
-        let given_up = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
-            journal_answer(
-                std::future::pending::<Result<(), quantforge::EngineError>>(),
-                &Symbol::new("BTCUSDT").expect("symbol"),
-                "never-taken",
-            ),
-        )
-        .await;
-        assert!(given_up.is_ok(), "the command still waits on the row");
-        assert_eq!(started.elapsed(), std::time::Duration::from_secs(30));
-    }
 
     #[test]
     fn positive_decimal_parses_valid_values() {

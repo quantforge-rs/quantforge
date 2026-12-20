@@ -228,12 +228,14 @@ live run also appends, which are looked for first:
   the order is sent, waiting for a store that cannot take it as a fill's
   records wait, and sends nothing where the store refuses it or the wait is
   ended. What the exchange then reports of the order is written the same
-  way, after the position and the order event it left. A row the store
-  does not take fails `trade run` only once the order's closed trade is
-  written, never in its place. `trade close`, once that trade is written,
-  and `monitor place-order`, `cancel-order` and `close-position`, which
-  give the store 30 s to take the row, warn of it and succeed instead, as
-  the order stands either way. A row lands once however often it is
+  way, after the position, the order event and, for an exit, the closed
+  trade it left, so that a row the store keeps waiting never holds those
+  back. A row the store does not take fails `trade run` once the closed
+  trade is written, never in its place. `trade close`, once that trade is
+  written, and `monitor place-order`, `cancel-order` and `close-position`,
+  which give the store 30 s to take the row, each of its calls bounded by
+  what is left of them, warn of it and succeed instead, as the order
+  stands either way. A row lands once however often it is
   written: the journal keeps one row per key, which names the order by
   where it was sent and by the exchange's ID for it, the state it moved to
   and how much had executed, so a write made again after an unknown

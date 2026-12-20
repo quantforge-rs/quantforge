@@ -13,9 +13,8 @@
 //! store does not take that row within 30 s, the command warns and still
 //! succeeds, as the order stands.
 
-use crate::cli::common::{
-    ConfirmArgs, SymbolArgs, journal_answer, parse_positive_decimal, print_order,
-};
+use crate::cli::answer::{AnswerWindow, journal_answer};
+use crate::cli::common::{ConfirmArgs, SymbolArgs, parse_positive_decimal, print_order};
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
@@ -153,8 +152,10 @@ pub(crate) async fn handle_monitor_place_order(
         Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
     };
     print_order(&order);
+    let window = AnswerWindow::open(&ctx.store);
     journal_answer(
-        orders.report(&mut lifecycle, &order, source),
+        &window,
+        OrderJournal::new(&window).report(&mut lifecycle, &order, source),
         &symbol,
         id.as_str(),
     )

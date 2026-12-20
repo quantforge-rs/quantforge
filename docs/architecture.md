@@ -52,6 +52,7 @@ src/
 ├── lib.rs                      library root: crate docs and the public re-exports
 ├── cli/                        the command tree, binary only
 │   ├── mod.rs                  quantforge: root parser, global flags, dispatch into groups
+│   ├── answer.rs               the order journal's row of what the exchange answered a command that acted: a warning, never a failure, where the store does not take it, and the monitor commands' 30 s wait for it, each store call bounded by what is left
 │   ├── common.rs               shared flattened args, execution-mode enum, parse and print helpers
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
 │   ├── signals.rs              Ctrl-C and SIGTERM, counted from before a command's first request into the Interrupts its engine checks

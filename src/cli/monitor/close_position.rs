@@ -4,7 +4,8 @@
 //! cannot take it; where the store does not take the row of its answer
 //! within 30 s, the command warns and still succeeds, as the sell stands.
 
-use crate::cli::common::{ConfirmArgs, SymbolArgs, journal_answer, print_order, sell_quantity};
+use crate::cli::answer::{AnswerWindow, journal_answer};
+use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order, sell_quantity};
 use crate::cli::context::AppContext;
 use anyhow::{Result, bail};
 use clap::Args;
@@ -77,8 +78,10 @@ pub(crate) async fn handle_monitor_close_position(
         Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
     };
     print_order(&order);
+    let window = AnswerWindow::open(&ctx.store);
     journal_answer(
-        orders.report(&mut lifecycle, &order, source),
+        &window,
+        OrderJournal::new(&window).report(&mut lifecycle, &order, source),
         &symbol,
         id.as_str(),
     )

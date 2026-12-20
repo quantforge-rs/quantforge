@@ -11,6 +11,7 @@ use clap::{Arg, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcom
 use quantforge::{ExchangeId, StorageBackend, exchange};
 use std::fmt;
 
+mod answer;
 mod backtest;
 mod common;
 mod context;

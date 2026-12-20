@@ -8,9 +8,8 @@
 //! before the sell is sent stops it with nothing sent; one after it waits
 //! until the sell is recorded.
 
-use crate::cli::common::{
-    ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity, warn_unjournaled,
-};
+use crate::cli::answer::warn_unjournaled;
+use crate::cli::common::{ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity};
 use crate::cli::context::AppContext;
 use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
@@ -220,10 +219,10 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
-        // A row the order journal does not take never stands in the way of
-        // the closed trade, and once the trade is written it is a warning:
-        // the sell and what it closed stand.
-        let reported = orders.report(&mut lifecycle, &order, source).await;
+        // The closed trade is written before the order journal's row, which
+        // never stands in its way, not even while the store keeps it
+        // waiting; once the trade is written, a row the store does not take
+        // is a warning: the sell and what it closed stand.
         let closed = async {
             let entry_price = position_before.entry_price.ok_or_else(|| {
                 anyhow!(
@@ -261,6 +260,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             Ok::<(), anyhow::Error>(())
         }
         .await;
+        let reported = orders.report(&mut lifecycle, &order, source).await;
         match (closed, reported) {
             (Ok(()), Ok(_)) => {}
             (Err(closed), Ok(_)) => return Err(closed),
