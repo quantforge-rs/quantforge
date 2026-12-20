@@ -10,6 +10,7 @@ conformance suite runs live against the exchanges on a schedule
 
 - [The checks](#the-checks)
 - [Required checks](#required-checks)
+- [Runners and untrusted code](#runners-and-untrusted-code)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
@@ -97,6 +98,64 @@ name replaces the old one in branch protection. That is why a `checks`
 leg that is to run elsewhere is given a runner beside its `os` in the
 matrix, for `runs-on` to read, never another `os`, which its check is
 named after.
+
+## Runners and untrusted code
+
+Every job runs on GitHub's runners today. The Linux jobs are moving to
+[RunsOn](https://runs-on.com), under its free license for open-source
+projects: it runs each job on an EC2 instance of its own in QuantForge's
+AWS account, and terminates the instance when the job ends. The macOS jobs
+stay on GitHub's runners. A fork's pull request brings code that no
+maintainer has reviewed, so it never runs in that account. Every workflow
+keeps these rules, and `tests/workflows.rs` checks the first three:
+
+- **No workflow runs on `pull_request_target` or `workflow_run`.** Both run
+  with the repository's secrets and a token that can write, on behalf of a
+  fork's pull request. On `pull_request`, a fork's run gets neither.
+- **The token only reads, unless a job asks for more.** Each workflow sets
+  `permissions: contents: read` at the top. A job that needs more asks for
+  it in its own block: `analyze` and `scan` ask for `security-events: write`
+  to upload what they found.
+- **A fork's pull request runs on GitHub's runners.** In a workflow that
+  runs on `pull_request`, a job asks where the pull request comes from
+  before it takes a RunsOn runner:
+
+  ```yaml
+  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
+  ```
+
+  A pull request from a fork, or from a fork since deleted, gets
+  `ubuntu-latest`. A pull request from a branch of this repository, a push,
+  a schedule and a dispatch get the RunsOn runner. A matrix job gives each
+  leg both, its `os` and a runner beside it, as
+  [Required checks](#required-checks) says.
+- **A maintainer approves each run of an outside contributor's pull
+  request**, after reading what it changes under `.github/`. A fork can
+  rewrite a workflow in its own pull request, the check above included.
+  The repository requires approval for every external contributor's run,
+  and that approval is all that stands between such a rewrite and a RunsOn
+  runner.
+- **No job caches with the runner's own role.** `actions/cache`, and
+  `Swatinem/rust-cache` on top of it, keep GitHub's scopes on a RunsOn
+  runner: a job writes its own branch's entries, and reads those of its
+  base and the default branch. RunsOn warns that this is no trust boundary:
+  the runner's role can still read and write the bucket's shared `cache/`
+  prefix. So no job uses `runs-on/cache`, sccache's S3 backend or any other
+  client that writes to the bucket itself.
+- **Secrets stay with trusted events.** The conformance suite takes its
+  testnet keys from its environment, on a schedule or a maintainer's
+  dispatch. `publish.yml` takes the registry token, and only a maintainer
+  dispatches it. No workflow that runs on a pull request names a secret.
+
+QUA-677 checked what holds in AWS. RunsOn's GitHub App is private and
+installed on this repository alone, and the organization lets no other
+repository use self-hosted runners. A repository is added to both only
+after a licensing review: the free license covers open-source and
+non-commercial work, and work for an employer, a client or a paid service
+needs a paid one. The runner's role reads none of the stack's secrets or
+parameters, starts or ends no instance and passes no role. The runners
+have a network of their own, with no inbound rule and no route to anything
+else of the project's, and RunsOn's setup pages are off.
 
 ## PostgreSQL
 
