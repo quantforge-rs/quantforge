@@ -11,6 +11,11 @@ on:
   schedule:
     - cron: "37 5 * * 1"
 
+# every job's token reads unless the job asks for more beside it, as
+# analyze does (docs/ci.md, "Runners and untrusted code")
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

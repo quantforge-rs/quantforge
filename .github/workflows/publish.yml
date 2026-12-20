@@ -3,6 +3,11 @@ name: publish
 on:
   workflow_dispatch:
 
+# the registry token is all that publishing needs: the workflow's own token
+# only reads (docs/ci.md, "Runners and untrusted code")
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest

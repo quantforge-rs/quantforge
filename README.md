@@ -1158,6 +1158,12 @@ the CLI snapshots, and how to add a command or an exchange.
   ([ADR 0002](https://github.com/quantforge-rs/quantforge/blob/main/docs/adr/0002-automation-architecture.md))
 - research-oriented parameter sweeps and snapshot reports
 
+## 🙏 Acknowledgements
+
+QuantForge uses [RunsOn](https://runs-on.com) under its free license for
+open-source projects: the project's CI is moving to RunsOn's runners in
+AWS.
+
 ## 📄 License
 
 Licensed under MIT.

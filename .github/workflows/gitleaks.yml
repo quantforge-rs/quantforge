@@ -9,6 +9,11 @@ on:
     - cron: "19 6 * * 4"
   workflow_dispatch:
 
+# every job's token reads unless the job asks for more beside it, as scan
+# does (docs/ci.md, "Runners and untrusted code")
+permissions:
+  contents: read
+
 # event name is part of the group so a push-scoped scan cannot cancel an
 # in-flight weekly full-history sweep on the same ref
 concurrency:

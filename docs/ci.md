@@ -10,6 +10,7 @@ conformance suite runs live against the exchanges on a schedule
 
 - [The checks](#the-checks)
 - [Required checks](#required-checks)
+- [Runners and untrusted code](#runners-and-untrusted-code)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
@@ -97,6 +98,108 @@ name replaces the old one in branch protection. That is why a `checks`
 leg that is to run elsewhere is given a runner beside its `os` in the
 matrix, for `runs-on` to read, never another `os`, which its check is
 named after.
+
+## Runners and untrusted code
+
+Every job runs on GitHub's runners today. The Linux jobs are moving to
+[RunsOn](https://runs-on.com), under its free license for open-source
+projects: it runs each job on an EC2 instance of its own in QuantForge's
+AWS account, and terminates the instance when the job ends. The macOS jobs
+stay on GitHub's runners. A fork's pull request brings code that no
+maintainer has reviewed, so it never runs in that account. Every workflow
+keeps these rules, and `tests/workflows.rs` checks the first three:
+
+- **No workflow runs on `pull_request_target` or `workflow_run`.** Both run
+  with the repository's secrets and a token that can write, on behalf of a
+  fork's pull request. On `pull_request`, a fork's run gets neither. The
+  test finds either name anywhere outside a comment, and fails a workflow
+  whose `on` names an event it cannot read, which could be one of them: an
+  event spelled other than in lowercase letters, digits and `_`, such as
+  one with an escape (`"workflow\u005frun"`), or an alias.
+- **The token only reads, unless a job asks for more.** Each workflow sets
+  `permissions: contents: read` at the top. A job that needs more asks for
+  it in its own block, scope by scope: `analyze` and `scan` ask for
+  `security-events: write` to upload what they found. Each line of a job's
+  block names one scope and `read`, `write` or `none`. No job sets
+  `write-all`, or any one-word grant but `read-all` or `{}`, and the test
+  fails a workflow whose jobs it cannot read: a job, or a key of a job's,
+  spelled other than in ASCII letters, digits, `-` and `_`, quoted or not,
+  such as one with an escape (`"\u0070ermissions"`), or `jobs` written as
+  a flow mapping or a list.
+- **A fork's pull request runs on GitHub's runners.** A workflow on `push`,
+  `schedule` or `workflow_dispatch` alone runs no fork's code, and may take
+  any runner. In any other workflow, every job runs on one of the images
+  GitHub lists for a public repository, by its exact label
+  (`ubuntu-latest`, `windows-2025`, `macos-15` and the others the test
+  names), outright or as `${{ matrix.os }}` over a matrix that writes each
+  out. Each label counts whole, as GitHub reads it, so
+  `'ubuntu-latest windows-latest'` is one label, and no image's. Only a
+  quoted scalar's own pair of quotes comes off, as YAML reads it, so
+  `"'${{ matrix.os }}'"`, or quotes in a block scalar, give a label such
+  as `'ubuntu-latest'`, quotes and all.
+  On `pull_request`, and where another workflow calls it, a job may
+  instead ask first where the pull request comes from:
+
+  ```yaml
+  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
+  ```
+
+  A pull request from a fork, or from a fork since deleted, gets
+  `ubuntu-latest`. A pull request from a branch of this repository, a push,
+  a schedule and a dispatch get the RunsOn runner. A matrix job gives each
+  leg its `os`, and a runner beside it where the leg moves, as
+  [Required checks](#required-checks) says. It puts
+  `(matrix.os || 'ubuntu-latest')` in place of `'ubuntu-latest'`, so that a
+  fork's leg without an `os` still runs on GitHub's runners, and
+  `matrix.runner || matrix.os` in place of the `format(…)`. The test takes
+  the condition word for word, on one line or folded, and the runner a
+  fork gets only as one of GitHub's images in quotes, or in that matrix
+  form, with the expression all the `runs-on` holds: GitHub would join
+  what a second `${{ … }}` gives to the first's.
+  It reads a matrix only where the job's `strategy` writes out an
+  `os` at least, under that name in any case, as GitHub reads a matrix's
+  variables, spells every key in ASCII letters, digits, `-` and `_`,
+  quoted or not, with no escape such as `"\u006fs"`, and takes no part of
+  it from an expression. Any other `runs-on` fails it: a RunsOn label in any
+  of its forms (`runs-on=…`, `runs-on/…` or a bare `runs-on`), a label from
+  a variable, one that only looks like GitHub's (`ubuntu-custom`), or any
+  other runner's. So does a job that calls a workflow of another repository,
+  whose runners the test cannot read. On any other event,
+  `pull_request_review` and `pull_request_review_comment` among them, which
+  run a fork's code too, the condition catches nothing, so every job runs on
+  one of GitHub's images, and none calls another workflow. The test reads
+  the workflows line by line and fails closed: an event it cannot read, such
+  as an alias (`on: *events`), counts as one that runs a fork's code, and
+  `jobs`, or a job, written on one line fails it, as do the jobs the
+  second rule cannot read. An image GitHub adds, or an event found to run
+  no fork's code, joins the test's list before a workflow takes it.
+- **A maintainer approves each run of an outside contributor's pull
+  request**, after reading what it changes under `.github/`. A fork can
+  rewrite a workflow in its own pull request, the check above included.
+  The repository requires approval for every external contributor's run,
+  and that approval is all that stands between such a rewrite and a RunsOn
+  runner.
+- **No job caches with the runner's own role.** `actions/cache`, and
+  `Swatinem/rust-cache` on top of it, keep GitHub's scopes on a RunsOn
+  runner: a job writes its own branch's entries, and reads those of its
+  base and the default branch. RunsOn warns that this is no trust boundary:
+  the runner's role can still read and write the bucket's shared `cache/`
+  prefix. So no job uses `runs-on/cache`, sccache's S3 backend or any other
+  client that writes to the bucket itself.
+- **Secrets stay with trusted events.** The conformance suite takes its
+  testnet keys from its environment, on a schedule or a maintainer's
+  dispatch. `publish.yml` takes the registry token, and only a maintainer
+  dispatches it. No workflow that runs on a pull request names a secret.
+
+QUA-677 checked what holds in AWS. RunsOn's GitHub App is private and
+installed on this repository alone, and the organization lets no other
+repository use self-hosted runners. A repository is added to both only
+after a licensing review: the free license covers open-source and
+non-commercial work, and work for an employer, a client or a paid service
+needs a paid one. The runner's role reads none of the stack's secrets or
+parameters, starts or ends no instance and passes no role. The runners
+have a network of their own, with no inbound rule and no route to anything
+else of the project's, and RunsOn's setup pages are off.
 
 ## PostgreSQL
 
