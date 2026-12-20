@@ -3,12 +3,10 @@ name: runner-pilot
 # the pilot of a RunsOn runner (docs/ci.md, "The runner pilot"): the steps of
 # `checks (ubuntu-latest)` up to its fmt step, on one commit, on GitHub's
 # runner and on a RunsOn runner in AWS, each leg keeping a report of where it
-# ran and what it found. a maintainer's dispatch runs it, or a push to the
-# pilot's branch, never a pull request: no fork's code reaches the RunsOn
-# runner (docs/ci.md, "Runners and untrusted code")
+# ran and what it found. only a maintainer's dispatch runs it, never a pull
+# request: no fork's code reaches the RunsOn runner (docs/ci.md, "Runners and
+# untrusted code")
 on:
-  push:
-    branches: [feature/qua-679-pilot-one-linux-job-and-test-failure-retry]
   workflow_dispatch:
     inputs:
       fail:
@@ -42,6 +40,7 @@ jobs:
           # leg runs on its os under the same name
           - leg: pilot
             os: ubuntu-latest
+            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 30
     defaults:

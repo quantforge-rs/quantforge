@@ -443,20 +443,18 @@ vCPUs on x64, which RunsOn starts as a Spot instance where it can. Neither
 name is a required check, so a run of the pilot neither passes nor blocks
 a merge.
 
-A maintainer's dispatch runs the pilot, or a push to its branch,
-`feature/qua-679-pilot-one-linux-job-and-test-failure-retry`; a pull
-request never does, so no fork's code reaches its RunsOn runner. A copy of
-the repository skips it, having no RunsOn runner to give it. Two inputs
-make the first attempt of a run go wrong, so that a re-run has something to
-put right:
+Only a maintainer's dispatch runs the pilot, never a pull request, so no
+fork's code reaches its RunsOn runner. A copy of the repository skips it,
+having no RunsOn runner to give it. Two inputs make the first attempt of a
+run go wrong, so that a re-run has something to put right:
 
 ```bash
-# both legs, on the branch named
-gh workflow run runner-pilot.yml --ref <branch>
+# both legs, on main or on the branch that --ref names
+gh workflow run runner-pilot.yml
 # the check fails on the first attempt, for a re-run to pass
-gh workflow run runner-pilot.yml --ref <branch> -f fail=true
+gh workflow run runner-pilot.yml -f fail=true
 # the first attempt waits 5 minutes before the check, for a cancel to land
-gh workflow run runner-pilot.yml --ref <branch> -f hold=5
+gh workflow run runner-pilot.yml -f hold=5
 gh run cancel <run>
 # the legs that failed or were cancelled, once more
 gh run rerun <run> --failed
@@ -471,6 +469,44 @@ it: its id, type, architecture, image, zone and lifecycle, and the account,
 cut to its last four digits. Each leg keeps a cache entry of its own,
 keyed by its name, so that one leg's entry is never the other's hit: a leg
 that finds no entry of its own saves one, and the next run restores it.
+
+**What the pilot found** on 2026-12-20, for QUA-679, in five runs of one
+commit, three of them run again, and a run of the rollback below:
+
+- **The RunsOn leg ran on an EC2 Spot instance of its own each time,** in
+  QuantForge's account: an `m8i.large` or an `m8id.large`, 2 vCPUs and
+  7.6 GiB on x86-64, in each of eu-central-1's three zones, under RunsOn
+  3.8.0. Its image was RunsOn's Ubuntu 24.04, where `ubuntu-latest` was
+  Ubuntu 26.04, with 4 vCPUs and 15.6 GiB. Both had rustc and cargo
+  1.100.1, rustfmt 1.11.0 and git 2.56.1.
+- **It waited 19 to 21 seconds for its runner,** the instance's start
+  among them, and ran 19 to 24; GitHub's leg waited 6 to 22 seconds and ran
+  11 to 22. The check itself took 1.6 to 1.7 seconds on the RunsOn leg, and
+  1.6 to 2.8 on GitHub's.
+- **The cache is GitHub's on both runners.** Without `extras=s3-cache`,
+  `Swatinem/rust-cache` keeps its entries in GitHub's cache service, not in
+  the stack's bucket. The first run missed on both legs and saved 69.5 MB,
+  and the next restored it on both, the RunsOn leg at 22 MB/s and GitHub's
+  at 33. A key names no image: after the rollback, the leg on GitHub's
+  runner restored the entry the RunsOn leg had saved.
+- **RunsOn keeps its own in the stack's bucket:** each runner's
+  configuration and telemetry, its job's metrics, and the actions it
+  downloads, under `cache/actions/v1/`, which every runner of the stack can
+  write. A runner takes an action from there only where its files match the
+  commit GitHub resolved it to, and from GitHub otherwise
+  ([RunsOn's action downloads](https://runs-on.com/docs/performance/caching/action-downloads/)).
+- **Each leg kept its report with the run,** from either runner.
+- **A check that failed, a run cancelled in a step and one cancelled
+  before its runner came** each passed when run again with
+  `gh run rerun --failed`, every attempt on an instance of its own.
+- **Every instance ended with its job.** RunsOn started one for each job
+  queued for it, eight in all. Each that ran a job, the failed and the
+  cancelled one among them, shut itself down 15 to 19 seconds after its
+  job ended, and was terminated within 30. RunsOn terminated the one whose
+  job was cancelled before it started 16 seconds after the cancel. No
+  instance, volume, network interface or Spot request was left behind.
+- **RunsOn makes `fsync` return at once,** as its runner reports, unless
+  the label asks for `extras=real-fsync`.
 
 ## Moving a job to RunsOn
 
@@ -510,6 +546,11 @@ request then needs a new push, or its branch updated from `main`: a re-run
 takes the workflows its first run took. A job left queued for a RunsOn
 runner that never comes is cancelled with `gh run cancel`, or GitHub fails
 it once it has waited 24 hours.
+
+**The pilot tested the rollback** on 2026-12-20: with its `runner` line
+taken out, `fmt (pilot)` ran on GitHub's `ubuntu-latest` under its own
+name, and passed. Once no leg gives a `runner`, actionlint reports
+`matrix.runner` as undefined, and GitHub reads it as empty.
 
 ## PostgreSQL
 
