@@ -229,7 +229,7 @@ async fn after_buy(
 
 /// Sells back what the buy bought, fitted to the symbol rules: rounded
 /// down to the quantity step, and within the market-order limits.
-async fn sell_back(
+pub(super) async fn sell_back(
     ctx: &Ctx<'_>,
     signed: SignedConnectors<'_>,
     rules: &SymbolRules,
@@ -345,7 +345,7 @@ fn same_order(placed: &ExchangeOrder, found: &ExchangeOrder, how: &str) -> Resul
 }
 
 /// One fault for two: failed if either failed, both reasons told in order.
-fn both(first: Fault, then: Fault) -> Fault {
+pub(super) fn both(first: Fault, then: Fault) -> Fault {
     match (first, then) {
         (Fault::Inconclusive(first), Fault::Inconclusive(then)) => {
             Fault::Inconclusive(format!("{first}; then {then}"))

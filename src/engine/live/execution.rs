@@ -11,14 +11,22 @@
 //! names it. An entry whose answer carried no fills reads them from the
 //! account's trades; where they never add up to what it executed, it
 //! records the gross quantity and stops the run.
+//!
+//! Every order, a dry run's simulated one too, is recorded in the order
+//! journal before it is sent ([`OrderJournal::request`]), and nothing is
+//! sent until the store takes it; its answer's row follows what the fill
+//! left in the run's journal, and a refusal is recorded with the
+//! exchange's reason.
 
+use super::orders::{OrderJournal, run_order};
 use super::record::FillJournal;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
     AccountConnector, BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, Fill, Lookup,
-    MarketOrderRequest, PositionState, RunStatus, Side, SpotClientOrderId, SpotOrderLeg,
-    SymbolRules, TargetPosition, VenueOrderId, now_utc_ms, submit_once,
+    MarketOrderRequest, OrderStatus, PositionState, RunStatus, Side, SpotClientOrderId,
+    SpotOrderLeg, SymbolRules, TargetPosition, TransitionSource, VenueOrderId, now_utc_ms,
+    submit_once_reported,
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
@@ -62,9 +70,22 @@ impl<'a> LiveTradeEngine<'a> {
             TargetPosition::Flat => cfg.quote_order_qty,
         };
 
-        let order = match cfg.execution_mode {
+        let orders = OrderJournal::new(self.journal_store).with_interrupts(&self.interrupts);
+        let run_id = run_state.run_id.clone();
+        let (order, source, mut lifecycle) = match cfg.execution_mode {
             ExecutionMode::DryRun => {
-                synthetic_market_order(rules, run_state, target, quote_order_qty, reference_bar)?
+                let order = synthetic_market_order(
+                    rules,
+                    run_state,
+                    target,
+                    quote_order_qty,
+                    reference_bar,
+                )?;
+                let id = client_order_id(SpotOrderLeg::Dry, run_state, reference_bar);
+                let lifecycle = orders
+                    .request(run_order(cfg, &run_id, order.side, id.as_str()))
+                    .await?;
+                (order, TransitionSource::Simulation, lifecycle)
             }
             ExecutionMode::Live => {
                 let venue = self.signed.ok_or_else(|| {
@@ -80,15 +101,22 @@ impl<'a> LiveTradeEngine<'a> {
                             quote_order_qty: Some(quote_order_qty),
                             new_client_order_id: Some(id.to_string()),
                         };
-                        let order = submit_once(
+                        let mut lifecycle = orders
+                            .request(run_order(cfg, &run_id, Side::Buy, id.as_str()))
+                            .await?;
+                        let (order, source) = match submit_once_reported(
                             venue.trading,
                             &cfg.market.symbol,
                             id.as_str(),
                             Lookup::PROPAGATION.until_final(),
                             venue.trading.submit_market_order(&request),
                         )
-                        .await?;
-                        with_fills(venue.account, order).await
+                        .await
+                        {
+                            Ok(answered) => answered,
+                            Err(error) => return Err(orders.refused(&mut lifecycle, error).await),
+                        };
+                        (with_fills(venue.account, order).await, source, lifecycle)
                     }
                     TargetPosition::Flat => {
                         // A position too small to sell under the rules as
@@ -125,14 +153,21 @@ impl<'a> LiveTradeEngine<'a> {
                             quote_order_qty: None,
                             new_client_order_id: Some(id.to_string()),
                         };
-                        submit_once(
+                        let mut lifecycle = orders
+                            .request(run_order(cfg, &run_id, Side::Sell, id.as_str()))
+                            .await?;
+                        match submit_once_reported(
                             venue.trading,
                             &cfg.market.symbol,
                             id.as_str(),
                             Lookup::PROPAGATION.until_final(),
                             venue.trading.submit_market_order(&request),
                         )
-                        .await?
+                        .await
+                        {
+                            Ok((order, source)) => (order, source, lifecycle),
+                            Err(error) => return Err(orders.refused(&mut lifecycle, error).await),
+                        }
                     }
                 }
             }
@@ -151,12 +186,9 @@ impl<'a> LiveTradeEngine<'a> {
         // position mutation below is persisted: an executed order must be
         // reflected in local state even when the journal write fails,
         // otherwise a restart sees a flat position and doubles the exposure.
-        // Both are written until the store takes them; the order is never
-        // sent again.
-        let (fills, run_id) = (
-            FillJournal::new(self.journal_store).with_interrupts(&self.interrupts),
-            run_state.run_id.clone(),
-        );
+        // Both are written until the store takes them, and the answer's row
+        // in the order journal after them; the order is never sent again.
+        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
         let appended = self.journal_store.append_order_event(&run_id, &order);
         summary.submitted_orders += 1;
 
@@ -172,6 +204,7 @@ impl<'a> LiveTradeEngine<'a> {
                 if executed_qty <= Decimal::ZERO {
                     warn!("entry order had zero executed quantity");
                     fills.append_order_event(&run_id, &order, appended).await?;
+                    orders.report(&mut lifecycle, &order, source).await?;
                     return Ok(());
                 }
 
@@ -191,6 +224,7 @@ impl<'a> LiveTradeEngine<'a> {
                 if qty <= Decimal::ZERO {
                     warn!("entry order netted zero quantity after fees");
                     fills.append_order_event(&run_id, &order, appended).await?;
+                    orders.report(&mut lifecycle, &order, source).await?;
                     return Ok(());
                 }
                 if order.average_price().is_none() {
@@ -213,6 +247,7 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
+                orders.report(&mut lifecycle, &order, source).await?;
                 if net.is_none() {
                     return Err(EngineError::InvalidState(format!(
                         "the fills of entry order {}, which executed {executed_qty} {base}, \
@@ -239,6 +274,7 @@ impl<'a> LiveTradeEngine<'a> {
                 if closed_qty <= Decimal::ZERO {
                     warn!("exit order had zero executed quantity");
                     fills.append_order_event(&run_id, &order, appended).await?;
+                    orders.report(&mut lifecycle, &order, source).await?;
                     return Ok(());
                 }
 
@@ -269,6 +305,7 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
+                orders.report(&mut lifecycle, &order, source).await?;
 
                 let entry_price = position_before.entry_price.ok_or_else(|| {
                     EngineError::InvalidState(
@@ -480,7 +517,12 @@ fn synthetic_market_order(
         symbol: run_state.market.symbol.clone(),
         side,
         order_type: "MARKET".to_string(),
-        status: crate::OrderStatus::Filled,
+        // A market order that fills nothing expires, as the exchange's do.
+        status: if executed_qty.is_zero() {
+            OrderStatus::Expired
+        } else {
+            OrderStatus::Filled
+        },
         order_id: None,
         client_order_id: Some(
             client_order_id(SpotOrderLeg::Dry, run_state, reference_bar).into_string(),

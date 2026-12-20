@@ -9,8 +9,8 @@
 //! real, once passed as flags and once as env vars.
 //!
 //! The one test that places orders, a limit order placed, looked up,
-//! replaced and cancelled, is gated by
-//! [`crate::harness::skip_unless_testnet_orders!`] as well: it runs only
+//! replaced and cancelled, each state of it in the order journal, is gated
+//! by [`crate::harness::skip_unless_testnet_orders!`] as well: it runs only
 //! where `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside the keys.
 //!
 //! Every command carrying those keys runs through
@@ -125,7 +125,8 @@ fn testnet_monitor_status_authenticates_with_env_credentials() {
 // Places orders: a buy worth about 20 USDT, resting at four fifths of the
 // last close where it cannot fill, looked up by its client order ID and
 // among the open orders, replaced once through the venue's cancel-replace,
-// and cancelled. A failure on the way cancels what it left resting.
+// and cancelled, the order journal holding each state each order passed
+// through, once. A failure on the way cancels what it left resting.
 #[test]
 fn testnet_limit_order_is_placed_looked_up_replaced_and_cancelled_through_the_cli() {
     let testnet = skip_unless_testnet_orders!();
@@ -171,12 +172,46 @@ fn testnet_limit_order_is_placed_looked_up_replaced_and_cancelled_through_the_cl
     resting.orders.push(venue_id.clone());
     assert!(order.contains("status=NEW"), "{order}");
     assert_eq!(placed.get("client_order_id"), Some(id.as_str()));
+    let history = |flag: &str, order: &str| {
+        let shown = run(
+            &bed,
+            &testnet,
+            &[
+                "monitor",
+                "order-history",
+                "--symbol",
+                "BTCUSDT",
+                flag,
+                order,
+            ],
+        );
+        shown
+            .get_all("transition")
+            .iter()
+            .map(|row| moved(row))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        history("--client-order-id", &id),
+        ["none -> PENDING_NEW", "PENDING_NEW -> NEW"]
+    );
 
     // Looked up: by its client order ID, which a second command with the
-    // same ID finds and does not send again, and among the open orders.
+    // same ID finds, shows and does not send again, failing since its own
+    // terms were not sent, and among the open orders. Never `.assert()`:
+    // its report prints the keys.
     let mut again = testnet_cmd(&bed, &testnet);
     again.args(place);
-    let shown = String::from_utf8_lossy(&assert_testnet_success(&mut again).stdout).into_owned();
+    let output = again.output().expect("run testnet command");
+    let refusal = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(1), "{refusal}");
+    assert!(
+        refusal.contains(&format!(
+            "nothing was sent, since {id} names the order shown above"
+        )),
+        "{refusal}"
+    );
+    let shown = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         shown.contains(&format!(
             "An order is already placed as {id}, so nothing was sent."
@@ -216,6 +251,14 @@ fn testnet_limit_order_is_placed_looked_up_replaced_and_cancelled_through_the_cl
     assert!(new_order.contains("status=NEW"), "{new_order}");
     let original = replaced.get("original_order").expect("the order replaced");
     assert!(original.contains("status=CANCELED"), "{original}");
+    assert_eq!(
+        history("--client-order-id", &id),
+        [
+            "none -> PENDING_NEW",
+            "PENDING_NEW -> NEW",
+            "NEW -> CANCELED"
+        ]
+    );
     let status = run(
         &bed,
         &testnet,
@@ -239,6 +282,10 @@ fn testnet_limit_order_is_placed_looked_up_replaced_and_cancelled_through_the_cl
     let cancelled = cancelled.get("order").expect("the order cancelled");
     assert!(cancelled.contains("status=CANCELED"), "{cancelled}");
     resting.orders.clear();
+    assert_eq!(
+        history("--order-id", &new_id),
+        ["none -> NEW", "NEW -> CANCELED"]
+    );
 }
 
 /// A testnet command's output, the command run as [`assert_testnet_success`]
@@ -282,6 +329,12 @@ fn last_close() -> Decimal {
 /// `share` of `close`, on BTCUSDT's tick.
 fn share_of(close: Decimal, share: Decimal) -> Decimal {
     close.checked_mul(share).expect("a price").round_dp(2)
+}
+
+/// The move a `transition:` line shows, `from -> to`, without its time.
+fn moved(row: &str) -> String {
+    let words: Vec<&str> = row.split_whitespace().collect();
+    words.get(1..4).expect("a move").join(" ")
 }
 
 /// The value of `name=` in an `order:` line.

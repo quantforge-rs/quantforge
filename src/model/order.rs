@@ -1,5 +1,9 @@
 //! Exchange order lifecycle: order side and status, individual fills, and
-//! the exchange-reported order and account-trade records.
+//! the exchange-reported order and account-trade records. The status is
+//! the parity matrix's `spot_order` machine, and [`lifecycle`] moves an
+//! order along it, report by report, leaving the journal's rows.
+
+pub mod lifecycle;
 
 use super::{ModelError, Symbol, TimestampMs, VenueOrderId, VenueTradeId};
 use rust_decimal::Decimal;
@@ -88,7 +92,11 @@ impl FromStr for TimeInForce {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Where an order stands, as the parity matrix's `spot_order` machine
+/// names it: recorded and not yet answered (`PENDING_NEW`), resting
+/// (`NEW`), filled in part, or final. `UNKNOWN` is none of its states: it
+/// marks a status no mapping knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OrderStatus {
     New,
     PartiallyFilled,
@@ -101,6 +109,39 @@ pub enum OrderStatus {
 }
 
 impl OrderStatus {
+    /// Where every order starts: recorded before its request, which
+    /// nothing has answered yet.
+    pub const INITIAL: Self = Self::PendingNew;
+
+    /// The machine's states; `UNKNOWN` is none of them.
+    pub const ALL: [Self; 7] = [
+        Self::PendingNew,
+        Self::New,
+        Self::PartiallyFilled,
+        Self::Filled,
+        Self::Canceled,
+        Self::Rejected,
+        Self::Expired,
+    ];
+
+    /// Every move the machine allows. An order refused is refused before
+    /// it rests, and one that has filled in part never goes back.
+    pub const TRANSITIONS: [(Self, Self); 13] = [
+        (Self::PendingNew, Self::New),
+        (Self::PendingNew, Self::PartiallyFilled),
+        (Self::PendingNew, Self::Filled),
+        (Self::PendingNew, Self::Canceled),
+        (Self::PendingNew, Self::Rejected),
+        (Self::PendingNew, Self::Expired),
+        (Self::New, Self::PartiallyFilled),
+        (Self::New, Self::Filled),
+        (Self::New, Self::Canceled),
+        (Self::New, Self::Expired),
+        (Self::PartiallyFilled, Self::Filled),
+        (Self::PartiallyFilled, Self::Canceled),
+        (Self::PartiallyFilled, Self::Expired),
+    ];
+
     /// A status as an exchange words it. An order that self-trade
     /// prevention ended, `EXPIRED_IN_MATCH`, can fill no more: it is
     /// expired.
@@ -135,6 +176,33 @@ impl OrderStatus {
             self,
             Self::Filled | Self::Canceled | Self::Rejected | Self::Expired
         )
+    }
+
+    pub fn can_move_to(self, to: Self) -> bool {
+        Self::TRANSITIONS.contains(&(self, to))
+    }
+}
+
+impl fmt::Display for OrderStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A state as the journal's columns spell it, exactly: `UNKNOWN`, which
+/// no row holds, and any other spelling are refused.
+impl FromStr for OrderStatus {
+    type Err = ModelError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == value)
+            .ok_or_else(|| ModelError::InvalidIdentifier {
+                what: "order state",
+                value: value.to_string(),
+                rule: "PENDING_NEW, NEW, PARTIALLY_FILLED, FILLED, CANCELED, REJECTED or EXPIRED",
+            })
     }
 }
 

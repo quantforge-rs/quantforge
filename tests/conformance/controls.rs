@@ -12,7 +12,7 @@ use quantforge::{
     CancelReplaceRequest, Candle, ExchangeCapabilities, ExchangeConnector, ExchangeError,
     ExchangeErrorKind, ExchangeId, ExchangeOrder, KlineRequest, LimitOrderRequest,
     MarketDataConnector, MarketOrderRequest, OrderQueryRequest, OrderStatus, ReplaceLeg, Symbol,
-    SymbolRules, TimestampMs, TradingConnector,
+    SymbolRules, TimestampMs, TopOfBook, TradingConnector,
 };
 use rust_decimal::Decimal;
 use std::sync::{Arc, Mutex};
@@ -43,6 +43,8 @@ enum Corruption {
     /// A cancel-replace whose cancel took effect reports its new order
     /// never tried.
     DropNewOrder,
+    /// A cancelled order reports nothing executed, whatever it filled.
+    CancelDropsFills,
     /// Errors of one kind are reported as another.
     Rekind {
         from: ExchangeErrorKind,
@@ -78,6 +80,7 @@ fn control(check: Check) -> (Corruption, String) {
         Check::OrderLifecycle => (Corruption::DropFills, "reported no fills"),
         Check::LimitOrders => (Corruption::LimitFills, "not resting"),
         Check::CancelReplace => (Corruption::DropNewOrder, "the new order was not placed"),
+        Check::PartialFill => (Corruption::CancelDropsFills, "with nothing executed"),
         Check::RuleViolations => return rekind(RuleViolation, Rejected),
         Check::InsufficientBalance => return rekind(InsufficientBalance, Rejected),
         Check::UnknownSymbol => return rekind(UnknownSymbol, Other),
@@ -236,6 +239,11 @@ impl MarketDataConnector for Corrupted {
             }
         }))
     }
+
+    async fn top_of_book(&self, symbol: &Symbol) -> Result<TopOfBook, ExchangeError> {
+        let result = self.market_data.top_of_book(symbol).await;
+        self.rekind(result)
+    }
 }
 
 #[async_trait]
@@ -272,7 +280,13 @@ impl TradingConnector for Corrupted {
         request: &CancelOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
         let result = self.trading()?.cancel_order(request).await;
-        self.rekind(result)
+        self.rekind(result.map(|mut order| {
+            if let Corruption::CancelDropsFills = self.corruption {
+                order.executed_qty = Some(Decimal::ZERO);
+                order.cumulative_quote_qty = Some(Decimal::ZERO);
+            }
+            order
+        }))
     }
 
     async fn cancel_replace_order(

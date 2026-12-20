@@ -162,7 +162,7 @@ async fn recording_a_replayed_check_reproduces_its_fixture_without_the_credentia
             let proxy = Proxy::start(exchange, profile, upstream.base_url());
             let target = Target {
                 factory: registered_factory(exchange),
-                symbol: profile.symbol(),
+                symbol: profile.symbol(check),
                 interval: profile.interval,
                 base_url: proxy.base_url(),
                 credentials: Some(ApiCredentials {

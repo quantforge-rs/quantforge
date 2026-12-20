@@ -4,17 +4,23 @@
 //! resting order replaced through the venue's cancel-replace and recorded
 //! as one operation of the store's ledger, a failed cancel that places
 //! nothing, and an open replacement that `monitor status` lists and a
-//! second command resumes without sending anything.
+//! second command resumes without sending anything. Each order's states are
+//! journaled as they come, and `monitor order-history` shows them: a limit
+//! order that partially fills and is then cancelled, and one refused.
 
 use crate::harness::{FAKE_API_KEY, TestBed, offline_cmd};
-use crate::mock_binance::{CannedResponse, MockBinance, Scenario, exchange_info_btcusdt};
+use crate::mock_binance::{
+    CannedResponse, MockBinance, Scenario, exchange_info_btcusdt, order_cancel_answer,
+};
+use crate::offline::{journaled, moves};
 use quantforge::model::execution::{
     Change, ExecutionScope, ExecutionUnit, NewOperation, OperationKind, OperationRecord,
     OrderRecord, OrderRef, Record, Replacement, Stored,
 };
 use quantforge::model::{Asset, InstrumentId};
 use quantforge::{
-    Environment, ExchangeId, ExecutionStore, KeyFingerprint, Symbol, VenueAccountId, VenueOrderId,
+    Environment, ExchangeId, ExecutionStore, KeyFingerprint, OrderStatus, RunJournalStore, Symbol,
+    TransitionSource, VenueAccountId, VenueOrderId,
 };
 use serde_json::{Value, json};
 
@@ -272,6 +278,283 @@ fn place_order_again_under_its_client_id_shows_that_order_before_any_rule_sends_
             .all(|request| request.path != "/api/v3/exchangeInfo"),
         "{:?}",
         mock.requests()
+    );
+}
+
+/// A resting limit order as a lookup reports it, `status` with `executed`
+/// of its 0.002 executed for `quote`.
+fn looked_up(status: &str, executed: &str, quote: &str) -> Value {
+    json!({
+        "symbol": "BTCUSDT",
+        "orderId": 7_002,
+        "orderListId": -1,
+        "clientOrderId": "lifecycle-order",
+        "price": "50000.00000000",
+        "origQty": "0.00200000",
+        "executedQty": executed,
+        "cummulativeQuoteQty": quote,
+        "status": status,
+        "timeInForce": "GTC",
+        "type": "LIMIT",
+        "side": "BUY",
+        "time": 1_786_066_000_000_i64,
+        "updateTime": 1_786_066_000_200_i64,
+        "isWorking": true,
+        "workingTime": 1_786_066_000_000_i64
+    })
+}
+
+/// `monitor order-history` of `order`, named by `flag`.
+fn order_history(
+    bed: &TestBed,
+    mock: &MockBinance,
+    flag: &str,
+    order: &str,
+) -> std::process::Output {
+    offline_cmd(bed, mock)
+        .args([
+            "monitor",
+            "order-history",
+            "--symbol",
+            "BTCUSDT",
+            flag,
+            order,
+        ])
+        .output()
+        .expect("the command runs")
+}
+
+/// The `transition:` lines of `stdout`, each without the time it was
+/// recorded at, which the wall clock sets.
+fn transitions(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("transition: "))
+        .map(|line| {
+            let (at, rest) = line.split_once(' ').expect("a time, then the rest");
+            assert!(at.ends_with('Z'), "a UTC time: {line}");
+            rest.to_string()
+        })
+        .collect()
+}
+
+// The acceptance's sequence, offline: a limit order placed, found partly
+// filled, cancelled by its exchange ID, and looked up once more. The journal
+// holds each state once, with the totals and the average price exact, under
+// the order's own client ID, which a cancel's answer carries beside its own.
+#[test]
+fn a_limit_order_that_partly_fills_and_is_cancelled_shows_each_state_it_passed_through_once() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.enqueue(
+        "GET",
+        "/api/v3/order",
+        CannedResponse::api_error(400, -2013, "Order does not exist."),
+    );
+    scenario.account(holding("10000.00000000"));
+    scenario.order_response(limit_order(7_002, "lifecycle-order", "NEW", "0.00000000"));
+    // 0.0005 at 50000 and 0.0003 at 49990: 0.0008 for 39.997, at 49996.25.
+    scenario.order_query_response(looked_up("PARTIALLY_FILLED", "0.00080000", "39.99700000"));
+    scenario.order_cancel_response(order_cancel_answer(
+        7_002,
+        "lifecycle-order",
+        "0.00080000",
+        "39.99700000",
+    ));
+    scenario.order_query_response(looked_up("CANCELED", "0.00080000", "39.99700000"));
+    let mock = MockBinance::start(scenario);
+
+    let placed = offline_cmd(&bed, &mock)
+        .args([
+            "monitor",
+            "place-order",
+            "--symbol",
+            "BTCUSDT",
+            "--side",
+            "buy",
+            "--quantity",
+            "0.002",
+            "--price",
+            "50000",
+            "--client-order-id",
+            "lifecycle-order",
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+    assert!(placed.status.success(), "{}", stderr_of(&placed));
+
+    let partly = order_history(&bed, &mock, "--client-order-id", "lifecycle-order");
+    assert!(partly.status.success(), "{}", stderr_of(&partly));
+    assert!(
+        stdout_of(&partly).contains("order: id=7002 client_id=Some(\"lifecycle-order\")"),
+        "{}",
+        stdout_of(&partly)
+    );
+
+    let cancelled = offline_cmd(&bed, &mock)
+        .args([
+            "monitor",
+            "cancel-order",
+            "--symbol",
+            "BTCUSDT",
+            "--order-id",
+            "7002",
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+    assert!(cancelled.status.success(), "{}", stderr_of(&cancelled));
+
+    let last = order_history(&bed, &mock, "--order-id", "7002");
+    assert!(last.status.success(), "{}", stderr_of(&last));
+    let stdout = stdout_of(&last);
+    assert!(
+        stdout.lines().any(|line| line == "transitions: 4"),
+        "{stdout}"
+    );
+    assert_eq!(
+        transitions(&stdout),
+        [
+            "none -> PENDING_NEW id=n/a executed_qty=0 cumulative_quote_qty=n/a avg_price=n/a \
+             source=request",
+            "PENDING_NEW -> NEW id=7002 executed_qty=0.00000000 \
+             cumulative_quote_qty=0.00000000 avg_price=n/a source=answer",
+            "NEW -> PARTIALLY_FILLED id=7002 executed_qty=0.00080000 \
+             cumulative_quote_qty=39.99700000 avg_price=49996.25 source=query",
+            "PARTIALLY_FILLED -> CANCELED id=7002 executed_qty=0.00080000 \
+             cumulative_quote_qty=39.99700000 avg_price=49996.25 source=answer",
+        ]
+    );
+
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled("lifecycle-order"))
+        .expect("the order journal");
+    assert_eq!(rows.len(), 4, "each state once: {rows:?}");
+    assert!(
+        rows.iter().all(|row| row.subject.run_id.is_none()),
+        "an operator's order belongs to no run"
+    );
+    assert_eq!(rows[3].venue_time_ms, Some(1_786_066_000_500));
+}
+
+// Binance refuses the order and keeps nothing of it: the journal keeps the
+// refusal, in Binance's words, and shows it by the order's client ID.
+#[test]
+fn a_refused_limit_order_shows_its_refusal_word_for_word_though_the_exchange_holds_nothing_of_it() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.enqueue(
+        "GET",
+        "/api/v3/order",
+        CannedResponse::api_error(400, -2013, "Order does not exist."),
+    );
+    scenario.account(holding("10000.00000000"));
+    scenario.enqueue(
+        "POST",
+        "/api/v3/order",
+        CannedResponse::api_error(
+            400,
+            -2010,
+            "Account has insufficient balance for requested action.",
+        ),
+    );
+    scenario.enqueue(
+        "GET",
+        "/api/v3/order",
+        CannedResponse::api_error(400, -2013, "Order does not exist."),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let placed = offline_cmd(&bed, &mock)
+        .args([
+            "monitor",
+            "place-order",
+            "--symbol",
+            "BTCUSDT",
+            "--side",
+            "buy",
+            "--quantity",
+            "0.002",
+            "--price",
+            "50000",
+            "--client-order-id",
+            "refused-order",
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+    assert_eq!(placed.status.code(), Some(1), "{}", stdout_of(&placed));
+    assert!(
+        stderr_of(&placed).contains(
+            "the exchange refused order refused-order, which placed nothing: insufficient_balance \
+             (code -2010): Account has insufficient balance for requested action."
+        ),
+        "{}",
+        stderr_of(&placed)
+    );
+
+    let shown = order_history(&bed, &mock, "--client-order-id", "refused-order");
+    assert!(shown.status.success(), "{}", stderr_of(&shown));
+    let stdout = stdout_of(&shown);
+    assert!(
+        stdout.lines().any(|line| line
+            == "order: unknown to the exchange (api error: code=Some(-2013) message=Order does \
+                not exist.)"),
+        "{stdout}"
+    );
+    assert_eq!(
+        transitions(&stdout),
+        [
+            "none -> PENDING_NEW id=n/a executed_qty=0 cumulative_quote_qty=n/a avg_price=n/a \
+             source=request",
+            "PENDING_NEW -> REJECTED id=n/a executed_qty=0 cumulative_quote_qty=n/a \
+             avg_price=n/a source=answer rejection=\"insufficient_balance (code -2010): Account \
+             has insufficient balance for requested action.\"",
+        ]
+    );
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled("refused-order"))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![
+            (None, OrderStatus::PendingNew, TransitionSource::Request),
+            (
+                Some(OrderStatus::PendingNew),
+                OrderStatus::Rejected,
+                TransitionSource::Answer
+            ),
+        ]
+    );
+}
+
+// An order no command of this store sent, and the exchange does not know:
+// nothing to show, and the command says where it looked.
+#[test]
+fn order_history_of_an_order_neither_the_exchange_nor_the_store_holds_fails_saying_so() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.enqueue(
+        "GET",
+        "/api/v3/order",
+        CannedResponse::api_error(400, -2013, "Order does not exist."),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let output = order_history(&bed, &mock, "--client-order-id", "nobodys-order");
+    assert_eq!(output.status.code(), Some(1), "{}", stdout_of(&output));
+    assert!(
+        stderr_of(&output).contains(
+            "the exchange knows no order nobodys-order on BTCUSDT (api error: code=Some(-2013) \
+             message=Order does not exist.), and the store holds none"
+        ),
+        "{}",
+        stderr_of(&output)
     );
 }
 

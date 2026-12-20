@@ -99,8 +99,9 @@ fails if that changes, and `SqliteStore::open` is where the setting goes.
 **A store in `Durability::Enforced` mode refuses a connection that falls
 short,** as `StorageError::DurabilityUnmet`, so no write ever goes through
 it. It is every store's default, and what `trade run --mode live`, `trade
-close` and `monitor replace-order` open: on a weaker store they stop before
-any request. Every other
+close` and the `monitor` commands that record orders (`place-order`,
+`replace-order`, `cancel-order`, `close-position` and `order-history`) open:
+on a weaker store they stop before any request. Every other
 command opens in `Durability::Reported` mode, which applies the same settings
 and logs a warning, so a backtest against a development server with `fsync`
 off still runs. `quantforge store status` prints `durability: met` or
@@ -222,6 +223,19 @@ live run also appends, which are looked for first:
   commit the server finishes after the look is written twice. That is a
   duplicate row in the journal, never a second order; appends that land
   once by their order's ID are QUA-555's.
+- **The order journal** (`trade run`, `trade close`, and the `monitor`
+  commands that send or look up an order) writes an order's request before
+  the order is sent, waiting for a store that cannot take it as a fill's
+  records wait, and sends nothing where the store refuses it or the wait is
+  ended. What the exchange then reports of the order is written the same
+  way, after it. A row lands once however often it is written: the journal
+  keeps one row per key, which names the order by where it was sent and by
+  the exchange's ID for it, the state it moved to and how much had
+  executed, so a write made again after an unknown outcome, a report
+  delivered twice, or a lookup that finds what an answer said adds nothing.
+  A request row, which no exchange ID names yet, is keyed by the moment it
+  was recorded, and is made again only by its own retry, which keeps that
+  moment. The order itself is never part of what is made again.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other

@@ -1,7 +1,8 @@
 //! The futures contract's types against the matrix: the three state
 //! machines ALG-733 implements, those the execution store's records move
-//! along, the refusal vocabulary, the axes, and the policy values the
-//! types carry. A name changed on either side fails here.
+//! along, a Spot order's (ALG-690), the refusal vocabulary, the axes, and
+//! the policy values the types carry. A name changed on either side fails
+//! here.
 
 use std::collections::BTreeSet;
 
@@ -12,7 +13,7 @@ use quantforge::model::futures::{
     SETTLE_WINDOW_MS, SIGNAL_FUTURE_ALLOWANCE_MS, SignalAgeLimit, UNIVERSE_RULE,
 };
 use quantforge::model::{
-    AccountRef, Category, Environment, PositionSide, Refusal, StoreActivation, Venue,
+    AccountRef, Category, Environment, OrderStatus, PositionSide, Refusal, StoreActivation, Venue,
     VenueAccountId,
 };
 
@@ -111,6 +112,18 @@ fn the_accounting_statuses_are_the_matrix_accounting_machine() {
         AccountingStatus::as_str,
     );
     assert_eq!(code, machine("accounting"));
+}
+
+#[test]
+fn the_order_statuses_are_the_matrix_spot_order_machine() {
+    let code = code_shape(
+        &OrderStatus::ALL,
+        OrderStatus::INITIAL,
+        OrderStatus::is_terminal,
+        &OrderStatus::TRANSITIONS,
+        OrderStatus::as_str,
+    );
+    assert_eq!(code, machine("spot_order"));
 }
 
 #[test]

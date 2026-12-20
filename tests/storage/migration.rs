@@ -11,9 +11,11 @@
 //! opened by the build before automation policies, its queue driven on
 //! until jobs ended with their logs kept. Schema 9's, that one opened by
 //! the build before the execution store and given two profiles with their
-//! policies, is held by `migration_execution`; and schema 10's, that one
+//! policies, is held by `migration_execution`; schema 10's, that one
 //! opened by the build before the reproducibility ledger, activated, given
-//! a lease and an operation and deactivated, by `migration_provenance`.
+//! a lease and an operation and deactivated, by `migration_provenance`;
+//! and schema 11's, that one opened by the build before the order journal
+//! and given a job's provenance, by `migration_transitions`.
 
 use quantforge::model::futures::{
     OwnerTag, PolicyChange, ProfileId, ProfileIdentity, ProfileLabel, ProfilePolicy,
@@ -342,7 +344,7 @@ fn a_schema_5_store_gains_the_job_tables_and_keeps_every_row() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 6, "six steps logged");
+                assert_eq!(after.len(), rows_before.len() + 7, "seven steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -355,7 +357,16 @@ fn a_schema_5_store_gains_the_job_tables_and_keeps_every_row() {
         .collect();
     assert_eq!(
         steps,
-        [(4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11)]
+        [
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+            (8, 9),
+            (9, 10),
+            (10, 11),
+            (11, 12)
+        ]
     );
     let migrated = store.store_identity().expect("identity");
     assert_eq!(migrated.store_id, identity.store_id, "the same store");
@@ -393,7 +404,7 @@ fn a_schema_5_store_gains_the_job_tables_and_keeps_every_row() {
     assert_eq!((claimed.job_id, claimed.phase), (job_id, JobPhase::Running));
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 7);
+    assert_eq!(store.migrations().expect("log").len(), 8);
 }
 
 /// Schema 6 held bundles and jobs and no result of any: the steps from it
@@ -429,7 +440,7 @@ fn a_schema_6_store_gains_the_results_table_and_keeps_every_job() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 5, "five steps logged");
+                assert_eq!(after.len(), rows_before.len() + 6, "six steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -442,7 +453,16 @@ fn a_schema_6_store_gains_the_results_table_and_keeps_every_job() {
         .collect();
     assert_eq!(
         steps,
-        [(4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11)]
+        [
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+            (8, 9),
+            (9, 10),
+            (10, 11),
+            (11, 12)
+        ]
     );
     assert_eq!(
         everything(&store, "job_results"),
@@ -514,7 +534,7 @@ fn a_schema_6_store_gains_the_results_table_and_keeps_every_job() {
     assert_eq!(store.claim_job(DAY_TWO + 3).expect("a claim"), None);
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 7);
+    assert_eq!(store.migrations().expect("log").len(), 8);
 }
 
 /// Schema 7 held jobs with their result files and no log of any: the step
@@ -551,7 +571,7 @@ fn a_schema_7_store_gains_the_logs_table_and_keeps_every_result() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 4, "four steps logged");
+                assert_eq!(after.len(), rows_before.len() + 5, "five steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -564,7 +584,16 @@ fn a_schema_7_store_gains_the_logs_table_and_keeps_every_result() {
         .collect();
     assert_eq!(
         steps,
-        [(4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11)]
+        [
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+            (8, 9),
+            (9, 10),
+            (10, 11),
+            (11, 12)
+        ]
     );
     assert_eq!(
         everything(&store, "job_logs"),
@@ -631,7 +660,7 @@ fn a_schema_7_store_gains_the_logs_table_and_keeps_every_result() {
     );
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 7);
+    assert_eq!(store.migrations().expect("log").len(), 8);
 }
 
 /// Schema 8 held jobs with their logs and no automation profile: the step
@@ -671,7 +700,7 @@ fn a_schema_8_store_gains_the_policy_tables_and_keeps_every_log() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 3, "three steps logged");
+                assert_eq!(after.len(), rows_before.len() + 4, "four steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -684,7 +713,16 @@ fn a_schema_8_store_gains_the_policy_tables_and_keeps_every_log() {
         .collect();
     assert_eq!(
         steps,
-        [(4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11)]
+        [
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+            (8, 9),
+            (9, 10),
+            (10, 11),
+            (11, 12)
+        ]
     );
     for table in ["automation_profiles", "policy_revisions"] {
         assert_eq!(
@@ -747,7 +785,7 @@ fn a_schema_8_store_gains_the_policy_tables_and_keeps_every_log() {
     );
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 7);
+    assert_eq!(store.migrations().expect("log").len(), 8);
 }
 
 #[test]
@@ -781,6 +819,7 @@ fn a_fresh_store_logs_one_step_from_zero_and_is_the_documented_schema() {
             "margin_reservations",
             "meta",
             "order_events",
+            "order_transitions",
             "outbox_events",
             "policy_revisions",
             "position_cycles",

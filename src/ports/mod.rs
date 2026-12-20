@@ -47,7 +47,7 @@ pub use storage::{
     StoreControl,
 };
 pub use stream::KlineStream;
-pub use trading::{CancelReplaceOutcome, Lookup, ReplaceLeg, submit_once};
+pub use trading::{CancelReplaceOutcome, Lookup, ReplaceLeg, submit_once, submit_once_reported};
 pub use transfer::{TransferBegun, TransferSnapshot, TransferSource, TransferTarget};
 
 use async_trait::async_trait;
@@ -58,7 +58,7 @@ use thiserror::Error;
 use crate::model::{
     AccountTrade, AssetBalance, CancelOrderRequest, CancelReplaceRequest, Candle, ExchangeId,
     ExchangeOrder, Interval, KlineRequest, LimitOrderRequest, MarketOrderRequest, ModelError,
-    OrderQueryRequest, Symbol, SymbolRules, TimeInForce, TimestampMs,
+    OrderQueryRequest, Symbol, SymbolRules, TimeInForce, TimestampMs, TopOfBook,
 };
 
 #[derive(Error, Debug)]
@@ -280,6 +280,8 @@ pub struct MarketDataCapabilities {
     pub symbol_rules: bool,
     /// [`MarketDataConnector::server_time`]: the exchange's clock.
     pub server_time: bool,
+    /// [`MarketDataConnector::top_of_book`]: a market's best bid and ask.
+    pub top_of_book: bool,
 }
 
 /// Pushed updates, as opposed to polling.
@@ -340,6 +342,20 @@ pub trait MarketDataConnector: ExchangeConnector {
             message: format!(
                 "{} pushes no candles, so {symbol} {interval} cannot be followed by a stream: \
                  poll its pages instead",
+                self.exchange_id()
+            ),
+        })
+    }
+
+    /// `symbol`'s best bid and ask as the exchange reports them now, where
+    /// [`MarketDataCapabilities::top_of_book`] says it reports them. A
+    /// connector whose exchange does not refuses it as an invalid request,
+    /// which is what this method does unless a connector says otherwise.
+    async fn top_of_book(&self, symbol: &Symbol) -> Result<TopOfBook, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!(
+                "{} reports no best bid and ask through this connector, so {symbol}'s were not \
+                 read",
                 self.exchange_id()
             ),
         })

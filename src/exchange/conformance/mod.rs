@@ -60,6 +60,13 @@
 //!   listed as open, and cancels by its client ID, reading back
 //!   `CANCELED`. An immediate-or-cancel or a fill-or-kill buy there comes
 //!   back `EXPIRED`, nothing executed.
+//! - **Partial fills**: a good-till-cancelled limit buy at the best ask,
+//!   [`crate::MarketDataConnector::top_of_book`], for more than the ask
+//!   offers comes back `PARTIALLY_FILLED`, what it executed above zero and
+//!   below its quantity, and reads back so under its client ID. Cancelled
+//!   by that ID, it comes back `CANCELED` under it, keeping every fill, and
+//!   reads back so: what each report says executed never falls, and the
+//!   quote over it is a price no higher than the limit.
 //! - **Cancel-replace** answers for each half on its own. Where the cancel
 //!   takes effect, the old order reads back `CANCELED` and the new one
 //!   rests under its own client ID; where the cancel fails, as it does for
@@ -95,8 +102,10 @@
 //! names, so [`run`] refuses connectors that report a production endpoint,
 //! and a replayed target that is not on the local machine, before sending
 //! anything. Orders are sized at four times the symbol's minimum notional,
-//! and what the suite buys it sells back. A target behind a proxy is only
-//! as safe as the proxy's upstream: the caller checks that one.
+//! but for the partial-fill check's buy, which takes the whole best ask as
+//! far as the account can pay for it, and what the suite buys it sells
+//! back. A target behind a proxy is only as safe as the proxy's upstream:
+//! the caller checks that one.
 
 mod check;
 mod clock;
@@ -106,6 +115,7 @@ mod klines;
 mod limits;
 mod matrix;
 mod orders;
+mod partial;
 mod rules;
 mod support;
 
@@ -142,7 +152,9 @@ pub enum Environment {
 #[derive(Clone)]
 pub struct Target {
     pub factory: Factory,
-    /// The market the checks read and trade.
+    /// The market the checks read and trade. The partial-fill check buys
+    /// its whole best ask, so a target for that check names a market whose
+    /// best ask the account can pay for.
     pub symbol: Symbol,
     /// The candle interval the checks read, a day or shorter.
     pub interval: Interval,

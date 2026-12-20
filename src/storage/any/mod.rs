@@ -18,8 +18,9 @@ use crate::model::futures::{
 };
 use crate::model::{
     BotRunState, Candle, ClosedTrade, ControlEvent, DurabilityReport, Environment, ExchangeOrder,
-    ExecutionMode, LegacyRun, MarketCoverage, MarketId, RunIdentity, SchemaMigration, SegmentHash,
-    SegmentPlan, SegmentRefresh, StoreIdentity, TimestampMs,
+    ExecutionMode, LegacyRun, MarketCoverage, MarketId, OrderIdentity, OrderTransition,
+    RunIdentity, SchemaMigration, SegmentHash, SegmentPlan, SegmentRefresh, StoreIdentity,
+    TimestampMs,
 };
 use crate::ports::{
     CandleQuery, CandleStore, ExecutionStore, PolicyStore, RunJournalStore, SegmentStore,
@@ -205,6 +206,17 @@ impl RunJournalStore for AnyStore {
         limit: usize,
     ) -> Result<Vec<ClosedTrade>, StorageError> {
         delegate!(self, store => store.list_closed_trades(run_id, limit))
+    }
+
+    fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
+        delegate!(self, store => store.append_order_transition(transition))
+    }
+
+    fn list_order_transitions(
+        &self,
+        order: &OrderIdentity,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        delegate!(self, store => store.list_order_transitions(order))
     }
 }
 

@@ -1,6 +1,6 @@
 # The storage schema
 
-**Schema 11.** Every QuantForge store holds the same tables under one schema
+**Schema 12.** Every QuantForge store holds the same tables under one schema
 version, on SQLite and on PostgreSQL. This page is the contract between
 them: the identities their rows carry, the record a store keeps
 about itself and the activation contract behind it, who owns which tables
@@ -11,7 +11,7 @@ hold every backend to the identities. [upgrading.md](upgrading.md) is the
 operator's side of the same contract.
 
 <!-- begin: schema version -->
-11
+12
 <!-- end: schema version -->
 
 ## Contents
@@ -23,6 +23,7 @@ operator's side of the same contract.
 - [The chain on PostgreSQL](#the-chain-on-postgresql)
 - [Legacy runs](#legacy-runs)
 - [Writing the journal](#writing-the-journal)
+- [The order journal](#the-order-journal)
 - [SQLite DDL](#sqlite-ddl)
 - [PostgreSQL DDL](#postgresql-ddl)
 - [Segments on PostgreSQL](#segments-on-postgresql)
@@ -187,6 +188,7 @@ story exist yet.
 | `automation_profiles`, `policy_revisions` | QUA-36 (ALG-735) | schema 9 |
 | `signal_inbox`, `signal_deliveries`, `execution_operations`, `execution_intents`, `execution_orders`, `execution_fills`, `position_cycles`, `margin_reservations`, `execution_incidents`, `outbox_events`, and the store's own `position_leases`, `reservation_pools` and `store_control_events` | QUA-206 (ALG-738) | schema 10 |
 | `job_provenance` | QUA-352 (ALG-516) | schema 11 |
+| `order_transitions` | QUA-366 (ALG-690) | schema 12 |
 | Notifications | ALG-749 | a later schema |
 <!-- end: table owners -->
 
@@ -243,6 +245,7 @@ untouched (`StorageError::SchemaUnsupported`).
 | 8 → 9 | QUA-36 | `automation_profiles` and `policy_revisions`: automation profiles and every revision of their policies. Both start empty: no earlier build recorded a profile. |
 | 9 → 10 | QUA-206 | The execution store's tables: the signal inbox and its deliveries, the operations, the intents, orders, fills, position cycles, reservations and incidents, the event outbox, and the store's own leases, pool revisions and activation log. All start empty, and the store's record stays as it was: bound or not, and never activated by a step. |
 | 10 → 11 | QUA-352 | `job_provenance`: each job's provenance, the reproducibility ledger. No job an earlier build ran has one, since no earlier build recorded any. |
+| 11 → 12 | QUA-366 | `order_transitions`: the order journal, each order's lifecycle as its rows. No order an earlier build sent has any, since no earlier build kept one, and its `order_events` stay as they were. |
 
 ## The chain on PostgreSQL
 
@@ -270,6 +273,7 @@ committed, and the waiting process would apply the step again.
 | 8 → 9 | QUA-36 | `automation_profiles` and `policy_revisions`, as [below](#schema-9-on-postgresql), their profile IDs collated `"C"` from the start. |
 | 9 → 10 | QUA-206 | The execution store's tables, as [below](#schema-10-on-postgresql). Every table a transfer copies is keyed by a number, so none needs a collation of its own. |
 | 10 → 11 | QUA-352 | `job_provenance`, as [below](#schema-11-on-postgresql), its job IDs collated `"C"` from the start. |
+| 11 → 12 | QUA-366 | `order_transitions`, as [below](#schema-12-on-postgresql). A transfer reads it by its sequence number, so it needs no collation of its own. |
 
 Refused untouched, before anything is created:
 
@@ -348,17 +352,81 @@ resume checks on both.
   recorded and are found by that name, and no build since resumes one. No
   schema step came with either form: the column and the member hold what
   they held, text and JSON.
-- **Raw, not semantic.** The journal records what it is given: the same
-  order event twice is two rows, and nothing here deduplicates signals or
-  orders. The [execution store](#keeping-the-execution-store)'s signal
-  inbox, intents and ledger do that, in transactions and tables of their
-  own.
+- **Raw, not semantic.** The order events and closed trades record what
+  they are given: the same order event twice is two rows, and nothing here
+  deduplicates signals. The [order journal](#the-order-journal) beside
+  them is the one exception, each of its rows kept once by its key; the
+  [execution store](#keeping-the-execution-store)'s signal inbox, intents
+  and ledger deduplicate in transactions and tables of their own.
 - **Closed trades keep their Spot meaning.** A `closed_trades` row is a
   Spot round trip as QuantForge 0.2.0 defined it: its `gross_quote_pnl` is
   the exit price less the entry price, times the quantity, with no fee
   taken. A futures position's gross, fees, funding and net result belong to
   its cycle in the execution store, in the accounting types of ALG-733,
   never to these columns.
+
+## The order journal
+
+`order_transitions` (schema 12, ALG-690) holds every order QuantForge
+sends, a run's and an operator's alike, as its lifecycle along the parity
+matrix's `spot_order` machine: `PENDING_NEW` to `NEW`, `PARTIALLY_FILLED`,
+and one of the final `FILLED`, `CANCELED`, `REJECTED` and `EXPIRED`. Each
+row is one move: the state before (`from_status`, empty for the first row
+the journal holds of an order) and after (`status`), with what the order
+had executed in all then. `src/model/order/lifecycle.rs` decides every
+row, and the cases in
+[`tests/fixtures/order_lifecycle_cases.json`](../tests/fixtures/order_lifecycle_cases.json),
+which `spikes/storage-contract/order_lifecycle_cases.py` writes
+independently of the Rust code, hold it to these rules
+(`tests/order_lifecycle.rs`), and every backend to reading back what it
+was given ([storage-conformance.md](storage-conformance.md#the-run-journal),
+the `journal.order_lifecycles` and `journal.transition*` scenarios).
+
+- **A row before the request.** An order is recorded `PENDING_NEW`, with
+  nothing executed, before its request goes out; where the store cannot
+  take that row, the order is not sent. The exchange's answer, a lookup of
+  the order, or a dry run's simulated fill moves it from there, each row
+  saying which (`source`: `request`, `answer`, `query` or `simulation`).
+- **Its identity, whole.** A row names the exchange, the environment of
+  the store that recorded it and the account the order was sent from
+  (both as `bot_runs` spells them, and empty where there is none), the run
+  that sent it (empty for an operator's order), the symbol, side and type,
+  the client order ID, and the exchange's order ID from the first answer
+  that carried it.
+- **Totals as reported, exactly.** `executed_qty` and
+  `cumulative_quote_qty` are the totals the report gave, as decimal text
+  with their scale (`0.00700000`); `average_price` is the quote total over
+  the executed total, exact to 12 places and rounded half to even beyond
+  them, trailing zeros dropped, and empty where nothing executed or the
+  quote total is not known. A report states its totals; one that says no
+  more than the last row is a duplicate, and one that says less arrived
+  late, and neither leaves a row, so a fill is never counted twice.
+- **Refusals verbatim.** A refused order moves from `PENDING_NEW` to
+  `REJECTED` with the refusal's kind in the exchange error vocabulary
+  (`rejection_kind`, such as `insufficient_balance`), the exchange's own
+  code where it sent one, and its reason word for word. A request whose
+  answer was lost leaves the order `PENDING_NEW` until a lookup finds it.
+- **Each row once.** `transition_key` names the row's point in its
+  order's life: the exchange, environment, account and symbol, then the
+  exchange's order ID, the state and the executed total once the exchange
+  has given one, and before that the client order ID, the state and the
+  moment the row was recorded. A row appended again, after an append
+  whose outcome is unknown or from a report delivered twice, finds its key
+  and adds nothing (`ON CONFLICT DO NOTHING` on both backends), and the
+  append answers that it was held already. Retrying the append is the
+  writer's decision, made without sending the order again: the database's
+  retry boundary never includes the exchange.
+- **Read by the order's identity.** `RunJournalStore::list_order_transitions`
+  reads an order's rows by exchange, environment, account, symbol and
+  client order ID (`OrderIdentity`), in the order they were appended: two
+  accounts that give their orders one client ID never read each other's,
+  and a missing environment or account matches only a missing one. An
+  exchange takes a client ID again once its order is final, so the rows of
+  one order are those with its exchange order ID, after the `PENDING_NEW`
+  its first answer moved it from.
+
+The order events stay beside it as they were: the raw answers of a run's
+orders, duplicates kept.
 
 ## SQLite DDL
 
@@ -802,6 +870,34 @@ CREATE TABLE job_provenance (
   schema_version INTEGER NOT NULL,
   recorded_at_ms INTEGER NOT NULL
 );
+
+CREATE TABLE order_transitions (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  transition_key TEXT NOT NULL UNIQUE,
+  exchange TEXT NOT NULL,
+  environment TEXT,
+  account_kind TEXT,
+  account_id TEXT,
+  run_id TEXT,
+  symbol TEXT NOT NULL,
+  side TEXT NOT NULL,
+  order_type TEXT NOT NULL,
+  client_order_id TEXT NOT NULL,
+  venue_order_id TEXT,
+  from_status TEXT,
+  status TEXT NOT NULL,
+  executed_qty TEXT NOT NULL,
+  cumulative_quote_qty TEXT,
+  average_price TEXT,
+  rejection_kind TEXT,
+  rejection_code INTEGER,
+  rejection_reason TEXT,
+  source TEXT NOT NULL,
+  venue_time_ms INTEGER,
+  recorded_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_order_transitions_order
+  ON order_transitions(exchange, symbol, client_order_id, seq);
 ```
 <!-- end: sqlite schema -->
 
@@ -1333,6 +1429,42 @@ CREATE TABLE job_provenance (
 );
 ```
 <!-- end: postgres step 11 -->
+
+### Schema 12 on PostgreSQL
+
+The step after schema 11, `SCHEMA_12`, held to this text the same way:
+
+<!-- begin: postgres step 12 -->
+```sql
+CREATE TABLE order_transitions (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  transition_key TEXT NOT NULL UNIQUE,
+  exchange TEXT NOT NULL,
+  environment TEXT,
+  account_kind TEXT,
+  account_id TEXT,
+  run_id TEXT,
+  symbol TEXT NOT NULL,
+  side TEXT NOT NULL,
+  order_type TEXT NOT NULL,
+  client_order_id TEXT NOT NULL,
+  venue_order_id TEXT,
+  from_status TEXT,
+  status TEXT NOT NULL,
+  executed_qty TEXT NOT NULL,
+  cumulative_quote_qty TEXT,
+  average_price TEXT,
+  rejection_kind TEXT,
+  rejection_code BIGINT,
+  rejection_reason TEXT,
+  source TEXT NOT NULL,
+  venue_time_ms BIGINT,
+  recorded_at_ms BIGINT NOT NULL
+);
+CREATE INDEX idx_order_transitions_order
+  ON order_transitions(exchange, symbol, client_order_id, seq);
+```
+<!-- end: postgres step 12 -->
 
 ## Segments on PostgreSQL
 

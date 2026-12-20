@@ -1,7 +1,9 @@
 //! What a [`TradingConnector`] answers for a cancel-replace, half by half,
 //! and [`submit_once`]: an order sent once, and looked up by its client ID
 //! where its request ended with no answer, never sent again (ADR 0002 §9,
-//! on Spot).
+//! on Spot). [`ExchangeError::order_rejection`] tells an exchange's refusal
+//! of an order, which placed nothing, from a failure that may have placed
+//! it.
 //!
 //! An exchange answers each half of a cancel-replace on its own, and
 //! neither is assumed to follow from the other: a cancel that took effect
@@ -18,7 +20,7 @@ use tokio::time::Instant;
 use tracing::warn;
 
 use super::{ExchangeError, ExchangeErrorKind, TradingConnector};
-use crate::model::{ExchangeOrder, OrderQueryRequest, Symbol};
+use crate::model::{ExchangeOrder, OrderQueryRequest, OrderRejection, Symbol, TransitionSource};
 
 /// What became of each half of a cancel-replace, as the exchange answered
 /// for it.
@@ -111,6 +113,24 @@ pub async fn submit_once<F>(
 where
     F: Future<Output = Result<ExchangeOrder, ExchangeError>>,
 {
+    submit_once_reported(trading, symbol, client_order_id, lookup, submit)
+        .await
+        .map(|(order, _)| order)
+}
+
+/// [`submit_once`], saying also what reported the order: its request's
+/// answer ([`TransitionSource::Answer`]), or a lookup made because the
+/// request ended without one ([`TransitionSource::Query`]).
+pub async fn submit_once_reported<F>(
+    trading: &dyn TradingConnector,
+    symbol: &Symbol,
+    client_order_id: &str,
+    lookup: Lookup,
+    submit: F,
+) -> Result<(ExchangeOrder, TransitionSource), ExchangeError>
+where
+    F: Future<Output = Result<ExchangeOrder, ExchangeError>>,
+{
     let sent = Instant::now();
     // An answer that cannot be read came from an exchange that took the
     // request: what it did is as unknown as where none came.
@@ -123,7 +143,7 @@ where
         {
             error
         }
-        answered => return answered,
+        answered => return answered.map(|order| (order, TransitionSource::Answer)),
     };
     warn!(
         client_order_id,
@@ -146,7 +166,7 @@ where
                     status = order.status.as_str(),
                     "the order whose request ended with no answer was found, and stands as found"
                 );
-                return Ok(order);
+                return Ok((order, TransitionSource::Query));
             }
             Ok(order) if last => {
                 return Err(ExchangeError::api(
@@ -177,5 +197,47 @@ where
             }
             Err(_) => tokio::time::sleep(Duration::from_millis(lookup.pause_ms)).await,
         }
+    }
+}
+
+impl ExchangeError {
+    /// The exchange's refusal of an order's request, where this error is
+    /// one: the exchange answered, or the request never left, and nothing
+    /// was placed. It carries the error's kind in the exchange error
+    /// vocabulary, the exchange's own code where it sent one, and its
+    /// reason word for word. `None` for a failed transport, an answer that
+    /// could not be read, an unknown outcome or an error no adapter
+    /// classified, after any of which the order may have been placed.
+    pub fn order_rejection(&self) -> Option<OrderRejection> {
+        let kind = self.kind();
+        match kind {
+            ExchangeErrorKind::InvalidRequest
+            | ExchangeErrorKind::MissingCredentials
+            | ExchangeErrorKind::Unauthorized
+            | ExchangeErrorKind::ClockSkew
+            | ExchangeErrorKind::RateLimited
+            | ExchangeErrorKind::Unavailable
+            | ExchangeErrorKind::UnknownSymbol
+            | ExchangeErrorKind::UnknownOrder
+            | ExchangeErrorKind::InsufficientBalance
+            | ExchangeErrorKind::RuleViolation
+            | ExchangeErrorKind::Rejected => {}
+            ExchangeErrorKind::Transport
+            | ExchangeErrorKind::InvalidResponse
+            | ExchangeErrorKind::OutcomeUnknown
+            | ExchangeErrorKind::Other => return None,
+        }
+        let (code, reason) = match self {
+            Self::Api { code, message, .. } => (*code, message.clone()),
+            Self::InvalidRequest { message } | Self::InvalidResponse { message } => {
+                (None, message.clone())
+            }
+            Self::MissingCredentials | Self::Transport(_) => (None, self.to_string()),
+        };
+        Some(OrderRejection {
+            kind: kind.as_str().to_string(),
+            code,
+            reason,
+        })
     }
 }

@@ -10,15 +10,16 @@ use crate::harness::{
 };
 use crate::mock_binance::{
     CannedResponse, MockBinance, RecordedRequest, Scenario, account_response,
-    exchange_info_btcusdt, kline_row, my_trade_row, order_ack_response, order_full_response,
-    order_query_response,
+    exchange_info_btcusdt, kline_row, my_trade_row, order_ack_response, order_cancel_answer,
+    order_full_response, order_query_response,
 };
 use crate::stand_in;
 use assert_cmd::Command;
 use predicates::prelude::*;
 use quantforge::{
-    BotRunState, ExchangeId, ExecutionMode, Interval, KeyFingerprint, MarketId, PositionState,
-    RunIdentity, RunJournalStore, RunStatus, RunStrategy, Symbol, VenueAccountId, VenueOrderId,
+    BotRunState, ExchangeId, ExecutionMode, Interval, KeyFingerprint, MarketId, OrderIdentity,
+    OrderRejection, OrderStatus, OrderTransition, PositionState, RunIdentity, RunJournalStore,
+    RunStatus, RunStrategy, Symbol, TransitionSource, VenueAccountId, VenueOrderId,
 };
 use rust_decimal::Decimal;
 use std::str::FromStr;
@@ -49,6 +50,46 @@ fn klines_fail_each_time(scenario: &mut Scenario) {
             ),
         );
     }
+}
+
+/// The order the offline harness sends as `client_order_id` on BTCUSDT, as
+/// the order journal holds it: in no environment, since the bed's store is
+/// bound to none, under the fake key's account.
+pub(crate) fn journaled(client_order_id: &str) -> OrderIdentity {
+    OrderIdentity {
+        exchange: ExchangeId::BinanceSpot,
+        environment: None,
+        account: Some(VenueAccountId::KeyFingerprint(KeyFingerprint::of(
+            FAKE_API_KEY,
+        ))),
+        symbol: Symbol::new("BTCUSDT").expect("symbol"),
+        client_order_id: client_order_id.to_string(),
+    }
+}
+
+/// Each row's move and what reported it.
+pub(crate) fn moves(
+    rows: &[OrderTransition],
+) -> Vec<(Option<OrderStatus>, OrderStatus, TransitionSource)> {
+    rows.iter()
+        .map(|row| (row.from, row.to, row.source))
+        .collect()
+}
+
+/// The client ID of the order the mock was sent: the one `POST` of an order.
+fn posted_client_id(mock: &MockBinance) -> String {
+    let posted: Vec<RecordedRequest> = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+        .collect();
+    let [posted] = posted.as_slice() else {
+        panic!("one order sent: {posted:?}");
+    };
+    posted
+        .param("newClientOrderId")
+        .expect("a client order id")
+        .to_string()
 }
 
 /// A live run of a strategy that buys on the third bar it is handed, the
@@ -240,9 +281,9 @@ fn live_entry_rejected_with_a_binance_error_body_fails_the_run(bed: &TestBed) {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "Account has insufficient balance for requested action.",
-        ))
-        .stderr(predicate::str::contains("-2010"));
+            ", which placed nothing: insufficient_balance (code -2010): Account has insufficient \
+             balance for requested action.",
+        ));
 
     // The failed entry is journaled as a failed run with no position.
     let store = bed.store();
@@ -252,6 +293,31 @@ fn live_entry_rejected_with_a_binance_error_body_fails_the_run(bed: &TestBed) {
         .expect("run state");
     assert_eq!(state.status, RunStatus::Failed);
     assert_eq!(state.position.qty, Decimal::ZERO);
+
+    // And the order as refused, in Binance's words.
+    let rows = store
+        .list_order_transitions(&journaled(&posted_client_id(&mock)))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![
+            (None, OrderStatus::PendingNew, TransitionSource::Request),
+            (
+                Some(OrderStatus::PendingNew),
+                OrderStatus::Rejected,
+                TransitionSource::Answer
+            ),
+        ]
+    );
+    assert_eq!(
+        rows[1].rejection,
+        Some(OrderRejection {
+            kind: "insufficient_balance".to_string(),
+            code: Some(-2010),
+            reason: "Account has insufficient balance for requested action.".to_string(),
+        })
+    );
+    assert_eq!(rows[1].subject.run_id.as_deref(), Some("e2e-reject-1"));
 }
 
 // A live run that fails once it holds a position sends nothing more, an
@@ -764,7 +830,12 @@ fn monitor_status_reads_account_orders_and_trades_offline(bed: &TestBed) {
 #[test]
 fn monitor_cancel_order_sends_a_delete_when_confirmed() {
     let mut scenario = Scenario::new();
-    scenario.order_cancel_response(order_query_response("SELL", 42, "0.00000000"));
+    scenario.order_cancel_response(order_cancel_answer(
+        42,
+        "mock-42",
+        "0.00000000",
+        "0.00000000",
+    ));
     let mock = MockBinance::start(scenario);
 
     let bed = TestBed::new();
@@ -804,7 +875,12 @@ fn cancel_refused_once_for_its_timestamp() -> MockBinance {
             "Timestamp for this request is outside of the recvWindow.",
         ),
     );
-    scenario.order_cancel_response(order_query_response("SELL", 42, "0.00000000"));
+    scenario.order_cancel_response(order_cancel_answer(
+        42,
+        "mock-42",
+        "0.00000000",
+        "0.00000000",
+    ));
     MockBinance::start(scenario)
 }
 
@@ -1477,6 +1553,40 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
     assert_eq!(trades.len(), 1);
     assert_eq!(trades[0].entry_price, Decimal::from(10_000));
     assert_eq!(trades[0].exit_price, Decimal::from(11_000));
+
+    // The sell, journaled before it was sent and filled from its answer,
+    // under the run.
+    let rows = store
+        .list_order_transitions(&journaled(&posted_client_id(&mock)))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![
+            (None, OrderStatus::PendingNew, TransitionSource::Request),
+            (
+                Some(OrderStatus::PendingNew),
+                OrderStatus::Filled,
+                TransitionSource::Answer
+            ),
+        ]
+    );
+    let filled = &rows[1];
+    assert_eq!(filled.subject.run_id.as_deref(), Some(CLOSE_RUN_ID));
+    assert_eq!(filled.venue_order_id, Some(venue_id(1_002)));
+    assert_eq!(
+        [
+            filled.executed_qty.to_string(),
+            filled
+                .cumulative_quote_qty
+                .map(|qty| qty.to_string())
+                .unwrap_or_default(),
+            filled
+                .average_price
+                .map(|price| price.to_string())
+                .unwrap_or_default(),
+        ],
+        ["0.01000000", "110.00000000", "11000"]
+    );
 }
 
 // A sell the market's rules refuse is refused before it is sent: more than

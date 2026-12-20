@@ -1,10 +1,12 @@
 //! Journal tables: their schema as QuantForge 0.2.0 created them and as
 //! schema 5 rebuilt them, the identity every run carries beside its state,
 //! and the `RunJournalStore` implementation. The order-event and
-//! closed-trade journals are in [`events`].
+//! closed-trade journals are in [`events`], and the order journal, which
+//! schema 12 adds, in [`transitions`].
 
 pub(super) mod events;
 mod identity;
+pub(super) mod transitions;
 
 use identity::decode_identity;
 
@@ -15,7 +17,8 @@ use crate::storage::runs::{
     already_exists, decode_state, identity_columns, never_created, refuse_legacy_creation,
 };
 use crate::{
-    BotRunState, ClosedTrade, ExchangeOrder, MarketId, RunJournalStore, StorageError, now_utc_ms,
+    BotRunState, ClosedTrade, ExchangeOrder, MarketId, OrderIdentity, OrderTransition,
+    RunJournalStore, StorageError, now_utc_ms,
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
@@ -312,5 +315,16 @@ impl RunJournalStore for SqliteStore {
         limit: usize,
     ) -> Result<Vec<ClosedTrade>, StorageError> {
         events::list_closed_trades(self, run_id, limit)
+    }
+
+    fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
+        transitions::append(self, transition)
+    }
+
+    fn list_order_transitions(
+        &self,
+        order: &OrderIdentity,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        transitions::list(self, order)
     }
 }

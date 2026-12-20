@@ -172,7 +172,9 @@ pub(super) fn parse_order(raw: Value) -> Result<ExchangeOrder, ExchangeError> {
             .order_id
             .map(|id| VenueOrderId::new(id.to_string()))
             .transpose()?,
-        client_order_id: response.client_order_id,
+        // A cancel's answer names the order by `origClientOrderId`, and
+        // itself by `clientOrderId`: the report is the order's.
+        client_order_id: response.orig_client_order_id.or(response.client_order_id),
         requested_qty,
         requested_quote_qty,
         executed_qty,
@@ -223,6 +225,39 @@ mod tests {
             Some(Decimal::from_str_exact("0.01000000").expect("decimal"))
         );
         assert_eq!(order.fills, Some(Vec::new()));
+    }
+
+    // Binance answers a cancel with the cancel's own `clientOrderId`, made
+    // up where none was sent, and the order's as `origClientOrderId`.
+    #[test]
+    fn a_cancels_answer_is_the_orders_report_under_the_orders_own_client_id() {
+        let raw = serde_json::json!({
+            "symbol": "BTCUSDT",
+            "origClientOrderId": "qf-place-3k9x0b1c-1",
+            "orderId": 4242,
+            "orderListId": -1,
+            "clientOrderId": "cancel-made-up-by-binance",
+            "transactTime": 1792454460100_i64,
+            "price": "30000.00000000",
+            "origQty": "0.01000000",
+            "executedQty": "0.00400000",
+            "cummulativeQuoteQty": "120.00172000",
+            "status": "CANCELED",
+            "timeInForce": "GTC",
+            "type": "LIMIT",
+            "side": "BUY"
+        });
+
+        let order = parse_order(raw).expect("order");
+        assert_eq!(
+            order.client_order_id.as_deref(),
+            Some("qf-place-3k9x0b1c-1")
+        );
+        assert_eq!(order.status, OrderStatus::Canceled);
+        assert_eq!(
+            order.executed_qty.map(|qty| qty.to_string()).as_deref(),
+            Some("0.00400000")
+        );
     }
 
     // A FULL response reports executed quantity, quote quantity, and fills;

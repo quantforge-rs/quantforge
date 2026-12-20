@@ -37,7 +37,7 @@ pub(super) struct Step {
 }
 
 /// The chain, in order. A step's DDL never changes once a build ran it.
-pub(super) const STEPS: [Step; 7] = [
+pub(super) const STEPS: [Step; 8] = [
     Step {
         to: 5,
         apply: step_5_schema,
@@ -65,6 +65,10 @@ pub(super) const STEPS: [Step; 7] = [
     Step {
         to: 11,
         apply: step_11_provenance,
+    },
+    Step {
+        to: 12,
+        apply: step_12_order_transitions,
     },
 ];
 
@@ -315,4 +319,11 @@ fn step_10_execution<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
 /// Schema 11 (QUA-352): each job's provenance, the reproducibility ledger.
 fn step_11_provenance<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     Box::pin(async move { transaction.batch_execute(schema::SCHEMA_11).await })
+}
+
+/// Schema 12 (QUA-366): the order journal, each order's lifecycle as its
+/// rows. No order an earlier build sent has any, since no earlier build
+/// kept one.
+fn step_12_order_transitions<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
+    Box::pin(async move { transaction.batch_execute(schema::SCHEMA_12).await })
 }

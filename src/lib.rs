@@ -189,12 +189,13 @@ pub use model::{
     DurabilityReport, DurabilitySetting, Environment, ExchangeId, ExchangeOrder, ExecutionMode,
     Fill, IdentitySource, InputsIdentity, InstrumentId, Interval, JobId, JobOutcome, JobPhase,
     JobRecord, KeyFingerprint, KlineRequest, LegacyRun, LimitOrderRequest, MarketCoverage,
-    MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance, OrderQueryRequest,
-    OrderStatus, PackedSegment, PositionState, ProvenanceRecord, ResultHash, RuleBreach,
-    RunIdentity, RunStatus, RunStrategy, SchemaMigration, SegmentHash, SegmentPlan, SegmentRef,
-    SegmentRefresh, SegmentTip, Shortfall, Side, SpotClientOrderId, SpotOrderLeg, StoreActivation,
-    StoreId, StoreIdentity, StoredResult, Symbol, SymbolRule, SymbolRules, TargetPosition,
-    TimeInForce, TimestampMs, TransferRecord, TransferState, ValidationIssue, ValidationReport,
+    MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance, OrderIdentity, OrderLifecycle,
+    OrderQueryRequest, OrderRejection, OrderReport, OrderStatus, OrderSubject, OrderTransition,
+    PackedSegment, PositionState, ProvenanceRecord, ResultHash, RuleBreach, RunIdentity, RunStatus,
+    RunStrategy, SchemaMigration, SegmentHash, SegmentPlan, SegmentRef, SegmentRefresh, SegmentTip,
+    Shortfall, Side, SpotClientOrderId, SpotOrderLeg, StoreActivation, StoreId, StoreIdentity,
+    StoredResult, Symbol, SymbolRule, SymbolRules, TargetPosition, TimeInForce, TimestampMs,
+    TopOfBook, TransferRecord, TransferState, TransitionSource, ValidationIssue, ValidationReport,
     Venue, VenueAccountId, VenueOrderId, VenueTradeId, decimal_from_f64, decimal_to_f64,
     describe_account, describe_environment, ms_to_rfc3339, now_utc_ms, parse_rfc3339_to_ms,
     round_down_to_step, validate_candles,
@@ -218,6 +219,7 @@ pub use ports::{
     PolicyStore, ReplaceLeg, RunJournalStore, SegmentStore, SignedConnectors, StorageError,
     StorageErrorKind, StoreControl, StreamCapabilities, SystemClock, TradingConnector,
     TransferBegun, TransferSnapshot, TransferSource, TransferTarget, submit_once,
+    submit_once_reported,
 };
 
 /// What building an exchange's connectors takes and returns. The registry
@@ -258,7 +260,9 @@ pub use engine::EngineError;
 pub use engine::Interrupts;
 pub use engine::backtest::{BacktestConfig, BacktestEngine, BacktestResult, EquityPoint};
 pub use engine::data_sync::{DataSyncConfig, DataSyncEngine, DataSyncSummary, SyncTransport};
-pub use engine::live::{FillJournal, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
+pub use engine::live::{
+    FillJournal, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, OrderJournal,
+};
 pub use engine::transfer::{
     CopyStart, DEFAULT_BATCH_ROWS, Difference, DifferenceKind, Digest, ScopeReport, TableCopy,
     TransferConfig, TransferEngine, TransferSummary, VerifyReport,

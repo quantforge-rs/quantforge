@@ -84,6 +84,7 @@ src/
 │   │   ├── status.rs           quantforge monitor status: balances, run, orders, trades, open replacements
 │   │   ├── watch.rs            quantforge monitor watch: repeat the status report
 │   │   ├── orders.rs           quantforge monitor orders: open orders on a symbol
+│   │   ├── order_history.rs    quantforge monitor order-history: an order looked up, what the exchange reports of it recorded, and every state the store holds of it
 │   │   ├── trades.rs           quantforge monitor trades: recent account trades
 │   │   ├── place_order.rs      quantforge monitor place-order: one limit order, fitted, funded, and looked up rather than sent again
 │   │   ├── replace_order.rs    quantforge monitor replace-order: a resting limit order changed, as one replacement of the store's ledger
@@ -160,6 +161,7 @@ src/
 ├── model/                      domain types every layer speaks
 │   ├── mod.rs                  ModelError and the re-exports
 │   ├── account.rs              VenueAccountId (issued, or a key fingerprint outside mainnet) and AccountRef
+│   ├── book.rs                 TopOfBook: a market's best bid and best ask, each with what it offers
 │   ├── candle.rs               Candle and validate_candles
 │   ├── candle_batch.rs         CandleBatch: candles as columns, the Python interchange
 │   ├── client_order_id.rs      SpotClientOrderId, SpotOrderLeg: a Spot order's client ID, chosen before its request from what the order is
@@ -175,7 +177,9 @@ src/
 │   ├── market/                 its unit tests, beside it for the line budget
 │   │   └── tests.rs            a symbol's normalization, each product line's spellings, and names read back or refused
 │   ├── money.rs                Asset and Money: amounts that never mix assets
-│   ├── order.rs                Side, TimeInForce, OrderStatus, Fill, ExchangeOrder, AccountTrade
+│   ├── order.rs                Side, TimeInForce, OrderStatus and its transitions, Fill, ExchangeOrder, AccountTrade
+│   ├── order/                  an order's lifecycle, beside it for the line budget
+│   │   └── lifecycle.rs        OrderLifecycle: the rows of the order journal, an order moved by each report of it, its totals and average price exact
 │   ├── provenance.rs           InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord: a job's provenance as a store keeps it
 │   ├── refusal.rs              Refusal: why a request stops short of a venue
 │   ├── request.rs              the exchange-agnostic requests a connector serves
@@ -296,6 +300,7 @@ src/
 │   │   ├── rules.rs            the symbol rules, and the trading rules orders must meet
 │   │   ├── orders.rs           a filled market order, from the buy to the sell-back
 │   │   ├── limits.rs           limit orders resting, expiring and cancelled, and cancel-replace half by half
+│   │   ├── partial.rs          a limit buy at the best ask that fills in part, cancelled keeping its fills, its lifecycle exact
 │   │   ├── errors.rs           the error kinds a live exchange can be made to answer with
 │   │   ├── faults.rs           the scripted faults: clock skew, rate limits, pauses and bans, outages, garbled answers
 │   │   └── matrix.rs           the feature matrix: capabilities beside the results
@@ -342,6 +347,7 @@ src/
 │   │   └── jobs.rs             the job store, handed to its backend
 │   ├── common.rs               what both backends share: exact decimal reads, a candle's window
 │   ├── runs.rs                 what both backends' journals share: identity columns, state, adoption
+│   ├── transitions.rs          what both backends' order journals share: a row's columns, and an order's identity as columns
 │   ├── jobs.rs                 what both backends' job stores share: a job's columns, outcomes, refusals
 │   ├── policies.rs             what both backends' policy stores share: a profile's columns, a stored policy, refusals
 │   ├── execution/              what both backends' execution stores share: every unit decided in one place
@@ -383,6 +389,7 @@ src/
 │   │   │   ├── engine.rs       the statements: a query, a guarded write, a pool's revision, an operation's number
 │   │   │   └── leases.rs       a position's lease row, the store's standing, and the lock an activation takes
 │   │   ├── journal.rs          RunJournalStore: one statement per call, run IDs in byte order
+│   │   ├── transitions.rs      the order journal: a row appended once by its key, guarded while a copy is unfinished, and an order's rows in order
 │   │   ├── control.rs          StoreControl: the store's record, its binding and legacy-run adoption
 │   │   ├── activation.rs       the store's activation: its change, one transaction with its log, and the log read back
 │   │   ├── transfer.rs         a transfer's reads in byte order, batches that skip what it holds, the record
@@ -426,7 +433,8 @@ src/
 │       ├── journal.rs          run table, run identity, and RunJournalStore; the journal DDL of every schema
 │       ├── journal/            the journals beside a run's state, and its identity columns
 │       │   ├── identity.rs     a RunIdentity written to and read from its four columns
-│       │   └── events.rs       order events and closed trades, and the schema-5 rewrite of their ids
+│       │   ├── events.rs       order events and closed trades, and the schema-5 rewrite of their ids
+│       │   └── transitions.rs  the order journal: its DDL, a row appended once by its key, and an order's rows in order
 │       └── segments/           segment tables and the SegmentStore implementation
 │           ├── mod.rs          the tables, the dirty marks, resolving a range, loading a segment
 │           ├── build.rs        a refresh's reads and writes: a deferred snapshot, a short write-back
@@ -465,6 +473,7 @@ src/
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills on an awkward step, and the entry size and the exit quantity held to the rules
+│       ├── orders.rs           OrderJournal: every order a command sends recorded before its request, and moved by each report of it after
 │       ├── record.rs           FillJournal: what a filled order leaves in the journal, written until the store takes it, never by sending the order again
 │       └── state.rs            run identity: create, resume, and resume checks
 ├── automation/                 automation on external signals: the policy service, the signal service and the ledger

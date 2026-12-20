@@ -6,6 +6,7 @@ Commands:
   status          Print balances, a run's state, open orders, and recent trades
   watch           Poll status repeatedly
   orders          List current open orders on the symbol
+  order-history   Look an order up, record it, and print every state the order journal holds of it
   trades          List the account's recent trades on the symbol
   place-order     Place one limit order: good till cancelled, immediate or cancel, or fill or kill
   replace-order   Change a resting limit order's price or quantity, recorded in the store as one replacement

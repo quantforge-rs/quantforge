@@ -5,7 +5,8 @@ independently of the Rust code under test.
 A reference model of the candle, journal and segment ports, taken from the
 documents (docs/storage-conformance.md, docs/segment-spec.md,
 docs/storage-schema.md), runs every scenario and records what each step
-must return. The segment packer is the one docs/segment-spec.md prints; it
+must return. The order journal's rows are those of every case of
+order_lifecycle_cases.py, the lifecycle's own oracle, keys and all. The segment packer is the one docs/segment-spec.md prints; it
 is checked against every case of tests/fixtures/segment_cases.json before
 anything is written.
 
@@ -21,6 +22,11 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from order_lifecycle_cases import cases as lifecycle_cases  # noqa: E402
+from order_lifecycle_cases import key as transition_key  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "tests" / "fixtures" / "storage_conformance_cases.json"
 SEGMENT_CASES = ROOT / "tests" / "fixtures" / "segment_cases.json"
@@ -33,7 +39,7 @@ T = 1_792_454_400_000
 # 29 decimal places: more than a Decimal holds.
 INEXACT = "1.00000000000000000000000000001"
 # The schema every backend creates; a new store logs one step to it from 0.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 WINDOW_BARS = 1440
 STEP_MS = {
     "1s": 1_000,
@@ -246,6 +252,8 @@ class Model:
         self.runs = {}  # run_id -> record
         self.journal = []  # (kind, run_id, name), in append order
         self.edits = {}  # (run_id, trade name) -> columns written behind the store's back
+        self.transitions = []  # (name, row) of the order journal, in append order
+        self.transition_edits = {}  # name -> columns written behind the store's back
         self.environment = None  # the store's binding
         self.activation = "inactive"  # the store's authority to execute
         self.epoch = 0  # one more with each activation
@@ -727,6 +735,29 @@ class Model:
         rows = [{**TRADES[name], **self.edits.get((run_id, name), {})} for name in names]
         return names, unreadable(rows, TRADE_DECIMALS)
 
+    # The order journal.
+
+    def append_transition(self, name):
+        """Appends a row unless one with its key is held: whether it was
+        appended."""
+        row = TRANSITIONS[name]
+        if any(held["key"] == row["key"] for _, held in self.transitions):
+            return False
+        self.transitions.append((name, row))
+        return True
+
+    def listed_transitions(self, order):
+        """The rows of the order `order` names, in append order, and the
+        refusal of reading them."""
+        names = [name for name, row in self.transitions
+                 if order_identity(row["subject"]) == order]
+        rows = [{**TRANSITIONS[name], **self.transition_edits.get(name, {})} for name in names]
+        for row in rows:
+            for column in TRANSITION_DECIMALS:
+                if row[column] is not None and not holds_exactly(row[column]):
+                    return names, refusal(row[column])
+        return names, None
+
 
 # --- Scenarios ---------------------------------------------------------------
 
@@ -946,6 +977,15 @@ class Scenario:
         expect, refused = self.model.listed("trade", run_id, limit)
         answer = {"refused": refused} if refused else {"expect": expect}
         self.step("list_closed_trades", run_id=run_id, limit=limit, **answer)
+
+    def append_transition(self, name):
+        expect = self.model.append_transition(name)
+        self.step("append_transition", transition=name, expect=expect)
+
+    def list_transitions(self, order):
+        expect, refused = self.model.listed_transitions(order)
+        answer = {"refused": refused} if refused else {"expect": expect}
+        self.step("list_transitions", order=order, **answer)
 
     def store_record(self):
         expect = {
@@ -1214,6 +1254,46 @@ TRADES = {
         trade("t3", T + 240_000, entry_order_id="a1b2c3-d4", exit_order_id="00000042"),
     ]
 }
+
+
+# --- The order journal's rows -----------------------------------------------
+
+TRANSITION_DECIMALS = ["executed_qty", "cumulative_quote_qty", "average_price"]
+
+
+def order_identity(subject):
+    """What names an order in the journal: where it was sent, from which
+    account, its symbol and its client order ID."""
+    return {field: subject[field]
+            for field in ("exchange", "environment", "account", "symbol", "client_order_id")}
+
+
+def moved(row, **subject):
+    """`row` as the same order under another identity would leave it, its
+    key derived again."""
+    out = {**row, "subject": {**row["subject"], **subject}}
+    out["key"] = transition_key(out)
+    return out
+
+
+LIFECYCLE = lifecycle_cases()
+# Each row of each case of the order lifecycle cases, named `c<case>.<row>`.
+TRANSITIONS = {
+    f"c{number}.{index}": row
+    for number, case in enumerate(LIFECYCLE, 1)
+    for index, row in enumerate(case["rows"], 1)
+}
+FIRST = TRANSITIONS["c1.1"]
+# The first case's request under the same client ID, each from somewhere
+# else: none of them is that order.
+TRANSITIONS.update({
+    "elsewhere.symbol": moved(FIRST, symbol="ETHUSDT"),
+    "elsewhere.exchange": moved(FIRST, exchange="bybit_spot"),
+    "elsewhere.environment": moved(FIRST, environment="mainnet"),
+    "elsewhere.account": moved(FIRST, account={"kind": "key_fingerprint", "id": fingerprint("b")}),
+    "elsewhere.venue_account": moved(FIRST, account={"kind": "venue", "id": "71002233"}),
+    "elsewhere.nowhere": moved(FIRST, environment=None, account=None),
+})
 
 # --- The candle scenarios ----------------------------------------------------
 
@@ -1704,6 +1784,103 @@ def journal_scenarios():
     s.load_run("run-old")
     s.latest_run("spot")
     s.run_identity("run-old")
+    out.append(s)
+    return out + transition_scenarios()
+
+
+def transition_scenarios():
+    out = []
+    first = order_identity(FIRST["subject"])
+
+    s = Scenario(
+        "journal.order_lifecycles",
+        "the rows of every order lifecycle case read back in the order appended, every total and price as its text, and the refusals word for word",
+    )
+    for number, case in enumerate(LIFECYCLE, 1):
+        for index in range(1, len(case["rows"]) + 1):
+            s.append_transition(f"c{number}.{index}")
+    for case in LIFECYCLE:
+        s.list_transitions(order_identity(case["subject"]))
+    out.append(s)
+
+    s = Scenario(
+        "journal.transition_once",
+        "a row appended again, after its append answered or not, is held once, and the append says so",
+    )
+    s.append_transition("c1.1")
+    s.append_transition("c1.1")
+    s.append_transition("c1.2")
+    s.append_transition("c1.1")
+    s.append_transition("c1.3")
+    s.append_transition("c1.3")
+    s.append_transition("c1.2")
+    s.list_transitions(first)
+    s.raw_select("SELECT CAST(COUNT(*) AS TEXT) FROM order_transitions", [["3"]])
+    out.append(s)
+
+    s = Scenario(
+        "journal.transitions_apart",
+        "orders under one client ID on another symbol, exchange, environment or account never read as one another's",
+    )
+    names = ["c1.1", "elsewhere.symbol", "elsewhere.exchange", "elsewhere.environment",
+             "elsewhere.account", "elsewhere.venue_account", "elsewhere.nowhere", "c1.2"]
+    for name in names:
+        s.append_transition(name)
+    for name in names[:-1]:
+        s.list_transitions(order_identity(TRANSITIONS[name]["subject"]))
+    s.list_transitions({**first, "client_order_id": "qf-place-never-sent"})
+    out.append(s)
+
+    s = Scenario(
+        "journal.transition_inexact_text_refused",
+        "an order whose stored total a decimal cannot hold exactly is refused when read, never rounded",
+    )
+    for index in range(1, 4):
+        s.append_transition(f"c1.{index}")
+    # Written behind the store's back: 29 decimal places.
+    s.raw_execute(
+        f"UPDATE order_transitions SET cumulative_quote_qty = '{INEXACT}' "
+        f"WHERE transition_key = '{TRANSITIONS['c1.3']['key']}'"
+    )
+    s.model.transition_edits["c1.3"] = {"cumulative_quote_qty": INEXACT}
+    s.list_transitions(first)
+    out.append(s)
+
+    s = Scenario(
+        "journal.transitions_reopened",
+        "a store opened again on the same database reads an order's rows as they were appended, and holds each once",
+    )
+    for index in range(1, 3):
+        s.append_transition(f"c1.{index}")
+    s.reopen()
+    s.append_transition("c1.2")
+    s.append_transition("c1.3")
+    s.list_transitions(first)
+    out.append(s)
+
+    s = Scenario(
+        "journal.transition_wire_forms",
+        "the order journal's columns hold the wire forms, every total as its text with its scale, and a refusal's code as a number",
+    )
+    refused = TRANSITIONS["c5.2"]
+    for name in ["c1.1", "c1.2", "c1.3", "c5.1", "c5.2"]:
+        s.append_transition(name)
+    s.raw_select(
+        "SELECT exchange, environment, account_kind, account_id, symbol, side, order_type, "
+        "venue_order_id, from_status, status, executed_qty, cumulative_quote_qty, "
+        f"average_price, source FROM order_transitions WHERE transition_key = '{TRANSITIONS['c1.3']['key']}'",
+        [["binance_spot", "testnet", "key_fingerprint", FIRST["subject"]["account"]["id"],
+          "BTCUSDT", "BUY", "LIMIT", "4242", "NEW", "PARTIALLY_FILLED", "0.00400000",
+          "120.00172000", "30000.43", "query"]],
+    )
+    s.raw_select(
+        "SELECT rejection_kind, CAST(rejection_code AS TEXT), rejection_reason, from_status, "
+        f"status FROM order_transitions WHERE transition_key = '{refused['key']}'",
+        [[refused["rejection"]["kind"], str(refused["rejection"]["code"]),
+          refused["rejection"]["reason"], "PENDING_NEW", "REJECTED"]],
+    )
+    for column in ["executed_qty", "cumulative_quote_qty", "average_price", "venue_order_id"]:
+        s.value_types("order_transitions", column, ["text"])
     out.append(s)
     return out
 
@@ -2875,6 +3052,7 @@ def main() -> int:
     cases["runs"] = {key: strip(value) for key, value in RUNS.items()}
     cases["orders"] = {key: strip(value) for key, value in ORDERS.items()}
     cases["trades"] = {key: strip(value) for key, value in TRADES.items()}
+    cases["transitions"] = TRANSITIONS
     cases["candles"] = [s.out() for s in candle_scenarios()]
     cases["journal"] = [s.out() for s in journal_scenarios()]
     cases["segments"] = [s.out() for s in segment_scenarios()]

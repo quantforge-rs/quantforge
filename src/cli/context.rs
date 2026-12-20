@@ -10,9 +10,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use quantforge::exchange;
 use quantforge::{
     AnyStore, ApiCredentials, ConnectorConfig, Durability, ExchangeConnectors, ExchangeId,
-    ExecutionMode, RunIdentity, SignedConnectors, StorageConfigError, StorageSettings,
-    StoreControl, StoreFactory, StoreIdentity, StoreOpenError, StoreOwner, TransferRecord,
-    TransferSnapshot, TransferState, VenueAccountId, describe_environment, ms_to_rfc3339,
+    ExecutionMode, OrderIdentity, OrderSubject, RunIdentity, Side, SignedConnectors,
+    StorageConfigError, StorageSettings, StoreControl, StoreFactory, StoreIdentity, StoreOpenError,
+    StoreOwner, Symbol, TransferRecord, TransferSnapshot, TransferState, VenueAccountId,
+    describe_environment, ms_to_rfc3339,
 };
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
@@ -245,6 +246,42 @@ impl AppContext {
         self.credentials
             .as_ref()
             .map(|credentials| VenueAccountId::KeyFingerprint(credentials.key_fingerprint()))
+    }
+
+    /// The order this invocation sends on `symbol` as `client_order_id`, as
+    /// the order journal records it: on the exchange in use, in the store's
+    /// environment, under the account the credentials reach, and for run
+    /// `run_id`, or for none where an operator's command sends it.
+    pub(crate) fn order_subject(
+        &self,
+        run_id: Option<&str>,
+        symbol: &Symbol,
+        side: Side,
+        order_type: &str,
+        client_order_id: &str,
+    ) -> OrderSubject {
+        OrderSubject {
+            exchange: self.exchange_id(),
+            environment: self.identity.environment,
+            account: self.venue_account(),
+            run_id: run_id.map(str::to_string),
+            symbol: symbol.clone(),
+            side,
+            order_type: order_type.to_string(),
+            client_order_id: client_order_id.to_string(),
+        }
+    }
+
+    /// The order the order journal holds as `client_order_id` on `symbol`,
+    /// where this invocation would have sent it.
+    pub(crate) fn order_identity(&self, symbol: &Symbol, client_order_id: &str) -> OrderIdentity {
+        OrderIdentity {
+            exchange: self.exchange_id(),
+            environment: self.identity.environment,
+            account: self.venue_account(),
+            symbol: symbol.clone(),
+            client_order_id: client_order_id.to_string(),
+        }
     }
 
     /// `mainnet`, `testnet`, `demo`, or `undeclared`.

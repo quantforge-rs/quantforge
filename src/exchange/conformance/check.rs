@@ -2,7 +2,7 @@
 //! run.
 
 use super::support::{Ctx, Verdict};
-use super::{clock, errors, faults, klines, limits, orders, rules};
+use super::{clock, errors, faults, klines, limits, orders, partial, rules};
 use crate::ExchangeCapabilities;
 
 /// One check of the contract. [`Check::ALL`] lists them in report order.
@@ -19,6 +19,7 @@ pub enum Check {
     OrderLifecycle,
     LimitOrders,
     CancelReplace,
+    PartialFill,
     RuleViolations,
     InsufficientBalance,
     UnknownSymbol,
@@ -54,6 +55,7 @@ const LIMIT_FOK: Need = ("limit orders fill or kill", |caps| {
     caps.orders.time_in_force(crate::TimeInForce::Fok)
 });
 const CANCEL_REPLACE: Need = ("cancel-replace", |caps| caps.orders.cancel_replace);
+const TOP_OF_BOOK: Need = ("best bid and ask", |caps| caps.market_data.top_of_book);
 
 impl Check {
     /// Every check, in the order reports list them.
@@ -68,6 +70,7 @@ impl Check {
         Self::OrderLifecycle,
         Self::LimitOrders,
         Self::CancelReplace,
+        Self::PartialFill,
         Self::RuleViolations,
         Self::InsufficientBalance,
         Self::UnknownSymbol,
@@ -95,6 +98,7 @@ impl Check {
             Self::OrderLifecycle => "orders.lifecycle",
             Self::LimitOrders => "orders.limit",
             Self::CancelReplace => "orders.cancel_replace",
+            Self::PartialFill => "orders.partial_fill",
             Self::RuleViolations => "orders.rule_violations",
             Self::InsufficientBalance => "errors.insufficient_balance",
             Self::UnknownSymbol => "errors.unknown_symbol",
@@ -158,6 +162,10 @@ impl Check {
                  and the new one resting under its client id; replacing a cancelled order fails \
                  its cancel and never tries its new order"
             }
+            Self::PartialFill => {
+                "a limit buy at the best ask for more than it offers fills in part and rests, reads \
+                 back so, cancels keeping every fill, and averages no higher than its limit"
+            }
             Self::RuleViolations => {
                 "an order below the minimum notional or off the quantity step fails as \
                  `rule_violation`, and the symbol rules refuse it before it is sent"
@@ -214,6 +222,7 @@ impl Check {
             Self::OrderLifecycle
                 | Self::LimitOrders
                 | Self::CancelReplace
+                | Self::PartialFill
                 | Self::RuleViolations
                 | Self::InsufficientBalance
                 | Self::UnknownOrder
@@ -250,6 +259,14 @@ impl Check {
                 CLIENT_IDS,
                 LIMIT_GTC,
                 CANCEL_REPLACE,
+            ],
+            Self::PartialFill => &[
+                SERVER_TIME,
+                SYMBOL_RULES,
+                CLIENT_IDS,
+                LIMIT_GTC,
+                TOP_OF_BOOK,
+                BY_BASE,
             ],
             Self::RuleViolations => &[SYMBOL_RULES, BY_QUOTE, BY_BASE],
             Self::InsufficientBalance => &[SYMBOL_RULES, BY_QUOTE],
@@ -288,6 +305,7 @@ impl Check {
             Self::OrderLifecycle => orders::lifecycle(ctx).await,
             Self::LimitOrders => limits::limit_orders(ctx).await,
             Self::CancelReplace => limits::cancel_replace(ctx).await,
+            Self::PartialFill => partial::partial_fill(ctx).await,
             Self::RuleViolations => rules::rule_violations(ctx).await,
             Self::InsufficientBalance => errors::insufficient_balance(ctx).await,
             Self::UnknownSymbol => errors::unknown_symbol(ctx).await,
@@ -312,7 +330,7 @@ mod tests {
     fn every_check_is_listed_once_under_a_unique_id() {
         let listed: HashSet<Check> = Check::ALL.iter().copied().collect();
         assert_eq!(listed.len(), Check::ALL.len(), "a check is listed twice");
-        assert_eq!(listed.len(), 21);
+        assert_eq!(listed.len(), 22);
         let ids: HashSet<&str> = Check::ALL.iter().map(|check| check.id()).collect();
         assert_eq!(ids.len(), Check::ALL.len(), "two checks share an id");
 
@@ -331,6 +349,7 @@ mod tests {
                 | Check::OrderLifecycle
                 | Check::LimitOrders
                 | Check::CancelReplace
+                | Check::PartialFill
                 | Check::RuleViolations
                 | Check::InsufficientBalance
                 | Check::UnknownSymbol

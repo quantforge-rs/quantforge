@@ -117,6 +117,13 @@ impl RecordedRequest {
             .any(|pair| pair == format!("{name}={value}"))
     }
 
+    /// The value the query string carries for `name`, as it was sent.
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+    }
+
     /// True when the query string carries the parameter at all.
     pub fn has_param_named(&self, name: &str) -> bool {
         self.query
@@ -563,6 +570,35 @@ pub fn order_query_response(side: &str, order_id: i64, executed_qty: &str) -> Va
         "type": "MARKET",
         "side": side,
         "time": 1_786_066_000_000_i64
+    })
+}
+
+/// What Binance answers a cancel of a resting limit order with: the
+/// order's last state, `CANCELED`, with what it executed for, under its own
+/// client ID in `origClientOrderId`, beside the cancel's own in
+/// `clientOrderId`.
+pub fn order_cancel_answer(
+    order_id: i64,
+    client_order_id: &str,
+    executed_qty: &str,
+    cummulative_quote: &str,
+) -> Value {
+    json!({
+        "symbol": "BTCUSDT",
+        "origClientOrderId": client_order_id,
+        "orderId": order_id,
+        "orderListId": -1,
+        "clientOrderId": format!("cancel-of-{order_id}"),
+        "transactTime": 1_786_066_000_500_i64,
+        "price": "50000.00000000",
+        "origQty": "0.00200000",
+        "executedQty": executed_qty,
+        "cummulativeQuoteQty": cummulative_quote,
+        "status": "CANCELED",
+        "timeInForce": "GTC",
+        "type": "LIMIT",
+        "side": "BUY",
+        "selfTradePreventionMode": "EXPIRE_MAKER"
     })
 }
 

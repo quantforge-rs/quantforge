@@ -19,12 +19,13 @@ pub(super) const LOCK_KEY: i64 = 0x5146_5343_4845_4D41;
 
 /// The tables of the current schema. A database holding any of them but no
 /// recorded version is not a QuantForge store, and `init` refuses it.
-pub(super) const TABLES: [&str; 30] = [
+pub(super) const TABLES: [&str; 31] = [
     "meta",
     "candles",
     "bot_runs",
     "order_events",
     "closed_trades",
+    "order_transitions",
     "segments",
     "segment_index",
     "segment_dirty",
@@ -264,6 +265,38 @@ CREATE TABLE job_provenance (
   schema_version BIGINT NOT NULL,
   recorded_at_ms BIGINT NOT NULL
 );
+"#;
+
+/// Schema 12 (QUA-366): the order journal, each order's lifecycle as its
+/// rows, each kept once by its key.
+pub(super) const SCHEMA_12: &str = r#"
+CREATE TABLE order_transitions (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  transition_key TEXT NOT NULL UNIQUE,
+  exchange TEXT NOT NULL,
+  environment TEXT,
+  account_kind TEXT,
+  account_id TEXT,
+  run_id TEXT,
+  symbol TEXT NOT NULL,
+  side TEXT NOT NULL,
+  order_type TEXT NOT NULL,
+  client_order_id TEXT NOT NULL,
+  venue_order_id TEXT,
+  from_status TEXT,
+  status TEXT NOT NULL,
+  executed_qty TEXT NOT NULL,
+  cumulative_quote_qty TEXT,
+  average_price TEXT,
+  rejection_kind TEXT,
+  rejection_code BIGINT,
+  rejection_reason TEXT,
+  source TEXT NOT NULL,
+  venue_time_ms BIGINT,
+  recorded_at_ms BIGINT NOT NULL
+);
+CREATE INDEX idx_order_transitions_order
+  ON order_transitions(exchange, symbol, client_order_id, seq);
 "#;
 
 /// The store's control record as schema 5 creates it: a fresh ID, no

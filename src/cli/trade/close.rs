@@ -1,9 +1,10 @@
 //! `quantforge trade close` — manual position exit with the confirmation
 //! flow, journal-deferral ordering, and dust write-off rules. The run is
 //! the latest of the strategy `--entry` names on the market, or the one
-//! `--run-id` does, and one of the two is always given. Ctrl-C or
-//! SIGTERM before the sell is sent stops it with nothing sent; one after it
-//! waits until the sell is recorded.
+//! `--run-id` does, and one of the two is always given. The sell is in the
+//! order journal before it is sent, and is not sent where the store cannot
+//! take it. Ctrl-C or SIGTERM before the sell is sent stops it with nothing
+//! sent; one after it waits until the sell is recorded.
 
 use crate::cli::common::{ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity};
 use crate::cli::context::AppContext;
@@ -11,8 +12,9 @@ use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, Lookup, MarketId,
-    PositionState, RunJournalStore, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms, submit_once,
+    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, Lookup, MarketId, OrderJournal,
+    PositionState, RunJournalStore, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms,
+    submit_once_reported,
 };
 use rust_decimal::Decimal;
 use tracing::warn;
@@ -138,14 +140,29 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         quote_order_qty: None,
         new_client_order_id: Some(id.to_string()),
     };
-    let order = submit_once(
+    // The sell is journaled before it is sent, and is not sent where the
+    // store cannot take that row.
+    let orders = OrderJournal::new(store).with_interrupts(&interrupts);
+    let subject = ctx.order_subject(
+        Some(&run_state.run_id),
+        &market.symbol,
+        Side::Sell,
+        "MARKET",
+        id.as_str(),
+    );
+    let mut lifecycle = orders.request(subject).await?;
+    let (order, source) = match submit_once_reported(
         signed.trading,
         &market.symbol,
         id.as_str(),
         Lookup::PROPAGATION.until_final(),
         signed.trading.submit_market_order(&request),
     )
-    .await?;
+    .await
+    {
+        Ok(answered) => answered,
+        Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
+    };
 
     // Journal the order event, but defer any journaling failure until the
     // position mutation below is persisted: the executed sell must be
@@ -193,6 +210,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
+        orders.report(&mut lifecycle, &order, source).await?;
 
         let entry_price = position_before.entry_price.ok_or_else(|| {
             anyhow!(
@@ -230,6 +248,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
+        orders.report(&mut lifecycle, &order, source).await?;
     }
 
     print_order(&order);

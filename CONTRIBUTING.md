@@ -138,8 +138,12 @@ each check against every registered exchange.
   keys. The order checks place small market orders there, sized from the
   symbol's minimum notional, and sell back what they buy; the limit-order
   checks rest buys well below the market, replace them and cancel them, so
-  nothing they place fills or is left resting. The `conformance`
-  workflow runs this every day; it never runs on pull requests.
+  nothing they place fills or is left resting. The partial-fill check is
+  the exception: on the thinner market its profile names
+  (`partial_fill_symbol`), it buys the whole best ask, as far as the account
+  can pay for it, and a little more, which rests until it is cancelled, then
+  sells back what filled. The `conformance` workflow runs this every day; it
+  never runs on pull requests.
 - `CONFORMANCE_MODE=record` does the same, and rewrites the fixture of every
   check that passes and then replays exactly as it ran.
 

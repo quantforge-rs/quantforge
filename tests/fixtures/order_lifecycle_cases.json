@@ -1,0 +1,2892 @@
+{
+  "generated_by": "spikes/storage-contract/order_lifecycle_cases.py",
+  "format": 1,
+  "average_price_places": 12,
+  "states": [
+    "PENDING_NEW",
+    "NEW",
+    "PARTIALLY_FILLED",
+    "FILLED",
+    "CANCELED",
+    "REJECTED",
+    "EXPIRED"
+  ],
+  "cases": [
+    {
+      "name": "a limit buy that rests, fills in part twice and is cancelled keeps its fills",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-1"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 1000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-1"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 1000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-1|PENDING_NEW|1000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 1100,
+          "report": {
+            "status": "NEW",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": 1090
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-1"
+            },
+            "venue_order_id": "4242",
+            "from": "PENDING_NEW",
+            "to": "NEW",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "average_price": null,
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": 1090,
+            "recorded_at_ms": 1100,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|NEW|0"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 2000,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00400000",
+            "cumulative_quote_qty": "120.00172000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-1"
+            },
+            "venue_order_id": "4242",
+            "from": "NEW",
+            "to": "PARTIALLY_FILLED",
+            "executed_qty": "0.00400000",
+            "cumulative_quote_qty": "120.00172000",
+            "average_price": "30000.43",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 2000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|PARTIALLY_FILLED|0.004"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 2100,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00400000",
+            "cumulative_quote_qty": "120.00172000",
+            "venue_time_ms": null
+          },
+          "row": null
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 3000,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00700000",
+            "cumulative_quote_qty": "210.00517000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-1"
+            },
+            "venue_order_id": "4242",
+            "from": "PARTIALLY_FILLED",
+            "to": "PARTIALLY_FILLED",
+            "executed_qty": "0.00700000",
+            "cumulative_quote_qty": "210.00517000",
+            "average_price": "30000.738571428571",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 3000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|PARTIALLY_FILLED|0.007"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 3100,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00400000",
+            "cumulative_quote_qty": "120.00172000",
+            "venue_time_ms": null
+          },
+          "row": null
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 3200,
+          "report": {
+            "status": "NEW",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": null
+          },
+          "row": null
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 4000,
+          "report": {
+            "status": "CANCELED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00700000",
+            "cumulative_quote_qty": "210.00517000",
+            "venue_time_ms": 3990
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-1"
+            },
+            "venue_order_id": "4242",
+            "from": "PARTIALLY_FILLED",
+            "to": "CANCELED",
+            "executed_qty": "0.00700000",
+            "cumulative_quote_qty": "210.00517000",
+            "average_price": "30000.738571428571",
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": 3990,
+            "recorded_at_ms": 4000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|CANCELED|0.007"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 4100,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00700000",
+            "cumulative_quote_qty": "210.00517000",
+            "venue_time_ms": null
+          },
+          "row": null
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 4200,
+          "report": {
+            "status": "CANCELED",
+            "venue_order_id": "4242",
+            "executed_qty": "0.00700000",
+            "cumulative_quote_qty": "210.00517000",
+            "venue_time_ms": null
+          },
+          "row": null
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 1000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-1|PENDING_NEW|1000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "PENDING_NEW",
+          "to": "NEW",
+          "executed_qty": "0.00000000",
+          "cumulative_quote_qty": "0.00000000",
+          "average_price": null,
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": 1090,
+          "recorded_at_ms": 1100,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|NEW|0"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "NEW",
+          "to": "PARTIALLY_FILLED",
+          "executed_qty": "0.00400000",
+          "cumulative_quote_qty": "120.00172000",
+          "average_price": "30000.43",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 2000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|PARTIALLY_FILLED|0.004"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "PARTIALLY_FILLED",
+          "to": "PARTIALLY_FILLED",
+          "executed_qty": "0.00700000",
+          "cumulative_quote_qty": "210.00517000",
+          "average_price": "30000.738571428571",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 3000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|PARTIALLY_FILLED|0.007"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "PARTIALLY_FILLED",
+          "to": "CANCELED",
+          "executed_qty": "0.00700000",
+          "cumulative_quote_qty": "210.00517000",
+          "average_price": "30000.738571428571",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": 3990,
+          "recorded_at_ms": 4000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|CANCELED|0.007"
+        }
+      ],
+      "final": {
+        "status": "CANCELED",
+        "executed_qty": "0.00700000",
+        "venue_order_id": "4242",
+        "average_price": "30000.738571428571"
+      }
+    },
+    {
+      "name": "a market buy filled at once averages its quote total exactly to twelve places",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": "run-a",
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "client_order_id": "qf-entry-1a2b3c4d-lmn0"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 10000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": "run-a",
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "MARKET",
+              "client_order_id": "qf-entry-1a2b3c4d-lmn0"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 10000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-entry-1a2b3c4d-lmn0|PENDING_NEW|10000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 10050,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "77",
+            "executed_qty": "0.00300000",
+            "cumulative_quote_qty": "100.00000000",
+            "venue_time_ms": 10040
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": "run-a",
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "MARKET",
+              "client_order_id": "qf-entry-1a2b3c4d-lmn0"
+            },
+            "venue_order_id": "77",
+            "from": "PENDING_NEW",
+            "to": "FILLED",
+            "executed_qty": "0.00300000",
+            "cumulative_quote_qty": "100.00000000",
+            "average_price": "33333.333333333333",
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": 10040,
+            "recorded_at_ms": 10050,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:77|FILLED|0.003"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 10060,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "77",
+            "executed_qty": "0.00300000",
+            "cumulative_quote_qty": "100.00000000",
+            "venue_time_ms": null
+          },
+          "row": null
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": "run-a",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "client_order_id": "qf-entry-1a2b3c4d-lmn0"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 10000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-entry-1a2b3c4d-lmn0|PENDING_NEW|10000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": "run-a",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "client_order_id": "qf-entry-1a2b3c4d-lmn0"
+          },
+          "venue_order_id": "77",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "0.00300000",
+          "cumulative_quote_qty": "100.00000000",
+          "average_price": "33333.333333333333",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": 10040,
+          "recorded_at_ms": 10050,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:77|FILLED|0.003"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "0.00300000",
+        "venue_order_id": "77",
+        "average_price": "33333.333333333333"
+      }
+    },
+    {
+      "name": "an average exactly half way at the thirteenth place rounds to even, down",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "client_order_id": "manual-close-0aa0bb1c-q1"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 20000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "MARKET",
+              "client_order_id": "manual-close-0aa0bb1c-q1"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 20000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:manual-close-0aa0bb1c-q1|PENDING_NEW|20000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 20010,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "901",
+            "executed_qty": "2",
+            "cumulative_quote_qty": "30000.000000000001",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "MARKET",
+              "client_order_id": "manual-close-0aa0bb1c-q1"
+            },
+            "venue_order_id": "901",
+            "from": "PENDING_NEW",
+            "to": "FILLED",
+            "executed_qty": "2",
+            "cumulative_quote_qty": "30000.000000000001",
+            "average_price": "15000",
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 20010,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:901|FILLED|2"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "client_order_id": "manual-close-0aa0bb1c-q1"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 20000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:manual-close-0aa0bb1c-q1|PENDING_NEW|20000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "client_order_id": "manual-close-0aa0bb1c-q1"
+          },
+          "venue_order_id": "901",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "2",
+          "cumulative_quote_qty": "30000.000000000001",
+          "average_price": "15000",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 20010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:901|FILLED|2"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "2",
+        "venue_order_id": "901",
+        "average_price": "15000"
+      }
+    },
+    {
+      "name": "an average exactly half way at the thirteenth place rounds to even, up",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "MARKET",
+        "client_order_id": "manual-close-0aa0bb1c-q2"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 21000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "MARKET",
+              "client_order_id": "manual-close-0aa0bb1c-q2"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 21000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:manual-close-0aa0bb1c-q2|PENDING_NEW|21000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 21010,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "902",
+            "executed_qty": "2",
+            "cumulative_quote_qty": "30000.000000000003",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "MARKET",
+              "client_order_id": "manual-close-0aa0bb1c-q2"
+            },
+            "venue_order_id": "902",
+            "from": "PENDING_NEW",
+            "to": "FILLED",
+            "executed_qty": "2",
+            "cumulative_quote_qty": "30000.000000000003",
+            "average_price": "15000.000000000002",
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 21010,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:902|FILLED|2"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "client_order_id": "manual-close-0aa0bb1c-q2"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 21000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:manual-close-0aa0bb1c-q2|PENDING_NEW|21000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "MARKET",
+            "client_order_id": "manual-close-0aa0bb1c-q2"
+          },
+          "venue_order_id": "902",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "2",
+          "cumulative_quote_qty": "30000.000000000003",
+          "average_price": "15000.000000000002",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 21010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:902|FILLED|2"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "2",
+        "venue_order_id": "902",
+        "average_price": "15000.000000000002"
+      }
+    },
+    {
+      "name": "a refused buy is rejected once, with the exchange's reason word for word",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-2"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 30000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-2"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 30000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-2|PENDING_NEW|30000"
+          }
+        },
+        {
+          "do": "rejection",
+          "recorded_at_ms": 30020,
+          "rejection": {
+            "kind": "insufficient_balance",
+            "code": -2010,
+            "reason": "Account has insufficient balance for requested action."
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-2"
+            },
+            "venue_order_id": null,
+            "from": "PENDING_NEW",
+            "to": "REJECTED",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": {
+              "kind": "insufficient_balance",
+              "code": -2010,
+              "reason": "Account has insufficient balance for requested action."
+            },
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 30020,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-2|REJECTED|30020"
+          }
+        },
+        {
+          "do": "rejection",
+          "recorded_at_ms": 30030,
+          "rejection": {
+            "kind": "insufficient_balance",
+            "code": -2010,
+            "reason": "Account has insufficient balance for requested action."
+          },
+          "row": null
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-2"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 30000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-2|PENDING_NEW|30000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-2"
+          },
+          "venue_order_id": null,
+          "from": "PENDING_NEW",
+          "to": "REJECTED",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": {
+            "kind": "insufficient_balance",
+            "code": -2010,
+            "reason": "Account has insufficient balance for requested action."
+          },
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 30020,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-2|REJECTED|30020"
+        }
+      ],
+      "final": {
+        "status": "REJECTED",
+        "executed_qty": "0",
+        "venue_order_id": null,
+        "average_price": null
+      }
+    },
+    {
+      "name": "a refusal without the exchange's code is rejected with its reason alone",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-3"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 31000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-3"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 31000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-3|PENDING_NEW|31000"
+          }
+        },
+        {
+          "do": "rejection",
+          "recorded_at_ms": 31005,
+          "rejection": {
+            "kind": "invalid_request",
+            "code": null,
+            "reason": "this exchange takes no FOK limit order"
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-3"
+            },
+            "venue_order_id": null,
+            "from": "PENDING_NEW",
+            "to": "REJECTED",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": {
+              "kind": "invalid_request",
+              "code": null,
+              "reason": "this exchange takes no FOK limit order"
+            },
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 31005,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-3|REJECTED|31005"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-3"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 31000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-3|PENDING_NEW|31000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-3"
+          },
+          "venue_order_id": null,
+          "from": "PENDING_NEW",
+          "to": "REJECTED",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": {
+            "kind": "invalid_request",
+            "code": null,
+            "reason": "this exchange takes no FOK limit order"
+          },
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 31005,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-3|REJECTED|31005"
+        }
+      ],
+      "final": {
+        "status": "REJECTED",
+        "executed_qty": "0",
+        "venue_order_id": null,
+        "average_price": null
+      }
+    },
+    {
+      "name": "an immediate-or-cancel buy that fills in part expires with its fills",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-4"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 40000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-4"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 40000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-4|PENDING_NEW|40000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 40010,
+          "report": {
+            "status": "EXPIRED",
+            "venue_order_id": "5001",
+            "executed_qty": "0.00200000",
+            "cumulative_quote_qty": "60.00000000",
+            "venue_time_ms": 40005
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-4"
+            },
+            "venue_order_id": "5001",
+            "from": "PENDING_NEW",
+            "to": "EXPIRED",
+            "executed_qty": "0.00200000",
+            "cumulative_quote_qty": "60.00000000",
+            "average_price": "30000",
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": 40005,
+            "recorded_at_ms": 40010,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:5001|EXPIRED|0.002"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-4"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 40000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-4|PENDING_NEW|40000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-4"
+          },
+          "venue_order_id": "5001",
+          "from": "PENDING_NEW",
+          "to": "EXPIRED",
+          "executed_qty": "0.00200000",
+          "cumulative_quote_qty": "60.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": 40005,
+          "recorded_at_ms": 40010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:5001|EXPIRED|0.002"
+        }
+      ],
+      "final": {
+        "status": "EXPIRED",
+        "executed_qty": "0.00200000",
+        "venue_order_id": "5001",
+        "average_price": "30000"
+      }
+    },
+    {
+      "name": "a fill-or-kill buy that fills nothing expires with nothing executed and no price",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-5"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 41000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-5"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 41000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-5|PENDING_NEW|41000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 41010,
+          "report": {
+            "status": "EXPIRED",
+            "venue_order_id": "5002",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-5"
+            },
+            "venue_order_id": "5002",
+            "from": "PENDING_NEW",
+            "to": "EXPIRED",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "average_price": null,
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 41010,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:5002|EXPIRED|0"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-5"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 41000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-5|PENDING_NEW|41000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-5"
+          },
+          "venue_order_id": "5002",
+          "from": "PENDING_NEW",
+          "to": "EXPIRED",
+          "executed_qty": "0.00000000",
+          "cumulative_quote_qty": "0.00000000",
+          "average_price": null,
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 41010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:5002|EXPIRED|0"
+        }
+      ],
+      "final": {
+        "status": "EXPIRED",
+        "executed_qty": "0.00000000",
+        "venue_order_id": "5002",
+        "average_price": null
+      }
+    },
+    {
+      "name": "an order whose request went unanswered moves from pending new as a lookup finds it",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": "run-a",
+        "symbol": "BTCUSDT",
+        "side": "SELL",
+        "order_type": "MARKET",
+        "client_order_id": "qf-exit-1a2b3c4d-lmn1"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 50000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": "run-a",
+              "symbol": "BTCUSDT",
+              "side": "SELL",
+              "order_type": "MARKET",
+              "client_order_id": "qf-exit-1a2b3c4d-lmn1"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 50000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-exit-1a2b3c4d-lmn1|PENDING_NEW|50000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 80000,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "6001",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "301.23456789",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": "run-a",
+              "symbol": "BTCUSDT",
+              "side": "SELL",
+              "order_type": "MARKET",
+              "client_order_id": "qf-exit-1a2b3c4d-lmn1"
+            },
+            "venue_order_id": "6001",
+            "from": "PENDING_NEW",
+            "to": "FILLED",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "301.23456789",
+            "average_price": "30123.456789",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 80000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:6001|FILLED|0.01"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": "run-a",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "order_type": "MARKET",
+            "client_order_id": "qf-exit-1a2b3c4d-lmn1"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 50000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-exit-1a2b3c4d-lmn1|PENDING_NEW|50000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": "run-a",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "order_type": "MARKET",
+            "client_order_id": "qf-exit-1a2b3c4d-lmn1"
+          },
+          "venue_order_id": "6001",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "0.01000000",
+          "cumulative_quote_qty": "301.23456789",
+          "average_price": "30123.456789",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 80000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:6001|FILLED|0.01"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "0.01000000",
+        "venue_order_id": "6001",
+        "average_price": "30123.456789"
+      }
+    },
+    {
+      "name": "an order met first in a lookup starts its journal there",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "web-1700000000000"
+      },
+      "steps": [
+        {
+          "do": "sighted"
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 60000,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "7001",
+            "executed_qty": "0.00100000",
+            "cumulative_quote_qty": "30.00000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "web-1700000000000"
+            },
+            "venue_order_id": "7001",
+            "from": null,
+            "to": "PARTIALLY_FILLED",
+            "executed_qty": "0.00100000",
+            "cumulative_quote_qty": "30.00000000",
+            "average_price": "30000",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 60000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:7001|PARTIALLY_FILLED|0.001"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 61000,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "7001",
+            "executed_qty": "0.00500000",
+            "cumulative_quote_qty": "150.50000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "web-1700000000000"
+            },
+            "venue_order_id": "7001",
+            "from": "PARTIALLY_FILLED",
+            "to": "FILLED",
+            "executed_qty": "0.00500000",
+            "cumulative_quote_qty": "150.50000000",
+            "average_price": "30100",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 61000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:7001|FILLED|0.005"
+          }
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "web-1700000000000"
+          },
+          "venue_order_id": "7001",
+          "from": null,
+          "to": "PARTIALLY_FILLED",
+          "executed_qty": "0.00100000",
+          "cumulative_quote_qty": "30.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 60000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:7001|PARTIALLY_FILLED|0.001"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "web-1700000000000"
+          },
+          "venue_order_id": "7001",
+          "from": "PARTIALLY_FILLED",
+          "to": "FILLED",
+          "executed_qty": "0.00500000",
+          "cumulative_quote_qty": "150.50000000",
+          "average_price": "30100",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 61000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:7001|FILLED|0.005"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "0.00500000",
+        "venue_order_id": "7001",
+        "average_price": "30100"
+      }
+    },
+    {
+      "name": "polls that arrive out of order never move an order back",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-6"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 70000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-6"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 70000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-6|PENDING_NEW|70000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 70010,
+          "report": {
+            "status": "NEW",
+            "venue_order_id": "8001",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-6"
+            },
+            "venue_order_id": "8001",
+            "from": "PENDING_NEW",
+            "to": "NEW",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "average_price": null,
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 70010,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:8001|NEW|0"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 71000,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "8001",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "300.00000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-6"
+            },
+            "venue_order_id": "8001",
+            "from": "NEW",
+            "to": "FILLED",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "300.00000000",
+            "average_price": "30000",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 71000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:8001|FILLED|0.01"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 71010,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "8001",
+            "executed_qty": "0.00400000",
+            "cumulative_quote_qty": "120.00000000",
+            "venue_time_ms": null
+          },
+          "row": null
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 71020,
+          "report": {
+            "status": "NEW",
+            "venue_order_id": "8001",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": null
+          },
+          "row": null
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-6"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 70000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-6|PENDING_NEW|70000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-6"
+          },
+          "venue_order_id": "8001",
+          "from": "PENDING_NEW",
+          "to": "NEW",
+          "executed_qty": "0.00000000",
+          "cumulative_quote_qty": "0.00000000",
+          "average_price": null,
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 70010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:8001|NEW|0"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-6"
+          },
+          "venue_order_id": "8001",
+          "from": "NEW",
+          "to": "FILLED",
+          "executed_qty": "0.01000000",
+          "cumulative_quote_qty": "300.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 71000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:8001|FILLED|0.01"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "0.01000000",
+        "venue_order_id": "8001",
+        "average_price": "30000"
+      }
+    },
+    {
+      "name": "reports the machine has no move for are refused and change nothing",
+      "subject": {
+        "exchange": "binance_spot",
+        "environment": "testnet",
+        "account": {
+          "kind": "key_fingerprint",
+          "id": "5f2b8c0a9d1e3f47"
+        },
+        "run_id": null,
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "order_type": "LIMIT",
+        "client_order_id": "qf-place-3k9x0b1c-7"
+      },
+      "steps": [
+        {
+          "do": "request",
+          "recorded_at_ms": 90000,
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-7"
+            },
+            "venue_order_id": null,
+            "from": null,
+            "to": "PENDING_NEW",
+            "executed_qty": "0",
+            "cumulative_quote_qty": null,
+            "average_price": null,
+            "rejection": null,
+            "source": "request",
+            "venue_time_ms": null,
+            "recorded_at_ms": 90000,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-7|PENDING_NEW|90000"
+          }
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 90010,
+          "report": {
+            "status": "NEW",
+            "venue_order_id": "9001",
+            "executed_qty": "0.00100000",
+            "cumulative_quote_qty": "30.00000000",
+            "venue_time_ms": null
+          },
+          "refused": "an order with fills is partially filled or final"
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 90020,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "9001",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": null
+          },
+          "refused": "with nothing executed"
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 90030,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "9001",
+            "executed_qty": null,
+            "cumulative_quote_qty": null,
+            "venue_time_ms": null
+          },
+          "refused": "without saying how much of it executed"
+        },
+        {
+          "do": "report",
+          "source": "answer",
+          "recorded_at_ms": 90040,
+          "report": {
+            "status": "NEW",
+            "venue_order_id": "9001",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-7"
+            },
+            "venue_order_id": "9001",
+            "from": "PENDING_NEW",
+            "to": "NEW",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": "0.00000000",
+            "average_price": null,
+            "rejection": null,
+            "source": "answer",
+            "venue_time_ms": null,
+            "recorded_at_ms": 90040,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:9001|NEW|0"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 90050,
+          "report": {
+            "status": "PARTIALLY_FILLED",
+            "venue_order_id": "9002",
+            "executed_qty": "0.00100000",
+            "cumulative_quote_qty": "30.00000000",
+            "venue_time_ms": null
+          },
+          "refused": "of venue order"
+        },
+        {
+          "do": "rejection",
+          "recorded_at_ms": 90060,
+          "rejection": {
+            "kind": "rejected",
+            "code": -2010,
+            "reason": "late"
+          },
+          "refused": "no refusal can follow"
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 90070,
+          "report": {
+            "status": "REJECTED",
+            "venue_order_id": "9001",
+            "executed_qty": "0.00000000",
+            "cumulative_quote_qty": null,
+            "venue_time_ms": null
+          },
+          "refused": "which never moves to"
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 90080,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "9001",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "300.00000000",
+            "venue_time_ms": null
+          },
+          "row": {
+            "subject": {
+              "exchange": "binance_spot",
+              "environment": "testnet",
+              "account": {
+                "kind": "key_fingerprint",
+                "id": "5f2b8c0a9d1e3f47"
+              },
+              "run_id": null,
+              "symbol": "BTCUSDT",
+              "side": "BUY",
+              "order_type": "LIMIT",
+              "client_order_id": "qf-place-3k9x0b1c-7"
+            },
+            "venue_order_id": "9001",
+            "from": "NEW",
+            "to": "FILLED",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "300.00000000",
+            "average_price": "30000",
+            "rejection": null,
+            "source": "query",
+            "venue_time_ms": null,
+            "recorded_at_ms": 90080,
+            "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:9001|FILLED|0.01"
+          }
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 90090,
+          "report": {
+            "status": "CANCELED",
+            "venue_order_id": "9001",
+            "executed_qty": "0.01000000",
+            "cumulative_quote_qty": "300.00000000",
+            "venue_time_ms": null
+          },
+          "refused": "a final order moves no more"
+        },
+        {
+          "do": "report",
+          "source": "query",
+          "recorded_at_ms": 90100,
+          "report": {
+            "status": "FILLED",
+            "venue_order_id": "9001",
+            "executed_qty": "0.02000000",
+            "cumulative_quote_qty": "600.00000000",
+            "venue_time_ms": null
+          },
+          "refused": "a final order moves no more"
+        }
+      ],
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-7"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 90000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-7|PENDING_NEW|90000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-7"
+          },
+          "venue_order_id": "9001",
+          "from": "PENDING_NEW",
+          "to": "NEW",
+          "executed_qty": "0.00000000",
+          "cumulative_quote_qty": "0.00000000",
+          "average_price": null,
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 90040,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:9001|NEW|0"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-7"
+          },
+          "venue_order_id": "9001",
+          "from": "NEW",
+          "to": "FILLED",
+          "executed_qty": "0.01000000",
+          "cumulative_quote_qty": "300.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 90080,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:9001|FILLED|0.01"
+        }
+      ],
+      "final": {
+        "status": "FILLED",
+        "executed_qty": "0.01000000",
+        "venue_order_id": "9001",
+        "average_price": "30000"
+      }
+    }
+  ],
+  "resumptions": [
+    {
+      "name": "a report of an order's venue ID resumes its rows after the request it answered",
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 1000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-1|PENDING_NEW|1000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "PENDING_NEW",
+          "to": "NEW",
+          "executed_qty": "0.00000000",
+          "cumulative_quote_qty": "0.00000000",
+          "average_price": null,
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": 1090,
+          "recorded_at_ms": 1100,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|NEW|0"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "NEW",
+          "to": "PARTIALLY_FILLED",
+          "executed_qty": "0.00400000",
+          "cumulative_quote_qty": "120.00172000",
+          "average_price": "30000.43",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 2000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|PARTIALLY_FILLED|0.004"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "PARTIALLY_FILLED",
+          "to": "PARTIALLY_FILLED",
+          "executed_qty": "0.00700000",
+          "cumulative_quote_qty": "210.00517000",
+          "average_price": "30000.738571428571",
+          "rejection": null,
+          "source": "query",
+          "venue_time_ms": null,
+          "recorded_at_ms": 3000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|PARTIALLY_FILLED|0.007"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-1"
+          },
+          "venue_order_id": "4242",
+          "from": "PARTIALLY_FILLED",
+          "to": "CANCELED",
+          "executed_qty": "0.00700000",
+          "cumulative_quote_qty": "210.00517000",
+          "average_price": "30000.738571428571",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": 3990,
+          "recorded_at_ms": 4000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:4242|CANCELED|0.007"
+        }
+      ],
+      "venue_order_id": "4242",
+      "resumed": {
+        "status": "CANCELED",
+        "executed_qty": "0.00700000",
+        "venue_order_id": "4242",
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "a report no row has the venue ID of answers the request still pending",
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 100000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|100000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": "PENDING_NEW",
+          "to": "REJECTED",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": {
+            "kind": "rule_violation",
+            "code": -1013,
+            "reason": "Filter failure: NOTIONAL"
+          },
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 100010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|REJECTED|100010"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 101000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|101000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": "1100",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "0.01000000",
+          "cumulative_quote_qty": "300.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 101010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:1100|FILLED|0.01"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 102000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|102000"
+        }
+      ],
+      "venue_order_id": "1200",
+      "resumed": {
+        "status": "PENDING_NEW",
+        "executed_qty": "0",
+        "venue_order_id": null,
+        "rows": [
+          4
+        ]
+      }
+    },
+    {
+      "name": "a report of an earlier order of the same client ID resumes that order alone",
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 100000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|100000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": "PENDING_NEW",
+          "to": "REJECTED",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": {
+            "kind": "rule_violation",
+            "code": -1013,
+            "reason": "Filter failure: NOTIONAL"
+          },
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 100010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|REJECTED|100010"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 101000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|101000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": "1100",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "0.01000000",
+          "cumulative_quote_qty": "300.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 101010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:1100|FILLED|0.01"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 102000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|102000"
+        }
+      ],
+      "venue_order_id": "1100",
+      "resumed": {
+        "status": "FILLED",
+        "executed_qty": "0.01000000",
+        "venue_order_id": "1100",
+        "rows": [
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "a report no row answers starts a journal of its own",
+      "rows": [
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 100000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|100000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": "PENDING_NEW",
+          "to": "REJECTED",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": {
+            "kind": "rule_violation",
+            "code": -1013,
+            "reason": "Filter failure: NOTIONAL"
+          },
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 100010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|REJECTED|100010"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": null,
+          "from": null,
+          "to": "PENDING_NEW",
+          "executed_qty": "0",
+          "cumulative_quote_qty": null,
+          "average_price": null,
+          "rejection": null,
+          "source": "request",
+          "venue_time_ms": null,
+          "recorded_at_ms": 101000,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|client:qf-place-3k9x0b1c-9|PENDING_NEW|101000"
+        },
+        {
+          "subject": {
+            "exchange": "binance_spot",
+            "environment": "testnet",
+            "account": {
+              "kind": "key_fingerprint",
+              "id": "5f2b8c0a9d1e3f47"
+            },
+            "run_id": null,
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "order_type": "LIMIT",
+            "client_order_id": "qf-place-3k9x0b1c-9"
+          },
+          "venue_order_id": "1100",
+          "from": "PENDING_NEW",
+          "to": "FILLED",
+          "executed_qty": "0.01000000",
+          "cumulative_quote_qty": "300.00000000",
+          "average_price": "30000",
+          "rejection": null,
+          "source": "answer",
+          "venue_time_ms": null,
+          "recorded_at_ms": 101010,
+          "key": "binance_spot|testnet|key:5f2b8c0a9d1e3f47|BTCUSDT|order:1100|FILLED|0.01"
+        }
+      ],
+      "venue_order_id": "1300",
+      "resumed": null
+    },
+    {
+      "name": "a report on a client ID the journal holds nothing of starts a journal of its own",
+      "rows": [],
+      "venue_order_id": "1400",
+      "resumed": null
+    }
+  ]
+}
