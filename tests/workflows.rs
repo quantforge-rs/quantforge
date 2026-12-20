@@ -296,17 +296,24 @@ fn quoted_github_image(operand: &str) -> bool {
         .is_some_and(github_image)
 }
 
-/// Whether the job's matrix gives `key` one of GitHub's images at least, and
-/// nothing else: the job's `strategy` writes each value out, and takes no
-/// part of the matrix from an expression, an alias, an anchor, a tag, an
-/// explicit key or a flow collection, which could give another. A matrix in
-/// which the reader finds no value of `key`, or no matrix, fails, as one it
-/// cannot read would.
-fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
-    let valid_key = !key.is_empty()
+/// Whether a key is spelled in ASCII letters, digits, `_` and `-` alone, so
+/// that the reader compares it as GitHub does. A quoted key may hold an
+/// escape, as `"os"` does, which YAML reads as `os`, and a letter
+/// outside ASCII may match another under a comparison that ignores case.
+fn plain_key(key: &str) -> bool {
+    !key.is_empty()
         && key
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// Whether the job's matrix gives `key` one of GitHub's images at least, and
+/// nothing else: the job's `strategy` writes each value out, spells each key
+/// plainly, quoted or not, and takes no part of the matrix from an
+/// expression, an alias, an anchor, a tag, an explicit key or a flow
+/// collection, which could give another. A matrix in which the reader finds
+/// no value of `key`, or no matrix, fails, as one it cannot read would.
+fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
     let Some((_, line, strategy)) = entries(job)
         .into_iter()
         .find(|(name, _, _)| *name == "strategy")
@@ -318,14 +325,15 @@ fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
             let item = item(line);
             !item.starts_with(['{', '[', '*', '&', '!', '?', '<'])
                 && key_of(item).is_none_or(|(name, head)| {
-                    !matches!(name, "matrix" | "include") || head.trim().is_empty()
+                    plain_key(name)
+                        && (!matches!(name, "matrix" | "include") || head.trim().is_empty())
                 })
         });
     let mut images = key_values(&strategy, key)
         .into_iter()
         .flat_map(labels)
         .peekable();
-    valid_key && written_out && images.peek().is_some() && images.all(github_image)
+    written_out && images.peek().is_some() && images.all(github_image)
 }
 
 /// Whether a job's `runs-on` sends a fork's pull request to GitHub's
@@ -937,6 +945,32 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             fork_routing,
             vec![unsent("checks")],
         ),
+        // a key with an escape, which YAML reads as `os`, guarded or not, or
+        // with a letter outside ASCII, is one the reader cannot compare
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        os: [ubuntu-latest]\n        include:\n          - \"\\u006fs\": self-hosted\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            KEPT.replace(
+                "          - os: ubuntu-latest\n",
+                "          - \"\\u006fs\": self-hosted\n",
+            ),
+            fork_routing,
+            vec![unsent("matrix")],
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        os: [ubuntu-latest]\n        include:\n          - oſ: self-hosted\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
         // a matrix that gives its variable no value the reader can find
         (
             KEPT.replace(
@@ -971,13 +1005,21 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
                 "job `build` can run on a runner other than GitHub's, but the check cannot read the workflow's `on`",
             ]),
         ),
-        // GitHub's images written in each of those ways keep the policy, and
-        // so does an `include` entry without an `os`: a fork's leg without
-        // one takes `'ubuntu-latest'`
+        // GitHub's images written in each of those ways keep the policy, a
+        // plain key in quotes among them, and so does an `include` entry
+        // without an `os`: a fork's leg without one takes `'ubuntu-latest'`
         (
             KEPT.replace(
                 "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
                 "        OS:\t[ubuntu-latest, windows-11-arm, xcode-27]\n",
+            ),
+            fork_routing,
+            vec![],
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        'os': [ubuntu-latest, macos-latest]\n        include:\n          - \"os\": windows-latest\n",
             ),
             fork_routing,
             vec![],

@@ -141,20 +141,21 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   fork gets only as one of GitHub's images in quotes, or in that matrix
   form. It reads a matrix only where the job's `strategy` writes out an
   `os` at least, under that name in any case, as GitHub reads a matrix's
-  variables, and takes no part of it from an expression. Any other
-  `runs-on` fails it: a RunsOn label in any of its forms (`runs-on=…`,
-  `runs-on/…` or a bare `runs-on`), a label from a variable, one that only
-  looks like GitHub's (`ubuntu-custom`), or any other runner's. So does a
-  job that calls a workflow of another repository, whose runners the test
-  cannot read. On any other event, `pull_request_review` and
-  `pull_request_review_comment` among them, which run a fork's code too,
-  the condition catches nothing, so every job runs on one of GitHub's
-  images, and none calls another workflow. The test reads the workflows
-  line by line and fails closed: an event it cannot read, such as an alias
-  (`on: *events`), counts as one that runs a fork's code, and `jobs`, or a
-  job, written on one line fails it. An image GitHub adds, or an event
-  found to run no fork's code, joins the test's list before a workflow
-  takes it.
+  variables, spells every key in ASCII letters, digits, `-` and `_`,
+  quoted or not, with no escape such as `"\u006fs"`, and takes no part of
+  it from an expression. Any other `runs-on` fails it: a RunsOn label in any
+  of its forms (`runs-on=…`, `runs-on/…` or a bare `runs-on`), a label from
+  a variable, one that only looks like GitHub's (`ubuntu-custom`), or any
+  other runner's. So does a job that calls a workflow of another repository,
+  whose runners the test cannot read. On any other event,
+  `pull_request_review` and `pull_request_review_comment` among them, which
+  run a fork's code too, the condition catches nothing, so every job runs on
+  one of GitHub's images, and none calls another workflow. The test reads
+  the workflows line by line and fails closed: an event it cannot read, such
+  as an alias (`on: *events`), counts as one that runs a fork's code, and
+  `jobs`, or a job, written on one line fails it. An image GitHub adds, or
+  an event found to run no fork's code, joins the test's list before a
+  workflow takes it.
 - **A maintainer approves each run of an outside contributor's pull
   request**, after reading what it changes under `.github/`. A fork can
   rewrite a workflow in its own pull request, the check above included.
