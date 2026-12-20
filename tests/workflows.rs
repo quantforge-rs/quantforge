@@ -5,7 +5,10 @@
 //! request to GitHub's runners. And to its capacity ("Capacity"): every job
 //! states how long it may run, every RunsOn runner a job can take has two
 //! vCPUs of Linux, and the page's table states each job's `max-parallel`
-//! and `timeout-minutes` as its workflow sets them.
+//! and `timeout-minutes` as its workflow sets them. And to the checks branch
+//! protection requires, as the page lists them ("Required checks"): each is
+//! the name of one leg of the job the page names, in a workflow on
+//! `pull_request`, so that moving a job to another runner keeps its name.
 //!
 //! The workflows are read line by line, not parsed as YAML: the rules need
 //! only the top-level keys, the events `on` names and each job's block. The
@@ -15,7 +18,8 @@
 //! The third rule spares only a workflow whose every event it reads as one
 //! that runs no fork's code, and a job passes only where its `runs-on` shows
 //! that a fork gets one of GitHub's images: a RunsOn label in any of its
-//! forms, or a label from a variable, fails it.
+//! forms, or a label from a variable, fails it. A job whose legs' names it
+//! cannot work out reports none that a check is named.
 //! The crate is packaged without `.github/`, so there these tests skip.
 
 use std::path::Path;
@@ -2686,5 +2690,460 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         ),
     ] {
         assert_eq!(runner_sizes(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+}
+
+/// A check branch protection requires: its name, with the workflow and the
+/// job that report it, or `None` where no job reports it by that name, as
+/// code scanning and CodeRabbit do.
+type Required = (String, Option<(String, String)>);
+
+/// The checks branch protection requires, as the table of `docs/ci.md`
+/// ("Required checks") lists them. `None` in the packaged crate.
+fn required_checks() -> Option<Vec<Required>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !root.join(".github").exists() {
+        eprintln!("skipping: the packaged crate has no .github/");
+        return None;
+    }
+    let page = std::fs::read_to_string(root.join("docs").join("ci.md")).expect("docs/ci.md");
+    let table = page
+        .split_once("<!-- begin: required checks -->")
+        .and_then(|(_, rest)| rest.split_once("<!-- end: required checks -->"))
+        .map(|(table, _)| table)
+        .expect("the table of required checks");
+    let span = |cell: &str| {
+        cell.strip_prefix('`')
+            .and_then(|cell| cell.strip_suffix('`'))
+            .map(str::to_string)
+    };
+    let rows = table
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .skip(2)
+        .map(|row| {
+            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            let [check, workflow, job] = cells.as_slice() else {
+                panic!("a row of three cells, not {row}");
+            };
+            let check = span(check).expect("a check in a code span");
+            (check, span(workflow).zip(span(job)))
+        })
+        .collect();
+    Some(rows)
+}
+
+/// A leg of a job's matrix: the value it gives each of its variables.
+type Leg = Vec<(String, String)>;
+
+/// The pairs an `include` entry gives: those of its first line, after the
+/// `- `, and of the lines below it, each value without its pair of quotes.
+/// `None` where a line holds no key the reader can read.
+fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
+    std::iter::once(head)
+        .chain(below.iter().copied())
+        .map(|line| {
+            let (key, value) = key_of(item(line))?;
+            plain_key(key).then(|| (key.to_string(), unquote(value).to_string()))
+        })
+        .collect()
+}
+
+/// The legs of a job's matrix, as GitHub makes them, where the reader can
+/// tell. A `strategy` with no matrix makes one leg. A matrix of one
+/// variable makes a leg for each value it writes out, and each `include`
+/// entry is added to every one of those legs whose value of the variable it
+/// gives, or to all of them where it gives none, or makes a leg of its own
+/// where it gives a value none of them has. A matrix of `include` alone
+/// makes a leg of each entry. `None` for any other matrix: one written as an
+/// expression or on its key's line, with two variables or more, with an
+/// `exclude`, or giving its variable a value from an expression, which
+/// could make any number of legs.
+fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
+    let Some((_, line, matrix)) = entries(strategy)
+        .into_iter()
+        .find(|(key, _, _)| *key == "matrix")
+    else {
+        return Some(vec![Vec::new()]);
+    };
+    if !value(line).is_empty() {
+        return None;
+    }
+    let mut variable: Option<(String, Vec<&str>)> = None;
+    let mut include = Vec::new();
+    for (key, line, below) in entries(&matrix) {
+        if key == "include" {
+            if !value(line).is_empty() {
+                return None;
+            }
+            for (_, head, rest) in entries(&below) {
+                if !list_item(head) {
+                    return None;
+                }
+                include.push(include_pairs(head, &rest)?);
+            }
+        } else if variable.is_none() && key != "exclude" && plain_key(key) {
+            variable = Some((key.to_string(), value_labels(value(line), &below)?));
+        } else {
+            return None;
+        }
+    }
+    let mut legs: Vec<Leg> = variable
+        .iter()
+        .flat_map(|(key, values)| {
+            values
+                .iter()
+                .map(|value| vec![(key.clone(), value.to_string())])
+        })
+        .collect();
+    // an entry is added to the variable's own legs alone, never to a leg
+    // another entry made
+    let written = legs.len();
+    for entry in include {
+        let given = match &variable {
+            Some((key, _)) => entry
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, value)| value.clone()),
+            None => None,
+        };
+        let fits = |leg: &Leg| {
+            given
+                .as_ref()
+                .is_none_or(|given| leg.first().is_some_and(|(_, value)| value == given))
+        };
+        if !legs[..written].iter().any(fits) {
+            legs.push(entry);
+            continue;
+        }
+        for leg in legs[..written].iter_mut().filter(|leg| fits(leg)) {
+            for (name, value) in &entry {
+                match leg
+                    .iter_mut()
+                    .find(|(known, _)| known.eq_ignore_ascii_case(name))
+                {
+                    Some((_, known)) => known.clone_from(value),
+                    None => leg.push((name.clone(), value.clone())),
+                }
+            }
+        }
+    }
+    let from_expressions = legs.iter().flatten().any(|(name, value)| {
+        variable
+            .as_ref()
+            .is_some_and(|(key, _)| name.eq_ignore_ascii_case(key))
+            && value.contains("${{")
+    });
+    (!from_expressions).then_some(legs)
+}
+
+/// A job's `name` with each `${{ matrix.<key> }}` in it given the leg's
+/// value of `<key>`, or nothing where the leg gives none, as GitHub writes
+/// it. `None` where an expression the reader cannot read stays in it.
+fn leg_name(name: &str, leg: &Leg) -> Option<String> {
+    let mut named = String::new();
+    let mut rest = name;
+    while let Some(start) = rest.find("${{") {
+        let (before, expression) = rest.split_at(start);
+        let end = expression.find("}}")? + 2;
+        let key = expression[..end]
+            .strip_prefix("${{ matrix.")?
+            .strip_suffix(" }}")
+            .filter(|key| plain_key(key))?;
+        named.push_str(before);
+        if let Some((_, value)) = leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
+            named.push_str(value);
+        }
+        rest = &expression[end..];
+    }
+    named.push_str(rest);
+    Some(named)
+}
+
+/// The check each leg of each of a workflow's jobs reports, with its job:
+/// the job's `name` for each leg of its matrix ([`matrix_legs`],
+/// [`leg_name`]), or its id where it has neither. Where the reader cannot
+/// tell what a job's legs report, such as for a matrix's job with no
+/// `name`, whose legs GitHub names after their values, the job reports
+/// `<job> (…)`, which no check is named.
+fn check_names(text: &str) -> Vec<(String, String)> {
+    let (jobs, _) = jobs(text);
+    let mut names = Vec::new();
+    for (job, _, lines) in jobs {
+        let keys = entries(&lines);
+        let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
+        let strategy = key("strategy").map_or(&[][..], |(_, _, below)| below.as_slice());
+        let template =
+            key("name").map(|(_, line, below)| unquote(&scalar(line, below)).to_string());
+        let legs = match (&template, matrix_legs(strategy)) {
+            (Some(template), Some(legs)) => {
+                legs.iter().map(|leg| leg_name(template, leg)).collect()
+            }
+            (None, Some(legs)) if legs.iter().all(Vec::is_empty) => Some(vec![job.to_string()]),
+            _ => None,
+        };
+        let legs = legs.unwrap_or_else(|| vec![format!("{job} (…)")]);
+        names.extend(legs.into_iter().map(|name| (job.to_string(), name)));
+    }
+    names
+}
+
+/// The breaches of the required checks the page lists, for the workflows by
+/// file name: a check that no leg of the job the page names reports, that
+/// another leg reports as well, or whose workflow does not run on
+/// `pull_request`, where a merge waits for it.
+fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<String> {
+    let reported: Vec<(String, String)> = workflows
+        .iter()
+        .flat_map(|(file, text)| {
+            check_names(text)
+                .into_iter()
+                .map(move |(job, name)| (name, format!("job `{job}` of {file}")))
+        })
+        .collect();
+    let mut breaches = Vec::new();
+    for (check, reporter) in required {
+        let Some((file, job)) = reporter else {
+            continue;
+        };
+        let named = format!("job `{job}` of {file}");
+        let by: Vec<&str> = reported
+            .iter()
+            .filter(|(name, _)| name == check)
+            .map(|(_, by)| by.as_str())
+            .collect();
+        match by.as_slice() {
+            [] => breaches.push(format!(
+                "`{check}`: the page names {named}, and no leg reports it"
+            )),
+            [one] if *one == named => {}
+            [one] => breaches.push(format!(
+                "`{check}`: the page names {named}, and {one} reports it"
+            )),
+            many => breaches.push(format!(
+                "`{check}`: the page names {named}, and {} report it",
+                many.join(" and ")
+            )),
+        }
+        let text = workflows
+            .iter()
+            .find(|(name, _)| name == file)
+            .map(|(_, text)| text);
+        if !text
+            .and_then(|text| events(text))
+            .is_some_and(|events| events.contains(&"pull_request"))
+        {
+            breaches.push(format!("`{check}`: {file} does not run on `pull_request`"));
+        }
+    }
+    breaches
+}
+
+#[test]
+fn each_required_check_is_one_leg_of_the_job_the_page_names_in_a_workflow_on_pull_request() {
+    let (Some(workflows), Some(required)) = (workflows(), required_checks()) else {
+        return;
+    };
+    assert!(
+        required.iter().any(|(_, reporter)| reporter.is_some()),
+        "the page gives no required check a job: {required:?}"
+    );
+    let breaches = unreported(&workflows, &required);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+/// A workflow on `pull_request` whose jobs name their legs in each of the
+/// ways the reader reads.
+const NAMED: &str = r##"name: named
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        include:
+          # a runner beside an os, and an os of its own
+          - os: ubuntu-latest
+            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
+          - os: windows-latest
+    runs-on: ${{ matrix.runner || matrix.os }}
+  postgres:
+    name: postgres ${{ matrix.version }}
+    strategy:
+      matrix:
+        version: ["16", "18"]
+        include:
+          - image: postgres
+    runs-on: ubuntu-latest
+  fmt:
+    name: "fmt (${{ matrix.leg }}, ${{ matrix.runner }})"
+    strategy:
+      matrix:
+        include:
+          - leg: baseline
+            os: ubuntu-latest
+          - leg: pilot
+            os: ubuntu-latest
+            runner: 'runs-on=${{ github.run_id }}/runner=2cpu-linux-x64'
+    runs-on: ${{ matrix.runner || matrix.os }}
+  package:
+    runs-on: ubuntu-latest
+  storage:
+    strategy:
+      fail-fast: false
+    runs-on: ubuntu-latest
+"##;
+
+#[test]
+fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_and_the_reader_names_no_leg_it_cannot_tell()
+ {
+    let names = |text: &str| -> Vec<String> {
+        check_names(text)
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
+    };
+    assert_eq!(
+        names(NAMED),
+        [
+            "checks (ubuntu-latest)",
+            "checks (macos-latest)",
+            "checks (windows-latest)",
+            "postgres 16",
+            "postgres 18",
+            "fmt (baseline, )",
+            "fmt (pilot, runs-on=${{ github.run_id }}/runner=2cpu-linux-x64)",
+            "package",
+            "storage",
+        ]
+    );
+    // two entries that each give the variable a value it does not write out
+    // make two legs, under one name
+    let twice = NAMED.replace(
+        "          - os: windows-latest\n",
+        "          - os: windows-latest\n          - os: windows-latest\n            runner: windows-2025\n",
+    );
+    assert_eq!(
+        names(&twice)[..4],
+        [
+            "checks (ubuntu-latest)",
+            "checks (macos-latest)",
+            "checks (windows-latest)",
+            "checks (windows-latest)",
+        ]
+    );
+    // the reader cannot tell what these report: a matrix's job with no name,
+    // whose legs GitHub names after their values; a matrix of two variables,
+    // with an exclude, written as an expression, or whose variable or
+    // `include` is one; and a name with another expression in it
+    let include = "        include:\n          # a runner beside an os, and an os of its own\n          - os: ubuntu-latest\n            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64\n          - os: windows-latest\n";
+    for (from, to) in [
+        ("    name: checks (${{ matrix.os }})\n", String::new()),
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os: [ubuntu-latest, macos-latest]\n        version: [\"16\"]\n".to_string(),
+        ),
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os: [ubuntu-latest, macos-latest]\n        exclude:\n          - os: macos-latest\n"
+                .to_string(),
+        ),
+        (
+            "      matrix:\n        os: [ubuntu-latest, macos-latest]\n",
+            "      matrix: ${{ fromJSON(vars.MATRIX) }}\n".to_string(),
+        ),
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os: ${{ fromJSON(vars.OS) }}\n".to_string(),
+        ),
+        (include, "        include: ${{ fromJSON(vars.INCLUDE) }}\n".to_string()),
+        (
+            "    name: checks (${{ matrix.os }})\n",
+            "    name: checks (${{ matrix.os }}${{ github.run_id }})\n".to_string(),
+        ),
+    ] {
+        let mut workflow = NAMED.replacen(from, &to, 1);
+        if from.starts_with("      matrix:") {
+            workflow = workflow.replacen(include, "", 1);
+        }
+        assert_ne!(workflow, NAMED, "{from}");
+        let read = names(&workflow);
+        assert_eq!(read[0], "checks (…)", "{workflow}");
+        assert_eq!(read[1..], names(NAMED)[3..], "{workflow}");
+    }
+}
+
+#[test]
+fn a_required_check_no_leg_reports_two_legs_report_or_a_workflow_off_pull_requests_reports_is_a_breach()
+ {
+    let required: [Required; 2] = [
+        (
+            "checks (ubuntu-latest)".to_string(),
+            Some(("ci.yml".to_string(), "checks".to_string())),
+        ),
+        ("CodeRabbit".to_string(), None),
+    ];
+    let breaches = |workflows: &[(&str, String)]| {
+        let workflows: Vec<(String, String)> = workflows
+            .iter()
+            .map(|(name, text)| (name.to_string(), text.clone()))
+            .collect();
+        unreported(&workflows, &required)
+    };
+    let pilot = "name: pilot\n\non: workflow_dispatch\n\npermissions:\n  contents: read\n\njobs:\n  fmt:\n    name: checks (ubuntu-latest)\n    runs-on: ubuntu-latest\n";
+    let cases = vec![
+        (vec![("ci.yml", NAMED.to_string())], vec![]),
+        // the os the check is named after, moved
+        (
+            vec![(
+                "ci.yml",
+                NAMED.replace("os: [ubuntu-latest, macos-latest]", "os: [ubuntu-24.04, macos-latest]")
+                    .replace("          - os: ubuntu-latest\n", "          - os: ubuntu-24.04\n"),
+            )],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and no leg reports it"
+                    .to_string(),
+            ],
+        ),
+        // the job renamed
+        (
+            vec![("ci.yml", NAMED.replace("  checks:\n", "  check:\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `check` of ci.yml reports it"
+                    .to_string(),
+            ],
+        ),
+        // a pilot that takes the check's name
+        (
+            vec![("ci.yml", NAMED.to_string()), ("pilot.yml", pilot.to_string())],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml and job `fmt` of pilot.yml report it"
+                    .to_string(),
+            ],
+        ),
+        // the workflow off pull requests, or gone
+        (
+            vec![("ci.yml", NAMED.replace("  pull_request:\n", "  push:\n"))],
+            vec!["`checks (ubuntu-latest)`: ci.yml does not run on `pull_request`".to_string()],
+        ),
+        (
+            vec![("pilot.yml", pilot.to_string())],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `fmt` of pilot.yml reports it"
+                    .to_string(),
+                "`checks (ubuntu-latest)`: ci.yml does not run on `pull_request`".to_string(),
+            ],
+        ),
+    ];
+    for (workflows, expected) in cases {
+        assert_eq!(breaches(&workflows), expected, "{workflows:?}");
     }
 }
