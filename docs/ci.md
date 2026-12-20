@@ -111,11 +111,17 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
 
 - **No workflow runs on `pull_request_target` or `workflow_run`.** Both run
   with the repository's secrets and a token that can write, on behalf of a
-  fork's pull request. On `pull_request`, a fork's run gets neither.
+  fork's pull request. On `pull_request`, a fork's run gets neither. The
+  test finds either name anywhere outside a comment, and fails a workflow
+  whose `on` names an event it cannot read, which could be one of them: an
+  event spelled other than in lowercase letters, digits and `_`, such as
+  one with an escape (`"workflow\u005frun"`), or an alias.
 - **The token only reads, unless a job asks for more.** Each workflow sets
   `permissions: contents: read` at the top. A job that needs more asks for
-  it in its own block: `analyze` and `scan` ask for `security-events: write`
-  to upload what they found.
+  it in its own block, scope by scope: `analyze` and `scan` ask for
+  `security-events: write` to upload what they found. No job sets
+  `write-all`, or any one-word grant but `read-all` or `{}`, and the test
+  fails a workflow whose jobs it cannot read.
 - **A fork's pull request runs on GitHub's runners.** A workflow on `push`,
   `schedule` or `workflow_dispatch` alone runs no fork's code, and may take
   any runner. In any other workflow, every job runs on one of the images

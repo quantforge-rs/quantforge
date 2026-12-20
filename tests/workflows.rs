@@ -6,11 +6,12 @@
 //!
 //! The workflows are read line by line, not parsed as YAML: the rules need
 //! only the top-level keys, the events `on` names and each job's block. The
-//! reader fails closed. The third rule spares only a workflow whose every
-//! event it reads as one that runs no fork's code, and a job passes only
-//! where its `runs-on` shows that a fork gets one of GitHub's images: a
-//! RunsOn label in any of its forms, a label from a variable, and a job or
-//! an event the reader cannot read fail it.
+//! reader fails closed: an event or a job it cannot read, such as one
+//! spelled with an escape that YAML would decode, fails each rule that
+//! needs it. The third rule spares only a workflow whose every event it
+//! reads as one that runs no fork's code, and a job passes only where its
+//! `runs-on` shows that a fork gets one of GitHub's images: a RunsOn label
+//! in any of its forms, or a label from a variable, fails it.
 //! The crate is packaged without `.github/`, so there these tests skip.
 
 use std::path::Path;
@@ -415,18 +416,65 @@ fn fork_breach(job: &[&str], uncaught: Option<&str>) -> Option<String> {
     Some(breach)
 }
 
+/// Whether an event's name is spelled as GitHub spells one: lowercase ASCII
+/// letters, digits and `_`. A name with an escape, as `"workflow_run"`,
+/// which YAML reads as `workflow_run`, in another case, or an alias, is not.
+fn plain_event(event: &str) -> bool {
+    !event.is_empty()
+        && event
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The workflow's jobs that the reader can read, as entries, and why it
+/// cannot read the others: `jobs`, or a job, written on one line, or no
+/// `jobs` at all.
+fn jobs<'a>(top: &[Entry<'a>]) -> (Vec<Entry<'a>>, Vec<String>) {
+    let Some((_, line, jobs)) = top.iter().find(|(name, _, _)| *name == "jobs") else {
+        return (
+            Vec::new(),
+            vec!["has no `jobs` the check can read".to_string()],
+        );
+    };
+    if !value(line).is_empty() {
+        let breach = "writes its `jobs` on one line, which the check cannot read";
+        return (Vec::new(), vec![breach.to_string()]);
+    }
+    let (readable, one_line): (Vec<_>, Vec<_>) = entries(jobs)
+        .into_iter()
+        .partition(|(_, line, _)| value(line).is_empty());
+    let breaches = one_line
+        .into_iter()
+        .map(|(job, _, _)| {
+            format!("job `{job}` is written on one line, which the check cannot read")
+        })
+        .collect();
+    (readable, breaches)
+}
+
 /// The workflow's breaches of the first rule: the privileged triggers it
-/// names, even in an expression.
+/// names, even in an expression, and an event in its `on` that the reader
+/// cannot read, which could be one of them.
 fn privileged_triggers(text: &str) -> Vec<String> {
-    PRIVILEGED_TRIGGERS
+    let mut breaches: Vec<String> = PRIVILEGED_TRIGGERS
         .iter()
         .filter(|trigger| text.lines().map(code).any(|line| names(line, trigger)))
         .map(|trigger| format!("names `{trigger}`"))
-        .collect()
+        .collect();
+    match events(&top_level(text)) {
+        None => breaches.push("has no `on` the check can read".to_string()),
+        Some(events) => breaches.extend(
+            events
+                .into_iter()
+                .filter(|event| !plain_event(event))
+                .map(|event| format!("names an event the check cannot read: `{event}`")),
+        ),
+    }
+    breaches
 }
 
 /// The workflow's breaches of the second rule: a token that may write unless
-/// a job asks for more.
+/// a job asks for more, scope by scope, and jobs the reader cannot read.
 fn token_grants(text: &str) -> Vec<String> {
     let top = top_level(text);
     let mut breaches = Vec::new();
@@ -445,6 +493,17 @@ fn token_grants(text: &str) -> Vec<String> {
             "{}" | "read-all" => {}
             other => breaches.push(format!("sets `permissions: {other}` at the top")),
         },
+    }
+    let (jobs, unreadable) = jobs(&top);
+    breaches.extend(unreadable);
+    for (job, _, lines) in jobs {
+        let keys = entries(&lines);
+        if let Some((_, line, _)) = keys.iter().find(|(key, _, _)| *key == "permissions") {
+            match value(line) {
+                "" | "{}" | "read-all" => {}
+                other => breaches.push(format!("job `{job}` sets `permissions: {other}`")),
+            }
+        }
     }
     if text.lines().map(code).any(|line| names(line, "write-all")) {
         breaches.push("grants `write-all`".to_string());
@@ -475,23 +534,11 @@ fn fork_routing(text: &str) -> Vec<String> {
                 format!("the workflow runs on `{event}`, which the fork check does not cover")
             }),
     };
-    let Some((_, line, jobs)) = top.iter().find(|(name, _, _)| *name == "jobs") else {
-        return vec!["has no `jobs` the check can read".to_string()];
-    };
-    if !value(line).is_empty() {
-        return vec!["writes its `jobs` on one line, which the check cannot read".to_string()];
-    }
-    entries(jobs)
-        .into_iter()
-        .filter_map(|(job, line, lines)| {
-            let breach = if value(line).is_empty() {
-                fork_breach(&lines, uncaught.as_deref())?
-            } else {
-                "is written on one line, which the check cannot read".to_string()
-            };
-            Some(format!("job `{job}` {breach}"))
-        })
-        .collect()
+    let (jobs, mut breaches) = jobs(&top);
+    breaches.extend(jobs.into_iter().filter_map(|(job, _, lines)| {
+        fork_breach(&lines, uncaught.as_deref()).map(|breach| format!("job `{job}` {breach}"))
+    }));
+    breaches
 }
 
 /// A rule: a workflow's text in, its breaches out.
@@ -612,6 +659,38 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             privileged_triggers,
             says(&["names `workflow_run`"]),
         ),
+        // an event the reader cannot read could be one of them: one with an
+        // escape, as a scalar or a key, in another case, or from an alias,
+        // and an `on` the reader cannot find
+        (
+            format!("{header}on: \"pull\\u005frequest\\u005ftarget\"\n{unguarded}"),
+            privileged_triggers,
+            says(&["names an event the check cannot read: `pull\\u005frequest\\u005ftarget`"]),
+        ),
+        (
+            format!("{header}on:\n  \"workflow\\u005frun\":\n    workflows: [ci]\n{unguarded}"),
+            privileged_triggers,
+            says(&["names an event the check cannot read: `workflow\\u005frun`"]),
+        ),
+        (
+            format!("{header}on: [push, PULL_REQUEST_TARGET]\n{unguarded}"),
+            privileged_triggers,
+            says(&["names an event the check cannot read: `PULL_REQUEST_TARGET`"]),
+        ),
+        (
+            format!(
+                "name: &trigger \"workflow\\u005frun\"\n\npermissions:\n  contents: read\n\non: *trigger\n{unguarded}"
+            ),
+            privileged_triggers,
+            says(&["names an event the check cannot read: `*trigger`"]),
+        ),
+        (
+            format!(
+                "name: &trigger on\n\npermissions:\n  contents: read\n\n*trigger : push\n{unguarded}"
+            ),
+            privileged_triggers,
+            says(&["has no `on` the check can read"]),
+        ),
         (
             format!("name: breach\non: push\n{unguarded}"),
             token_grants,
@@ -632,12 +711,29 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
                 "grants `write-all`",
             ]),
         ),
+        // a job asks for more scope by scope: a one-word grant but
+        // `read-all` or `{}` fails, `write-all` spelled with an escape too,
+        // and so do jobs the reader cannot read
         (
             format!(
                 "{header}on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions: write-all\n"
             ),
             token_grants,
-            says(&["grants `write-all`"]),
+            says(&["job `build` sets `permissions: write-all`", "grants `write-all`"]),
+        ),
+        (
+            format!(
+                "{header}on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions: \"write\\u002dall\"\n  lint:\n    runs-on: ubuntu-latest\n    permissions: read-all\n"
+            ),
+            token_grants,
+            says(&["job `build` sets `permissions: \"write\\u002dall\"`"]),
+        ),
+        (
+            format!(
+                "{header}on: push\njobs: {{build: {{runs-on: ubuntu-latest, permissions: \"write\\u002dall\"}}}}\n"
+            ),
+            token_grants,
+            says(&["writes its `jobs` on one line, which the check cannot read"]),
         ),
         // `on` in each of YAML's forms, the event quoted or not
         (
