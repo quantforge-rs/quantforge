@@ -119,9 +119,13 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
 - **The token only reads, unless a job asks for more.** Each workflow sets
   `permissions: contents: read` at the top. A job that needs more asks for
   it in its own block, scope by scope: `analyze` and `scan` ask for
-  `security-events: write` to upload what they found. No job sets
+  `security-events: write` to upload what they found. Each line of a job's
+  block names one scope and `read`, `write` or `none`. No job sets
   `write-all`, or any one-word grant but `read-all` or `{}`, and the test
-  fails a workflow whose jobs it cannot read.
+  fails a workflow whose jobs it cannot read: a job, or a key of a job's,
+  spelled other than in ASCII letters, digits, `-` and `_`, quoted or not,
+  such as one with an escape (`"\u0070ermissions"`), or `jobs` written as
+  a flow mapping or a list.
 - **A fork's pull request runs on GitHub's runners.** A workflow on `push`,
   `schedule` or `workflow_dispatch` alone runs no fork's code, and may take
   any runner. In any other workflow, every job runs on one of the images
@@ -159,9 +163,9 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   one of GitHub's images, and none calls another workflow. The test reads
   the workflows line by line and fails closed: an event it cannot read, such
   as an alias (`on: *events`), counts as one that runs a fork's code, and
-  `jobs`, or a job, written on one line fails it. An image GitHub adds, or
-  an event found to run no fork's code, joins the test's list before a
-  workflow takes it.
+  `jobs`, or a job, written on one line fails it, as do the jobs the
+  second rule cannot read. An image GitHub adds, or an event found to run
+  no fork's code, joins the test's list before a workflow takes it.
 - **A maintainer approves each run of an outside contributor's pull
   request**, after reading what it changes under `.github/`. A fork can
   rewrite a workflow in its own pull request, the check above included.

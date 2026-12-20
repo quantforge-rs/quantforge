@@ -299,13 +299,26 @@ fn quoted_github_image(operand: &str) -> bool {
 
 /// Whether a key is spelled in ASCII letters, digits, `_` and `-` alone, so
 /// that the reader compares it as GitHub does. A quoted key may hold an
-/// escape, as `"os"` does, which YAML reads as `os`, and a letter
+/// escape, as `"\u006fs"` does, which YAML reads as `os`, and a letter
 /// outside ASCII may match another under a comparison that ignores case.
 fn plain_key(key: &str) -> bool {
     !key.is_empty()
         && key
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// The key a line holds, if the reader can take the line for a mapping's:
+/// no list's item, and a key spelled plainly ([`plain_key`]), quoted or not.
+/// A flow collection's `{` on a line of its own holds none, and neither does
+/// `"\u0070ermissions"`, which YAML reads as `permissions`.
+fn mapping_key(line: &str) -> Option<&str> {
+    if list_item(line) {
+        return None;
+    }
+    key_of(item(line))
+        .map(|(key, _)| key)
+        .filter(|key| plain_key(key))
 }
 
 /// Whether the job's matrix gives `key` one of GitHub's images at least, and
@@ -417,7 +430,7 @@ fn fork_breach(job: &[&str], uncaught: Option<&str>) -> Option<String> {
 }
 
 /// Whether an event's name is spelled as GitHub spells one: lowercase ASCII
-/// letters, digits and `_`. A name with an escape, as `"workflow_run"`,
+/// letters, digits and `_`. A name with an escape, as `"workflow\u005frun"`,
 /// which YAML reads as `workflow_run`, in another case, or an alias, is not.
 fn plain_event(event: &str) -> bool {
     !event.is_empty()
@@ -427,8 +440,10 @@ fn plain_event(event: &str) -> bool {
 }
 
 /// The workflow's jobs that the reader can read, as entries, and why it
-/// cannot read the others: `jobs`, or a job, written on one line, or no
-/// `jobs` at all.
+/// cannot read the others: no `jobs`, `jobs` or a job written on one line,
+/// an entry of `jobs` that holds no key it can read ([`mapping_key`]), such
+/// as a flow mapping's `{` on a line of its own, and a job with such an
+/// entry among its own keys, as `"\u0070ermissions"` would be.
 fn jobs<'a>(top: &[Entry<'a>]) -> (Vec<Entry<'a>>, Vec<String>) {
     let Some((_, line, jobs)) = top.iter().find(|(name, _, _)| *name == "jobs") else {
         return (
@@ -440,15 +455,26 @@ fn jobs<'a>(top: &[Entry<'a>]) -> (Vec<Entry<'a>>, Vec<String>) {
         let breach = "writes its `jobs` on one line, which the check cannot read";
         return (Vec::new(), vec![breach.to_string()]);
     }
-    let (readable, one_line): (Vec<_>, Vec<_>) = entries(jobs)
-        .into_iter()
-        .partition(|(_, line, _)| value(line).is_empty());
-    let breaches = one_line
-        .into_iter()
-        .map(|(job, _, _)| {
+    let mut readable = Vec::new();
+    let mut breaches = Vec::new();
+    for (job, line, lines) in entries(jobs) {
+        let breach = if mapping_key(line).is_none() {
+            let line = line.trim();
+            format!("holds `{line}` among its jobs, which the check cannot read")
+        } else if !value(line).is_empty() {
             format!("job `{job}` is written on one line, which the check cannot read")
-        })
-        .collect();
+        } else if let Some((_, key, _)) = entries(&lines)
+            .into_iter()
+            .find(|(_, key, _)| mapping_key(key).is_none())
+        {
+            let key = key.trim();
+            format!("job `{job}` holds `{key}`, which the check cannot read")
+        } else {
+            readable.push((job, line, lines));
+            continue;
+        };
+        breaches.push(breach);
+    }
     (readable, breaches)
 }
 
@@ -471,6 +497,14 @@ fn privileged_triggers(text: &str) -> Vec<String> {
         ),
     }
     breaches
+}
+
+/// Whether a line of a job's `permissions` block grants one scope as the
+/// reader can read it: `<scope>: read`, `write` or `none`. A line it cannot
+/// read so could grant any, as `"write\u002dall"` alone on its line below
+/// the key does, which YAML reads as the key's value.
+fn scope_grant(line: &str) -> bool {
+    matches!(value(line), "read" | "write" | "none")
 }
 
 /// The workflow's breaches of the second rule: a token that may write unless
@@ -498,9 +532,13 @@ fn token_grants(text: &str) -> Vec<String> {
     breaches.extend(unreadable);
     for (job, _, lines) in jobs {
         let keys = entries(&lines);
-        if let Some((_, line, _)) = keys.iter().find(|(key, _, _)| *key == "permissions") {
+        if let Some((_, line, below)) = keys.iter().find(|(key, _, _)| *key == "permissions") {
             match value(line) {
-                "" | "{}" | "read-all" => {}
+                "" => breaches.extend(below.iter().filter(|line| !scope_grant(line)).map(|line| {
+                    let line = line.trim();
+                    format!("job `{job}` asks for `{line}`, which the check cannot read")
+                })),
+                "{}" | "read-all" => {}
                 other => breaches.push(format!("job `{job}` sets `permissions: {other}`")),
             }
         }
@@ -734,6 +772,47 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             ),
             token_grants,
             says(&["writes its `jobs` on one line, which the check cannot read"]),
+        ),
+        // nor can it read a job whose key YAML would decode, jobs written as
+        // a flow mapping or a list, or a grant alone on its line below a
+        // job's `permissions:`, while a key or a scope quoted plainly reads
+        (
+            format!(
+                "{header}on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    \"\\u0070ermissions\": \"write\\u002dall\"\n"
+            ),
+            token_grants,
+            says(&[
+                "job `build` holds `\"\\u0070ermissions\": \"write\\u002dall\"`, which the check cannot read",
+            ]),
+        ),
+        (
+            format!(
+                "{header}on: push\njobs:\n  {{\n    build: {{\n      runs-on: ubuntu-latest,\n      permissions: \"write\\u002dall\"\n    }}\n  }}\n"
+            ),
+            token_grants,
+            says(&[
+                "holds `{` among its jobs, which the check cannot read",
+                "holds `}` among its jobs, which the check cannot read",
+            ]),
+        ),
+        (
+            format!("{header}on: push\njobs:\n  - build:\n      runs-on: ubuntu-latest\n"),
+            token_grants,
+            says(&["holds `- build:` among its jobs, which the check cannot read"]),
+        ),
+        (
+            format!(
+                "{header}on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    permissions:\n      \"write\\u002dall\"\n"
+            ),
+            token_grants,
+            says(&["job `build` asks for `\"write\\u002dall\"`, which the check cannot read"]),
+        ),
+        (
+            format!(
+                "{header}on: push\njobs:\n  \"build\":\n    runs-on: ubuntu-latest\n    \"permissions\":\n      contents: read\n      actions: none\n      'security-events': write\n"
+            ),
+            token_grants,
+            vec![],
         ),
         // `on` in each of YAML's forms, the event quoted or not
         (
@@ -989,6 +1068,11 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             format!("{header}on: pull_request\njobs:\n  build: {{runs-on: runs-on/pool=small-x64}}\n  lint:\n    runs-on: ubuntu-latest\n"),
             fork_routing,
             says(&["job `build` is written on one line, which the check cannot read"]),
+        ),
+        (
+            format!("{header}on: pull_request\njobs:\n  build:\n    \"\\u0072uns-on\": self-hosted\n"),
+            fork_routing,
+            says(&["job `build` holds `\"\\u0072uns-on\": self-hosted`, which the check cannot read"]),
         ),
         (
             "name: &work jobs\n\npermissions:\n  contents: read\n\non: pull_request\n*work :\n  build:\n    runs-on: runs-on/pool=small-x64\n".to_string(),
