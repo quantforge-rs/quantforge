@@ -1589,6 +1589,89 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
     );
 }
 
+// The store refuses the order journal's row of the filled sell: the trade
+// is recorded all the same, and the command fails naming the row the
+// journal lacks.
+fn trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    seed_open_live_run(bed);
+    refuse_filled_rows(bed);
+
+    let mut cmd = offline_cmd(bed, &mock);
+    cmd.args([
+        "trade",
+        "close",
+        "--symbol",
+        "BTCUSDT",
+        "--run-id",
+        CLOSE_RUN_ID,
+        "--yes",
+    ]);
+    let output = cmd.output().expect("the command runs");
+    assert_eq!(output.status.code(), Some(1));
+    let id = posted_client_id(&mock);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with(&format!(
+            "Error: invalid state: the store did not take the FILLED row of order {id} ("
+        )) && stderr.ends_with(&format!(
+            "): `monitor order-history --symbol BTCUSDT --client-order-id {id}` records it as \
+             the exchange holds it\n"
+        )),
+        "{stderr}"
+    );
+
+    let store = bed.store();
+    let trades = store.list_closed_trades(CLOSE_RUN_ID, 10).expect("trades");
+    assert_eq!(trades.len(), 1, "the round trip is recorded");
+    assert_eq!(
+        (trades[0].entry_price, trades[0].exit_price),
+        (Decimal::from(10_000), Decimal::from(11_000))
+    );
+    let state = store
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(
+        (state.status, state.position.qty),
+        (RunStatus::Stopped, Decimal::ZERO)
+    );
+    let rows = store
+        .list_order_transitions(&journaled(&id))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![(None, OrderStatus::PendingNew, TransitionSource::Request)]
+    );
+}
+
+/// Makes the order journal of `bed`'s store refuse every `FILLED` row.
+fn refuse_filled_rows(bed: &TestBed) {
+    let refusal = if bed.postgres_url().is_some() {
+        "CREATE FUNCTION refuse_filled() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN IF NEW.status = 'FILLED' THEN RAISE EXCEPTION 'scripted order-journal refusal'; \
+         END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER refuse_filled BEFORE INSERT ON order_transitions FOR EACH ROW \
+         EXECUTE FUNCTION refuse_filled();"
+    } else {
+        "CREATE TRIGGER refuse_filled BEFORE INSERT ON order_transitions \
+         WHEN NEW.status = 'FILLED' \
+         BEGIN SELECT RAISE(ABORT, 'scripted order-journal refusal'); END;"
+    };
+    bed.execute(refusal);
+}
+
 // A sell the market's rules refuse is refused before it is sent: more than
 // one market order may sell, here, naming the rule and the largest quantity
 // the market takes. The run keeps what it holds.
@@ -2232,6 +2315,7 @@ on_each_backend!(
     trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request,
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
+    trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row,
     trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it,
     monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides,
     monitor_refuses_a_run_id_of_another_market_or_of_no_run_before_any_request,

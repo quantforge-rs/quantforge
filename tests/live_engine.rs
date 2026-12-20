@@ -1949,6 +1949,15 @@ fn entry_id(run_id: &str, poll_bar: &Candle) -> String {
     .into_string()
 }
 
+fn exit_id(run_id: &str, poll_bar: &Candle) -> String {
+    SpotClientOrderId::new(
+        SpotOrderLeg::Exit,
+        run_id,
+        poll_bar.open_time_ms.unsigned_abs(),
+    )
+    .into_string()
+}
+
 /// Answers the one market order it is sent with `answer`, noting the rows
 /// `store`'s order journal held of the order as its request arrived.
 struct SeenAtSubmit<'a> {
@@ -2024,18 +2033,26 @@ impl TradingConnector for SeenAtSubmit<'_> {
     }
 }
 
-/// The store, but for its order journal, whose every append fails with
-/// the next of `faults` while any are left.
+/// The store, but for its order journal, whose appends after the first
+/// `passing` fail with the next of `faults` while any are left.
 struct TransitionFaults<'a> {
     inner: &'a SqliteStore,
+    passing: Mutex<usize>,
     faults: Mutex<VecDeque<StorageError>>,
     appends: Mutex<usize>,
 }
 
 impl<'a> TransitionFaults<'a> {
     fn failing(inner: &'a SqliteStore, faults: Vec<StorageError>) -> Self {
+        Self::failing_after(inner, 0, faults)
+    }
+
+    /// Takes the first `passing` appends, then fails as
+    /// [`TransitionFaults::failing`] does.
+    fn failing_after(inner: &'a SqliteStore, passing: usize, faults: Vec<StorageError>) -> Self {
         Self {
             inner,
+            passing: Mutex::new(passing),
             faults: Mutex::new(faults.into()),
             appends: Mutex::new(0),
         }
@@ -2049,6 +2066,13 @@ impl RunJournalStore for TransitionFaults<'_> {
 
     fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
         *self.appends.lock().expect("lock") += 1;
+        {
+            let mut passing = self.passing.lock().expect("lock");
+            if *passing > 0 {
+                *passing -= 1;
+                return self.inner.append_order_transition(transition);
+            }
+        }
         match self.faults.lock().expect("lock").pop_front() {
             Some(fault) => Err(fault),
             None => self.inner.append_order_transition(transition),
@@ -2377,6 +2401,166 @@ async fn a_live_entry_whose_answer_is_lost_is_journaled_from_what_its_lookup_fou
     assert_eq!(
         amounts(&rows[1]),
         ["0.007", "88.2", "12600"].map(|text| Some(text.to_string()))
+    );
+}
+
+/// What the store says as it refuses an order journal's row for good.
+fn journal_refusal() -> StorageError {
+    StorageError::InvalidArgument("scripted order-journal refusal".to_string())
+}
+
+/// The failure of the order journal's `FILLED` row of order `id`.
+fn unjournaled_fill(id: &str) -> String {
+    format!(
+        "the store did not take the FILLED row of order {id} (invalid argument: scripted \
+         order-journal refusal): `monitor order-history --symbol BTCUSDT --client-order-id {id}` \
+         records it as the exchange holds it"
+    )
+}
+
+/// A run holding `held` that exits on its next bar, the sell filling at
+/// 12,400, its request taken by the order journal and its fill refused.
+async fn an_exit_unjournaled(run_id: &str, held: impl FnOnce(&mut BotRunState)) -> ExitUnjournaled {
+    let (anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, run_id);
+    let mut state = seeded_open_run_state(&cfg, anchor);
+    held(&mut state);
+    store.create_run(&state, &cfg.identity).expect("the run");
+    let venue = FillingVenue::at(&[12_400]);
+    *venue.held.lock().expect("lock") = state.position.qty;
+    let journal = TransitionFaults::failing_after(&store, 1, vec![journal_refusal()]);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let error = run(&engine, &cfg, exits())
+        .await
+        .expect_err("a row unrecorded");
+    let id = exit_id(run_id, &poll_bar);
+    let rows = store
+        .list_order_transitions(&live_order(&id))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![(None, OrderStatus::PendingNew, TransitionSource::Request)],
+        "the fill's row was refused"
+    );
+    let trades = store.list_closed_trades(run_id, 10).expect("trades");
+    let position = store
+        .load_run_state(run_id)
+        .expect("load state")
+        .expect("state")
+        .position;
+    ExitUnjournaled {
+        anchor,
+        id,
+        error: error.to_string(),
+        trades,
+        position,
+    }
+}
+
+struct ExitUnjournaled {
+    anchor: TimestampMs,
+    id: String,
+    error: String,
+    trades: Vec<ClosedTrade>,
+    position: PositionState,
+}
+
+// The store refuses the order journal's row of an exit once its sell has
+// filled and its position is recorded: the round trip is recorded all the
+// same, and the run fails naming the row the journal lacks.
+#[tokio::test]
+async fn a_live_exit_whose_order_journal_row_the_store_refuses_still_records_its_closed_trade() {
+    let exit = an_exit_unjournaled("run-exit-unjournaled", |_| {}).await;
+
+    assert_eq!(
+        exit.error,
+        format!("invalid state: {}", unjournaled_fill(&exit.id))
+    );
+    assert_eq!(
+        exit.trades,
+        vec![ClosedTrade {
+            symbol: Symbol::new("BTCUSDT").expect("symbol"),
+            entry_time_ms: exit.anchor + 59_999,
+            exit_time_ms: 1_700_000_000_001,
+            entry_price: Decimal::from(10_000),
+            exit_price: Decimal::from(12_400),
+            qty: decimal("0.010"),
+            gross_quote_pnl: Decimal::from(24),
+            entry_order_id: None,
+            exit_order_id: Some(VenueOrderId::new("1").expect("order id")),
+        }]
+    );
+    assert_eq!(exit.position, PositionState::flat());
+}
+
+// An exit whose round trip cannot be recorded, its entry price unknown, and
+// whose order journal row is refused: the run fails naming both.
+#[tokio::test]
+async fn a_live_exit_that_records_no_closed_trade_and_no_journal_row_names_both() {
+    let exit = an_exit_unjournaled("run-exit-unpriced", |state| {
+        state.position.entry_price = None;
+    })
+    .await;
+
+    assert_eq!(
+        exit.error,
+        format!(
+            "invalid state: position had no recorded entry price; the exit was executed and \
+             position state updated, but no closed-trade row was written because its PnL would \
+             be fabricated; and {}",
+            unjournaled_fill(&exit.id)
+        )
+    );
+    assert!(exit.trades.is_empty(), "no PnL is fabricated");
+    assert_eq!(exit.position, PositionState::flat());
+}
+
+// An entry whose fills cannot be read stops the run before it trades on
+// its gross quantity: an order journal row the store refuses never hides
+// that, and the run fails naming both.
+#[tokio::test(start_paused = true)]
+async fn a_live_entry_whose_fills_cannot_be_read_says_so_when_its_journal_row_is_refused() {
+    let (_anchor, warmup, poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
+    let filled = ExchangeOrder {
+        fills: None,
+        ..live_fill(&poll_bar)
+    };
+    let venue = LostAnswerVenue::reading(vec![filled], vec![None]);
+    let journal = TransitionFaults::failing_after(&store, 1, vec![journal_refusal()]);
+
+    let engine = LiveTradeEngine::new(&source, &store, &journal, Some(signed(&venue)));
+    let error = run(
+        &engine,
+        &engine_config(ExecutionMode::Live, "run-lost-fills-unjournaled"),
+        enters(),
+    )
+    .await
+    .expect_err("fills never read");
+
+    let id = entry_id("run-lost-fills-unjournaled", &poll_bar);
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "invalid state: the fills of entry order 42, which executed 0.007 BTC, could not be \
+             read, so the position records all 0.007, though a fee paid in BTC would have come \
+             off it: the run stops before it trades on that; see what the order paid with \
+             `monitor trades --symbol BTCUSDT`; and {}",
+            unjournaled_fill(&id)
+        )
+    );
+    let state = store
+        .load_run_state("run-lost-fills-unjournaled")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(
+        (state.status, state.position.qty),
+        (RunStatus::Failed, decimal("0.007"))
     );
 }
 

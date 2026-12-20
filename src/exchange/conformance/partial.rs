@@ -3,7 +3,9 @@
 //! reads back partly filled, is cancelled keeping what it filled, and what
 //! it bought is sold back. Each report of it moves one lifecycle
 //! ([`OrderLifecycle`]), whose rows carry the order's totals, and the
-//! average price they come to, exactly.
+//! average price they come to, exactly. A buy whose answer is lost is
+//! looked up by its client order id and settled, never placed again, and
+//! one that its cancel leaves resting fails the check.
 //!
 //! The buy takes the whole best ask, so the target's market is one whose
 //! best ask the account can afford. A book whose best ask is worth too
@@ -25,7 +27,7 @@ use crate::model::{
     CancelOrderRequest, ExchangeOrder, LimitOrderRequest, OrderLifecycle, OrderReport, OrderStatus,
     OrderSubject, OrderTransition, Side, SymbolRules, TimeInForce, TopOfBook, TransitionSource,
 };
-use crate::ports::{ExchangeErrorKind, SignedConnectors};
+use crate::ports::{ExchangeErrorKind, Lookup, SignedConnectors, submit_once};
 
 /// How many times the check reads the book and tries its buy before it
 /// calls the book inconclusive.
@@ -80,9 +82,9 @@ pub(super) async fn partial_fill(ctx: &Ctx<'_>) -> Verdict {
     )))
 }
 
-/// Reads the book, places the buy, checks it, and settles it: nothing of
-/// it is left resting, and what it bought is sold back, whatever the
-/// checks find.
+/// Reads the book, places the buy, checks it, and settles it, whatever the
+/// checks find: once nothing of it rests, what it bought is sold back, and
+/// a buy that still rests fails the check.
 async fn attempt(
     ctx: &Ctx<'_>,
     signed: SignedConnectors<'_>,
@@ -118,18 +120,25 @@ async fn attempt(
         client_order_id: id.clone(),
     };
     let (mut lifecycle, _) = OrderLifecycle::requested(subject, CHECKED);
-    let placed = signed
-        .trading
-        .submit_limit_order(&LimitOrderRequest {
-            symbol: ctx.target.symbol.clone(),
-            side: Side::Buy,
-            quantity,
-            price,
-            time_in_force: TimeInForce::Gtc,
-            new_client_order_id: Some(id.clone()),
-        })
-        .await
-        .map_err(|err| ctx.unexpected("placing the buy at the best ask", err))?;
+    let request = LimitOrderRequest {
+        symbol: ctx.target.symbol.clone(),
+        side: Side::Buy,
+        quantity,
+        price,
+        time_in_force: TimeInForce::Gtc,
+        new_client_order_id: Some(id.clone()),
+    };
+    // A buy whose answer is lost may rest all the same: it is looked up by
+    // its client order id, never placed again, and settled as any other.
+    let placed = submit_once(
+        signed.trading,
+        &ctx.target.symbol,
+        &id,
+        Lookup::PROPAGATION,
+        signed.trading.submit_limit_order(&request),
+    )
+    .await
+    .map_err(|err| ctx.unexpected("placing the buy at the best ask", err))?;
 
     let mut last = placed;
     let checked = partly(ctx, signed, &mut lifecycle, &mut last, &id, price, quantity).await;
@@ -416,7 +425,8 @@ fn averaged(row: &OrderTransition, price: Decimal, how: &str) -> Result<(), Faul
 }
 
 /// Leaves nothing of the buy resting, and sells back what it bought, by
-/// `last`, its latest report.
+/// `last`, its latest report. A buy its cancel leaves resting fails the
+/// check, with nothing of it sold back, since it may fill more after.
 async fn settle(
     ctx: &Ctx<'_>,
     signed: SignedConnectors<'_>,
@@ -436,5 +446,16 @@ async fn settle(
         "the withdrawn buy",
     )
     .await?;
+    ensure!(
+        ended.status.is_terminal(),
+        "the buy {} still rests {} with {:?} executed after its cancel, so nothing of it is sold \
+         back: cancel it, and sell what it bought, at the exchange",
+        ended
+            .client_order_id
+            .as_deref()
+            .unwrap_or("without a client order id"),
+        ended.status.as_str(),
+        ended.executed_qty
+    );
     sell_back(ctx, signed, rules, anchor, &ended).await
 }

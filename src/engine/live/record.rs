@@ -227,6 +227,32 @@ impl<'a> FillJournal<'a> {
     }
 }
 
+/// What a filled order's records came to: `first`'s failure, or `then`'s
+/// where only it failed, or both in one where both did, so that neither
+/// hides the other.
+pub(super) fn together(
+    first: Result<(), EngineError>,
+    then: Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    match (first, then) {
+        (Ok(()), then) => then,
+        (Err(first), Ok(())) => Err(first),
+        (Err(first), Err(then)) => Err(EngineError::InvalidState(format!(
+            "{}; and {}",
+            stated(first),
+            stated(then)
+        ))),
+    }
+}
+
+/// What `error` says, without the words an invalid state opens with.
+fn stated(error: EngineError) -> String {
+    match error {
+        EngineError::InvalidState(reason) => reason,
+        other => other.to_string(),
+    }
+}
+
 /// Makes `attempt` until it lands, again after a pause while the store
 /// cannot answer or its outcome is unknown, each pause longer than the
 /// last, warning each time of what waits on it; `interrupts` asked while it

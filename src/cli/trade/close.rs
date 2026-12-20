@@ -120,8 +120,9 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             market.symbol
         );
     }
-    // The last moment the operator's stop can keep the sell from going out;
-    // once it is sent, it is recorded before the command ends.
+    // The operator's stop keeps the sell from going out until it is sent,
+    // checked here and again once its row is written; once it is sent, it
+    // is recorded before the command ends.
     if interrupts.asked() {
         bail!("interrupted before the sell was sent; no order sent");
     }
@@ -151,6 +152,11 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         id.as_str(),
     );
     let mut lifecycle = orders.request(subject).await?;
+    // A stop that came while the store took the row keeps the sell from
+    // going out as well: the row then stands for an order never sent.
+    if interrupts.asked() {
+        bail!("interrupted before the sell was sent; no order sent");
+    }
     let (order, source) = match submit_once_reported(
         signed.trading,
         &market.symbol,
@@ -210,40 +216,53 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
-        orders.report(&mut lifecycle, &order, source).await?;
+        // A row the order journal does not take never stands in the way of
+        // the closed trade: its failure is reported once the trade is
+        // written.
+        let reported = orders.report(&mut lifecycle, &order, source).await;
+        let closed = async {
+            let entry_price = position_before.entry_price.ok_or_else(|| {
+                anyhow!(
+                    "run {} lost its recorded entry price; position state was updated but no \
+                     closed-trade row was written",
+                    run_state.run_id
+                )
+            })?;
+            let exit_price = order.average_price().ok_or_else(|| {
+                anyhow!(
+                    "exchange did not report a fill price for order {:?}; position state was \
+                     updated but no closed-trade row was written because its PnL would be \
+                     fabricated",
+                    order.order_id
+                )
+            })?;
 
-        let entry_price = position_before.entry_price.ok_or_else(|| {
-            anyhow!(
-                "run {} lost its recorded entry price; position state was updated but no \
-                 closed-trade row was written",
-                run_state.run_id
-            )
-        })?;
-        let exit_price = order.average_price().ok_or_else(|| {
-            anyhow!(
-                "exchange did not report a fill price for order {:?}; position state was \
-                 updated but no closed-trade row was written because its PnL would be fabricated",
-                order.order_id
-            )
-        })?;
-
-        let trade = ClosedTrade {
-            symbol: market.symbol.clone(),
-            entry_time_ms: position_before
-                .entry_time_ms
-                .or(order.transact_time_ms)
-                .unwrap_or_else(now_utc_ms),
-            exit_time_ms: order.transact_time_ms.unwrap_or_else(now_utc_ms),
-            entry_price,
-            exit_price,
-            qty: closed_qty,
-            gross_quote_pnl: (exit_price - entry_price) * closed_qty,
-            entry_order_id: position_before.entry_order_id.clone(),
-            exit_order_id: order.order_id.clone(),
-        };
-        fills
-            .append_closed_trade(&run_state.run_id, &order, &trade)
-            .await?;
+            let trade = ClosedTrade {
+                symbol: market.symbol.clone(),
+                entry_time_ms: position_before
+                    .entry_time_ms
+                    .or(order.transact_time_ms)
+                    .unwrap_or_else(now_utc_ms),
+                exit_time_ms: order.transact_time_ms.unwrap_or_else(now_utc_ms),
+                entry_price,
+                exit_price,
+                qty: closed_qty,
+                gross_quote_pnl: (exit_price - entry_price) * closed_qty,
+                entry_order_id: position_before.entry_order_id.clone(),
+                exit_order_id: order.order_id.clone(),
+            };
+            fills
+                .append_closed_trade(&run_state.run_id, &order, &trade)
+                .await?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        match (closed, reported) {
+            (Ok(()), Ok(_)) => {}
+            (Err(closed), Ok(_)) => return Err(closed),
+            (Ok(()), Err(reported)) => return Err(reported.into()),
+            (Err(closed), Err(reported)) => bail!("{closed:#}; and {reported}"),
+        }
     } else {
         fills
             .append_order_event(&run_state.run_id, &order, appended)

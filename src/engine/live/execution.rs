@@ -19,7 +19,7 @@
 //! exchange's reason.
 
 use super::orders::{OrderJournal, run_order};
-use super::record::FillJournal;
+use super::record::{FillJournal, together};
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
@@ -247,9 +247,15 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
-                orders.report(&mut lifecycle, &order, source).await?;
-                if net.is_none() {
-                    return Err(EngineError::InvalidState(format!(
+                // A row the order journal does not take never hides why the
+                // run stops before it trades on the position.
+                let reported = orders
+                    .report(&mut lifecycle, &order, source)
+                    .await
+                    .map(drop);
+                let netted = match net {
+                    Some(_) => Ok(()),
+                    None => Err(EngineError::InvalidState(format!(
                         "the fills of entry order {}, which executed {executed_qty} {base}, \
                          could not be read, so the position records all {executed_qty}, though \
                          a fee paid in {base} would have come off it: the run stops before it \
@@ -258,9 +264,9 @@ impl<'a> LiveTradeEngine<'a> {
                         id_text(&order.order_id),
                         base = rules.base_asset,
                         symbol = cfg.market.symbol,
-                    )));
-                }
-                Ok(())
+                    ))),
+                };
+                together(netted, reported)
             }
             TargetPosition::Flat => {
                 let executed_qty = order.executed_qty.ok_or_else(|| {
@@ -305,45 +311,54 @@ impl<'a> LiveTradeEngine<'a> {
                 run_state.last_error = None;
                 fills.save_state(run_state, &order).await?;
                 fills.append_order_event(&run_id, &order, appended).await?;
-                orders.report(&mut lifecycle, &order, source).await?;
+                // A row the order journal does not take never stands in the
+                // way of the closed trade: its failure is reported once the
+                // trade is written.
+                let reported = orders
+                    .report(&mut lifecycle, &order, source)
+                    .await
+                    .map(drop);
+                let closed = async {
+                    let entry_price = position_before.entry_price.ok_or_else(|| {
+                        EngineError::InvalidState(
+                            "position had no recorded entry price; the exit was executed and \
+                             position state updated, but no closed-trade row was written \
+                             because its PnL would be fabricated"
+                                .to_string(),
+                        )
+                    })?;
+                    let exit_price = order.average_price().ok_or_else(|| {
+                        EngineError::InvalidState(format!(
+                            "exchange did not report a fill price for exit order {}; the exit \
+                             was executed and position state updated, but no closed-trade row \
+                             was written because its PnL would be fabricated",
+                            id_text(&order.order_id)
+                        ))
+                    })?;
 
-                let entry_price = position_before.entry_price.ok_or_else(|| {
-                    EngineError::InvalidState(
-                        "position had no recorded entry price; the exit was executed and \
-                         position state updated, but no closed-trade row was written \
-                         because its PnL would be fabricated"
-                            .to_string(),
-                    )
-                })?;
-                let exit_price = order.average_price().ok_or_else(|| {
-                    EngineError::InvalidState(format!(
-                        "exchange did not report a fill price for exit order {}; the exit \
-                         was executed and position state updated, but no closed-trade row \
-                         was written because its PnL would be fabricated",
-                        id_text(&order.order_id)
-                    ))
-                })?;
-
-                let closed_trade = ClosedTrade {
-                    symbol: cfg.market.symbol.clone(),
-                    entry_time_ms: position_before
-                        .entry_time_ms
-                        .unwrap_or(reference_bar.open_time_ms),
-                    exit_time_ms: order
-                        .transact_time_ms
-                        .unwrap_or(reference_bar.close_time_ms),
-                    entry_price,
-                    exit_price,
-                    qty: closed_qty,
-                    gross_quote_pnl: (exit_price - entry_price) * closed_qty,
-                    entry_order_id: position_before.entry_order_id.clone(),
-                    exit_order_id: order.order_id.clone(),
-                };
-                fills
-                    .append_closed_trade(&run_id, &order, &closed_trade)
-                    .await?;
-                summary.closed_trades += 1;
-                Ok(())
+                    let closed_trade = ClosedTrade {
+                        symbol: cfg.market.symbol.clone(),
+                        entry_time_ms: position_before
+                            .entry_time_ms
+                            .unwrap_or(reference_bar.open_time_ms),
+                        exit_time_ms: order
+                            .transact_time_ms
+                            .unwrap_or(reference_bar.close_time_ms),
+                        entry_price,
+                        exit_price,
+                        qty: closed_qty,
+                        gross_quote_pnl: (exit_price - entry_price) * closed_qty,
+                        entry_order_id: position_before.entry_order_id.clone(),
+                        exit_order_id: order.order_id.clone(),
+                    };
+                    fills
+                        .append_closed_trade(&run_id, &order, &closed_trade)
+                        .await?;
+                    summary.closed_trades += 1;
+                    Ok::<(), EngineError>(())
+                }
+                .await;
+                together(closed, reported)
             }
         }
     }

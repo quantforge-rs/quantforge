@@ -228,14 +228,17 @@ live run also appends, which are looked for first:
   the order is sent, waiting for a store that cannot take it as a fill's
   records wait, and sends nothing where the store refuses it or the wait is
   ended. What the exchange then reports of the order is written the same
-  way, after it. A row lands once however often it is written: the journal
-  keeps one row per key, which names the order by where it was sent and by
-  the exchange's ID for it, the state it moved to and how much had
-  executed, so a write made again after an unknown outcome, a report
-  delivered twice, or a lookup that finds what an answer said adds nothing.
-  A request row, which no exchange ID names yet, is keyed by the moment it
-  was recorded, and is made again only by its own retry, which keeps that
-  moment. The order itself is never part of what is made again.
+  way, after the position and the order event it left, and a row the store
+  does not take fails the command only once the order's closed trade is
+  written, never in its place. A row lands once however often it is
+  written: the journal keeps one row per key, which names the order by
+  where it was sent and by the exchange's ID for it, the state it moved to
+  and how much had executed, so a write made again after an unknown
+  outcome, a report delivered twice, or a lookup that finds what an answer
+  said adds nothing. A request row, which no exchange ID names yet, is
+  keyed by the moment it was recorded, and is made again only by its own
+  retry, which keeps that moment. The order itself is never part of what is
+  made again.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other

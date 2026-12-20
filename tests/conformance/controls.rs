@@ -45,6 +45,12 @@ enum Corruption {
     DropNewOrder,
     /// A cancelled order reports nothing executed, whatever it filled.
     CancelDropsFills,
+    /// The answer to a limit order is lost once the exchange took it, and
+    /// the order's next lookup finds it as that answer had it.
+    LoseLimitAnswer,
+    /// No cancel takes effect: each fails as unavailable, the first once
+    /// it was sent, and a cancelled order reads back partly filled.
+    CancelsFail,
     /// Errors of one kind are reported as another.
     Rekind {
         from: ExchangeErrorKind,
@@ -108,6 +114,8 @@ fn corrupting(exchange: ExchangeId, corruption: Corruption) -> Factory {
             account: inner.account.clone(),
             corruption,
             first_reading: Mutex::new(None),
+            lost: Mutex::new(None),
+            cancels: Mutex::new(0),
         });
         Ok(ExchangeConnectors {
             market_data: corrupted.clone(),
@@ -129,6 +137,10 @@ struct Corrupted {
     account: Option<Arc<dyn AccountConnector>>,
     corruption: Corruption,
     first_reading: Mutex<Option<TimestampMs>>,
+    /// The order whose answer was lost, which its next lookup finds.
+    lost: Mutex<Option<ExchangeOrder>>,
+    /// How many cancels were asked for.
+    cancels: Mutex<usize>,
 }
 
 /// 2001-01-01T00:00:00Z.
@@ -266,6 +278,14 @@ impl TradingConnector for Corrupted {
         request: &LimitOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
         let result = self.trading()?.submit_limit_order(request).await;
+        if let (Corruption::LoseLimitAnswer, Ok(order)) = (self.corruption, &result) {
+            *self.lost.lock().expect("lost answer") = Some(order.clone());
+            return Err(ExchangeError::api(
+                ExchangeErrorKind::OutcomeUnknown,
+                None,
+                "the answer to the order was lost",
+            ));
+        }
         self.rekind(result.map(|mut order| {
             if let Corruption::LimitFills = self.corruption {
                 order.status = OrderStatus::Filled;
@@ -279,6 +299,23 @@ impl TradingConnector for Corrupted {
         &self,
         request: &CancelOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
+        if let Corruption::CancelsFail = self.corruption {
+            let first = {
+                let mut cancels = self.cancels.lock().expect("cancels");
+                *cancels += 1;
+                *cancels == 1
+            };
+            // The transcript holds one cancel, which is sent; the others
+            // never reach the exchange.
+            if first {
+                let _ = self.trading()?.cancel_order(request).await;
+            }
+            return Err(ExchangeError::api(
+                ExchangeErrorKind::Unavailable,
+                None,
+                "the exchange is unavailable",
+            ));
+        }
         let result = self.trading()?.cancel_order(request).await;
         self.rekind(result.map(|mut order| {
             if let Corruption::CancelDropsFills = self.corruption {
@@ -308,8 +345,18 @@ impl TradingConnector for Corrupted {
         &self,
         request: &OrderQueryRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
+        if let Some(order) = self.lost.lock().expect("lost answer").take() {
+            return Ok(order);
+        }
         let result = self.trading()?.query_order(request).await;
-        self.rekind(result)
+        self.rekind(result.map(|mut order| {
+            if let Corruption::CancelsFail = self.corruption
+                && order.status == OrderStatus::Canceled
+            {
+                order.status = OrderStatus::PartiallyFilled;
+            }
+            order
+        }))
     }
 
     async fn open_orders(
@@ -379,5 +426,87 @@ fn every_check_has_a_control() {
     for &check in Check::ALL {
         let (_, expect) = control(check);
         assert!(!expect.is_empty(), "{}", check.id());
+    }
+}
+
+/// Each exchange's recording of the partial-fill check, of which there is
+/// one at least.
+fn partial_fills() -> Vec<(ExchangeId, Vec<crate::fixture::Interaction>)> {
+    let recorded: Vec<_> = exchange::registered()
+        .iter()
+        .filter_map(|&exchange| {
+            fixture::load_all(exchange)
+                .remove(Check::PartialFill.id())
+                .map(|fixture| (exchange, fixture.interactions))
+        })
+        .collect();
+    assert!(
+        !recorded.is_empty(),
+        "a recording of the partial-fill check"
+    );
+    recorded
+}
+
+// The partial-fill check's buy, whose answer is lost once the exchange took
+// it, is looked up by its client order id and settled as an answered one
+// is: placed once, cancelled, and sold back, as recorded.
+#[tokio::test]
+async fn a_partial_fill_buy_whose_answer_is_lost_is_looked_up_and_settled() {
+    if skip_while_recording("a_partial_fill_buy_whose_answer_is_lost_is_looked_up_and_settled") {
+        return;
+    }
+    for (exchange, interactions) in partial_fills() {
+        let replayed = replay_check(
+            exchange,
+            Check::PartialFill,
+            interactions,
+            corrupting(exchange, Corruption::LoseLimitAnswer),
+        )
+        .await;
+        let name = exchange::name(exchange);
+        assert!(
+            matches!(replayed.outcome, Outcome::Passed { .. }),
+            "{name}: {:?}",
+            replayed.outcome
+        );
+        assert_eq!(replayed.problems, Vec::<String>::new(), "{name}");
+    }
+}
+
+// The partial-fill check's buy, which no cancel reaches, fails the check
+// naming it: nothing of it is sold back while it rests.
+#[tokio::test]
+async fn a_partial_fill_buy_that_no_cancel_reaches_fails_the_check_with_nothing_sold_back() {
+    if skip_while_recording(
+        "a_partial_fill_buy_that_no_cancel_reaches_fails_the_check_with_nothing_sold_back",
+    ) {
+        return;
+    }
+    for (exchange, interactions) in partial_fills() {
+        let replayed = replay_check(
+            exchange,
+            Check::PartialFill,
+            interactions,
+            corrupting(exchange, Corruption::CancelsFail),
+        )
+        .await;
+        let name = exchange::name(exchange);
+        assert!(
+            matches!(
+                &replayed.outcome,
+                Outcome::Failed(reason) if reason.contains("still rests PARTIALLY_FILLED")
+            ),
+            "{name}: {:?}",
+            replayed.outcome
+        );
+        // The sell back is the recording's last response, never asked for.
+        assert!(
+            matches!(
+                replayed.problems.as_slice(),
+                [unused] if unused.contains("last 1 of") && unused.contains("side=SELL")
+            ),
+            "{name}: {:?}",
+            replayed.problems
+        );
     }
 }
