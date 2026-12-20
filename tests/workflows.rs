@@ -730,14 +730,92 @@ fn runs_on_labels(line: &str) -> Vec<(&'static str, &str)> {
     labels
 }
 
+/// The depth below which a line's block scalar (`|`, `>`) goes on, if the
+/// line opens one: its key's column, or the column of a list's `-` whose
+/// item is the scalar, with an anchor (`&a`) or a tag (`!!str`) before its
+/// indicator or not. YAML takes each line below that is deeper, or blank,
+/// for the scalar's text.
+fn block_scalar(line: &str) -> Option<usize> {
+    let item = item(line);
+    let (depth, mut value) = match key_of(item) {
+        Some((_, value)) => (line.len() - item.len(), value.trim()),
+        None => (indent(line), item),
+    };
+    while let Some(property) = value.strip_prefix(['&', '!']) {
+        value = property
+            .split_once([' ', '\t'])
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    value.starts_with(['|', '>']).then_some(depth)
+}
+
+/// Whether a quote after `before` opens a quoted scalar, as YAML reads one:
+/// first on its line, or after a `:`, a `-`, a `?`, a `[`, a `{`, a `,`, an
+/// anchor (`&a`) or a tag (`!!str`), with spaces between or none. Any other
+/// quote is a plain scalar's text, as in `run: printf "%s\n"`.
+fn opens_quote(before: &str) -> bool {
+    let before = before.trim_end_matches([' ', '\t']);
+    before.is_empty()
+        || before.ends_with([':', '-', '?', '[', '{', ','])
+        || before
+            .rsplit([' ', '\t'])
+            .next()
+            .is_some_and(|last| last.starts_with(['&', '!']))
+}
+
+/// What of a line's quoted scalars the reader cannot read as YAML does, if
+/// anything: an escape in double quotes, which YAML decodes, so that
+/// `"runner\u003d4cpu-linux-x64"` names a runner, or a quoted scalar
+/// that goes on below its line, whose next lines the reader would take
+/// one by one, a `#` in them for a comment's.
+fn unreadable_quote(line: &str) -> Option<&'static str> {
+    let mut quote = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match quote {
+            Some('"') if c == '\\' => return Some("an escape in double quotes"),
+            Some(open) if c == open => {
+                // `''` stands for one `'` inside single quotes
+                let doubled = open == '\'' && chars.next_if(|&(_, next)| next == '\'').is_some();
+                if !doubled {
+                    quote = None;
+                }
+            }
+            Some(_) => {}
+            None if matches!(c, '"' | '\'') && opens_quote(&line[..at]) => quote = Some(c),
+            None => {}
+        }
+    }
+    quote.map(|_| "a quoted scalar that goes on below its line")
+}
+
 /// The workflow's breaches of the fifth rule, anywhere outside a comment, in
 /// a `runs-on` or in a matrix one reads: a RunsOn runner other than
 /// [`RUNS_ON_RUNNER`], a runner sized by a label rather than named, and a
 /// runner taken from a pool ([`runs_on_labels`]). A runner the check cannot
-/// read, one from an expression among them, counts as another.
+/// read, one from an expression among them, counts as another. Each line
+/// counts as YAML reads it: a block scalar's text ([`block_scalar`]) whole,
+/// since YAML takes its `#` for text, and any other line without its
+/// comment, where a quoted scalar the reader cannot read so
+/// ([`unreadable_quote`]) is a breach of its own.
 fn runner_sizes(text: &str) -> Vec<String> {
     let mut breaches = Vec::new();
-    for line in text.lines().map(code) {
+    let mut block = None;
+    for line in text.lines() {
+        let line = match block {
+            Some(depth) if line.trim().is_empty() || indent(line) > depth => line,
+            _ => {
+                let line = code(line);
+                block = block_scalar(line);
+                if let Some(unreadable) = unreadable_quote(line) {
+                    let line = line.trim();
+                    breaches.push(format!(
+                        "writes {unreadable}, which the check cannot read: `{line}`"
+                    ));
+                }
+                line
+            }
+        };
         for (key, value) in runs_on_labels(line) {
             let named =
                 !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
@@ -941,6 +1019,10 @@ jobs:
       security-events: write
     steps:
       - run: gitleaks git .
+      - run: printf "%s\n" "a plain scalar's \ is its text"
+      - run: |
+          printf '%s\n' \
+            "a block scalar's \ and # are its text" > report.txt
   reusable:
     uses: ./.github/workflows/reusable.yml
 "##;
@@ -1731,6 +1813,53 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
         ),
         (
             leg_takes("runner=4cpu-linux-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        // the same runner behind an escape that YAML decodes, after a key's
+        // colon, a list's `-` or an anchor, in a quoted scalar that goes on
+        // below its line, `''` and all, or after a `#` that a block scalar
+        // takes for text, under its key, after an anchor or under a `-`
+        (
+            scheduled("\"runs-on=123/runner\\u003d4cpu-linux-x64\""),
+            runner_sizes,
+            says(&[
+                "writes an escape in double quotes, which the check cannot read: `runs-on: \"runs-on=123/runner\\u003d4cpu-linux-x64\"`",
+            ]),
+        ),
+        (
+            scheduled("\n      - runs-on\n      - \"r\\u0075nner=4cpu-linux-x64\""),
+            runner_sizes,
+            says(&[
+                "writes an escape in double quotes, which the check cannot read: `- \"r\\u0075nner=4cpu-linux-x64\"`",
+            ]),
+        ),
+        (
+            scheduled("[runs-on, &size \"runner\\u003d4cpu-linux-x64\"]"),
+            runner_sizes,
+            says(&[
+                "writes an escape in double quotes, which the check cannot read: `runs-on: [runs-on, &size \"runner\\u003d4cpu-linux-x64\"]`",
+            ]),
+        ),
+        (
+            scheduled("'runs-on=123/it''s\n      x #/runner=4cpu-linux-x64'"),
+            runner_sizes,
+            says(&[
+                "writes a quoted scalar that goes on below its line, which the check cannot read: `runs-on: 'runs-on=123/it''s`",
+            ]),
+        ),
+        (
+            scheduled(">-\n      runs-on=123 #/runner=4cpu-linux-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("&runner >-\n      runs-on=123 #/runner=4cpu-linux-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("\n      - >-\n        runs-on=123 #/runner=4cpu-linux-x64"),
             runner_sizes,
             says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
         ),
