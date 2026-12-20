@@ -82,7 +82,10 @@ holds the table to the workflows: a check the table gives a workflow is
 the name of one leg of the job it names, and of no other leg of any
 workflow, and that workflow runs on `pull_request`. A check that no job
 reports is waited for forever, and one that two jobs report could pass a
-merge on the other job's result.
+merge on the other job's result. The test fails where it cannot tell: a
+row that gives neither `None` nor a workflow and a job, each in a code
+span, and a job whose legs' names it cannot work out, such as one whose
+matrix has an `exclude`, where its `name` could give a required check's.
 
 A maintainer adds a check to them once, by its name:
 
@@ -460,15 +463,20 @@ gh run cancel <run>
 gh run rerun <run> --failed
 ```
 
-Each leg keeps a report with the run, as the artifact
-`runner-pilot-<leg>`: the runner, its image and system, its CPUs, memory
-and disk; the versions of rustup, rustc, cargo, rustfmt and git; whether
-the cache hit; and what the check found, and in how long. On the RunsOn
-runner the report adds the EC2 instance as its metadata service describes
-it: its id, type, architecture, image, zone and lifecycle, and the account,
-cut to its last four digits. Each leg keeps a cache entry of its own,
-keyed by its name, so that one leg's entry is never the other's hit: a leg
-that finds no entry of its own saves one, and the next run restores it.
+Each leg keeps a report with the run for each attempt, as the artifact
+`runner-pilot-<leg>-attempt-<n>`, whether the check passed or failed: the
+runner, its image and system, its CPUs, memory and disk; the versions of
+rustup, rustc, cargo, rustfmt and git; whether the cache hit; and what the
+check found, and in how long. On the RunsOn runner the report adds the EC2
+instance as its metadata service describes it: its id, type, architecture,
+image, zone and lifecycle, and the account, cut to its last four digits. A
+re-run keeps the reports of the attempts before it. A cancelled attempt
+keeps none, but each line of its report is in its log too, as far as it
+got.
+
+Each leg keeps a cache entry of its own, keyed by its name, so that one
+leg's entry is never the other's hit: a leg that finds no entry of its own
+saves one, and the next run restores it.
 
 **What the pilot found** on 2026-12-20, for QUA-679, in five runs of one
 commit, three of them run again, and a run of the rollback below:

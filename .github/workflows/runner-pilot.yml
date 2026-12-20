@@ -134,13 +134,13 @@ jobs:
           cargo fmt --all -- --check || status=$?
           echo "fmt: exit $status in $((($(date +%s%N) - start) / 1000000)) ms" | tee -a "$RUNNER_TEMP/pilot/report.txt"
           exit "$status"
-      # the report, kept with the run whether the check passed or failed; a
-      # leg run again keeps its report in the place of the one before
+      # the report, kept with the run for each attempt, whether the check
+      # passed or failed, so that a re-run keeps the attempt before it. a
+      # cancelled attempt keeps none: each line of its report is in its log
       - name: report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: runner-pilot-${{ matrix.leg }}
+          name: runner-pilot-${{ matrix.leg }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pilot/report.txt
           if-no-files-found: error
-          overwrite: true
