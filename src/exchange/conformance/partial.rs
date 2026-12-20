@@ -3,9 +3,10 @@
 //! reads back partly filled, is cancelled keeping what it filled, and what
 //! it bought is sold back. Each report of it moves one lifecycle
 //! ([`OrderLifecycle`]), whose rows carry the order's totals, and the
-//! average price they come to, exactly. A buy whose answer is lost is
-//! looked up by its client order id and settled, never placed again, and
-//! one that its cancel leaves resting fails the check.
+//! average price they come to, exactly. A buy whose answer is lost, or
+//! whose request fails in a way no adapter classified, is looked up by its
+//! client order id and settled, never placed again, and one that its
+//! cancel leaves resting fails the check.
 //!
 //! The buy takes the whole best ask, so the target's market is one whose
 //! best ask the account can afford. A book whose best ask is worth too
@@ -130,7 +131,8 @@ async fn attempt(
     };
     // A buy whose answer is lost may rest all the same: it is looked up by
     // its client order id, never placed again, and settled as any other.
-    let placed = submit_once(
+    // So is one whose request failed in a way no adapter classified, once.
+    let placed = match submit_once(
         signed.trading,
         &ctx.target.symbol,
         &id,
@@ -138,7 +140,16 @@ async fn attempt(
         signed.trading.submit_limit_order(&request),
     )
     .await
-    .map_err(|err| ctx.unexpected("placing the buy at the best ask", err))?;
+    {
+        Ok(placed) => placed,
+        Err(err) if err.kind() == ExchangeErrorKind::Other => {
+            match query(ctx, signed, None, Some(&id), "the buy whose request failed").await {
+                Ok(found) => found,
+                Err(_) => return Err(ctx.unexpected("placing the buy at the best ask", err)),
+            }
+        }
+        Err(err) => return Err(ctx.unexpected("placing the buy at the best ask", err)),
+    };
 
     let mut last = placed;
     let checked = partly(ctx, signed, &mut lifecycle, &mut last, &id, price, quantity).await;

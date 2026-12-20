@@ -1,7 +1,8 @@
 //! `quantforge monitor close-position` — market-sell the free base-asset
 //! balance, behind the `--yes` confirmation gate. The sell is in the
 //! store's order journal before it is sent, and is not sent where the store
-//! cannot take it.
+//! cannot take it; where the store does not take the row of its answer, the
+//! command warns and still succeeds, as the sell stands.
 
 use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order, sell_quantity};
 use crate::cli::context::AppContext;
@@ -76,6 +77,8 @@ pub(crate) async fn handle_monitor_close_position(
         Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
     };
     print_order(&order);
-    orders.report(&mut lifecycle, &order, source).await?;
+    if let Err(unjournaled) = orders.report(&mut lifecycle, &order, source).await {
+        super::journal_lacks_answer(&unjournaled);
+    }
     Ok(())
 }

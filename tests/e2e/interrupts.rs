@@ -43,6 +43,23 @@ struct Target {
 }
 
 impl Target {
+    /// The command's process once it is known, or `None` where it is not
+    /// within [`PATIENCE`]: never 0, which `kill` reads as the test's own
+    /// process group.
+    fn child(&self) -> Option<u32> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let pid = self.pid.load(Ordering::SeqCst);
+            if pid != 0 {
+                return Some(pid);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A hook that sends `signal` to the command the `call`th time it runs,
     /// counted from 1, and then holds that answer back for `pause`.
     fn sends(
@@ -58,12 +75,9 @@ impl Target {
             if calls != call {
                 return;
             }
-            let deadline = Instant::now() + PATIENCE;
-            let mut pid = target.pid.load(Ordering::SeqCst);
-            while pid == 0 && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(5));
-                pid = target.pid.load(Ordering::SeqCst);
-            }
+            let Some(pid) = target.child() else {
+                return;
+            };
             let _ = Command::new("kill")
                 .args(["-s", signal, &pid.to_string()])
                 .status();
@@ -95,12 +109,18 @@ impl Target {
             let target = target.clone();
             let thread = std::thread::spawn(move || {
                 std::thread::sleep(HELD);
-                let pid = target.pid.load(Ordering::SeqCst);
-                let _ = Command::new("kill")
-                    .args(["-s", signal, &pid.to_string()])
-                    .status();
+                let child = target.child();
+                if let Some(pid) = child {
+                    let _ = Command::new("kill")
+                        .args(["-s", signal, &pid.to_string()])
+                        .status();
+                }
                 std::thread::sleep(SIGNALLED);
                 lock.execute_batch("ROLLBACK").expect("the lock let go");
+                assert!(
+                    child.is_some(),
+                    "the command's process was never known, so nothing was signalled"
+                );
             });
             *waiting.lock().expect("the waiting thread") = Some(thread);
         }

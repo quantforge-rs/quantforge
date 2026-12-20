@@ -45,9 +45,10 @@ enum Corruption {
     DropNewOrder,
     /// A cancelled order reports nothing executed, whatever it filled.
     CancelDropsFills,
-    /// The answer to a limit order is lost once the exchange took it, and
-    /// the order's next lookup finds it as that answer had it.
-    LoseLimitAnswer,
+    /// The answer to a limit order is lost once the exchange took it, the
+    /// request failing as an error of this kind, and the order's next lookup
+    /// by its symbol and client order id finds it as that answer had it.
+    LoseLimitAnswer(ExchangeErrorKind),
     /// No cancel takes effect: each fails as unavailable, the first once
     /// it was sent, and a cancelled order reads back partly filled.
     CancelsFail,
@@ -278,10 +279,10 @@ impl TradingConnector for Corrupted {
         request: &LimitOrderRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
         let result = self.trading()?.submit_limit_order(request).await;
-        if let (Corruption::LoseLimitAnswer, Ok(order)) = (self.corruption, &result) {
+        if let (Corruption::LoseLimitAnswer(kind), Ok(order)) = (self.corruption, &result) {
             *self.lost.lock().expect("lost answer") = Some(order.clone());
             return Err(ExchangeError::api(
-                ExchangeErrorKind::OutcomeUnknown,
+                kind,
                 None,
                 "the answer to the order was lost",
             ));
@@ -345,8 +346,24 @@ impl TradingConnector for Corrupted {
         &self,
         request: &OrderQueryRequest,
     ) -> Result<ExchangeOrder, ExchangeError> {
-        if let Some(order) = self.lost.lock().expect("lost answer").take() {
-            return Ok(order);
+        {
+            let mut lost = self.lost.lock().expect("lost answer");
+            if let Some(order) = lost.take() {
+                // Only a lookup of that order finds it; any other is told
+                // no order matches, and the order stays to be found.
+                if request.symbol == order.symbol
+                    && request.client_order_id.is_some()
+                    && request.client_order_id == order.client_order_id
+                {
+                    return Ok(order);
+                }
+                *lost = Some(order);
+                return Err(ExchangeError::api(
+                    ExchangeErrorKind::UnknownOrder,
+                    None,
+                    "no order matches the lookup",
+                ));
+            }
         }
         let result = self.trading()?.query_order(request).await;
         self.rekind(result.map(|mut order| {
@@ -447,29 +464,34 @@ fn partial_fills() -> Vec<(ExchangeId, Vec<crate::fixture::Interaction>)> {
     recorded
 }
 
-// The partial-fill check's buy, whose answer is lost once the exchange took
-// it, is looked up by its client order id and settled as an answered one
-// is: placed once, cancelled, and sold back, as recorded.
+// The partial-fill check's buy, whose request fails once the exchange took
+// it, with no answer or with an error no adapter classified, is looked up
+// by its client order id and settled as an answered one is: placed once,
+// cancelled, and sold back, as recorded.
 #[tokio::test]
-async fn a_partial_fill_buy_whose_answer_is_lost_is_looked_up_and_settled() {
-    if skip_while_recording("a_partial_fill_buy_whose_answer_is_lost_is_looked_up_and_settled") {
+async fn a_partial_fill_buy_whose_answer_is_lost_or_unclassified_is_looked_up_and_settled() {
+    if skip_while_recording(
+        "a_partial_fill_buy_whose_answer_is_lost_or_unclassified_is_looked_up_and_settled",
+    ) {
         return;
     }
     for (exchange, interactions) in partial_fills() {
-        let replayed = replay_check(
-            exchange,
-            Check::PartialFill,
-            interactions,
-            corrupting(exchange, Corruption::LoseLimitAnswer),
-        )
-        .await;
-        let name = exchange::name(exchange);
-        assert!(
-            matches!(replayed.outcome, Outcome::Passed { .. }),
-            "{name}: {:?}",
-            replayed.outcome
-        );
-        assert_eq!(replayed.problems, Vec::<String>::new(), "{name}");
+        for kind in [ExchangeErrorKind::OutcomeUnknown, ExchangeErrorKind::Other] {
+            let replayed = replay_check(
+                exchange,
+                Check::PartialFill,
+                interactions.clone(),
+                corrupting(exchange, Corruption::LoseLimitAnswer(kind)),
+            )
+            .await;
+            let name = exchange::name(exchange);
+            assert!(
+                matches!(replayed.outcome, Outcome::Passed { .. }),
+                "{name}, {kind}: {:?}",
+                replayed.outcome
+            );
+            assert_eq!(replayed.problems, Vec::<String>::new(), "{name}, {kind}");
+        }
     }
 }
 

@@ -1606,7 +1606,7 @@ fn trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row(b
     ));
     let mock = MockBinance::start(scenario);
     seed_open_live_run(bed);
-    refuse_filled_rows(bed);
+    refuse_journal_rows(bed, "FILLED");
 
     let mut cmd = offline_cmd(bed, &mock);
     cmd.args([
@@ -1656,20 +1656,86 @@ fn trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row(b
     );
 }
 
-/// Makes the order journal of `bed`'s store refuse every `FILLED` row.
-fn refuse_filled_rows(bed: &TestBed) {
+// The store refuses the order journal's row of the filled sell: the sell
+// stands, so `monitor close-position` warns of the row and still succeeds.
+fn close_position_warns_and_succeeds_where_the_store_refuses_its_sells_journal_row(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_003,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    RunJournalStore::init(&bed.store()).expect("the store's tables");
+    refuse_journal_rows(bed, "FILLED");
+
+    let output = offline_cmd_with_log(bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args(["monitor", "close-position", "--symbol", "BTCUSDT", "--yes"])
+        .output()
+        .expect("the command runs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}{stdout}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("order: id=1003 "), "{stdout}");
+    let id = posted_client_id(&mock);
+    let warned = journal_lacks_answer(&stdout);
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        format!("the store did not take the FILLED row of order {id}"),
+        format!("`monitor order-history --symbol BTCUSDT --client-order-id {id}`"),
+    ] {
+        assert!(warned[0].contains(&said), "{said}: {}", warned[0]);
+    }
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled(&id))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![(None, OrderStatus::PendingNew, TransitionSource::Request)]
+    );
+}
+
+/// Makes the order journal of `bed`'s store refuse every row that moves an
+/// order to `status`, such as `FILLED`.
+pub(crate) fn refuse_journal_rows(bed: &TestBed, status: &'static str) {
     let refusal = if bed.postgres_url().is_some() {
-        "CREATE FUNCTION refuse_filled() RETURNS trigger LANGUAGE plpgsql AS $$ \
-         BEGIN IF NEW.status = 'FILLED' THEN RAISE EXCEPTION 'scripted order-journal refusal'; \
-         END IF; RETURN NEW; END $$; \
-         CREATE TRIGGER refuse_filled BEFORE INSERT ON order_transitions FOR EACH ROW \
-         EXECUTE FUNCTION refuse_filled();"
+        format!(
+            "CREATE FUNCTION refuse_journal_rows() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN IF NEW.status = '{status}' THEN \
+             RAISE EXCEPTION 'scripted order-journal refusal'; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER refuse_journal_rows BEFORE INSERT ON order_transitions \
+             FOR EACH ROW EXECUTE FUNCTION refuse_journal_rows();"
+        )
     } else {
-        "CREATE TRIGGER refuse_filled BEFORE INSERT ON order_transitions \
-         WHEN NEW.status = 'FILLED' \
-         BEGIN SELECT RAISE(ABORT, 'scripted order-journal refusal'); END;"
+        format!(
+            "CREATE TRIGGER refuse_journal_rows BEFORE INSERT ON order_transitions \
+             WHEN NEW.status = '{status}' \
+             BEGIN SELECT RAISE(ABORT, 'scripted order-journal refusal'); END;"
+        )
     };
-    bed.execute(refusal);
+    bed.execute(&refusal);
+}
+
+/// The warning lines of `stdout` that say the order journal does not hold
+/// the exchange's answer to a command.
+pub(crate) fn journal_lacks_answer(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| {
+            line.contains("the exchange acted, but the order journal does not hold its answer")
+        })
+        .collect()
 }
 
 // A sell the market's rules refuse is refused before it is sent: more than
@@ -2316,6 +2382,7 @@ on_each_backend!(
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
     trade_close_records_the_trade_where_the_store_refuses_the_sells_journal_row,
+    close_position_warns_and_succeeds_where_the_store_refuses_its_sells_journal_row,
     trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it,
     monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides,
     monitor_refuses_a_run_id_of_another_market_or_of_no_run_before_any_request,

@@ -516,7 +516,10 @@ Every order that `trade run`, `trade close`, `monitor place-order` and
 `monitor close-position` send is in the store's order journal before it is
 sent, under its run for the first two, a dry run's simulated orders too;
 where the store cannot take it, nothing is sent. `monitor replace-order` and
-`monitor cancel-order` journal what the exchange answers them. What the
+`monitor cancel-order` journal what the exchange answers them. Where the
+store does not take the row of an answer, `monitor place-order`,
+`monitor cancel-order` and `monitor close-position` warn, naming the lookup
+that records it, and succeed, since what the exchange did stands. What the
 exchange reports of an order, and what a later lookup finds, moves it
 through its states there, each once, with what it executed, the quote
 amount and their average price as exact decimals, and a refusal's reason as

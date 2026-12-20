@@ -6,13 +6,15 @@
 //! nothing, and an open replacement that `monitor status` lists and a
 //! second command resumes without sending anything. Each order's states are
 //! journaled as they come, and `monitor order-history` shows them: a limit
-//! order that partially fills and is then cancelled, and one refused.
+//! order that partially fills and is then cancelled, and one refused. A
+//! placement or a cancel whose answer the store does not take into the
+//! journal stands, and its command warns and succeeds.
 
-use crate::harness::{FAKE_API_KEY, TestBed, offline_cmd};
+use crate::harness::{FAKE_API_KEY, TestBed, offline_cmd, offline_cmd_with_log};
 use crate::mock_binance::{
     CannedResponse, MockBinance, Scenario, exchange_info_btcusdt, order_cancel_answer,
 };
-use crate::offline::{journaled, moves};
+use crate::offline::{journal_lacks_answer, journaled, moves, refuse_journal_rows};
 use quantforge::model::execution::{
     Change, ExecutionScope, ExecutionUnit, NewOperation, OperationKind, OperationRecord,
     OrderRecord, OrderRef, Record, Replacement, Stored,
@@ -438,6 +440,115 @@ fn a_limit_order_that_partly_fills_and_is_cancelled_shows_each_state_it_passed_t
         "an operator's order belongs to no run"
     );
     assert_eq!(rows[3].venue_time_ms, Some(1_786_066_000_500));
+}
+
+/// The warning a command printed that the order journal lacks the row of
+/// order `id` moving to `status`, which names the lookup that records it.
+fn warned_of_row(stdout: &str, status: &str, id: &str) {
+    let warned = journal_lacks_answer(stdout);
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        format!("the store did not take the {status} row of order {id}"),
+        format!("`monitor order-history --symbol BTCUSDT --client-order-id {id}`"),
+    ] {
+        assert!(warned[0].contains(&said), "{said}: {}", warned[0]);
+    }
+}
+
+// The store refuses the order journal's row of the placed order's answer:
+// the order stands, so the command warns of the row and still succeeds.
+#[test]
+fn place_order_warns_and_succeeds_where_the_store_refuses_its_answers_journal_row() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.enqueue(
+        "GET",
+        "/api/v3/order",
+        CannedResponse::api_error(400, -2013, "Order does not exist."),
+    );
+    scenario.account(holding("10000.00000000"));
+    scenario.order_response(limit_order(7_003, "unjournaled-order", "NEW", "0.00000000"));
+    let mock = MockBinance::start(scenario);
+    RunJournalStore::init(&bed.store()).expect("the store's tables");
+    refuse_journal_rows(&bed, "NEW");
+
+    let output = offline_cmd_with_log(&bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args([
+            "monitor",
+            "place-order",
+            "--symbol",
+            "BTCUSDT",
+            "--side",
+            "buy",
+            "--quantity",
+            "0.002",
+            "--price",
+            "50000",
+            "--client-order-id",
+            "unjournaled-order",
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+
+    let stdout = stdout_of(&output);
+    assert!(output.status.success(), "{}{stdout}", stderr_of(&output));
+    assert!(
+        stdout.contains("order: id=7003 client_id=Some(\"unjournaled-order\")"),
+        "{stdout}"
+    );
+    warned_of_row(&stdout, "NEW", "unjournaled-order");
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled("unjournaled-order"))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![(None, OrderStatus::PendingNew, TransitionSource::Request)]
+    );
+}
+
+// The store refuses the order journal's row of the cancel's answer: the
+// cancel stands, so the command warns of the row and still succeeds.
+#[test]
+fn cancel_order_warns_and_succeeds_where_the_store_refuses_its_answers_journal_row() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.order_cancel_response(order_cancel_answer(
+        7_004,
+        "resting-order",
+        "0.00000000",
+        "0.00000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    RunJournalStore::init(&bed.store()).expect("the store's tables");
+    refuse_journal_rows(&bed, "CANCELED");
+
+    let output = offline_cmd_with_log(&bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args([
+            "monitor",
+            "cancel-order",
+            "--symbol",
+            "BTCUSDT",
+            "--order-id",
+            "7004",
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+
+    let stdout = stdout_of(&output);
+    assert!(output.status.success(), "{}{stdout}", stderr_of(&output));
+    assert!(stdout.contains("order: id=7004 "), "{stdout}");
+    warned_of_row(&stdout, "CANCELED", "resting-order");
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled("resting-order"))
+        .expect("the order journal");
+    assert!(rows.is_empty(), "{rows:?}");
 }
 
 // Binance refuses the order and keeps nothing of it: the journal keeps the
