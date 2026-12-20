@@ -116,11 +116,14 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   `permissions: contents: read` at the top. A job that needs more asks for
   it in its own block: `analyze` and `scan` ask for `security-events: write`
   to upload what they found.
-- **A fork's pull request runs on GitHub's runners.** In a workflow that
-  runs on `pull_request`, or that another workflow calls, every job runs on
-  one of GitHub's images (`ubuntu-…`, `windows-…` or `macos-…`), named
-  outright or as `${{ matrix.os }}` over a matrix that writes each out, or
-  asks first where the pull request comes from:
+- **A fork's pull request runs on GitHub's runners.** A workflow on `push`,
+  `schedule` or `workflow_dispatch` alone runs no fork's code, and may take
+  any runner. In any other workflow, every job runs on one of the images
+  GitHub lists for a public repository, by its exact label
+  (`ubuntu-latest`, `windows-2025`, `macos-15` and the others the test
+  names), outright or as `${{ matrix.os }}` over a matrix that writes each
+  out. On `pull_request`, and where another workflow calls it, a job may
+  instead ask first where the pull request comes from:
 
   ```yaml
   runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
@@ -136,15 +139,22 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   `matrix.runner || matrix.os` in place of the `format(…)`. The test takes
   the condition word for word, on one line or folded, and the runner a
   fork gets only as one of GitHub's images in quotes, or in that matrix
-  form. It reads a matrix only where the job's `strategy` writes every
-  `os` out, quoted or not, and takes no part of it from an expression. Any
-  other `runs-on` fails it: a RunsOn label in any of its forms
-  (`runs-on=…`, `runs-on/…` or a bare `runs-on`), a label from a variable,
-  or any other runner's. So does a job that calls a workflow of another
-  repository, whose runners the test cannot read. `pull_request_review`
-  and `pull_request_review_comment` run a fork's code too, and the
-  condition does not catch them, so in a workflow on either, every job runs
-  on one of GitHub's images, and none calls another workflow.
+  form. It reads a matrix only where the job's `strategy` writes out an
+  `os` at least, under that name in any case, as GitHub reads a matrix's
+  variables, and takes no part of it from an expression. Any other
+  `runs-on` fails it: a RunsOn label in any of its forms (`runs-on=…`,
+  `runs-on/…` or a bare `runs-on`), a label from a variable, one that only
+  looks like GitHub's (`ubuntu-custom`), or any other runner's. So does a
+  job that calls a workflow of another repository, whose runners the test
+  cannot read. On any other event, `pull_request_review` and
+  `pull_request_review_comment` among them, which run a fork's code too,
+  the condition catches nothing, so every job runs on one of GitHub's
+  images, and none calls another workflow. The test reads the workflows
+  line by line and fails closed: an event it cannot read, such as an alias
+  (`on: *events`), counts as one that runs a fork's code, and `jobs`, or a
+  job, written on one line fails it. An image GitHub adds, or an event
+  found to run no fork's code, joins the test's list before a workflow
+  takes it.
 - **A maintainer approves each run of an outside contributor's pull
   request**, after reading what it changes under `.github/`. A fork can
   rewrite a workflow in its own pull request, the check above included.

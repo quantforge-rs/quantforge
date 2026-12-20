@@ -1,35 +1,66 @@
 //! Holds `.github/workflows/` to the runner policy of `docs/ci.md` ("Runners
 //! and untrusted code"): no workflow runs on `pull_request_target` or
 //! `workflow_run`, a workflow's token reads unless a job asks for more, and
-//! every job of a pull request's workflow sends a fork's pull request to
-//! GitHub's runners.
+//! every job of a workflow that can run a fork's code sends a fork's pull
+//! request to GitHub's runners.
 //!
 //! The workflows are read line by line, not parsed as YAML: the rules need
 //! only the top-level keys, the events `on` names and each job's block. The
-//! third rule asks no job to name its runner in any one form: a job passes
-//! only where its `runs-on` shows that a fork gets one of GitHub's images, so
-//! a RunsOn label in any of its forms, or a label from a variable, fails it.
+//! reader fails closed. The third rule spares only a workflow whose every
+//! event it reads as one that runs no fork's code, and a job passes only
+//! where its `runs-on` shows that a fork gets one of GitHub's images: a
+//! RunsOn label in any of its forms, a label from a variable, and a job or
+//! an event the reader cannot read fail it.
 //! The crate is packaged without `.github/`, so there these tests skip.
 
 use std::path::Path;
 
-/// How the labels of GitHub's own runner images start: `ubuntu-latest`,
-/// `windows-2025`, `macos-15`.
-const GITHUB_IMAGES: [&str; 3] = ["ubuntu-", "windows-", "macos-"];
+/// The labels of GitHub's own runner images for a public repository, as
+/// <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
+/// lists them on 2026-11-16 (its standard runners and `ubuntu-slim`). A label
+/// that only looks like one, such as `ubuntu-custom`, can name a self-hosted
+/// runner, so an image GitHub adds joins this list before a workflow takes
+/// it.
+const GITHUB_IMAGES: [&str; 20] = [
+    "ubuntu-latest",
+    "ubuntu-26.04",
+    "ubuntu-24.04",
+    "ubuntu-22.04",
+    "ubuntu-26.04-arm",
+    "ubuntu-24.04-arm",
+    "ubuntu-22.04-arm",
+    "ubuntu-slim",
+    "windows-latest",
+    "windows-2025",
+    "windows-2025-vs2026",
+    "windows-2022",
+    "windows-11-arm",
+    "windows-11-vs2026-arm",
+    "macos-latest",
+    "macos-26",
+    "macos-15",
+    "macos-26-intel",
+    "macos-15-intel",
+    "xcode-27",
+];
 
 /// What a job's `runs-on` asks before it may take another runner, word for
 /// word as `docs/ci.md` gives it: whether the run is a pull request from
 /// another repository, a fork.
 const FROM_A_FORK: &str = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository";
 
+/// The events that run no fork's code: a push to this repository, a schedule
+/// and a dispatch. A workflow on these alone may take any runner. Every other
+/// event counts as one that can, so an event joins this list only once a
+/// review finds that it runs no fork's code.
+const TRUSTED_EVENTS: [&str; 3] = ["push", "schedule", "workflow_dispatch"];
+
 /// The events on which a job may take a runner other than GitHub's if it asks
 /// [`FROM_A_FORK`] first: a pull request, and a call from another workflow,
-/// which runs on its caller's event.
+/// which runs on its caller's event. On any other event but a trusted one,
+/// `pull_request_review` for one, which runs a fork's code too, the check
+/// catches nothing, and every job runs on one of GitHub's images.
 const CHECKED_EVENTS: [&str; 2] = ["pull_request", "workflow_call"];
-
-/// The events that run a fork's code too, but that [`FROM_A_FORK`] does not
-/// catch: every job of a workflow on them runs on one of GitHub's images.
-const UNCHECKED_EVENTS: [&str; 2] = ["pull_request_review", "pull_request_review_comment"];
 
 /// The triggers that run with the base repository's secrets and a token that
 /// can write, on behalf of a fork's pull request.
@@ -102,15 +133,30 @@ fn names(line: &str, word: &str) -> bool {
     })
 }
 
+/// Whether what follows a `:` or a `-` separates it as YAML reads one: a
+/// space, a tab or the line's end.
+fn separates(rest: &str) -> bool {
+    rest.is_empty() || rest.starts_with([' ', '\t'])
+}
+
+/// Whether a line is a list's: a `-`, then a space, a tab or the line's end.
+fn list_item(line: &str) -> bool {
+    line.trim_start().strip_prefix('-').is_some_and(separates)
+}
+
 /// A line without its indent and, if it is a list's, without its `- `.
 fn item(line: &str) -> &str {
-    line.trim().trim_start_matches("- ").trim_start()
+    let mut item = line.trim();
+    while let Some(rest) = item.strip_prefix('-').filter(|rest| separates(rest)) {
+        item = rest.trim_start();
+    }
+    item
 }
 
 /// A key and what follows its colon, if `item` is a mapping's line, as YAML
 /// reads one: a quoted key, its colon after it, spaces between or none, or a
-/// plain key, its colon followed by a space or the line's end. A list's
-/// `- value` is no key's.
+/// plain key, its colon followed by a space, a tab or the line's end. A
+/// list's `- value` is no key's.
 fn key_of(item: &str) -> Option<(&str, &str)> {
     let (key, rest) = match item.chars().next() {
         Some(quote @ ('"' | '\'')) => {
@@ -119,8 +165,9 @@ fn key_of(item: &str) -> Option<(&str, &str)> {
         }
         _ => {
             let colon = item
-                .find(": ")
-                .or_else(|| item.ends_with(':').then(|| item.len() - 1))?;
+                .match_indices(':')
+                .map(|(at, _)| at)
+                .find(|at| separates(&item[at + 1..]))?;
             (item[..colon].trim_end(), &item[colon..])
         }
     };
@@ -131,17 +178,20 @@ fn key_of(item: &str) -> Option<(&str, &str)> {
 /// it stands on, and the lines below it.
 type Entry<'a> = (&'a str, &'a str, Vec<&'a str>);
 
-/// The entries of a mapping's block, each one level below the block's key.
-/// The lines are without their comments, blank ones left out. A list item at
-/// an entry's own depth belongs to that entry, as YAML allows.
+/// The entries of a block, each one level below the block's key: a
+/// mapping's keys, or a list's items. The lines are without their comments,
+/// blank ones left out. A list item at the depth of a key that holds nothing
+/// on its own line belongs to that key, as YAML allows.
 fn entries<'a>(lines: &[&'a str]) -> Vec<Entry<'a>> {
     let Some(depth) = lines.iter().map(|line| indent(line)).min() else {
         return Vec::new();
     };
     let mut entries: Vec<Entry<'a>> = Vec::new();
     for &line in lines {
-        let list_item = line.trim_start().starts_with("- ");
-        if indent(line) == depth && !(list_item && !entries.is_empty()) {
+        let holds_list = entries
+            .last()
+            .is_some_and(|(_, head, _)| !list_item(head) && value(head).is_empty());
+        if indent(line) == depth && !(list_item(line) && holds_list) {
             let item = item(line);
             entries.push((key_of(item).map_or(item, |(key, _)| key), line, Vec::new()));
         } else if let Some((_, _, below)) = entries.last_mut() {
@@ -167,17 +217,21 @@ fn value(line: &str) -> &str {
     key_of(item(line)).map_or("", |(_, value)| value.trim())
 }
 
-/// Those of `events` that the workflow's `on` names, in any of YAML's forms:
-/// a scalar or a list, quoted or not, or keys of their own below it.
-fn named_events<'a>(top: &[Entry<'_>], events: &[&'a str]) -> Vec<&'a str> {
-    let Some((_, line, below)) = top.iter().find(|(name, _, _)| *name == "on") else {
-        return Vec::new();
-    };
-    events
-        .iter()
-        .copied()
-        .filter(|event| names(value(line), event) || below.iter().any(|line| names(line, event)))
-        .collect()
+/// The events the workflow's `on` names, in YAML's forms: a scalar or a
+/// list, quoted or not, or keys or items of their own below it. What the
+/// reader cannot take for an event's name stays as it stands, `*events` for
+/// one, an alias, so it counts as an event that can run a fork's code.
+/// `None` where the reader finds no `on`, or nothing in it.
+fn events<'a>(top: &[Entry<'a>]) -> Option<Vec<&'a str>> {
+    let (_, line, below) = top.iter().find(|(name, _, _)| *name == "on")?;
+    let events: Vec<&str> = labels(value(line))
+        .chain(
+            entries(below)
+                .into_iter()
+                .map(|(name, _, _)| name.trim_matches(['"', '\''])),
+        )
+        .collect();
+    (!events.is_empty()).then_some(events)
 }
 
 /// The scalar a key holds, its lines joined by spaces: on the key's own
@@ -196,23 +250,24 @@ fn scalar(line: &str, below: &[&str]) -> String {
         .join(" ")
 }
 
-/// Every value a key is given among `lines`: what follows its colon, and the
-/// lines below it, as a list writes them, deeper or, under an empty key, at
-/// its own depth.
+/// Every value a matrix's variable `key` is given among `lines`, under its
+/// name in any case, as GitHub reads a matrix's variables: what follows its
+/// colon, and the lines below it, as a list writes them, deeper or, under an
+/// empty key, at its own depth.
 fn key_values<'a>(lines: &[&'a str], key: &str) -> Vec<&'a str> {
     let mut values = Vec::new();
     let mut under: Option<(usize, bool)> = None;
     for &line in lines {
         if let Some((depth, empty)) = under {
-            let list_item = empty && indent(line) == depth && line.trim_start().starts_with("- ");
-            if indent(line) > depth || list_item {
+            let same_depth_item = empty && indent(line) == depth && list_item(line);
+            if indent(line) > depth || same_depth_item {
                 values.push(line);
                 continue;
             }
         }
         under = None;
         let item = item(line);
-        if let Some((_, value)) = key_of(item).filter(|(name, _)| *name == key) {
+        if let Some((_, value)) = key_of(item).filter(|(name, _)| name.eq_ignore_ascii_case(key)) {
             values.push(value);
             under = Some((line.len() - item.len(), value.trim().is_empty()));
         }
@@ -230,14 +285,7 @@ fn labels(value: &str) -> impl Iterator<Item = &str> {
 
 /// Whether a label names one of GitHub's own runner images.
 fn github_image(label: &str) -> bool {
-    GITHUB_IMAGES.iter().any(|family| {
-        label.strip_prefix(family).is_some_and(|version| {
-            !version.is_empty()
-                && version
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
-        })
-    })
+    GITHUB_IMAGES.contains(&label)
 }
 
 /// Whether an operand is one of GitHub's images in single quotes.
@@ -248,11 +296,12 @@ fn quoted_github_image(operand: &str) -> bool {
         .is_some_and(github_image)
 }
 
-/// Whether every value the job's matrix can give `key` is one of GitHub's
-/// images: the job's `strategy` writes each out, and takes no part of the
-/// matrix from an expression, an alias, an anchor, a tag, an explicit key or
-/// a flow collection, which could give another. Without a matrix, the key is
-/// empty.
+/// Whether the job's matrix gives `key` one of GitHub's images at least, and
+/// nothing else: the job's `strategy` writes each value out, and takes no
+/// part of the matrix from an expression, an alias, an anchor, a tag, an
+/// explicit key or a flow collection, which could give another. A matrix in
+/// which the reader finds no value of `key`, or no matrix, fails, as one it
+/// cannot read would.
 fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
     let valid_key = !key.is_empty()
         && key
@@ -262,7 +311,7 @@ fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
         .into_iter()
         .find(|(name, _, _)| *name == "strategy")
     else {
-        return valid_key;
+        return false;
     };
     let written_out = value(line).is_empty()
         && strategy.iter().all(|line| {
@@ -272,11 +321,11 @@ fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
                     !matches!(name, "matrix" | "include") || head.trim().is_empty()
                 })
         });
-    valid_key
-        && written_out
-        && key_values(&strategy, key)
-            .iter()
-            .all(|value| labels(value).all(github_image))
+    let mut images = key_values(&strategy, key)
+        .into_iter()
+        .flat_map(labels)
+        .peekable();
+    valid_key && written_out && images.peek().is_some() && images.all(github_image)
 }
 
 /// Whether a job's `runs-on` sends a fork's pull request to GitHub's
@@ -328,9 +377,10 @@ fn github_runner(runs_on: &str, job: &[&str]) -> bool {
     labels.peek().is_some() && labels.all(github_image)
 }
 
-/// Why a job of a workflow on an event that brings a fork's code could run
-/// that code on a runner other than GitHub's, if it could. `uncaught` is the
-/// workflow's event that [`FROM_A_FORK`] does not catch, if it has one.
+/// Why a job of a workflow on an event that can bring a fork's code could
+/// run that code on a runner other than GitHub's, if it could. `uncaught`
+/// says why [`FROM_A_FORK`] cannot vouch for the workflow's jobs, if it
+/// cannot: an event it does not catch, or an `on` the reader cannot read.
 fn fork_breach(job: &[&str], uncaught: Option<&str>) -> Option<String> {
     let keys = entries(job);
     let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
@@ -340,17 +390,13 @@ fn fork_breach(job: &[&str], uncaught: Option<&str>) -> Option<String> {
             return None;
         }
         match uncaught {
-            Some(event) => format!(
-                "can run on a runner other than GitHub's, but the workflow runs on `{event}`, whose forks the check does not catch"
-            ),
+            Some(why) => format!("can run on a runner other than GitHub's, but {why}"),
             None if sends_forks_to_github(&runs_on, job) => return None,
             None => "can run on a runner other than GitHub's, but its `runs-on` does not send a fork's pull request to GitHub's runners".to_string(),
         }
     } else if let Some((_, line, _)) = key("uses") {
         match uncaught {
-            Some(event) => format!(
-                "calls another workflow, but the workflow runs on `{event}`, whose forks the check does not catch"
-            ),
+            Some(why) => format!("calls another workflow, but {why}"),
             None if value(line).trim_matches(['"', '\'']).starts_with("./") => return None,
             None => "calls a workflow of another repository, whose runners the check cannot see"
                 .to_string(),
@@ -398,25 +444,44 @@ fn token_grants(text: &str) -> Vec<String> {
     breaches
 }
 
-/// The workflow's breaches of the third rule, on an event that can bring a
-/// fork's code: a job whose `runs-on` does not show that a fork gets one of
-/// GitHub's images, or that calls a workflow the check cannot read on such an
-/// event.
+/// The workflow's breaches of the third rule, unless each event it runs on
+/// is a trusted one: a job whose `runs-on` does not show that a fork gets
+/// one of GitHub's images, a job that calls a workflow the check cannot read
+/// on such an event, and jobs the reader cannot read.
 fn fork_routing(text: &str) -> Vec<String> {
     let top = top_level(text);
-    let checked = named_events(&top, &CHECKED_EVENTS);
-    let unchecked = named_events(&top, &UNCHECKED_EVENTS);
-    if checked.is_empty() && unchecked.is_empty() {
-        return Vec::new();
-    }
-    let Some((_, _, jobs)) = top.iter().find(|(name, _, _)| *name == "jobs") else {
-        return Vec::new();
+    let events = events(&top);
+    let untrusted: Vec<&str> = events
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|event| !TRUSTED_EVENTS.contains(event))
+        .collect();
+    let uncaught = match &events {
+        None => Some("the check cannot read the workflow's `on`".to_string()),
+        Some(_) if untrusted.is_empty() => return Vec::new(),
+        Some(_) => untrusted
+            .iter()
+            .find(|event| !CHECKED_EVENTS.contains(event))
+            .map(|event| {
+                format!("the workflow runs on `{event}`, which the fork check does not cover")
+            }),
     };
+    let Some((_, line, jobs)) = top.iter().find(|(name, _, _)| *name == "jobs") else {
+        return vec!["has no `jobs` the check can read".to_string()];
+    };
+    if !value(line).is_empty() {
+        return vec!["writes its `jobs` on one line, which the check cannot read".to_string()];
+    }
     entries(jobs)
         .into_iter()
-        .filter_map(|(job, _, lines)| {
-            fork_breach(&lines, unchecked.first().copied())
-                .map(|breach| format!("job `{job}` {breach}"))
+        .filter_map(|(job, line, lines)| {
+            let breach = if value(line).is_empty() {
+                fork_breach(&lines, uncaught.as_deref())?
+            } else {
+                "is written on one line, which the check cannot read".to_string()
+            };
+            Some(format!("job `{job}` {breach}"))
         })
         .collect()
 }
@@ -523,9 +588,9 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             "job `{job}` can run on a runner other than GitHub's, but its `runs-on` does not send a fork's pull request to GitHub's runners"
         )
     };
-    let uncaught = |job: &str| {
+    let uncovered = |job: &str, event: &str| {
         format!(
-            "job `{job}` can run on a runner other than GitHub's, but the workflow runs on `pull_request_review`, whose forks the check does not catch"
+            "job `{job}` can run on a runner other than GitHub's, but the workflow runs on `{event}`, which the fork check does not cover"
         )
     };
     let cases: Vec<(String, Rule, Vec<String>)> = vec![
@@ -772,10 +837,10 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             ),
             fork_routing,
             vec![
-                uncaught("build"),
-                uncaught("matrix"),
-                uncaught("folded"),
-                "job `reusable` calls another workflow, but the workflow runs on `pull_request_review`, whose forks the check does not catch".to_string(),
+                uncovered("build", "pull_request_review"),
+                uncovered("matrix", "pull_request_review"),
+                uncovered("folded", "pull_request_review"),
+                "job `reusable` calls another workflow, but the workflow runs on `pull_request_review`, which the fork check does not cover".to_string(),
             ],
         ),
         (
@@ -784,11 +849,161 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             ),
             fork_routing,
             says(&[
-                "job `test` calls another workflow, but the workflow runs on `pull_request_review_comment`, whose forks the check does not catch",
+                "job `test` calls another workflow, but the workflow runs on `pull_request_review_comment`, which the fork check does not cover",
             ]),
+        ),
+        // events the reader cannot read count as ones that bring a fork's
+        // code: an alias, and an `on` an alias names
+        (
+            KEPT.replace("name: kept\n", "name: &events pull_request\n")
+                .replace(
+                    "on:\n  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\n",
+                    "on: *events\n",
+                ),
+            fork_routing,
+            vec![
+                uncovered("build", "*events"),
+                uncovered("matrix", "*events"),
+                uncovered("folded", "*events"),
+                "job `reusable` calls another workflow, but the workflow runs on `*events`, which the fork check does not cover".to_string(),
+            ],
+        ),
+        (
+            format!("name: &trigger on\n\npermissions:\n  contents: read\n\n*trigger : pull_request\n{unguarded}"),
+            fork_routing,
+            says(&[
+                "job `build` can run on a runner other than GitHub's, but the check cannot read the workflow's `on`",
+            ]),
+        ),
+        // jobs the reader cannot read
+        (
+            format!("{header}on: pull_request\njobs: {{build: {{runs-on: runs-on/pool=small-x64}}}}\n"),
+            fork_routing,
+            says(&["writes its `jobs` on one line, which the check cannot read"]),
+        ),
+        (
+            format!("{header}on: pull_request\njobs:\n  build: {{runs-on: runs-on/pool=small-x64}}\n  lint:\n    runs-on: ubuntu-latest\n"),
+            fork_routing,
+            says(&["job `build` is written on one line, which the check cannot read"]),
+        ),
+        (
+            "name: &work jobs\n\npermissions:\n  contents: read\n\non: pull_request\n*work :\n  build:\n    runs-on: runs-on/pool=small-x64\n".to_string(),
+            fork_routing,
+            says(&["has no `jobs` the check can read"]),
+        ),
+        // a label that only looks like one of GitHub's images
+        (
+            format!("{header}on: pull_request\njobs:\n  build:\n    runs-on: ubuntu-custom\n"),
+            fork_routing,
+            vec![unsent("build")],
+        ),
+        (
+            KEPT.replacen("&& 'ubuntu-latest' ||", "&& 'ubuntu-custom' ||", 1),
+            fork_routing,
+            vec![unsent("build")],
+        ),
+        (
+            KEPT.replace(
+                "[ubuntu-latest, macos-latest, windows-latest]",
+                "[ubuntu-latest, macos-custom]",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        // a matrix's variable in another case is the same variable, guarded
+        // or not
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        OS: [ubuntu-latest, runs-on/pool=small-x64]\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest]\n",
+                "        OS: [ubuntu-latest, runs-on/pool=small-x64]\n",
+            ),
+            fork_routing,
+            vec![unsent("matrix")],
+        ),
+        // a tab separates a key's colon from its value as a space does
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        os:\t[ubuntu-latest, runs-on/pool=small-x64]\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        // a matrix that gives its variable no value the reader can find
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        python: ['3.11', '3.15']\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            format!("{header}on: pull_request\njobs:\n  build:\n    runs-on: ${{{{ matrix.os }}}}\n"),
+            fork_routing,
+            vec![unsent("build")],
+        ),
+        // each of a list's items at the depth of `on` is an event, a tab
+        // after its `-` or quotes around it as good as a space or none; an
+        // `on` that names none is one the reader cannot read
+        (
+            format!("{header}on:\n- push\n- pull_request\n{unguarded}"),
+            fork_routing,
+            vec![unsent("build")],
+        ),
+        (
+            format!("{header}on:\n-\tpush\n- \"workflow_dispatch\"\n{unguarded}"),
+            fork_routing,
+            vec![],
+        ),
+        (
+            format!("{header}on: []\n{unguarded}"),
+            fork_routing,
+            says(&[
+                "job `build` can run on a runner other than GitHub's, but the check cannot read the workflow's `on`",
+            ]),
+        ),
+        // GitHub's images written in each of those ways keep the policy, and
+        // so does an `include` entry without an `os`: a fork's leg without
+        // one takes `'ubuntu-latest'`
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        OS:\t[ubuntu-latest, windows-11-arm, xcode-27]\n",
+            ),
+            fork_routing,
+            vec![],
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest]\n",
+                "        os:\n        -\tubuntu-24.04-arm\n        -\tmacos-15-intel\n",
+            ),
+            fork_routing,
+            vec![],
+        ),
+        (
+            KEPT.replace(
+                "          - os: ubuntu-latest\n            runner: ",
+                "          - runner: ",
+            ),
+            fork_routing,
+            vec![],
         ),
     ];
     for (workflow, rule, expected) in cases {
+        assert_ne!(
+            workflow, KEPT,
+            "a case that leaves KEPT as it is tests nothing"
+        );
         assert_eq!(rule(&workflow), expected, "{workflow}");
     }
     // A workflow that runs on trusted events alone may name any runner
