@@ -133,7 +133,10 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   (`ubuntu-latest`, `windows-2025`, `macos-15` and the others the test
   names), outright or as `${{ matrix.os }}` over a matrix that writes each
   out. Each label counts whole, as GitHub reads it, so
-  `'ubuntu-latest windows-latest'` is one label, and no image's.
+  `'ubuntu-latest windows-latest'` is one label, and no image's. Only a
+  quoted scalar's own pair of quotes comes off, as YAML reads it, so
+  `"'${{ matrix.os }}'"`, or quotes in a block scalar, give a label such
+  as `'ubuntu-latest'`, quotes and all.
   On `pull_request`, and where another workflow calls it, a job may
   instead ask first where the pull request comes from:
 

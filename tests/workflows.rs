@@ -332,6 +332,24 @@ fn expression(value: &str) -> Option<&str> {
         .filter(|inner| !inner.contains("}}"))
 }
 
+/// What a job's `runs-on` holds, as YAML reads it: its scalar ([`scalar`]),
+/// each run of whitespace folded to one space, and without the one pair of
+/// quotes a quoted scalar is written in. Quotes inside that pair, or in a
+/// block scalar (`>-`, `|`), are part of the label, and so is a space just
+/// inside the pair: `"'${{ matrix.os }}'"` gives `'ubuntu-latest'`, quotes
+/// and all.
+fn runs_on_scalar(line: &str, below: &[&str]) -> String {
+    let folded = scalar(line, below)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if value(line).starts_with(['>', '|']) {
+        folded
+    } else {
+        unquote(&folded).to_string()
+    }
+}
+
 /// Whether a label names one of GitHub's own runner images.
 fn github_image(label: &str) -> bool {
     GITHUB_IMAGES.contains(&label)
@@ -402,19 +420,14 @@ fn matrix_gives_github_images(job: &[&str], key: &str) -> bool {
     written_out && !images.is_empty() && images.into_iter().all(github_image)
 }
 
-/// Whether a job's `runs-on` sends a fork's pull request to GitHub's
-/// runners: `${{ FROM_A_FORK && <a fork's runner> || <the others'> }}`, one
-/// expression and nothing else ([`expression`]). A
+/// Whether a job's `runs-on`, as [`runs_on_scalar`] reads it, sends a fork's
+/// pull request to GitHub's runners: `${{ FROM_A_FORK && <a fork's runner>
+/// || <the others'> }}`, one expression and nothing else ([`expression`]). A
 /// fork's runner is one of GitHub's images, quoted, or `(matrix.<key> ||
 /// '<image>')` where the job's matrix gives `<key>` only GitHub's images: a
 /// leg whose `<key>` is empty takes `<image>`, not the others' runner.
 fn sends_forks_to_github(runs_on: &str, job: &[&str]) -> bool {
-    let runs_on = runs_on
-        .trim_matches('"')
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let Some(fork_runner) = expression(&runs_on)
+    let Some(fork_runner) = expression(runs_on)
         .and_then(|expression| expression.strip_prefix(FROM_A_FORK))
         .and_then(|rest| rest.strip_prefix(" && "))
     else {
@@ -435,16 +448,14 @@ fn sends_forks_to_github(runs_on: &str, job: &[&str]) -> bool {
 
 /// Whether a job's `runs-on`, the key's `line` and the lines `below` it,
 /// names GitHub's images and nothing else: one or a list, quoted or not,
-/// each label whole ([`value_labels`]), or `${{ matrix.<key> }}` alone where
-/// the job's matrix gives `<key>` only GitHub's images. A leg whose `<key>`
-/// is empty has no runner, and does not start.
+/// each label whole ([`value_labels`]), or `${{ matrix.<key> }}` alone, as
+/// [`runs_on_scalar`] reads it, where the job's matrix gives `<key>` only
+/// GitHub's images. A leg whose `<key>` is empty has no runner, and does not
+/// start.
 fn github_runner(line: &str, below: &[&str], job: &[&str]) -> bool {
-    let runs_on = scalar(line, below)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if let Some(key) = expression(runs_on.trim_matches(['"', '\'']))
-        .and_then(|expression| expression.strip_prefix("matrix."))
+    let runs_on = runs_on_scalar(line, below);
+    if let Some(key) =
+        expression(&runs_on).and_then(|expression| expression.strip_prefix("matrix."))
     {
         return matrix_gives_github_images(job, key);
     }
@@ -465,13 +476,13 @@ fn fork_breach(job: &[&str], uncaught: Option<&str>) -> Option<String> {
         }
         match uncaught {
             Some(why) => format!("can run on a runner other than GitHub's, but {why}"),
-            None if sends_forks_to_github(&scalar(line, below), job) => return None,
+            None if sends_forks_to_github(&runs_on_scalar(line, below), job) => return None,
             None => "can run on a runner other than GitHub's, but its `runs-on` does not send a fork's pull request to GitHub's runners".to_string(),
         }
     } else if let Some((_, line, _)) = key("uses") {
         match uncaught {
             Some(why) => format!("calls another workflow, but {why}"),
-            None if value(line).trim_matches(['"', '\'']).starts_with("./") => return None,
+            None if unquote(value(line)).starts_with("./") => return None,
             None => "calls a workflow of another repository, whose runners the check cannot see"
                 .to_string(),
         }
@@ -988,6 +999,90 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             ),
             fork_routing,
             vec![unsent("matrix")],
+        ),
+        // only a quoted scalar's own pair of quotes comes off, as YAML reads
+        // it: a pair inside it, a space just inside it, or a pair in a block
+        // scalar stays part of the label, so a fork would get
+        // `'ubuntu-latest'`, quotes and all, and a `uses` quoted twice over
+        // names no workflow of this repository, while the expression, the
+        // check and a local `uses`, in either kind of quotes, keep the policy
+        (
+            KEPT.replace(
+                "    runs-on: ${{ matrix.os }}\n",
+                "    runs-on: \"'${{ matrix.os }}'\"\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            KEPT.replace(
+                "    runs-on: ${{ matrix.os }}\n",
+                "    runs-on: \" ${{ matrix.os }}\"\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            KEPT.replace(
+                "    runs-on: ${{ matrix.os }}\n",
+                "    runs-on: >-\n      '${{ matrix.os }}'\n",
+            ),
+            fork_routing,
+            vec![unsent("checks")],
+        ),
+        (
+            KEPT.replace(
+                "      ${{ github.event_name == 'pull_request'\n",
+                "      \"${{ github.event_name == 'pull_request'\n",
+            )
+            .replace(
+                "github.run_id) }}\n    steps:\n      - run: cargo doc",
+                "github.run_id) }}\"\n    steps:\n      - run: cargo doc",
+            ),
+            fork_routing,
+            vec![unsent("folded")],
+        ),
+        (
+            KEPT.replace(
+                "    uses: ./.github/workflows/reusable.yml\n",
+                "    uses: \"'./.github/workflows/reusable.yml'\"\n",
+            ),
+            fork_routing,
+            says(&[
+                "job `reusable` calls a workflow of another repository, whose runners the check cannot see",
+            ]),
+        ),
+        (
+            KEPT.replace(
+                "    runs-on: ${{ matrix.os }}\n",
+                "    runs-on: \"${{ matrix.os }}\"\n",
+            )
+            .replace(
+                "    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest'",
+                "    runs-on: \"${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest'",
+            )
+            .replace(
+                "github.run_id) }}\n    steps:\n      - run: echo",
+                "github.run_id) }}\"\n    steps:\n      - run: echo",
+            )
+            .replace(
+                "    uses: ./.github/workflows/reusable.yml\n",
+                "    uses: \"./.github/workflows/reusable.yml\"\n",
+            ),
+            fork_routing,
+            vec![],
+        ),
+        (
+            KEPT.replace(
+                "    runs-on: ${{ matrix.os }}\n",
+                "    runs-on: '${{ matrix.os }}'\n",
+            )
+            .replace(
+                "    uses: ./.github/workflows/reusable.yml\n",
+                "    uses: './.github/workflows/reusable.yml'\n",
+            ),
+            fork_routing,
+            vec![],
         ),
         // a matrix of runners without the check, one of them no image of GitHub's
         (
