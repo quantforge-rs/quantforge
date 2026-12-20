@@ -117,8 +117,8 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   it in its own block: `analyze` and `scan` ask for `security-events: write`
   to upload what they found.
 - **A fork's pull request runs on GitHub's runners.** In a workflow that
-  runs on `pull_request`, a job asks where the pull request comes from
-  before it takes a RunsOn runner:
+  runs on `pull_request`, or that another workflow calls, a job that can
+  take a RunsOn runner asks first where the pull request comes from:
 
   ```yaml
   runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
@@ -127,8 +127,19 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   A pull request from a fork, or from a fork since deleted, gets
   `ubuntu-latest`. A pull request from a branch of this repository, a push,
   a schedule and a dispatch get the RunsOn runner. A matrix job gives each
-  leg both, its `os` and a runner beside it, as
-  [Required checks](#required-checks) says.
+  leg its `os`, and a runner beside it where the leg moves, as
+  [Required checks](#required-checks) says. It puts
+  `(matrix.os || 'ubuntu-latest')` in place of `'ubuntu-latest'`, so that a
+  fork's leg without an `os` still runs on GitHub's runners, and
+  `matrix.runner || matrix.os` in place of the `format(…)`. The test takes
+  the condition word for word, on one line or folded. It takes the runner a
+  fork gets only as one of GitHub's images (`ubuntu-…`, `windows-…` or
+  `macos-…`) in quotes, or in that matrix form, where the job's `strategy`
+  writes out every `os` as one of them, and takes no part of the matrix
+  from an expression. `pull_request_review` and
+  `pull_request_review_comment` run a fork's code too, and the condition
+  does not catch them, so in a workflow on either, no job can take a RunsOn
+  runner or call another workflow.
 - **A maintainer approves each run of an outside contributor's pull
   request**, after reading what it changes under `.github/`. A fork can
   rewrite a workflow in its own pull request, the check above included.
