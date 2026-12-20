@@ -84,8 +84,9 @@ workflow, and that workflow runs on `pull_request`. A check that no job
 reports is waited for forever, and one that two jobs report could pass a
 merge on the other job's result. The test fails where it cannot tell: a
 row that gives neither `None` nor a workflow and a job, each in a code
-span, and a job whose legs' names it cannot work out, such as one whose
-matrix has an `exclude`, where its `name` could give a required check's.
+span, and a job whose legs' names it cannot work out, where its `name`
+could give a required check's: one whose matrix has an `exclude`, say, or
+whose name takes a value that an expression gives.
 
 A maintainer adds a check to them once, by its name:
 
@@ -549,16 +550,21 @@ one pull request: a leg's `runner` line comes out, or a job's `runs-on`
 goes back to `ubuntu-latest`. Its check keeps its name, so branch
 protection needs no change. The pull request's own checks already run on
 GitHub's runners, since a pull request's run takes the workflows of its
-merge commit, so they pass even while RunsOn is down. Every other open pull
+merge commit, so they pass even while RunsOn is down. **While RunsOn is
+down, that pull request takes back every required job on RunsOn at
+once:** a required check it leaves there waits for a runner that never
+comes, and blocks its merge as it blocks any other. Every other open pull
 request then needs a new push, or its branch updated from `main`: a re-run
 takes the workflows its first run took. A job left queued for a RunsOn
 runner that never comes is cancelled with `gh run cancel`, or GitHub fails
 it once it has waited 24 hours.
 
-**The pilot tested the rollback** on 2026-12-20: with its `runner` line
-taken out, `fmt (pilot)` ran on GitHub's `ubuntu-latest` under its own
-name, and passed. Once no leg gives a `runner`, actionlint reports
-`matrix.runner` as undefined, and GitHub reads it as empty.
+**The pilot tested the rollback** on 2026-12-20, of one leg that no merge
+waits for: with its `runner` line taken out, `fmt (pilot)` ran on GitHub's
+`ubuntu-latest` under its own name, and passed. Once no leg gives a
+`runner`, actionlint reports `matrix.runner` as undefined, and GitHub
+reads it as empty. A rollback during an outage, with required jobs on
+RunsOn, is untested until a required job moves.
 
 ## PostgreSQL
 

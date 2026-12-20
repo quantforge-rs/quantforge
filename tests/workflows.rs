@@ -2712,11 +2712,14 @@ fn required_checks() -> Option<Vec<Required>> {
     Some(required_checks_in(&page).unwrap_or_else(|error| panic!("docs/ci.md: {error}")))
 }
 
-/// The rows of the table between a page's `required checks` markers. A row
-/// gives its check in a code span, and either `None` for its workflow, where
-/// no job reports the check, or its workflow and its job, each in a code
-/// span. Any other row is an error, so that a row the reader cannot read
-/// fails the test rather than leaving its check unchecked.
+/// The rows of the table between a page's `required checks` markers. The
+/// table opens with its header, `Check`, `Workflow` and `Job`, and the line
+/// under it, and every other line that is not blank is a row, its outer `|`
+/// written or not, as GitHub reads a table. A row gives its check in a code
+/// span, and either `None` for its workflow, where no job reports the check,
+/// or its workflow and its job, each in a code span. Any other line is an
+/// error, so that a row the reader cannot read fails the test rather than
+/// leaving its check unchecked.
 fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
     let table = page
         .split_once("<!-- begin: required checks -->")
@@ -2729,12 +2732,29 @@ fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
             .filter(|inner| !inner.is_empty() && !inner.contains('`'))
             .map(str::to_string)
     };
-    table
-        .lines()
-        .filter(|line| line.starts_with('|'))
-        .skip(2)
+    let cells = |line: &str| -> Vec<String> {
+        let line = line.strip_prefix('|').unwrap_or(line);
+        let line = line.strip_suffix('|').unwrap_or(line);
+        line.split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect()
+    };
+    let mut lines = table.lines().map(str::trim).filter(|line| !line.is_empty());
+    if lines.next().map(cells) != Some(vec!["Check".into(), "Workflow".into(), "Job".into()]) {
+        return Err("the table does not open with `| Check | Workflow | Job |`".to_string());
+    }
+    let separator = |cells: Vec<String>| {
+        cells.len() == 3
+            && cells
+                .iter()
+                .all(|cell| cell.contains('-') && cell.chars().all(|c| matches!(c, '-' | ':')))
+    };
+    if !lines.next().map(cells).is_some_and(separator) {
+        return Err("the table's header has no line of dashes under it".to_string());
+    }
+    lines
         .map(|row| {
-            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            let cells = cells(row);
             let [check, workflow, job] = cells.as_slice() else {
                 return Err(format!("`{row}` is not a row of three cells"));
             };
@@ -2858,25 +2878,50 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
 
 /// A job's `name` with each `${{ matrix.<key> }}` in it given the leg's
 /// value of `<key>`, or nothing where the leg gives none, as GitHub writes
-/// it. `None` where an expression the reader cannot read stays in it.
+/// it. `None` where an expression the reader cannot read stays in it, or
+/// where the value it would take is an expression.
 fn leg_name(name: &str, leg: &Leg) -> Option<String> {
     let mut named = String::new();
     let mut rest = name;
     while let Some(start) = rest.find("${{") {
         let (before, expression) = rest.split_at(start);
-        let end = expression.find("}}")? + 2;
+        let end = expression_end(expression)?;
         let key = expression[..end]
             .strip_prefix("${{ matrix.")?
             .strip_suffix(" }}")
             .filter(|key| plain_key(key))?;
         named.push_str(before);
         if let Some((_, value)) = leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
+            // GitHub evaluates a matrix's expressions before it names a leg:
+            // a value that is one could give any name
+            if value.contains("${{") {
+                return None;
+            }
             named.push_str(value);
         }
         rest = &expression[end..];
     }
     named.push_str(rest);
     Some(named)
+}
+
+/// Where the expression that opens `text` with `${{` ends, just past its
+/// `}}`, as GitHub reads one: a `}}` inside a string, between single
+/// quotes, where `''` stands for a quote, ends nothing. `None` where it
+/// never ends.
+fn expression_end(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut quoted = false;
+    let mut at = "${{".len();
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\'' => quoted = !quoted,
+            b'}' if !quoted && bytes.get(at + 1) == Some(&b'}') => return Some(at + 2),
+            _ => {}
+        }
+        at += 1;
+    }
+    None
 }
 
 /// What a leg reports as its check: the name the reader worked out, or,
@@ -2900,9 +2945,7 @@ fn name_pattern(name: &str) -> Vec<String> {
         if let Some(part) = parts.last_mut() {
             part.push_str(&rest[..start]);
         }
-        rest = rest[start..]
-            .find("}}")
-            .map_or("", |end| &rest[start + end + 2..]);
+        rest = expression_end(&rest[start..]).map_or("", |end| &rest[start + end..]);
         parts.push(String::new());
     }
     if let Some(part) = parts.last_mut() {
@@ -3075,7 +3118,7 @@ jobs:
           - image: postgres
     runs-on: ubuntu-latest
   fmt:
-    name: "fmt (${{ matrix.leg }}, ${{ matrix.runner }})"
+    name: "fmt (${{ matrix.leg }}, ${{ matrix.size }})"
     strategy:
       matrix:
         include:
@@ -3083,6 +3126,7 @@ jobs:
             os: ubuntu-latest
           - leg: pilot
             os: ubuntu-latest
+            size: 2cpu
             runner: 'runs-on=${{ github.run_id }}/runner=2cpu-linux-x64'
     runs-on: ${{ matrix.runner || matrix.os }}
   package:
@@ -3114,7 +3158,7 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
             "postgres 16",
             "postgres 18",
             "fmt (baseline, )",
-            "fmt (pilot, runs-on=${{ github.run_id }}/runner=2cpu-linux-x64)",
+            "fmt (pilot, 2cpu)",
             "package",
             "storage",
         ]
@@ -3173,6 +3217,19 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
         assert_eq!(read[0], "checks (…)", "{workflow}");
         assert_eq!(read[1..], names(NAMED)[3..], "{workflow}");
     }
+    // a field the name takes, given by an expression that GitHub evaluates
+    // first, and a quoted `}}` inside the name's expression, which ends
+    // nothing: the reader cannot tell either job's names
+    let valued = NAMED.replace(
+        "            size: 2cpu\n",
+        "            size: ${{ vars.SIZE }}\n",
+    );
+    assert_eq!(names(&valued)[5..7], ["fmt (…, …)", "package"]);
+    let quoted = NAMED.replace(
+        "    name: postgres ${{ matrix.version }}\n",
+        "    name: ${{ '}}' && 'package' }}\n",
+    );
+    assert_eq!(names(&quoted)[3..5], ["…", "fmt (baseline, )"]);
 }
 
 #[test]
@@ -3219,6 +3276,40 @@ fn a_required_check_no_leg_reports_two_legs_report_a_leg_the_reader_cannot_work_
             ],
             vec![
                 "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml reports it, and the check cannot tell whether job `checks` of other.yml reports it as well"
+                    .to_string(),
+            ],
+        ),
+        // another workflow's job whose name, or the matrix value its name
+        // takes, is an expression GitHub evaluates, a quoted `}}` in it or not
+        (
+            vec![
+                ("ci.yml", NAMED.to_string()),
+                (
+                    "other.yml",
+                    pilot.replace(
+                        "    name: checks (ubuntu-latest)\n",
+                        "    name: ${{ '}}' && 'checks (ubuntu-latest)' }}\n",
+                    ),
+                ),
+            ],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml reports it, and the check cannot tell whether job `fmt` of other.yml reports it as well"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![
+                ("ci.yml", NAMED.to_string()),
+                (
+                    "other.yml",
+                    pilot.replace(
+                        "    name: checks (ubuntu-latest)\n",
+                        "    name: ${{ matrix.check }}\n    strategy:\n      matrix:\n        include:\n          - check: ${{ 'checks (ubuntu-latest)' }}\n",
+                    ),
+                ),
+            ],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml reports it, and the check cannot tell whether job `fmt` of other.yml reports it as well"
                     .to_string(),
             ],
         ),
@@ -3339,6 +3430,28 @@ fn a_row_of_the_required_checks_the_reader_cannot_read_fails_the_read_rather_tha
         required_checks_in("no table here"),
         Err("the page has no table of required checks".to_string())
     );
+    // GitHub reads a row without its outer `|` as a row, so the reader does
+    assert_eq!(
+        required_checks_in(&page(
+            "`package` | `ci.yml` | `package`\n| `python` | `ci.yml` | `python`\n\n`storage` | `ci.yml` | `storage` |\n"
+        ))
+        .map(|rows| rows.len()),
+        Ok(3)
+    );
+    assert_eq!(
+        required_checks_in(&page("some words\n")),
+        Err("`some words` is not a row of three cells".to_string())
+    );
+    let unopened = "<!-- begin: required checks -->\n| `package` | `ci.yml` | `package` |\n<!-- end: required checks -->\n";
+    assert_eq!(
+        required_checks_in(unopened),
+        Err("the table does not open with `| Check | Workflow | Job |`".to_string())
+    );
+    let unruled = "<!-- begin: required checks -->\n| Check | Workflow | Job |\n| `package` | `ci.yml` | `package` |\n<!-- end: required checks -->\n";
+    assert_eq!(
+        required_checks_in(unruled),
+        Err("the table's header has no line of dashes under it".to_string())
+    );
 }
 
 #[test]
@@ -3351,6 +3464,11 @@ fn a_pattern_keeps_a_names_literal_parts_in_order_and_takes_any_text_where_an_ex
     );
     assert_eq!(name_pattern("package"), ["package"]);
     assert_eq!(name_pattern("unclosed ${{ matrix.os"), ["unclosed ", ""]);
+    assert_eq!(name_pattern("${{ '}}' && 'package' }}"), ["", ""]);
+    assert_eq!(name_pattern("a ${{ 'it''s }}' }} b"), ["a ", " b"]);
+    assert_eq!(expression_end("${{ matrix.os }} (x)"), Some(16));
+    assert_eq!(expression_end("${{ '}}' }}"), Some(11));
+    assert_eq!(expression_end("${{ '}}"), None);
     let parts =
         |parts: &[&str]| -> Vec<String> { parts.iter().map(|part| part.to_string()).collect() };
     assert!(follows(
