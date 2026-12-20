@@ -11,6 +11,7 @@ conformance suite runs live against the exchanges on a schedule
 - [The checks](#the-checks)
 - [Required checks](#required-checks)
 - [Runners and untrusted code](#runners-and-untrusted-code)
+- [Capacity](#capacity)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
@@ -200,6 +201,166 @@ needs a paid one. The runner's role reads none of the stack's secrets or
 parameters, starts or ends no instance and passes no role. The runners
 have a network of their own, with no inbound rule and no route to anything
 else of the project's, and RunsOn's setup pages are off.
+
+## Capacity
+
+RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
+quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
+read them, and what else draws on them, on 2026-12-20; the commands and
+what they returned are attached to the issue.
+
+| Quota | Code | Applied | AWS's default | What counts |
+| --- | --- | --- | --- | --- |
+| Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 32 vCPUs | 5 | Each running On-Demand instance of those families |
+| All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests | `L-34B43A08` | 32 vCPUs | 5 | Each running Spot instance of those families, and each open request for one |
+
+- **Nothing else draws on them.** The region held no instance, no Spot
+  request or fleet, no Auto Scaling group and no capacity reservation, and
+  the usage metrics of both quotas had recorded nothing in the 30 days
+  before. RunsOn's own service runs on Fargate, which neither quota counts.
+  The quota of every other family, the GPU ones among them, is 0 there, so
+  RunsOn can launch the standard families alone.
+- **No increase has been asked for.** Neither quota has a request in its
+  history, and no request for any quota is open in the region. Asking for
+  one is a change of its own, made only once the maintainer authorizes it.
+
+**Every job starts on two vCPUs.** A job that moves to RunsOn takes
+`runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
+the `m8` and `r8` families, on Spot. Neither the repository nor the
+organization holds a RunsOn configuration that would define it otherwise.
+`tests/workflows.rs` fails a workflow that names another runner, sizes one
+with `cpu=`, `ram=` or `family=`, or takes a warm pool with `pool=`, whose
+instances hold vCPUs while they wait.
+
+**Two pushes fit in the On-Demand quota together.** Once every Linux job
+has moved, a push to a pull request runs at most eight of them at once: the
+Linux legs of `checks` and `wheel`, `package`, two `postgres` legs,
+`python`, `analyze` and `scan`. `storage` and `wheels` start only once the
+legs they stand for have ended, so each takes a runner that one of those
+gave back. Eight runners hold 16 vCPUs, and two pushes 32: the whole
+On-Demand quota, which RunsOn falls back to when Spot has no room. Spot's
+quota holds as many again, so with Spot 32 runners run at once. In the 30
+days to 2026-12-20, nine Linux jobs at once was the most, all of one push,
+and no two pull requests' Linux jobs ran at the same time.
+
+**`postgres` runs two legs at a time** (`max-parallel: 2`), which makes
+that eight, not nine. While `python` takes longer than two legs in a row,
+as it did in 100 of those days' 110 runs, a run ends no later for it; no
+run that passed would have ended more than a minute and a half later.
+
+<!-- begin: capacity -->
+| Workflow | Job | Linux runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
+| --- | --- | --- | --- | --- | --- |
+| `ci.yml` | `checks` | 1, the `ubuntu-latest` leg | none | 10 min on Linux, 14 on macOS, 27 on Windows | 60 |
+| `ci.yml` | `package` | 1 | none | 4 min | 30 |
+| `ci.yml` | `postgres` | 2 of the 3 legs | 2 | 9 min | 30 |
+| `ci.yml` | `storage` | 1, once the `postgres` legs have ended | none | under a minute | 5 |
+| `ci.yml` | `python` | 1 | none | 34 min | 45 |
+| `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min on Linux, 18 on macOS, 21 on Windows | 60 |
+| `ci.yml` | `wheels` | 1, once the `wheel` legs have ended | none | under a minute | 5 |
+| `codeql.yml` | `analyze` | 1 | none | 10 min | 30 |
+| `gitleaks.yml` | `scan` | 1 | none | 3 min | 15 |
+| `conformance.yml` | `testnet` | 1, on its schedule | none | 2 min | 30 |
+| `publish.yml` | `publish` | 1, on a maintainer's dispatch | none | it has not run | 60 |
+<!-- end: capacity -->
+
+The longest runs are on GitHub's standard runners, which have four vCPUs
+on Linux and Windows: Windows `checks` is timed on the one it has taken
+since 2026-12-14. `tests/workflows.rs` holds the workflows to this table:
+every job has a row, with its `max-parallel` and its `timeout-minutes` as
+its workflow sets them.
+
+**What cancels a job:**
+
+- **A newer push cancels the run before it** (`cancel-in-progress: true`)
+  in `ci.yml`, `codeql.yml` and `gitleaks.yml`, each grouped by its ref.
+  RunsOn 3.8 removes a cancelled job's runner at once, so a superseded run
+  gives its runners back. A runner idles for up to ten minutes first only
+  under `AppGithubApiStrategy=conservative`, which the stack does not set,
+  or while RunsOn runs short of GitHub API tokens.
+- **`conformance` is never cancelled:** one run at a time, so that no run
+  stops between its buy and its sell-back, holding one runner for 30
+  minutes at most.
+- **A failing leg cancels no other** (`fail-fast: false`): each leg is a
+  required check of its own, so each runs to its end, and holds its runner
+  no longer than its timeout.
+- **Every job states its timeout.** `timeout-minutes` ends a job that
+  hangs, which GitHub would otherwise leave running for six hours, and
+  whose instance RunsOn would end only after `RunnerMaxRuntime`, 720
+  minutes. In those 30 days a Windows `checks` leg on an 8-core runner ran
+  for 11.4 hours before it ended as cancelled. Where a job had no timeout,
+  the one it now states is at least twice its longest run, which leaves
+  room for a cold cache and for a runner with half the vCPUs of GitHub's;
+  `postgres`, `python`, `wheel` and `conformance` keep the timeouts they
+  had. `tests/workflows.rs` fails a job that states no timeout, or one of
+  more than 120 minutes; a job that calls another workflow states none,
+  since GitHub takes none there, and the called workflow's jobs state
+  theirs.
+
+**When there is no room:**
+
+- **GitHub holds back a leg** that `max-parallel` does not let start, and
+  starts it once another leg of its matrix has ended.
+- **Spot first.** RunsOn asks for each runner on Spot,
+  price-capacity-optimized. When Spot's quota is full
+  (`MaxSpotInstanceCountExceeded`), it alerts, holds off Spot for a while
+  and launches the runner On-Demand. Two Spot interruptions within 15
+  minutes send new launches On-Demand for 30 (`SpotCircuitBreaker` is
+  `2/15/30`), and a job whose Spot runner AWS takes back is run again on
+  On-Demand, twice at most.
+- **On-Demand full: the job waits.** When the On-Demand quota is full
+  (`VcpuLimitExceeded`), RunsOn tries again a minute later, for as long as
+  it takes, without counting the wait against the job's launch attempts,
+  and alerts once an hour at most; other launches wait out the same
+  minute. Where AWS has no capacity for the types in one zone
+  (`InsufficientInstanceCapacity`), it asks the other zones, then retries
+  until a launch succeeds. GitHub fails a job that has waited in its queue
+  for 24 hours.
+- **A fork's pull request never waits for AWS:** it runs on GitHub's
+  runners ([Runners and untrusted code](#runners-and-untrusted-code)).
+
+**What a runner costs.** Prices read on 2026-12-20, for Linux in
+eu-central-1, before tax:
+
+| Runner | Per hour |
+| --- | --- |
+| Spot, the two-vCPU `m8` and `r8` types | $0.053 to $0.096 across types and zones that day; $0.047 to $0.111 in the week before |
+| On-Demand, the same types | $0.12045 for `m8i-flex.large`, the cheapest, to $0.2794 |
+
+On the cheapest type, a runner that falls back to On-Demand costs about
+twice what it costs on Spot; RunsOn names no On-Demand order for a family,
+so AWS's choice of type sets the rest. In the 30 days to 2026-12-20 the
+Linux jobs ran 7,386 minutes on
+GitHub's runners: with a minute's minimum and half a minute to boot each,
+some 140 runner-hours, about $8 on Spot and $17 On-Demand, before the disk
+and the public IPv4 address each instance has while it runs, and before
+the longer runs of a runner with two vCPUs. GitHub's standard runners,
+which run a fork's jobs and every job that has not moved, cost a public
+repository nothing. A budget of $10 a day on the stack's tagged costs
+(`runs-on-app-daily-budget`) alerts once a day's spend passes it.
+
+**Who is told.** RunsOn's alerts, of a failed launch, a full quota or Spot
+falling back, and its daily cost report go to the stack's SNS topic, whose
+one subscription, confirmed, is the maintainer's email address. The budget
+alerts the same topic. No CloudWatch alarm watches the runners.
+
+**Before more run at once.** A change that lets more vCPUs run at once,
+such as a higher `max-parallel`, another job moved, a larger runner or a
+pool, first reads the quotas as AWS applies them, and what else draws on
+them:
+
+```bash
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-central-1
+aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08 --region eu-central-1
+aws service-quotas list-requested-service-quota-change-history --service-code ec2 --region eu-central-1
+aws ec2 describe-instances --region eu-central-1 --filters Name=instance-state-name,Values=pending,running
+aws ec2 describe-spot-instance-requests --region eu-central-1 --filters Name=state,Values=open,active
+```
+
+`get-service-quota` gives the value AWS applies; a request in the history
+is no quota until AWS applies it. The change goes in only where its new
+worst case fits beside what else runs in the region, and it updates this
+section, its table and the date of the reading in the same change.
 
 ## PostgreSQL
 

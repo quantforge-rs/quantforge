@@ -2,7 +2,10 @@
 //! and untrusted code"): no workflow runs on `pull_request_target` or
 //! `workflow_run`, a workflow's token reads unless a job asks for more, and
 //! every job of a workflow that can run a fork's code sends a fork's pull
-//! request to GitHub's runners.
+//! request to GitHub's runners. And to its capacity ("Capacity"): every job
+//! states how long it may run, every RunsOn runner a workflow names has two
+//! vCPUs of Linux, and the page's table states each job's `max-parallel`
+//! and `timeout-minutes` as its workflow sets them.
 //!
 //! The workflows are read line by line, not parsed as YAML: the rules need
 //! only the top-level keys, the events `on` names and each job's block. The
@@ -66,6 +69,21 @@ const CHECKED_EVENTS: [&str; 2] = ["pull_request", "workflow_call"];
 /// The triggers that run with the base repository's secrets and a token that
 /// can write, on behalf of a fork's pull request.
 const PRIVILEGED_TRIGGERS: [&str; 2] = ["pull_request_target", "workflow_run"];
+
+/// The one RunsOn runner a job may take, as `docs/ci.md` counts each of
+/// them against the account's vCPU quotas ("Capacity"): two vCPUs of Linux
+/// on x86-64. A larger runner joins this rule only once the page has read
+/// the quotas again and holds it.
+const RUNS_ON_RUNNER: &str = "2cpu-linux-x64";
+
+/// RunsOn's labels that size a runner without naming one, and the one that
+/// takes a runner from a warm pool, whose instances hold vCPUs while they
+/// wait: none of them has a place in the page's count.
+const SIZING_LABELS: [&str; 4] = ["cpu", "ram", "family", "pool"];
+
+/// The longest a job may run, in minutes, so that a job that hangs gives
+/// its runner back long before GitHub's six hours and RunsOn's twelve.
+const LONGEST_TIMEOUT: u32 = 120;
 
 /// Every workflow, by file name, with its text; `None` in the packaged crate.
 fn workflows() -> Option<Vec<(String, String)>> {
@@ -642,6 +660,103 @@ fn fork_routing(text: &str) -> Vec<String> {
     breaches
 }
 
+/// A whole number of minutes, as a key's value gives one on its own line:
+/// digits alone, with no `0` before them, which YAML 1.1 could read as
+/// octal, and no lines below them. A quoted number, a block scalar or an
+/// expression gives none.
+fn minutes(value: &str, below: &[&str]) -> Option<u32> {
+    let plain = below.is_empty()
+        && !value.starts_with('0')
+        && !value.is_empty()
+        && value.chars().all(|c| c.is_ascii_digit());
+    plain.then(|| value.parse().ok()).flatten()
+}
+
+/// The workflow's breaches of the fourth rule: a job that does not state
+/// `timeout-minutes` as a whole number of minutes ([`minutes`]), from 1 to
+/// [`LONGEST_TIMEOUT`], and jobs the reader cannot read. A job that calls
+/// another workflow states none, since GitHub takes none there: the called
+/// workflow's jobs state theirs.
+fn timeouts(text: &str) -> Vec<String> {
+    let top = top_level(text);
+    let (jobs, mut breaches) = jobs(&top);
+    for (job, _, lines) in jobs {
+        let keys = entries(&lines);
+        let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
+        if key("uses").is_some() {
+            continue;
+        }
+        let breach = match key("timeout-minutes") {
+            None => "states no `timeout-minutes`".to_string(),
+            Some((_, line, below)) => match minutes(value(line), below) {
+                Some(minutes) if (1..=LONGEST_TIMEOUT).contains(&minutes) => continue,
+                _ => format!(
+                    "sets `timeout-minutes: {}`, not a whole number of minutes from 1 to {LONGEST_TIMEOUT}",
+                    value(line)
+                ),
+            },
+        };
+        breaches.push(format!("job `{job}` {breach}"));
+    }
+    breaches
+}
+
+/// The RunsOn labels a line sets, as `key=value` pairs, in each of the
+/// forms a label takes (`runs-on=…/runner=…`, `runs-on/runner=…`, or a
+/// list's item): each key `runner` or one of [`SIZING_LABELS`], where no
+/// letter, digit, `_`, `-` or `.` comes before it, and its value what
+/// follows the `=` up to a `/`, a comma, a quote, a `]` or a `}` that
+/// closes a list or a mapping, a space or the line's end. A value from an
+/// expression, such as `runner=${{ matrix.size }}`, is cut at its first
+/// space: `${{`.
+fn runs_on_labels(line: &str) -> Vec<(&'static str, &str)> {
+    let mut labels = Vec::new();
+    for key in std::iter::once("runner").chain(SIZING_LABELS) {
+        let label = format!("{key}=");
+        for (at, _) in line.match_indices(&label) {
+            let before = line[..at].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+                continue;
+            }
+            let rest = &line[at + label.len()..];
+            let end = rest
+                .find(|c: char| {
+                    matches!(c, '/' | ',' | '\'' | '"' | ']' | '}') || c.is_whitespace()
+                })
+                .unwrap_or(rest.len());
+            labels.push((key, &rest[..end]));
+        }
+    }
+    labels
+}
+
+/// The workflow's breaches of the fifth rule, anywhere outside a comment, in
+/// a `runs-on` or in a matrix one reads: a RunsOn runner other than
+/// [`RUNS_ON_RUNNER`], a runner sized by a label rather than named, and a
+/// runner taken from a pool ([`runs_on_labels`]). A runner the check cannot
+/// read, one from an expression among them, counts as another.
+fn runner_sizes(text: &str) -> Vec<String> {
+    let mut breaches = Vec::new();
+    for line in text.lines().map(code) {
+        for (key, value) in runs_on_labels(line) {
+            let named =
+                !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            breaches.push(match key {
+                "runner" if value == RUNS_ON_RUNNER => continue,
+                "runner" if named => {
+                    format!("names the RunsOn runner `{value}`, not `{RUNS_ON_RUNNER}`")
+                }
+                "runner" => {
+                    format!("names a RunsOn runner the check cannot read: `runner={value}`")
+                }
+                "pool" => format!("takes a RunsOn runner from a pool: `pool={value}`"),
+                _ => format!("sizes a RunsOn runner by a label: `{key}={value}`"),
+            });
+        }
+    }
+    breaches
+}
+
 /// A rule: a workflow's text in, its breaches out.
 type Rule = fn(&str) -> Vec<String>;
 
@@ -676,7 +791,99 @@ fn every_pull_request_job_sends_a_fork_to_githubs_runners() {
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
-/// The policy `docs/ci.md` prescribes, kept: the three rules find nothing.
+#[test]
+fn every_job_states_how_long_it_may_run_in_whole_minutes() {
+    let breaches = breaches(timeouts);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn every_runs_on_runner_a_workflow_names_has_two_vcpus_of_linux() {
+    let breaches = breaches(runner_sizes);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+/// The rows of a table of `docs/ci.md` marked `<!-- begin: name -->` and
+/// `<!-- end: name -->`, after its header and separator, cell by cell. No
+/// cell of these tables holds a `|`.
+fn page_rows(page: &str, name: &str) -> Vec<Vec<String>> {
+    let lines: Vec<&str> = page.lines().collect();
+    let marker = |kind: &str| {
+        let marker = format!("<!-- {kind}: {name} -->");
+        let found: Vec<usize> = (0..lines.len())
+            .filter(|at| lines[*at].trim() == marker)
+            .collect();
+        assert_eq!(found.len(), 1, "docs/ci.md has one {marker}");
+        found[0]
+    };
+    lines[marker("begin") + 3..marker("end")]
+        .iter()
+        .map(|row| {
+            row.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_capacity_table_states_each_jobs_cap_and_timeout_as_its_workflow_sets_them() {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs")
+            .join("ci.md"),
+    )
+    .expect("docs/ci.md");
+    // Each job of each workflow, with its `max-parallel` and its
+    // `timeout-minutes` as written, or `none`.
+    let mut set = Vec::new();
+    for (name, text) in &workflows {
+        let top = top_level(text);
+        let (jobs, unreadable) = jobs(&top);
+        assert!(unreadable.is_empty(), "{name}: {unreadable:?}");
+        for (job, _, lines) in jobs {
+            let keys = entries(&lines);
+            let written = |entries: &[Entry<'_>], key: &str| {
+                entries
+                    .iter()
+                    .find(|(name, _, _)| *name == key)
+                    .map_or("none".to_string(), |(_, line, _)| value(line).to_string())
+            };
+            let cap = keys
+                .iter()
+                .find(|(key, _, _)| *key == "strategy")
+                .map_or("none".to_string(), |(_, _, strategy)| {
+                    written(&entries(strategy), "max-parallel")
+                });
+            set.push((
+                name.clone(),
+                job.to_string(),
+                cap,
+                written(&keys, "timeout-minutes"),
+            ));
+        }
+    }
+    let mut listed: Vec<(String, String, String, String)> = page_rows(&page, "capacity")
+        .into_iter()
+        .map(|row| {
+            let [workflow, job, _, cap, _, timeout] = row.as_slice() else {
+                panic!("a row of a workflow, a job, its runners, its cap, its longest run and its timeout, not {row:?}");
+            };
+            let quoted = |cell: &str| cell.trim_matches('`').to_string();
+            (quoted(workflow), quoted(job), cap.clone(), timeout.clone())
+        })
+        .collect();
+    set.sort();
+    listed.sort();
+    assert_eq!(listed, set, "docs/ci.md's capacity table and the workflows");
+}
+
+/// The policy `docs/ci.md` prescribes, kept: the five rules find nothing.
 const KEPT: &str = r##"name: kept
 
 on:
@@ -691,20 +898,26 @@ permissions:
 
 jobs:
   build:
+    timeout-minutes: 30
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
     steps:
       - run: echo "a # in quotes starts no comment"
   matrix:
+    timeout-minutes: 120 # the longest a job may run
     strategy:
+      max-parallel: 1
       matrix:
         os: [ubuntu-latest, macos-latest]
         include:
           - os: ubuntu-latest
-            runner: runs-on=${{ github.run_id }}/runner=4cpu-linux-x64
+            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
     steps:
-      - run: cargo test
+      # runner=4cpu-linux-x64 in a comment names no runner, and neither
+      # does a command's flag
+      - run: cargo test --runner=any
   folded:
+    timeout-minutes: 1
     runs-on: >-
       ${{ github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name != github.repository
@@ -717,10 +930,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v4
   scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       security-events: write
@@ -733,7 +948,14 @@ jobs:
 #[test]
 fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in_one_that_does_not()
 {
-    for rule in [privileged_triggers, token_grants, fork_routing] {
+    let rules: [Rule; 5] = [
+        privileged_triggers,
+        token_grants,
+        fork_routing,
+        timeouts,
+        runner_sizes,
+    ];
+    for rule in rules {
         assert_eq!(rule(KEPT), Vec::<String>::new());
     }
     let header = "name: breach\n\npermissions:\n  contents: read\n\n";
@@ -1206,8 +1428,8 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
         ),
         (
             KEPT.replace(
-                "          - os: ubuntu-latest\n            runner: runs-on=${{ github.run_id }}/runner=4cpu-linux-x64\n",
-                "          - {os: runs-on=${{ github.run_id }}/runner=4cpu-linux-x64}\n",
+                "          - os: ubuntu-latest\n            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64\n",
+                "          - {os: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64}\n",
             ),
             fork_routing,
             vec![unsent("matrix")],
@@ -1441,4 +1663,141 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
         "{header}on:\n  schedule:\n    - cron: \"43 4 * * *\"\n  workflow_dispatch:\n{unguarded}"
     );
     assert_eq!(fork_routing(&scheduled), Vec::<String>::new());
+}
+
+#[test]
+fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
+    let says = |breaches: &[&str]| breaches.iter().map(|b| b.to_string()).collect::<Vec<_>>();
+    let build_lasts = |minutes: &str| {
+        KEPT.replace(
+            "  build:\n    timeout-minutes: 30\n",
+            &format!("  build:\n    timeout-minutes: {minutes}\n"),
+        )
+    };
+    let not_whole = |minutes: &str| {
+        format!(
+            "job `build` sets `timeout-minutes: {minutes}`, not a whole number of minutes from 1 to 120"
+        )
+    };
+    let build_takes = |runner: &str| {
+        KEPT.replace(
+            "format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}\n    steps:\n      - run: echo",
+            &format!("format('runs-on={{0}}/{runner}', github.run_id) }}}}\n    steps:\n      - run: echo"),
+        )
+    };
+    let leg_takes = |runner: &str| {
+        KEPT.replace(
+            "            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64\n",
+            &format!("            runner: runs-on=${{{{ github.run_id }}}}/{runner}\n"),
+        )
+    };
+    let scheduled = |runs_on: &str| {
+        format!(
+            "name: nightly\n\non:\n  schedule:\n    - cron: \"43 4 * * *\"\n\npermissions:\n  contents: read\n\njobs:\n  nightly:\n    timeout-minutes: 30\n    runs-on: {runs_on}\n    steps:\n      - run: cargo test\n"
+        )
+    };
+    let cases: Vec<(String, Rule, Vec<String>)> = vec![
+        // a job that states no timeout, or one that is no whole number of
+        // minutes from 1 to the longest, or that the reader cannot read
+        (
+            KEPT.replace("  build:\n    timeout-minutes: 30\n", "  build:\n"),
+            timeouts,
+            says(&["job `build` states no `timeout-minutes`"]),
+        ),
+        (build_lasts("0"), timeouts, vec![not_whole("0")]),
+        (build_lasts("121"), timeouts, vec![not_whole("121")]),
+        (build_lasts("360"), timeouts, vec![not_whole("360")]),
+        (build_lasts("030"), timeouts, vec![not_whole("030")]),
+        (build_lasts("30.5"), timeouts, vec![not_whole("30.5")]),
+        (build_lasts("\"30\""), timeouts, vec![not_whole("\"30\"")]),
+        (
+            build_lasts("${{ matrix.minutes }}"),
+            timeouts,
+            vec![not_whole("${{ matrix.minutes }}")],
+        ),
+        (build_lasts(">-\n      30"), timeouts, vec![not_whole(">-")]),
+        (
+            "name: breach\n\non: push\n\npermissions:\n  contents: read\n\njobs: {build: {runs-on: ubuntu-latest}}\n".to_string(),
+            timeouts,
+            says(&["writes its `jobs` on one line, which the check cannot read"]),
+        ),
+        // a runner other than the two-vCPU Linux one, in each form a label
+        // takes, or one the reader cannot read, a runner sized by a label
+        // or taken from a pool
+        (
+            build_takes("runner=8cpu-linux-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `8cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            leg_takes("runner=4cpu-linux-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            leg_takes("runner=2cpu-linux-arm64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `2cpu-linux-arm64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            leg_takes("runner=2cpu-windows-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `2cpu-windows-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            leg_takes("runner=2cpu-linux-x64-large"),
+            runner_sizes,
+            says(&["names the RunsOn runner `2cpu-linux-x64-large`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            leg_takes("runner=${{ matrix.size }}"),
+            runner_sizes,
+            says(&["names a RunsOn runner the check cannot read: `runner=${{`"]),
+        ),
+        (
+            build_takes("runner={1}"),
+            runner_sizes,
+            says(&["names a RunsOn runner the check cannot read: `runner={1`"]),
+        ),
+        (
+            build_takes("runner=2cpu-linux-x64/cpu=4"),
+            runner_sizes,
+            says(&["sizes a RunsOn runner by a label: `cpu=4`"]),
+        ),
+        (
+            leg_takes("family=c7"),
+            runner_sizes,
+            says(&["sizes a RunsOn runner by a label: `family=c7`"]),
+        ),
+        (
+            leg_takes("runner=4cpu-linux-x64/ram=32"),
+            runner_sizes,
+            says(&[
+                "names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`",
+                "sizes a RunsOn runner by a label: `ram=32`",
+            ]),
+        ),
+        (
+            scheduled("runs-on/runner=16cpu-linux-x64"),
+            runner_sizes,
+            says(&["names the RunsOn runner `16cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("[runs-on, runner=2cpu-linux-x64, \"run-id=${{ github.run_id }}\", pool=small-x64]"),
+            runner_sizes,
+            says(&["takes a RunsOn runner from a pool: `pool=small-x64`"]),
+        ),
+        (
+            scheduled("[runs-on, runner=2cpu-linux-x64, \"run-id=${{ github.run_id }}\"]"),
+            runner_sizes,
+            vec![],
+        ),
+    ];
+    for (workflow, rule, expected) in cases {
+        assert_ne!(
+            workflow, KEPT,
+            "a case that leaves KEPT as it is tests nothing"
+        );
+        assert_eq!(rule(&workflow), expected, "{workflow}");
+    }
 }

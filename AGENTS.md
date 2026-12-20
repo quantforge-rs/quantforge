@@ -156,6 +156,9 @@ ones a merge requires, and how to reproduce each.
   checks"): a renamed job blocks every merge. Give a leg another runner
   beside its `os` in the matrix, never through the `os` its check is named
   after.
+- Every job states `timeout-minutes`, and a RunsOn runner is
+  `runner=2cpu-linux-x64` alone: more vCPUs at once wait for a new reading
+  of the quotas (`docs/ci.md`, "Capacity").
 - rustfmt and clippy run on their defaults, on the stable toolchain CI
   installs, so a new release can fail code nobody touched.
 - `README.md` is the crate's rustdoc: its Rust fences run under

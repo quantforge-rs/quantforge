@@ -25,6 +25,8 @@ jobs:
   # after the job, whichever runner the job runs on
   analyze:
     runs-on: ubuntu-latest
+    # at most 10 minutes in the 30 days to 2026-12-20 (docs/ci.md, "Capacity")
+    timeout-minutes: 30
     permissions:
       # upload code scanning results
       security-events: write

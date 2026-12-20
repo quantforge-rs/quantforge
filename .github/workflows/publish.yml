@@ -12,6 +12,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     environment: crates-io
+    # release-check.sh runs what checks (ubuntu-latest) and package run, at
+    # most 10 and 4 minutes in the 30 days to 2026-12-20; the rest is room
+    # for a cold cache (docs/ci.md, "Capacity")
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
