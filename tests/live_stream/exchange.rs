@@ -84,8 +84,6 @@ struct State {
     loses_lookups: bool,
     /// How many of the next fills are pushed without their order's report.
     unreported_fills: usize,
-    /// Whether the balances a fill leaves are not pushed.
-    unreported_balances: bool,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
@@ -175,12 +173,6 @@ impl Exchange {
     pub fn losing_reports_of(self, fills: usize) -> Self {
         self.state().unreported_fills = fills;
         self
-    }
-
-    /// The stream brings no report of the balances a fill leaves from here
-    /// on, and each report of the order still.
-    pub fn loses_balances(&self) {
-        self.state().unreported_balances = true;
     }
 
     /// Pushes no change from here on, or pushes them again.
@@ -443,13 +435,11 @@ impl State {
             Some(left) => self.unreported_fills = left,
             None => self.report(id, Some(trade)),
         }
-        if !self.unreported_balances {
-            let balances = self.balances();
-            self.push(UserDataEvent::Balances {
-                balances,
-                time_ms: now_utc_ms(),
-            });
-        }
+        let balances = self.balances();
+        self.push(UserDataEvent::Balances {
+            balances,
+            time_ms: now_utc_ms(),
+        });
     }
 
     fn report(&mut self, id: &VenueOrderId, trade: Option<AccountTrade>) {

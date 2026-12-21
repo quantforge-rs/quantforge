@@ -181,8 +181,8 @@ impl Follower<'_> {
 
     /// The stream reported, dated `time_ms`, that the account holds
     /// `balances`. What they say of the run's assets is logged, over what
-    /// the log has last of the other one, and told to the run, which goes
-    /// by a report newer than the balances last asked for.
+    /// the log has last of the other one. The run is not told: it asks the
+    /// exchange what it has free at every exit.
     pub(super) fn reported(
         &mut self,
         balances: Vec<AssetBalance>,
@@ -191,10 +191,8 @@ impl Follower<'_> {
         let reported = self.of_the_run(balances);
         let mut held = self.balances.clone().unwrap_or_default();
         held.retain(|held| !reported.iter().any(|now| now.asset == held.asset));
-        held.extend(reported.iter().cloned());
+        held.extend(reported);
         let held = self.of_the_run(held);
-        self.log_balances(&held, TransitionSource::Stream, Some(time_ms))?;
-        self.account.reported(reported, time_ms);
-        Ok(())
+        self.log_balances(&held, TransitionSource::Stream, Some(time_ms))
     }
 }

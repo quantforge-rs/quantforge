@@ -34,9 +34,7 @@ pub enum UserDataEvent {
     Balances {
         balances: Vec<AssetBalance>,
         /// The exchange's time of the change, by the clock that dates a
-        /// trade ([`AccountTrade::time_ms`]): what a fill left is dated no
-        /// earlier than the fill. A live run goes by a report dated no
-        /// earlier than a fill of its last order, and otherwise asks.
+        /// trade ([`AccountTrade::time_ms`]).
         time_ms: TimestampMs,
     },
     /// Funds of `asset` moved outside trading, by a deposit, a withdrawal, a

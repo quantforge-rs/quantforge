@@ -101,12 +101,10 @@ impl<'a> LiveTradeEngine<'a> {
                 };
                 let quantity = match target {
                     TargetPosition::LongAllIn => None,
-                    TargetPosition::Flat => {
-                        match exit_quantity(venue, account, rules, run_state).await? {
-                            Some(quantity) => Some(quantity),
-                            None => return Ok(()),
-                        }
-                    }
+                    TargetPosition::Flat => match exit_quantity(venue, rules, run_state).await? {
+                        Some(quantity) => Some(quantity),
+                        None => return Ok(()),
+                    },
                 };
                 let id = client_order_id(leg, run_state, reference_bar);
                 let request = MarketOrderRequest {
@@ -347,13 +345,12 @@ pub(super) fn entry_size(
 /// risen since its entry among them, is dust: written off as the remnant
 /// of an exit is, so that the run does not wedge on it.
 ///
-/// The exchange is asked for the balance, unless the stream has reported
-/// one the run may go by ([`RunAccount::free`]) that covers the whole
-/// position, of which nothing more could be sold. One the stream has below
-/// it may lag what the position's own entry left.
+/// The exchange is asked for the balance at every exit, also where the
+/// account's stream is up: what it last reported may lag a lock, a
+/// withdrawal or a sale made since, and an order sized by it would be
+/// refused, or sell what the account no longer has free.
 async fn exit_quantity(
     venue: SignedConnectors<'_>,
-    account: &RunAccount,
     rules: &SymbolRules,
     run_state: &mut BotRunState,
 ) -> Result<Option<Decimal>, EngineError> {
@@ -367,18 +364,12 @@ async fn exit_quantity(
         run_state.position = PositionState::flat();
         return Ok(None);
     }
-    let streamed = account.free(&rules.base_asset);
-    let free = match streamed.filter(|free| *free >= position_qty) {
-        Some(free) => free,
-        None => venue
-            .account
-            .account_balances()
-            .await?
-            .into_iter()
-            .find(|balance| balance.asset.eq_ignore_ascii_case(&rules.base_asset))
-            .map(|balance| balance.free)
-            .unwrap_or(Decimal::ZERO),
-    };
+    let balances = venue.account.account_balances().await?;
+    let free = balances
+        .into_iter()
+        .find(|balance| balance.asset.eq_ignore_ascii_case(&rules.base_asset))
+        .map(|balance| balance.free)
+        .unwrap_or(Decimal::ZERO);
     exit_size(rules, free.min(position_qty), position_qty)
 }
 

@@ -472,7 +472,10 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   fill the stream pushed, pushed again, or that was read back from the
   account's trades after an outage leaves one row, whichever came first,
   and its `source` says which: `Stream` or `Query`. Every fill of the
-  account's on the market is one, an operator's order's among them. Any
+  account's on the market is one, an operator's order's among them. A read
+  of the account's trades reaches back a minute before the run started,
+  since the exchange dates a trade and this machine the run's start: a fill
+  the account made within that minute is a row too, as one read back. Any
   other row's key ends in an ID of its own.
 - **Balances as they stand.** A row holds what the account had free and
   locked of the run's base and quote assets after a change, not the change,

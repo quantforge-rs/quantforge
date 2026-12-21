@@ -6,9 +6,8 @@
 //!   for ([`catch_up`]): what moves meanwhile waits on the stream. From
 //!   there on each report moves its order in the order journal and each
 //!   fill and balance enters the run's account log, one event at a time, as
-//!   the stream brings it. The run goes by a balance so reported once the
-//!   report is known to be newer than the balances the follower last asked
-//!   for ([`RunAccount::reported`]).
+//!   the stream brings it. The run sizes no order by a balance so
+//!   reported: an exit asks the exchange what the account has free.
 //! - **Polling.** Once the stream has ended or failed, and until the next
 //!   connection has caught up, the orders whose end the journal does not
 //!   hold are asked for at each poll, and the account's trades once one of
@@ -193,7 +192,7 @@ impl Follower<'_> {
         let mut backoff = Backoff::default();
         loop {
             let (loss, steady) = self.connection().await;
-            self.account.lost();
+            self.account.tried_once();
             if steady {
                 backoff.reset();
             }
@@ -277,7 +276,7 @@ impl Follower<'_> {
         self.log(AccountEvent::Feed(live.clone()), None)?;
         self.feed = Some(live);
         self.failing = false;
-        self.account.live();
+        self.account.tried_once();
         info!(
             run_id = self.run_id,
             connection = self.connections,
@@ -338,8 +337,6 @@ impl Follower<'_> {
             }
             UserDataEvent::Moved { asset, .. } => {
                 if self.trades(&asset) {
-                    // What the run goes by is from before the funds moved.
-                    self.account.unsure();
                     self.read_balances().await?;
                 }
             }

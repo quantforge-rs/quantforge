@@ -1,7 +1,9 @@
 //! What a live run and the follower of its account tell each other
 //! ([`RunAccount`]). The run says which order it has on its way, and what
 //! became of it. The follower ([`super::follow`]) says what the exchange's
-//! stream reports of that order, and what it reports the account to hold.
+//! stream reports of that order. What the stream reports the account to
+//! hold is the account log's alone: the run asks the exchange what it has
+//! free at every exit, since a report may lag a lock or a withdrawal.
 //!
 //! An order on its way ([`OrderWatch`]) is the run's alone: its reports go
 //! to the run, which settles the order by them, and the fills they carry
@@ -13,13 +15,6 @@
 //! fills are in it, by the stream or by a read of the account's trades. A
 //! read that lists less of it puts it off, once: it is owed from then on.
 //!
-//! The run goes by a balance the stream reported only where the report is
-//! known to be newer than every answer the follower had as it asked for the
-//! balances, and than the last order the run sent: a report it reads after
-//! either may have been made before it. The exchange dates both a report
-//! and a fill, so the reports count from a fill of the run's last order,
-//! and each one from the one before it. Until then the run asks for itself.
-//!
 //! Both sides run in one task, and the lock is let go before anything is
 //! waited for.
 
@@ -30,14 +25,10 @@ use rust_decimal::Decimal;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::{
-    AccountTrade, AssetBalance, ExchangeOrder, OrderUpdate, TimestampMs, TransitionSource,
-    VenueOrderId,
-};
+use crate::{AccountTrade, ExchangeOrder, OrderUpdate, TransitionSource, VenueOrderId};
 
 /// A live run's account, as the follower keeps it for the run. Where
-/// nothing follows it, no report comes and no balance is known: the run
-/// goes by its own requests.
+/// nothing follows it, no report comes: the run goes by its own requests.
 #[derive(Default)]
 pub(super) struct RunAccount {
     state: Mutex<State>,
@@ -58,18 +49,6 @@ struct State {
     held: Vec<(TransitionSource, AccountTrade)>,
     /// The executions the account log may lack fills of, oldest first.
     owed: Vec<Owed>,
-    /// The client ID of the last order the run sent since the balances
-    /// were last asked for and answered: it fills after that answer.
-    sent: Option<String>,
-    /// The exchange's time from which a report of the balances is newer
-    /// than the last answer to a request for them, and than `sent`: that of
-    /// the first fill the stream reported of `sent`, and then of the last
-    /// report gone by. `None` from such an answer, and from each order the
-    /// run sends, until such a fill.
-    newer_from: Option<TimestampMs>,
-    /// The balances of the run's assets, as the reports from `newer_from`
-    /// on have them.
-    balances: Vec<AssetBalance>,
 }
 
 struct Watched {
@@ -106,13 +85,9 @@ impl Owed {
 impl RunAccount {
     /// Watches the order the run is about to send as `client_order_id`,
     /// until what this returns is dropped, once the run has recorded what
-    /// the order left. What the stream reported of the balances is from
-    /// before the order, and is gone by no more.
+    /// the order left.
     pub(super) fn watch(&self, client_order_id: &str) -> OrderWatch<'_> {
         let mut state = self.state();
-        state.sent = Some(client_order_id.to_string());
-        state.newer_from = None;
-        state.balances.clear();
         state.watched = Some(Watched {
             client_order_id: client_order_id.to_string(),
             reports: VecDeque::new(),
@@ -122,18 +97,6 @@ impl RunAccount {
             account: self,
             settled: None,
         }
-    }
-
-    /// How much of `asset` the account has free, where the stream has
-    /// reported it since the run's last order filled, and the balances were
-    /// not asked for since.
-    pub(super) fn free(&self, asset: &str) -> Option<Decimal> {
-        let state = self.state();
-        state
-            .balances
-            .iter()
-            .find(|balance| balance.asset.eq_ignore_ascii_case(asset))
-            .map(|balance| balance.free)
     }
 
     /// Returns once the stream's first connection is up, or has failed.
@@ -155,45 +118,9 @@ impl RunAccount {
         self.state().followed = true;
     }
 
-    /// The stream is up, and what it missed made up for. What the account
-    /// holds comes by its reports ([`Self::reported`]).
-    pub(super) fn live(&self) {
-        self.state().tried = true;
-        self.changed.notify_waiters();
-    }
-
-    /// The stream reported, dated `time_ms`, that the account holds
-    /// `balances` of the run's assets. The run goes by them where the
-    /// report is newer than the last answer to a request for the balances,
-    /// and no older than the last report it went by.
-    pub(super) fn reported(&self, balances: Vec<AssetBalance>, time_ms: TimestampMs) {
-        let mut state = self.state();
-        if state.newer_from.is_none_or(|from| time_ms < from) {
-            return;
-        }
-        state.newer_from = Some(time_ms);
-        state.balances.retain(|held| {
-            let again = |now: &AssetBalance| now.asset.eq_ignore_ascii_case(&held.asset);
-            !balances.iter().any(again)
-        });
-        state.balances.extend(balances);
-    }
-
-    /// The balances were asked for, and are answered by now, or funds were
-    /// moved: nothing the stream has reported is gone by, nor what it
-    /// reports from here on, which may be older than the answer, until an
-    /// order the run sends from here on fills. One it has sent may have
-    /// filled before.
-    pub(super) fn unsure(&self) {
-        let mut state = self.state();
-        state.sent = None;
-        state.newer_from = None;
-        state.balances.clear();
-    }
-
-    /// The stream is down: nothing reports the balances.
-    pub(super) fn lost(&self) {
-        self.unsure();
+    /// The stream's first connection is up, and what it missed made up
+    /// for, or it has failed: the run waits for it no more.
+    pub(super) fn tried_once(&self) {
         self.state().tried = true;
         self.changed.notify_waiters();
     }
@@ -205,18 +132,10 @@ impl RunAccount {
 
     /// Hands `update` to the run where it is of the order on its way, and
     /// keeps the fill it carries until the run has recorded the order; or
-    /// gives it back, where the follower is to take it. A fill of the order
-    /// the run sent last, on its way or recorded by now, is where the
-    /// reports of the balances count from.
+    /// gives it back, where the follower is to take it.
     pub(super) fn hand_over(&self, update: OrderUpdate) -> Option<OrderUpdate> {
         let mut state = self.state();
         let id = update.order.client_order_id.as_deref();
-        if let Some(trade) = &update.trade
-            && id.is_some()
-            && id == state.sent.as_deref()
-        {
-            state.newer_from.get_or_insert(trade.time_ms);
-        }
         let ours = id.is_some_and(|id| state.watches(id));
         if !ours {
             return Some(update);

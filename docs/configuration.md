@@ -384,15 +384,11 @@ its requests by are what it subscribes by. A dry run follows no account.
   row of the run's
   [account log](storage-schema.md#the-account-log). `monitor status` says
   what feeds the run it reports, and what the run knows of its balances.
-- **An exit sells by a balance the stream reported only where that is
-  known to be current.** The exchange dates each fill and each report of
-  the balances. The run goes by a report dated no earlier than a fill of
-  the last order it sent, and sells without asking where that report covers
-  its position. From the moment the balances are asked for, as each
-  connection asks as it comes up and as a deposit or a withdrawal makes the
-  run ask, no report counts until the next order the run sends fills: one
-  read after such an answer may be older than it. The exit then asks the
-  exchange, as it does while no stream is up.
+- **An exit asks the exchange what the account has free, every time.** The
+  balances the stream reports are for the account log and `monitor status`
+  alone, and size no order: a report may lag a lock, a withdrawal or a sale
+  made since, so each exit costs one request, with the stream up as without
+  it.
 - **Polls stand in for it.** While no stream is up, the run asks the
   exchange at every `--poll-secs` for the orders whose end the journal does
   not hold. It reads the account's latest trades once one of them has

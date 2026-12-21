@@ -937,142 +937,67 @@ async fn a_stream_that_brings_no_fill_of_an_order_that_executed_is_given_up_for_
     );
 }
 
-/// A run that enters and exits `trips` times, on one bar and the next from
-/// the third on, which close 30 s apart, with `meanwhile` done to the
-/// exchange from 20 s on, whose second stream takes 5 s to open: how often
-/// the run asked for the balances after its first stream opened, and what
-/// its last exit sold.
-async fn exits(trips: usize, meanwhile: impl AsyncFnOnce(&Exchange)) -> (usize, Decimal) {
+/// A run that enters on one bar and exits on the next, which closes 30 s
+/// later, with `meanwhile` done to the exchange from 20 s on: how often the
+/// run asked for the balances after its stream opened, and what its exit
+/// sold.
+async fn an_exit(meanwhile: impl AsyncFnOnce(&Exchange)) -> (usize, Decimal) {
     let (_tempdir, store, anchor) = sqlite();
-    let orders = 2 * trips;
-    let bars = (0..orders).map(|nth| {
-        let closes = seconds(30 * u64::try_from(nth).expect("few"));
-        (closes, bar(anchor, 3 + i64::try_from(nth).expect("few")))
-    });
-    let exchange = Exchange::new(bars.collect())
-        .opening([Opening::Opens(Duration::ZERO), Opening::Opens(seconds(5))]);
+    let bars = vec![
+        (Duration::ZERO, bar(anchor, 3)),
+        (seconds(30), bar(anchor, 4)),
+    ];
+    let exchange = Exchange::new(bars);
     let script = async {
         sleep(seconds(20)).await;
         let asked = exchange.times_asked("balances");
         assert_eq!(asked, 1, "but as the stream opened");
         meanwhile(&exchange).await;
     };
-    let cfg = config(seconds(30), orders);
-    let entries = (0..trips).map(|trip| 3 + 2 * trip);
-    let strategy = OnBars::new(entries.clone(), entries.map(|entry| entry + 1));
+    let cfg = config(seconds(30), 2);
+    let strategy = OnBars::new([3], [4]);
     let (ran, ()) = tokio::join!(run(&store, &exchange, &cfg, strategy), script);
-    assert_eq!(ran.expect("the run").submitted_orders, orders);
+    assert_eq!(ran.expect("the run").submitted_orders, 2);
     let events = store.list_order_events(RUN, 1).expect("order events");
     let sold = events[0].executed_qty.expect("a quantity");
     (exchange.times_asked("balances") - 1, sold)
 }
 
-/// One entry, and its exit ten seconds after `meanwhile` starts.
-async fn an_exit(meanwhile: impl AsyncFnOnce(&Exchange)) -> (usize, Decimal) {
-    exits(1, meanwhile).await
-}
-
-/// The stream's report that the account has `free` BTC, made `ago` ago.
-fn base_free(free: &str, ago: Duration) -> UserDataEvent {
-    let ago_ms = TimestampMs::try_from(ago.as_millis()).expect("milliseconds");
+/// The stream's report, made now, that the account has `free` BTC.
+fn base_free(free: &str) -> UserDataEvent {
     UserDataEvent::Balances {
         balances: vec![AssetBalance {
             asset: "BTC".to_string(),
             free: decimal(free),
             locked: Decimal::ZERO,
         }],
-        time_ms: now_utc_ms() - ago_ms,
+        time_ms: now_utc_ms(),
     }
 }
 
-// The entry's own fills were reported, and the balances they left after them.
+// The stream reported the entry's fills, and after them the balances they
+// left, which cover the position: the exit asks the exchange all the same,
+// once, as it does whatever the stream reports next, and where it is down.
 #[tokio::test(start_paused = true)]
-async fn an_exit_asks_for_no_balance_the_stream_reported_since_its_entry() {
+async fn an_exit_asks_the_exchange_for_the_balance_whatever_the_stream_reported() {
     // The fee left 0.00999 BTC, of which the market sells 0.009.
-    assert_eq!(an_exit(async |_| {}).await, (0, decimal("0.009")));
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_exit_asks_for_the_balance_where_the_streams_does_not_cover_the_position() {
-    let less = async |exchange: &Exchange| exchange.push(base_free("0.001", Duration::ZERO));
+    assert_eq!(an_exit(async |_| {}).await, (1, decimal("0.009")));
+    let less = async |exchange: &Exchange| exchange.push(base_free("0.001"));
     assert_eq!(an_exit(less).await, (1, decimal("0.009")));
-    // As it does where the stream is down.
     let down = async |exchange: &Exchange| exchange.cut_stream(ExchangeError::MissingCredentials);
     assert_eq!(an_exit(down).await, (1, decimal("0.009")));
 }
 
-// The account sells all but 0.004 BTC while a stream ends, and the next one
-// asks for the balances as it comes up, and then brings a report from before
-// the sale, which it had not read yet. However long before the exit that is,
-// and nothing newer comes, the report is not gone by.
+// Ten seconds before the exit the stream reports 0.5 BTC free, more than the
+// position, and all but 0.004 BTC is then locked, of which no report has come
+// by the exit: it sells what the exchange says is free.
 #[tokio::test(start_paused = true)]
-async fn an_exit_does_not_go_by_a_report_older_than_the_balances_its_connection_asked_for() {
-    for before_the_exit in [Duration::from_millis(500), seconds(5)] {
-        let older = async |exchange: &Exchange| {
-            sleep(seconds(5) - before_the_exit).await;
-            exchange.holds_base("0.004");
-            exchange.end_stream(StreamEnd::Closed);
-            exchange.asked_times("balances", 2).await;
-            exchange.push(base_free("0.00999", seconds(10)));
-        };
-        // Asked as the stream came up, and by the exit, which sells what is
-        // left.
-        assert_eq!(
-            an_exit(older).await,
-            (2, decimal("0.004")),
-            "{before_the_exit:?}"
-        );
-    }
-}
-
-// A withdrawal is reported ten seconds before the exit, and the balances
-// asked for: the report the stream brings next is from before the answer.
-#[tokio::test(start_paused = true)]
-async fn an_exit_asks_for_the_balance_once_funds_have_moved() {
-    let moved = async |exchange: &Exchange| {
-        exchange.holds_base("0.004");
-        exchange.push(UserDataEvent::Moved {
-            asset: "BTC".to_string(),
-            time_ms: now_utc_ms(),
-        });
-        exchange.asked_times("balances", 2).await;
-        exchange.push(base_free("0.00999", seconds(10)));
-    };
-    // Asked as the withdrawal was reported, and by the exit.
-    assert_eq!(an_exit(moved).await, (2, decimal("0.004")));
-}
-
-// A report from before the balances were asked for does not make the stream's
-// count again, however long it then stays quiet; the fill of the run's next
-// order does, which is newer than the answer, with each report after it.
-#[tokio::test(start_paused = true)]
-async fn an_exit_goes_by_the_stream_again_once_the_run_has_traded_since_the_balances_were_asked_for()
- {
-    let again = async |exchange: &Exchange| {
-        exchange.end_stream(StreamEnd::Closed);
-        exchange.asked_times("balances", 2).await;
-        exchange.push(base_free("0.00999", seconds(10)));
-    };
-    // Asked as the second stream came up, and by the first exit, five seconds
-    // on. The second exit, a minute later, asks for nothing.
-    assert_eq!(exits(2, again).await, (2, decimal("0.009")));
-}
-
-// A report from before the second entry says the account has 0.5 BTC free,
-// the stream loses the balances that entry left, and the account has 0.004
-// by the exit: what was reported before the run's last order is not gone by.
-#[tokio::test(start_paused = true)]
-async fn an_exit_does_not_go_by_a_report_from_before_the_runs_last_order() {
-    let before = async |exchange: &Exchange| {
-        // Twenty seconds after the first exit, and ten before the entry.
-        sleep(seconds(30)).await;
-        exchange.push(base_free("0.5", Duration::ZERO));
-        exchange.loses_balances();
-        sleep(seconds(20)).await;
+async fn an_exit_sells_what_the_exchange_has_free_where_the_stream_last_reported_more() {
+    let locked = async |exchange: &Exchange| {
+        exchange.push(base_free("0.5"));
         exchange.holds_base("0.004");
     };
-    // Asked by the second exit alone, which sells what is left.
-    assert_eq!(exits(2, before).await, (1, decimal("0.004")));
+    assert_eq!(an_exit(locked).await, (1, decimal("0.004")));
 }
 
 #[tokio::test(start_paused = true)]
