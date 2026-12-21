@@ -230,11 +230,13 @@ the `m8` and `r8` families, on Spot. Neither the repository nor the
 organization holds a RunsOn configuration that would define it otherwise.
 `tests/workflows.rs` fails a workflow that names another runner, sizes one
 with `cpu=`, `ram=` or `family=`, or takes a warm pool with `pool=`, whose
-instances hold vCPUs while they wait. It reads a value in double quotes as
-YAML decodes it, so that `"runner\u003d4cpu-linux-x64"` names the
-four-vCPU runner, and a block scalar's text whole, `#` and all. It fails
+instances hold vCPUs while they wait. It reads each line as YAML does. A
+value in double quotes is decoded, so that `"runner\u003d4cpu-linux-x64"`
+names the four-vCPU runner. Quotes inside an unquoted value, a `#` inside
+quotes and a block scalar's whole text, `#` and all, are text. It fails
 closed, as the rules above do: a runner from an expression, an escape YAML
-does not define and a quoted value that goes on below its line fail it.
+does not define, and a quoted value or a flow collection that goes on below
+its line fail it.
 
 **Two pushes fit in the On-Demand quota together.** Once every Linux job
 has moved, a push to a pull request runs at most eight of them at once: the
@@ -251,6 +253,14 @@ and no two pull requests' Linux jobs ran at the same time.
 that eight, not nine. While `python` takes longer than two legs in a row,
 as it did in 100 of those days' 110 runs, a run ends no later for it; no
 run that passed would have ended more than a minute and a half later.
+
+**Two pushes leave no room beside them.** `analyze` and `scan` also run
+after a merge to `main` and on their schedules, `testnet` on its schedule,
+and `scan`, `testnet` and `publish` on a dispatch, one runner each, and no
+push to a pull request cancels them. The budget above keeps no On-Demand
+headroom for them: while two pushes hold the whole quota and Spot has no
+room either, such a job waits for a runner to end, and so does a pull
+request's job that asks after it, as "When there is no room" says below.
 
 <!-- begin: capacity -->
 | Workflow | Job | Linux runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |

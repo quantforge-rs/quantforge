@@ -17,7 +17,9 @@
 //! in any of its forms, or a label from a variable, fails it.
 //! The crate is packaged without `.github/`, so there these tests skip.
 
+use std::iter::Peekable;
 use std::path::Path;
+use std::str::CharIndices;
 
 /// The labels of GitHub's own runner images for a public repository, as
 /// <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
@@ -117,22 +119,9 @@ fn workflows() -> Option<Vec<(String, String)>> {
     Some(workflows)
 }
 
-/// A line without its comment: a `#` at the line's start or after a space,
-/// outside quotes, starts one.
+/// A line without its comment, as YAML reads one ([`scan`]).
 fn code(line: &str) -> &str {
-    let mut quote = None;
-    let mut after_space = true;
-    for (at, c) in line.char_indices() {
-        match quote {
-            Some(open) if c == open => quote = None,
-            Some(_) => {}
-            None if c == '"' || c == '\'' => quote = Some(c),
-            None if c == '#' && after_space => return line[..at].trim_end(),
-            None => {}
-        }
-        after_space = c == ' ' || c == '\t';
-    }
-    line.trim_end()
+    scan(line).0
 }
 
 fn indent(line: &str) -> usize {
@@ -749,24 +738,10 @@ fn block_scalar(line: &str) -> Option<usize> {
     value.starts_with(['|', '>']).then_some(depth)
 }
 
-/// Whether a quote after `before` opens a quoted scalar, as YAML reads one:
-/// first on its line, or after a `:`, a `-`, a `?`, a `[`, a `{`, a `,`, an
-/// anchor (`&a`) or a tag (`!!str`), with spaces between or none. Any other
-/// quote is a plain scalar's text, as in `run: printf "%s\n"`.
-fn opens_quote(before: &str) -> bool {
-    let before = before.trim_end_matches([' ', '\t']);
-    before.is_empty()
-        || before.ends_with([':', '-', '?', '[', '{', ','])
-        || before
-            .rsplit([' ', '\t'])
-            .next()
-            .is_some_and(|last| last.starts_with(['&', '!']))
-}
-
 /// The character a double-quoted scalar's escape stands for, read after
 /// its `\`: one of YAML's escapes, or `None` for any other, and for an
 /// escape that the line ends inside.
-fn escape(chars: &mut impl Iterator<Item = (usize, char)>) -> Option<char> {
+fn escape(chars: &mut Peekable<CharIndices<'_>>) -> Option<char> {
     let (_, c) = chars.next()?;
     let digits = match c {
         'x' => 2,
@@ -795,51 +770,138 @@ fn escape(chars: &mut impl Iterator<Item = (usize, char)>) -> Option<char> {
     };
     let mut code = 0;
     for _ in 0..digits {
-        code = code * 16 + chars.next()?.1.to_digit(16)?;
+        let (_, digit) = chars.next_if(|&(_, c)| c.is_ascii_hexdigit())?;
+        code = code * 16 + digit.to_digit(16)?;
     }
     char::from_u32(code)
 }
 
-/// A line as YAML reads its quoted scalars: each escape in double quotes
-/// decoded, so that `"runner\u003d4cpu-linux-x64"` names the runner it
-/// spells, `''` in single quotes read as one `'`, and the rest as written.
-/// Or what the reader cannot read so: an escape YAML does not define, or a
-/// quoted scalar that goes on below its line, whose next lines the reader
-/// would take one by one, a `#` in them for a comment's.
-fn decoded(line: &str) -> Result<String, &'static str> {
+/// Whether `next`, the character after an indicator or a node's property,
+/// ends it as YAML reads one: a space, a tab or the line's end, or within a
+/// flow collection one of its indicators.
+fn ends(next: Option<char>, flow: usize) -> bool {
+    next.is_none_or(|next| {
+        matches!(next, ' ' | '\t') || flow > 0 && matches!(next, ',' | '[' | ']' | '{' | '}')
+    })
+}
+
+/// A line as YAML reads it: without its comment, and its text before the
+/// comment with each escape in double quotes decoded, so that
+/// `"runner\u003d4cpu-linux-x64"` names the runner it spells, and `''` in
+/// single quotes read as one `'`. A quote opens a quoted scalar only where
+/// a node starts: first on the line or after a document's `---`, after a
+/// key's `:`, a list's `-` or a `?`, after a flow collection's `[`, `{` or
+/// `,`, or after an anchor (`&a`) or a tag (`!!str`). In a plain scalar, as
+/// in `run: echo -- "\q"`, quotes and backslashes are its text. A `#` at
+/// the line's start or after a space starts a comment outside quoted
+/// scalars alone, so that `run: "echo \" # heading\""` has none. The text
+/// is instead what the reader cannot read so: an escape YAML does not
+/// define, or a quoted scalar or a flow collection that goes on below its
+/// line, whose next lines the reader would take one by one.
+fn scan(line: &str) -> (&str, Result<String, &'static str>) {
     const GOES_ON: &str = "a quoted scalar that goes on below its line";
-    let mut decoded = String::new();
+    let mut text = String::new();
+    let mut unreadable = None;
     let mut quote = None;
+    // Whether a node may start here, whether a plain scalar is being read,
+    // and how many flow collections are open.
+    let mut node = true;
+    let mut plain = false;
+    let mut flow = 0;
+    let mut after_space = true;
+    let mut end = line.len();
     let mut chars = line.char_indices().peekable();
+    if line.strip_prefix("---").is_some_and(separates) {
+        text.push_str("---");
+        chars.nth(2);
+    }
     while let Some((at, c)) = chars.next() {
+        let separated = ends(chars.peek().map(|&(_, next)| next), flow);
         match quote {
             Some('"') if c == '\\' => {
-                let Some(c) = escape(&mut chars) else {
-                    return Err(match chars.peek() {
-                        None => GOES_ON,
-                        Some(_) => "an escape in double quotes that YAML does not define",
-                    });
-                };
-                decoded.push(c);
+                match escape(&mut chars) {
+                    Some(c) => text.push(c),
+                    None => {
+                        unreadable = unreadable.or(Some(match chars.peek() {
+                            None => GOES_ON,
+                            Some(_) => "an escape in double quotes that YAML does not define",
+                        }));
+                    }
+                }
                 continue;
             }
             Some(open) if c == open => {
                 // `''` stands for one `'` inside single quotes
-                let doubled = open == '\'' && chars.next_if(|&(_, next)| next == '\'').is_some();
-                if !doubled {
+                if open == '"' || chars.next_if(|&(_, next)| next == '\'').is_none() {
                     quote = None;
                 }
             }
             Some(_) => {}
-            None if matches!(c, '"' | '\'') && opens_quote(&line[..at]) => quote = Some(c),
-            None => {}
+            None if c == '#' && after_space => {
+                end = at;
+                break;
+            }
+            // a plain scalar goes on to a key's `:` and, in a flow
+            // collection, to a `,` or the collection's end
+            None if plain => match c {
+                ':' if separated => {
+                    plain = false;
+                    node = true;
+                }
+                ',' if flow > 0 => {
+                    plain = false;
+                    node = true;
+                }
+                ']' | '}' if flow > 0 => {
+                    plain = false;
+                    flow -= 1;
+                }
+                _ => {}
+            },
+            None if matches!(c, ' ' | '\t') => {}
+            None if node => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    node = false;
+                }
+                '[' | '{' => flow += 1,
+                '-' | '?' | ':' if separated => {}
+                ',' if flow > 0 => {}
+                ']' | '}' if flow > 0 => {
+                    flow -= 1;
+                    node = false;
+                }
+                // an anchor or a tag, before the node it names
+                '&' | '!' => {
+                    text.push(c);
+                    while let Some((_, c)) = chars.next_if(|&(_, next)| !ends(Some(next), flow)) {
+                        text.push(c);
+                    }
+                    after_space = false;
+                    continue;
+                }
+                _ => {
+                    plain = true;
+                    node = false;
+                }
+            },
+            // after a quoted scalar or a flow collection
+            None => match c {
+                ':' => node = true,
+                ',' if flow > 0 => node = true,
+                ']' | '}' if flow > 0 => flow -= 1,
+                _ => {}
+            },
         }
-        decoded.push(c);
+        after_space = matches!(c, ' ' | '\t');
+        text.push(c);
     }
-    match quote {
-        None => Ok(decoded),
-        Some(_) => Err(GOES_ON),
+    if quote.is_some() {
+        unreadable = unreadable.or(Some(GOES_ON));
+    } else if flow > 0 {
+        unreadable = unreadable.or(Some("a flow collection that goes on below its line"));
     }
+    (line[..end].trim_end(), unreadable.map_or(Ok(text), Err))
 }
 
 /// The workflow's breaches of the fifth rule, anywhere outside a comment, in
@@ -849,7 +911,7 @@ fn decoded(line: &str) -> Result<String, &'static str> {
 /// read, one from an expression among them, counts as another. Each line
 /// counts as YAML reads it: a block scalar's text ([`block_scalar`]) whole,
 /// since YAML takes its `#` for text, and any other line without its
-/// comment and with its quoted scalars decoded ([`decoded`]). A line the
+/// comment and with its quoted scalars decoded ([`scan`]). A line the
 /// reader cannot decode is a breach of its own.
 fn runner_sizes(text: &str) -> Vec<String> {
     let mut breaches = Vec::new();
@@ -858,14 +920,14 @@ fn runner_sizes(text: &str) -> Vec<String> {
         let line = match block {
             Some(depth) if line.trim().is_empty() || indent(line) > depth => line.to_string(),
             _ => {
-                let line = code(line);
-                block = block_scalar(line);
-                match decoded(line) {
+                let (code, decoded) = scan(line);
+                block = block_scalar(code);
+                match decoded {
                     Ok(decoded) => decoded,
                     Err(unreadable) => {
-                        let line = line.trim();
+                        let code = code.trim();
                         breaches.push(format!(
-                            "writes {unreadable}, which the check cannot read: `{line}`"
+                            "writes {unreadable}, which the check cannot read: `{code}`"
                         ));
                         continue;
                     }
@@ -1035,7 +1097,7 @@ jobs:
     timeout-minutes: 30
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
     steps:
-      - run: echo "a # in quotes starts no comment"
+      - run: "echo a # in quotes starts no comment"
   matrix:
     timeout-minutes: 120 # the longest a job may run
     strategy:
@@ -1077,6 +1139,8 @@ jobs:
       - run: gitleaks git .
       - run: printf "%s\n" "a plain scalar's \q is its text"
       - run: "printf 'hello\\n'"
+      - run: echo -- "\q"
+      - run: "echo \" # heading\""
       - run: |
           printf '%s\n' \
             "a block scalar's \q and # are its text" > report.txt
@@ -1120,6 +1184,16 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             format!("{header}on:\n  workflow_run:\n    workflows: [ci]\n{unguarded}"),
             privileged_triggers,
             says(&["names `workflow_run`"]),
+        ),
+        // a name counts after a `#` that double quotes hold, behind an
+        // escaped quote
+        (
+            format!("{header}on: [push, \"x\\\" #\", pull_request_target]\n{unguarded}"),
+            privileged_triggers,
+            says(&[
+                "names `pull_request_target`",
+                "names an event the check cannot read: `x\\\" #`",
+            ]),
         ),
         // an event the reader cannot read could be one of them: one with an
         // escape, as a scalar or a key, in another case, or from an alias,
@@ -1347,8 +1421,8 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
         // `ubuntu-latest-custom`, in either of the check's forms
         (
             KEPT.replace(
-                "github.run_id) }}\n    steps:\n      - run: echo",
-                "github.run_id) }}${{ '-custom' }}\n    steps:\n      - run: echo",
+                "github.run_id) }}\n    steps:\n      - run: \"echo",
+                "github.run_id) }}${{ '-custom' }}\n    steps:\n      - run: \"echo",
             ),
             fork_routing,
             vec![unsent("build")],
@@ -1423,8 +1497,8 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
                 "    runs-on: \"${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest'",
             )
             .replace(
-                "github.run_id) }}\n    steps:\n      - run: echo",
-                "github.run_id) }}\"\n    steps:\n      - run: echo",
+                "github.run_id) }}\n    steps:\n      - run: \"echo",
+                "github.run_id) }}\"\n    steps:\n      - run: \"echo",
             )
             .replace(
                 "    uses: ./.github/workflows/reusable.yml\n",
@@ -1820,8 +1894,8 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
     };
     let build_takes = |runner: &str| {
         KEPT.replace(
-            "format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}\n    steps:\n      - run: echo",
-            &format!("format('runs-on={{0}}/{runner}', github.run_id) }}}}\n    steps:\n      - run: echo"),
+            "format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}\n    steps:\n      - run: \"echo",
+            &format!("format('runs-on={{0}}/{runner}', github.run_id) }}}}\n    steps:\n      - run: \"echo"),
         )
     };
     let leg_takes = |runner: &str| {
@@ -1874,10 +1948,10 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
         ),
         // the same runner behind an escape that YAML decodes, after a key's
-        // colon, a list's `-` or an anchor, behind an escape it does not
-        // define, in a quoted scalar that goes on below its line, after `''`
-        // or an escaped line break, or after a `#` that a block scalar takes
-        // for text, under its key, after an anchor or under a `-`
+        // colon, a list's `-`, an anchor and a tag, an explicit key's `?` or
+        // `:`, a document's `---` before a mapping in JSON's form, a flow
+        // mapping's key, or an anchor that a flow collection's `]` or `,`
+        // ends, or beside an escaped quote and a `#` that double quotes hold
         (
             scheduled("\"runs-on=123/runner\\u003d4cpu-linux-x64\""),
             runner_sizes,
@@ -1889,15 +1963,63 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
         ),
         (
-            scheduled("[runs-on, &size \"runner\\u003d4cpu-linux-x64\"]"),
+            scheduled("[runs-on, &size !!str \"runner\\u003d4cpu-linux-x64\"]"),
             runner_sizes,
             says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
         ),
         (
-            scheduled("\"runs-on=123/runner\\q4cpu-linux-x64\""),
+            scheduled("\"runs-on=123/runner\\x3d4cpu-linux-x64\""),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("\"runs-on=123/runner\\u003d4cpu-linux-x64\"")
+                .replace("    runs-on: ", "    ? runs-on\n    : "),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("\"runs-on=123/runner\\u003d4cpu-linux-x64\"")
+                .replace("    runs-on: ", "    ? "),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            r#"--- {"name":"nightly","on":{"schedule":[{"cron":"43 4 * * *"}]},"permissions":{"contents":"read"},"jobs":{"nightly":{"timeout-minutes":30,"runs-on":"runs-on=123/runner\u003d4cpu-linux-x64","steps":[{"run":"cargo test"}]}}}"#.to_string(),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("[runs-on=123, size:[2], \"runner\\u003d4cpu-linux-x64\"]"),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("[runs-on, [&size], &label, \"runner\\u003d4cpu-linux-x64\"]"),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        (
+            scheduled("\"runs-on=123/x\\\" #/runner\\u003d4cpu-linux-x64\""),
+            runner_sizes,
+            says(&["names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"]),
+        ),
+        // behind an escape YAML does not define, before a comment or not,
+        // or one that a quote cuts short, or in a quoted scalar or a flow
+        // collection that goes on below its line, after `''` or an escaped
+        // line break
+        (
+            scheduled("\"runs-on=123/runner\\q4cpu-linux-x64\" # four vCPUs"),
             runner_sizes,
             says(&[
                 "writes an escape in double quotes that YAML does not define, which the check cannot read: `runs-on: \"runs-on=123/runner\\q4cpu-linux-x64\"`",
+            ]),
+        ),
+        (
+            scheduled("\"runs-on=123/runner=2cpu-linux-x64\\x2\""),
+            runner_sizes,
+            says(&[
+                "writes an escape in double quotes that YAML does not define, which the check cannot read: `runs-on: \"runs-on=123/runner=2cpu-linux-x64\\x2\"`",
             ]),
         ),
         (
@@ -1914,6 +2036,15 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
                 "writes a quoted scalar that goes on below its line, which the check cannot read: `runs-on: \"runs-on=123/run\\`",
             ]),
         ),
+        (
+            scheduled("[runs-on=123,\n      x:y, \"runner\\u003d4cpu-linux-x64\"]"),
+            runner_sizes,
+            says(&[
+                "writes a flow collection that goes on below its line, which the check cannot read: `runs-on: [runs-on=123,`",
+            ]),
+        ),
+        // after a `#` that a block scalar takes for text, under its key,
+        // after an anchor or under a `-`
         (
             scheduled(">-\n      runs-on=123 #/runner=4cpu-linux-x64"),
             runner_sizes,
