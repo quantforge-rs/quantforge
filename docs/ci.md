@@ -189,10 +189,11 @@ the first three:
   `"'${{ matrix.os }}'"`, or quotes in a block scalar, give a label such
   as `'ubuntu-latest'`, quotes and all.
   On `pull_request`, and where another workflow calls it, a job may
-  instead ask first where the pull request comes from:
+  instead ask first where the pull request comes from, as one named
+  `package` does here:
 
   ```yaml
-  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
+  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64', github.run_id) }}
   ```
 
   A pull request from a fork, or from a fork since deleted, gets
@@ -478,8 +479,9 @@ runner, its image and system, its CPUs, memory and disk; the versions of
 rustup, rustc, cargo, rustfmt and git; whether the cache hit; and what the
 check found, and in how long. On the RunsOn runner the report adds the EC2
 instance as its metadata service describes it: its id, type, architecture,
-image, zone and lifecycle, and the account, cut to its last four digits. A
-re-run keeps the reports of the attempts before it. A cancelled attempt
+image, zone and lifecycle, and the account, cut to its last four digits.
+Where that service does not answer, the report says so, and the check runs
+all the same. A re-run keeps the reports of the attempts before it. A cancelled attempt
 keeps none, but each line of its report is in its log too, as far as it
 got.
 
@@ -536,14 +538,16 @@ would block every merge.
   id, and its `runs-on` takes the form that
   [Runners and untrusted code](#runners-and-untrusted-code) gives, which
   sends a fork's pull request to `ubuntu-latest` and every other run to
-  RunsOn.
+  RunsOn, with the job's own id in the label.
 - **A leg named after its `os`,** in `checks` and `wheel`, keeps its `os`,
-  and its `include` entry gets a `runner` beside it, which `runs-on` reads
-  behind the same condition, as `matrix.runner || matrix.os`. The pilot's
-  legs are written so.
+  and its `include` entry gets a `runner` beside it, such as
+  `runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64`, which
+  `runs-on` reads behind the same condition, as `matrix.runner ||
+  matrix.os`. The pilot's legs are written so.
 - **A leg named after another value,** as each `postgres` leg is after its
   `version`, keeps that value, and its job's `runs-on` takes the form of a
-  job named after itself.
+  job named after itself, with the leg's value after the job's id:
+  `format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version)`.
 - **A leg whose tests hold a store to its durability,** as `checks` and
   the `postgres` legs do, decides in its move whether its label asks for
   `extras=real-fsync`. Without it, a RunsOn runner makes `fsync` return at
@@ -552,11 +556,11 @@ would block every merge.
 - **It counts against the quotas.** A moved job adds its vCPUs to what a
   push runs at once, which [Capacity](#capacity) says has to fit, and the
   section's table gives the job its row.
-- **Each job of a run asks for a label of its own.** GitHub gives a runner
-  to any job whose labels match it, so jobs and legs that ask for the same
-  label take each other's runners, and RunsOn advises a part of the job's
-  own in it, such as a leg's value:
-  `format('runs-on={0}-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version)`.
+- **Each job of a run asks for a label of its own,** as these do: the
+  run's id, the job's id, and a leg's value where several of its legs move.
+  GitHub gives a runner to any job whose labels match it, so jobs and legs
+  that ask for the same label take each other's runners. A run with one job
+  on RunsOn, as the pilot's, needs the run's id alone.
 
 **A rollback sends a job back to GitHub's runners by the same lines,** in
 one pull request: a leg's `runner` line comes out, or a job's `runs-on`

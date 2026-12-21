@@ -2803,6 +2803,18 @@ fn exact_scalar(scalar: &str) -> Option<String> {
     }
 }
 
+/// The text of a scalar: a block's (`>-`, `|`) as it stands, quotes and
+/// all, and any other as YAML decodes it and GitHub writes it, where the
+/// reader can read it exactly ([`exact_scalar`]).
+fn scalar_text(line: &str, below: &[&str]) -> Option<String> {
+    let text = scalar(line, below);
+    if value(line).starts_with(['>', '|']) {
+        Some(text)
+    } else {
+        exact_scalar(&text)
+    }
+}
+
 /// Whether GitHub writes a bare scalar as it stands: any text that YAML
 /// reads as no number, boolean or null, and of those `true`, `false` and a
 /// whole number in its shortest form, as `16` is. GitHub reads a bare number
@@ -2913,6 +2925,16 @@ fn exact_values(line: &str, below: &[&str]) -> Option<Vec<String>> {
     }
 }
 
+/// The values of a key that takes a list, as a matrix's variable does, each
+/// read exactly ([`exact_values`]). `None` where the key gives a scalar or
+/// nothing at all, which GitHub refuses there, and where the reader cannot
+/// read the list.
+fn exact_list(line: &str, below: &[&str]) -> Option<Vec<String>> {
+    let head = value(line);
+    let listed = head.starts_with('[') || head.is_empty() && !below.is_empty();
+    listed.then(|| exact_values(line, below)).flatten()
+}
+
 /// The pairs an `include` entry gives: those of its first line, after the
 /// `- `, and of the lines below it, each value read exactly
 /// ([`exact_scalar`]). `None` where a line holds no key the reader can read,
@@ -2936,8 +2958,8 @@ fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
 /// where it gives a value none of them has. A matrix of `include` alone
 /// makes a leg of each entry. `None` for any other matrix: one written as an
 /// expression or on its key's line, with two variables or more, with an
-/// `exclude`, or giving its variable a value from an expression, which
-/// could make any number of legs.
+/// `exclude`, giving its variable no list or a value from an expression,
+/// which could make any number of legs, or making no leg at all.
 fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
     let Some((_, line, matrix)) = entries(strategy)
         .into_iter()
@@ -2962,7 +2984,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
                 include.push(include_pairs(head, &rest)?);
             }
         } else if variable.is_none() && key != "exclude" && plain_key(key) {
-            variable = Some((key.to_string(), exact_values(line, &below)?));
+            variable = Some((key.to_string(), exact_list(line, &below)?));
         } else {
             return None;
         }
@@ -3013,7 +3035,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
             .is_some_and(|(key, _)| name.eq_ignore_ascii_case(key))
             && value.contains("${{")
     });
-    (!from_expressions).then_some(legs)
+    (!from_expressions && !legs.is_empty()).then_some(legs)
 }
 
 /// A job's `name` with each `${{ matrix.<key> }}` in it given the leg's
@@ -3154,16 +3176,8 @@ fn check_names(file: &str, text: &str) -> Vec<(String, Reported)> {
         let legs = told
             .then(|| matrix_legs(strategy.map_or(&[][..], |(_, _, below)| below.as_slice())))
             .flatten();
-        // a block's text (`>-`, `|`) stands as it is written, and any other
-        // scalar the reader reads exactly; `Some(None)` is one it cannot
-        let name = key("name").map(|(_, line, below)| {
-            let text = scalar(line, below);
-            if value(line).starts_with(['>', '|']) {
-                Some(text)
-            } else {
-                exact_scalar(&text)
-            }
-        });
+        // `Some(None)` is a name the reader cannot read
+        let name = key("name").map(|(_, line, below)| scalar_text(line, below));
         let mut reported = match (&name, legs) {
             (Some(Some(name)), legs) => legs
                 .and_then(|legs| legs.iter().map(|leg| leg_name(name, leg)).collect())
@@ -3253,7 +3267,8 @@ fn misses_main(text: &str) -> Option<String> {
 
 /// Why GitHub might skip a job on a pull request, which it counts as a pass
 /// where a merge requires the job's check: its `if`, unless that is
-/// `always()`, or, for a job that `needs` another, no `if: always()`, since
+/// `always()` ([`scalar_text`]: quotes in a block are text, which GitHub
+/// takes for a string and no function), or, for a job that `needs` another, no `if: always()`, since
 /// GitHub skips it once one of them fails. `None` where every pull request
 /// that starts the workflow runs the job.
 fn may_be_skipped(text: &str, job: &str) -> Option<String> {
@@ -3262,9 +3277,12 @@ fn may_be_skipped(text: &str, job: &str) -> Option<String> {
     let keys = entries(&lines);
     let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
     if let Some((_, line, below)) = key("if") {
-        let condition = scalar(line, below);
-        let condition = unquote(&condition);
-        let condition = expression(condition).unwrap_or(condition);
+        let Some(condition) = scalar_text(line, below) else {
+            return Some(
+                "runs only an `if` the check cannot read, and GitHub counts a skipped required check as passed".to_string(),
+            );
+        };
+        let condition = expression(&condition).unwrap_or(&condition);
         return (condition != "always()").then(|| {
             format!(
                 "runs only `if: {condition}`, and GitHub counts a skipped required check as passed"
@@ -3476,6 +3494,15 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
             "        os: [ubuntu-latest, macos-latest]\n",
             "        os: [3.10, macos-latest]\n".to_string(),
         ),
+        // a variable given a scalar, or nothing, where GitHub takes a list
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os: ubuntu-latest\n".to_string(),
+        ),
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os:\n".to_string(),
+        ),
         // the matrix's value, and an entry's, in an escape YAML decodes
         (
             "        os: [ubuntu-latest, macos-latest]\n",
@@ -3542,6 +3569,11 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
     );
     assert_ne!(flowed, NAMED);
     assert_eq!(names(&flowed)[last - 1..], ["storage", "storage (…)"]);
+    // a matrix that makes no leg
+    let legless = format!(
+        "{NAMED}  empty:\n    strategy:\n      matrix:\n        include:\n    runs-on: ubuntu-latest\n"
+    );
+    assert_eq!(names(&legless)[last..], ["empty (…)"]);
     // a job that calls another workflow, with a name or without one, a leg
     // of its matrix or not
     let calls = format!(
@@ -4170,6 +4202,21 @@ fn a_required_checks_job_that_calls_a_workflow_or_that_a_pull_request_could_skip
         package("    needs: checks\n    if: ${{ success() }}\n"),
         [format!(
             "`package`: job `package` of ci.yml runs only `if: success()`, and {skipped}"
+        )]
+    );
+    // the quotes of a block are its text, so GitHub takes this for a string
+    // and runs the job only where nothing before it failed, and one the
+    // reader cannot decode could be any condition
+    assert_eq!(
+        package("    needs: checks\n    if: |-\n      'always()'\n"),
+        [format!(
+            "`package`: job `package` of ci.yml runs only `if: 'always()'`, and {skipped}"
+        )]
+    );
+    assert_eq!(
+        package("    if: \"\\u0061lways()\"\n"),
+        [format!(
+            "`package`: job `package` of ci.yml runs only an `if` the check cannot read, and {skipped}"
         )]
     );
     // a matrix's job too, each of whose legs is a check of its own

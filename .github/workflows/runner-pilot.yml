@@ -72,16 +72,26 @@ jobs:
             echo "instance: none, a runner of GitHub's" | tee -a "$report"
             exit 0
           fi
+          # an answer that does not come is reported, and the check still runs:
+          # where the leg ran is one finding, whether the check passed another
           metadata=http://169.254.169.254/latest
-          token=$(curl -sSf -m 5 -X PUT "$metadata/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')
-          get() { curl -sSf -m 5 -H "X-aws-ec2-metadata-token: $token" "$metadata/$1"; }
-          document=$(get dynamic/instance-identity/document)
-          {
-            jq -r '"instance: \(.instanceId), \(.instanceType), \(.architecture), \(.imageId)",
+          ask() { curl -sSf -m 5 --retry 2 --retry-connrefused "$@"; }
+          instance() {
+            local token document lifecycle
+            token=$(ask -X PUT "$metadata/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 300') || return
+            document=$(ask -H "X-aws-ec2-metadata-token: $token" "$metadata/dynamic/instance-identity/document") || return
+            lifecycle=$(ask -H "X-aws-ec2-metadata-token: $token" "$metadata/meta-data/instance-life-cycle") || return
+            jq -er '"instance: \(.instanceId), \(.instanceType), \(.architecture), \(.imageId)",
               "zone: \(.availabilityZone)",
-              "account: ********\(.accountId[-4:])"' <<<"$document"
-            echo "lifecycle: $(get meta-data/instance-life-cycle)"
-          } | tee -a "$report"
+              "account: ********\(.accountId[-4:])"' <<<"$document" || return
+            echo "lifecycle: $lifecycle"
+          }
+          if lines=$(instance); then
+            echo "$lines" | tee -a "$report"
+          else
+            echo "instance: not read, the metadata service did not answer" | tee -a "$report"
+            echo "::warning title=runner pilot::the EC2 metadata service did not answer, so the report names no instance"
+          fi
       # the steps of `checks (ubuntu-latest)` up to its fmt step, as ci.yml
       # has them
       - uses: actions/checkout@v4
