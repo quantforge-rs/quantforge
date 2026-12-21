@@ -129,6 +129,8 @@ async fn each_report_is_the_order_as_it_stands_with_the_trade_that_moved_it_all_
         filled.order.avg_price,
         Some("0.1026441".parse().expect("a decimal"))
     );
+    drop(stream);
+    stand_in.played().await;
 }
 
 #[test]
@@ -231,6 +233,8 @@ async fn balances_come_as_they_stand_and_funds_moved_outside_trading_by_their_as
             })
         );
     }
+    drop(stream);
+    stand_in.played().await;
 }
 
 #[tokio::test]
@@ -265,4 +269,6 @@ async fn another_subscriptions_events_and_kinds_no_run_follows_are_passed_over()
             Some(id)
         );
     }
+    drop(stream);
+    stand_in.played().await;
 }

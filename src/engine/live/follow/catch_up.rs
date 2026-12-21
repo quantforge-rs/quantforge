@@ -31,8 +31,6 @@ pub(super) struct MadeUp {
     pub(super) orders: u64,
     /// How many fills the log lacked.
     pub(super) fills: u64,
-    /// Whether the trades read reached back to what the log held.
-    pub(super) complete: bool,
     pub(super) balances: Vec<AssetBalance>,
 }
 
@@ -46,14 +44,13 @@ impl Follower<'_> {
         if let Some((_, since)) = self.account.owed().last() {
             sleep_until(*since + LISTED).await;
         }
-        let (fills, complete) = self.read_fills().await?;
+        let fills = self.read_fills().await?;
         let held = self.venue.account.account_balances().await?;
         let balances = self.of_the_run(held);
         self.log_balances(&balances, TransitionSource::Query, None)?;
         Ok(MadeUp {
             orders,
             fills,
-            complete,
             balances,
         })
     }
@@ -62,12 +59,14 @@ impl Follower<'_> {
     pub(super) async fn poll(&mut self) -> Result<(), Loss> {
         self.log_held()?;
         self.look_up_orders().await?;
-        let owed = self.account.owed();
-        if owed
-            .first()
-            .is_some_and(|(_, since)| *since + LISTED <= Instant::now())
-        {
+        let due = match self.account.owed().first() {
+            Some((_, since)) => *since + LISTED <= Instant::now(),
+            None => self.unread,
+        };
+        if due {
             self.read_fills().await?;
+            // The run may have recorded its order in the meantime.
+            self.log_held()?;
         }
         Ok(())
     }
@@ -128,9 +127,10 @@ impl Follower<'_> {
         }
     }
 
-    /// Reads the account's latest trades and logs the fills the log lacks:
-    /// how many, and whether the read reached back to what it held.
-    async fn read_fills(&mut self) -> Result<(u64, bool), Loss> {
+    /// Reads the account's latest trades and logs the fills the log lacks,
+    /// or keeps them until the run has recorded the order on its way, whose
+    /// they may be. Answers how many there were.
+    async fn read_fills(&mut self) -> Result<u64, Loss> {
         let asked = Instant::now();
         let trades = self
             .venue
@@ -155,15 +155,19 @@ impl Follower<'_> {
                 complete = true;
                 self.account.met(&trade);
             } else {
-                if self.log_fill(TransitionSource::Query, trade)? {
-                    added += 1;
-                }
+                let lacked = match self.account.hold(trade) {
+                    Some(trade) => self.log_fill(TransitionSource::Query, trade)?,
+                    None => true,
+                };
+                added += u64::from(lacked);
                 // A page of fills is as many writes: the run goes on
                 // between them.
                 tokio::task::yield_now().await;
             }
         }
+        self.unread = false;
         if !complete {
+            self.gap = true;
             warn!(
                 run_id = self.run_id,
                 "the account's latest {TRADES} trades on {} do not reach back to the fills the \
@@ -181,7 +185,7 @@ impl Follower<'_> {
                 );
             }
         }
-        Ok((added, complete))
+        Ok(added)
     }
 }
 

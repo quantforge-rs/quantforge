@@ -31,7 +31,8 @@ use crate::harness::{
 };
 use crate::stand_in;
 use quantforge::{
-    AccountEvent, AccountEventKind, AccountFeed, RunJournalStore, TransitionSource, ms_to_rfc3339,
+    AccountEvent, AccountEventKind, AccountFeed, ExchangeId, OrderIdentity, RunJournalStore,
+    TransitionSource, ms_to_rfc3339,
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
@@ -332,6 +333,21 @@ fn testnet_market_orders_fills_come_by_the_stream_before_the_next_poll() {
     };
     let orders = store.list_order_events(&run_id, 10).expect("order events");
     let entry = orders.first().expect("the entry");
+    let recorded = store.run_identity(&run_id).expect("the run's identity");
+    let recorded = recorded.expect("a run");
+    let moves = store
+        .list_order_transitions(&OrderIdentity {
+            exchange: ExchangeId::BinanceSpot,
+            environment: recorded.environment,
+            account: recorded.account,
+            symbol: entry.symbol.clone(),
+            client_order_id: entry.client_order_id.clone().expect("a client id"),
+        })
+        .expect("the order journal");
+    // Before the entry went out, by the clock that dates the log's rows. The
+    // run polled as it had entered, and again so long after it.
+    let requested_ms = moves.first().expect("the request").recorded_at_ms;
+    let next_poll_ms = requested_ms + POLL_SECS * 1_000;
     let mut filled = Decimal::ZERO;
     for row in log(AccountEventKind::Fill) {
         let AccountEvent::Fill { source, trade } = row.event else {
@@ -339,12 +355,9 @@ fn testnet_market_orders_fills_come_by_the_stream_before_the_next_poll() {
         };
         assert_eq!(source, TransitionSource::Stream, "a fill was read back");
         assert_eq!(Some(&trade.order_id), entry.order_id.as_ref());
-        // The run polled as it had entered, and again after this long.
-        let started_ms = entry.transact_time_ms.expect("the order's time");
         assert!(
-            row.recorded_at_ms - started_ms < POLL_SECS * 1_000,
-            "logged {} ms after the order",
-            row.recorded_at_ms - started_ms
+            row.recorded_at_ms < next_poll_ms,
+            "a fill was logged no sooner than the next poll"
         );
         filled += trade.qty;
     }
@@ -382,15 +395,20 @@ struct Held<'t> {
 }
 
 impl Held<'_> {
-    /// Sells what the run holds, once. Never `.assert()`: its report prints
+    /// Sells what the run holds, unless it was sold: a sale that fails is
+    /// tried again as this is dropped. Never `.assert()`: its report prints
     /// the keys.
     fn sell(&mut self) -> Option<std::process::Output> {
-        let run_id = self.run_id.take()?;
+        let run_id = self.run_id.as_ref()?;
         let mut close = testnet_cmd(self.bed, self.testnet);
         close
             .args(["trade", "close", "--symbol", "BTCUSDT"])
-            .args(["--run-id", &run_id, "--yes"]);
-        close.output().ok()
+            .args(["--run-id", run_id, "--yes"]);
+        let closed = close.output().ok()?;
+        if closed.status.success() {
+            self.run_id = None;
+        }
+        Some(closed)
     }
 }
 

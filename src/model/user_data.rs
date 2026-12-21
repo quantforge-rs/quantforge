@@ -88,8 +88,9 @@ pub enum AccountFeed {
         orders: u64,
         /// How many of its fills were read back from the account's trades.
         fills: u64,
-        /// Whether those trades reached back to what the run already had: a
-        /// `false` says fills may be missing from the log.
+        /// Whether every read of the account's trades since the run was
+        /// started or resumed reached back to what its log held: a `false`
+        /// says that fills may be missing from the log for good.
         complete: bool,
     },
     /// The run's own requests, at each poll, while no stream is up: why,

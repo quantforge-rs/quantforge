@@ -78,6 +78,8 @@ struct State {
     mute: bool,
     /// How long after it happened a change is pushed.
     pushes_after: Duration,
+    /// Whether no lookup of an order is answered.
+    loses_lookups: bool,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
@@ -143,6 +145,13 @@ impl Exchange {
     /// Every change is pushed `after` it happened.
     pub fn pushing_after(self, after: Duration) -> Self {
         self.state().pushes_after = after;
+        self
+    }
+
+    /// Every lookup of an order fails, once the stream has brought whatever
+    /// was due by then.
+    pub fn losing_lookups(self) -> Self {
+        self.state().loses_lookups = true;
         self
     }
 
@@ -267,6 +276,18 @@ impl Exchange {
         })));
         drop(state);
         self.shared.changed.notify_waiters();
+    }
+
+    /// Returns once the stream has brought every update that is due.
+    async fn brought(&self) {
+        loop {
+            let changed = self.shared.changed.notified();
+            let now = Instant::now();
+            if self.state().pushed.iter().all(|(at, _)| *at > now) {
+                return;
+            }
+            changed.await;
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -438,6 +459,7 @@ impl UserDataStream for Stream {
                     Some((at, _)) if *at > Instant::now() => Some(*at),
                     Some(_) => {
                         let (_, update) = state.pushed.pop_front().expect("an update");
+                        self.shared.changed.notify_waiters();
                         return update;
                     }
                     None => None,
@@ -641,6 +663,12 @@ impl TradingConnector for Exchange {
             both => unreachable!("a lookup names an order once: {both:?}"),
         };
         self.note(format!("query {by}"));
+        if self.state().loses_lookups {
+            self.brought().await;
+            return Err(ExchangeError::transport(std::io::Error::other(
+                "the connection broke off",
+            )));
+        }
         let state = self.state();
         let found = state.orders.iter().rev().find(|order| {
             order.order_id.as_ref().map(ToString::to_string).as_ref() == Some(&by)

@@ -9,10 +9,12 @@
 //!   the stream brings it.
 //! - **Polling.** Once the stream has ended or failed, and until the next
 //!   connection has caught up, the orders whose end the journal does not
-//!   hold are asked for at each poll, and an order's trades once it has
-//!   executed. The next connection is opened at once after a steady one,
-//!   and after a wait that grows with each failure in a row otherwise
-//!   ([`Backoff`]).
+//!   hold are asked for at each poll, and the account's trades once one of
+//!   them has executed. The first poll reads the trades either way, and so
+//!   does the one after a poll that failed: the log may lack some that the
+//!   stream, the run's last session or that poll left out. The next
+//!   connection is opened at once after a steady one, and after a wait that
+//!   grows with each failure in a row otherwise ([`Backoff`]).
 //! - **What feeds the run is logged.** Each change between the two is a row
 //!   of the account log, with why the stream was lost, and so is the end.
 //!
@@ -81,6 +83,13 @@ pub(super) struct Follower<'a> {
     next_poll: Instant,
     /// Whether the last poll failed.
     failing: bool,
+    /// Whether the account's trades are still to be read since the run
+    /// started, a stream was lost or a poll failed: the log may lack some
+    /// that no order is known to owe it.
+    unread: bool,
+    /// Whether a read of them did not reach back to what the log held: it
+    /// may lack some for good, as no later read reaches further.
+    gap: bool,
     /// How many connections have caught up.
     connections: u64,
     /// What feeds the run, and its balances, as the log has them last.
@@ -126,6 +135,8 @@ impl<'a> LiveTradeEngine<'a> {
             poll_interval: cfg.poll_interval,
             next_poll: Instant::now() + cfg.poll_interval,
             failing: false,
+            unread: true,
+            gap: false,
             connections: 0,
             feed: None,
             balances: None,
@@ -241,6 +252,7 @@ impl Follower<'_> {
             Ok(end) => Loss::Ended(end),
             Err(loss) => loss,
         };
+        self.unread = true;
         (loss, delivered || opened.elapsed() >= STEADY)
     }
 
@@ -258,7 +270,7 @@ impl Follower<'_> {
             subscription: stream.subscription().to_string(),
             orders: made_up.orders,
             fills: made_up.fills,
-            complete: made_up.complete,
+            complete: !self.gap,
         };
         self.log(AccountEvent::Feed(live.clone()), None)?;
         self.feed = Some(live);
@@ -364,6 +376,7 @@ impl Follower<'_> {
             } else {
                 self.log_held().map_err(Loss::from)
             };
+            self.unread |= polled.is_err();
             match polled {
                 Ok(()) => self.failing = false,
                 Err(loss) if self.failing => debug!(

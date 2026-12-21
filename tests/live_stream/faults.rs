@@ -10,18 +10,19 @@ use std::sync::Mutex;
 
 pub struct Faulty<'a, S> {
     inner: &'a S,
-    /// The kinds of the next rows it refuses, each once.
-    refuses: Mutex<Vec<AccountEventKind>>,
+    /// The kind of the row it refuses, and how many of them it takes first.
+    refuses: Mutex<Option<(AccountEventKind, usize)>>,
     /// The account log, oldest first, where it is kept here.
     kept: Option<Mutex<Vec<AccountRecord>>>,
 }
 
 impl<'a, S> Faulty<'a, S> {
-    /// Refuses the next row of each kind `kinds` lists, once.
-    pub fn refusing(inner: &'a S, kinds: impl IntoIterator<Item = AccountEventKind>) -> Self {
+    /// Takes the `first` rows of `kind`, refuses the one after them, and
+    /// takes every other row.
+    pub fn refusing(inner: &'a S, kind: AccountEventKind, first: usize) -> Self {
         Self {
             inner,
-            refuses: Mutex::new(kinds.into_iter().collect()),
+            refuses: Mutex::new(Some((kind, first))),
             kept: None,
         }
     }
@@ -38,11 +39,14 @@ impl<'a, S> Faulty<'a, S> {
 
 impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
-        let mut refuses = self.refuses.lock().expect("the kinds to refuse");
-        let kind = record.event.kind();
-        if let Some(at) = refuses.iter().position(|refused| *refused == kind) {
-            refuses.remove(at);
-            return Err(StorageError::Unavailable("the store is away".to_string()));
+        let mut refuses = self.refuses.lock().expect("the row to refuse");
+        match &mut *refuses {
+            Some((kind, 0)) if *kind == record.event.kind() => {
+                *refuses = None;
+                return Err(StorageError::Unavailable("the store is away".to_string()));
+            }
+            Some((kind, first)) if *kind == record.event.kind() => *first -= 1,
+            _ => {}
         }
         let Some(kept) = &self.kept else {
             return self.inner.append_account_event(record);

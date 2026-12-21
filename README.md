@@ -517,7 +517,9 @@ cargo run -- monitor order-history --symbol BTCUSDT \
 
 `monitor status` says what feeds the live run it reports, `account_feed:`,
 the exchange's stream or the run's own polls, and then why the stream was
-lost; and what the run last knew of the market's two assets,
+lost; since when fills may be missing from what the run logged, `fill_gap:`,
+after an outage in which the account made more than 1,000 trades on the
+market; and what the run last knew of the market's two assets,
 `run_balances:`, beside the balances the exchange reports.
 
 `trade close` sells what a run holds and records the trade in its journal;

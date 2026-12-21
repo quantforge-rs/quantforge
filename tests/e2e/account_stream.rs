@@ -159,7 +159,7 @@ fn fills(bed: &TestBed) -> Vec<(TransitionSource, String, Decimal)> {
     let rows = log(bed, AccountEventKind::Fill).into_iter();
     rows.map(|row| match row.event {
         AccountEvent::Fill { source, trade } => (source, trade.trade_id.to_string(), trade.qty),
-        event => panic!("a row of another kind: {event:?}"),
+        event => panic!("a row of another kind: {}", event.kind()),
     })
     .collect()
 }
@@ -168,7 +168,7 @@ fn feeds(bed: &TestBed) -> Vec<AccountFeed> {
     let rows = log(bed, AccountEventKind::Feed).into_iter();
     rows.map(|row| match row.event {
         AccountEvent::Feed(feed) => feed,
-        event => panic!("a row of another kind: {event:?}"),
+        event => panic!("a row of another kind: {}", event.kind()),
     })
     .collect()
 }
@@ -409,18 +409,36 @@ fn credentials_the_stream_is_refused_leave_the_run_polling_and_are_never_logged(
     assert!(!reason.contains(FAKE_API_KEY), "the store holds the key");
 }
 
-fn monitor_status_says_what_feeds_a_run_and_since_when(bed: &TestBed) {
+/// What one `monitor status` asks the exchange.
+fn a_status_report(scenario: &mut Scenario) {
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.open_orders(json!([]));
+    scenario.my_trades(json!([]));
+}
+
+fn monitor_status_says_what_feeds_a_run_and_since_when_its_log_may_lack_fills(bed: &TestBed) {
+    let live = |connection, complete| AccountFeed::Live {
+        connection,
+        subscription: "0".to_string(),
+        orders: 0,
+        fills: 0,
+        complete,
+    };
+    let since = "since=2024-01-01T00:03:00Z";
+    // Each row a minute after the one before it, the last two of them the
+    // run's end and its next session, whose stream is up at once.
     let feeds = [
-        (None, "none"),
+        (None, "none", "none"),
         (
-            Some(AccountFeed::Live {
-                connection: 3,
-                subscription: "0".to_string(),
-                orders: 0,
-                fills: 0,
-                complete: true,
-            }),
-            "stream since=2024-01-01T00:01:00Z connection=3",
+            Some(live(1, true)),
+            "stream since=2024-01-01T00:02:00Z connection=1",
+            "none",
+        ),
+        (
+            Some(live(2, false)),
+            "stream since=2024-01-01T00:03:00Z connection=2",
+            since,
         ),
         (
             Some(AccountFeed::Polling {
@@ -428,28 +446,33 @@ fn monitor_status_says_what_feeds_a_run_and_since_when(bed: &TestBed) {
                 kind: None,
                 code: None,
             }),
-            "polling since=2024-01-01T00:01:00Z reason=\"the exchange said \\\"no\\\"\\nposition_qty: \
+            "polling since=2024-01-01T00:04:00Z reason=\"the exchange said \\\"no\\\"\\nposition_qty: \
              7\"",
+            since,
         ),
-        (Some(AccountFeed::Ended), "ended since=2024-01-01T00:01:00Z"),
+        (
+            Some(AccountFeed::Ended),
+            "ended since=2024-01-01T00:05:00Z",
+            since,
+        ),
+        (
+            Some(live(1, true)),
+            "stream since=2024-01-01T00:06:00Z connection=1",
+            since,
+        ),
     ];
     let mut scenario = Scenario::new();
     for _ in &feeds {
-        scenario.exchange_info(exchange_info_btcusdt());
-        scenario.account(account_response("BTC", "0.01000000"));
-        scenario.open_orders(json!([]));
-        scenario.my_trades(json!([]));
+        a_status_report(&mut scenario);
     }
     let mock = MockBinance::start(scenario);
     let run = seed_open_live_run(bed);
-    for (feed, shown) in feeds {
+    let mut recorded_at_ms = run.updated_at_ms;
+    for (feed, shown, gap) in feeds {
         if let Some(feed) = feed {
-            let row = AccountRecord::new(
-                CLOSE_RUN_ID,
-                AccountEvent::Feed(feed),
-                None,
-                run.updated_at_ms,
-            );
+            recorded_at_ms += 60_000;
+            let row =
+                AccountRecord::new(CLOSE_RUN_ID, AccountEvent::Feed(feed), None, recorded_at_ms);
             bed.store().append_account_event(&row).expect("a row");
         }
         let status = offline_cmd(bed, &mock)
@@ -459,9 +482,33 @@ fn monitor_status_says_what_feeds_a_run_and_since_when(bed: &TestBed) {
             .success();
         let output = CliOutput::from_assert(&status);
         assert_eq!(output.get("account_feed"), Some(shown));
+        assert_eq!(output.get("fill_gap"), Some(gap));
         assert_eq!(output.get("run_balances"), Some("none"));
         assert_eq!(output.get_all("position_qty"), ["0.01"]);
+        assert_eq!(output.get("hint"), None);
     }
+}
+
+// Its stored balances stand beside the ones the exchange answers, which may
+// be another account's.
+fn monitor_status_says_so_where_a_run_was_recorded_under_another_api_key(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    a_status_report(&mut scenario);
+    let mock = MockBinance::start(scenario);
+    seed_open_live_run(bed);
+    let status = offline_cmd(bed, &mock)
+        .env("QF_API_KEY", "another-key-of-the-tests")
+        .args(["monitor", "status", "--symbol", "BTCUSDT"])
+        .args(["--run-id", CLOSE_RUN_ID])
+        .assert()
+        .success();
+    let output = CliOutput::from_assert(&status);
+    let hint = output.get("hint").expect("a hint");
+    assert!(
+        hint.starts_with("the run was recorded under another API key than this command's"),
+        "{hint}"
+    );
+    assert_eq!(output.get("position_qty"), Some("0.01"));
 }
 
 // The library logs each frame it sends whole at trace level, and the one
@@ -505,5 +552,6 @@ on_each_backend!(
     a_live_run_logs_its_fill_and_balances_as_the_stream_brings_them,
     a_fill_a_dropped_stream_did_not_bring_is_read_back_by_the_next_connection,
     credentials_the_stream_is_refused_leave_the_run_polling_and_are_never_logged,
-    monitor_status_says_what_feeds_a_run_and_since_when,
+    monitor_status_says_what_feeds_a_run_and_since_when_its_log_may_lack_fills,
+    monitor_status_says_so_where_a_run_was_recorded_under_another_api_key,
 );

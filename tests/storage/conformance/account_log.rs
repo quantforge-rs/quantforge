@@ -102,7 +102,9 @@ pub fn step<S: RunJournalStore + ?Sized>(cases: &Cases, store: &S, step: &Step) 
                         .collect();
                     assert_eq!(found, expected, "{what}");
                 }
-                (None, Some(refused)) => expect_refused(outcome, refused, &what),
+                (None, Some(refused)) => {
+                    expect_refused(outcome.map(|rows| rows.len()), refused, &what);
+                }
                 _ => panic!("a listing of account events expects rows or a refusal"),
             }
         }

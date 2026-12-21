@@ -154,7 +154,7 @@ fn fills(store: &impl RunJournalStore) -> Vec<String> {
                 trade.side, trade.qty, trade.price, trade.order_id
             )
         }
-        event => panic!("a row of another kind: {event:?}"),
+        event => panic!("a row of another kind: {}", event.kind()),
     })
     .collect()
 }
@@ -170,7 +170,7 @@ fn balances(store: &impl RunJournalStore) -> Vec<String> {
                 .collect();
             format!("{source} {}", free.join(" "))
         }
-        event => panic!("a row of another kind: {event:?}"),
+        event => panic!("a row of another kind: {}", event.kind()),
     })
     .collect()
 }
@@ -193,7 +193,7 @@ fn feeds(store: &impl RunJournalStore) -> Vec<String> {
             format!("polling, {kind:?} {code:?}: {reason}")
         }
         AccountEvent::Feed(AccountFeed::Ended) => "ended".to_string(),
-        event => panic!("a row of another kind: {event:?}"),
+        event => panic!("a row of another kind: {}", event.kind()),
     })
     .collect()
 }
@@ -229,6 +229,25 @@ fn state(store: &impl RunJournalStore) -> BotRunState {
 /// The client ID of the run's order of `leg` decided on `bar`.
 fn sent_as(leg: SpotOrderLeg, bar: &Candle) -> String {
     SpotClientOrderId::new(leg, RUN, bar.open_time_ms.unsigned_abs()).to_string()
+}
+
+/// The run of `cfg` as it was left when it stopped after `decided`, its last
+/// bar, with nothing held.
+fn stopped(cfg: &LiveTradeConfig, decided: &Candle) -> BotRunState {
+    BotRunState {
+        run_id: RUN.to_string(),
+        market: market(),
+        strategy_name: cfg.strategy.name.clone(),
+        strategy_config: cfg.strategy.config.clone(),
+        execution_mode: ExecutionMode::Live,
+        status: RunStatus::Failed,
+        last_processed_open_time_ms: Some(decided.open_time_ms),
+        started_at_ms: now_utc_ms() - 60_000,
+        updated_at_ms: now_utc_ms(),
+        stopped_at_ms: Some(now_utc_ms()),
+        last_error: Some("no answer came back".to_string()),
+        position: PositionState::flat(),
+    }
 }
 
 fn broke_off() -> ExchangeError {
@@ -553,21 +572,9 @@ async fn an_order_whose_answer_was_lost_is_found_by_the_run_that_resumes<
     let decided = bar(anchor, 3);
     let entry = sent_as(SpotOrderLeg::Entry, &decided);
     let cfg = config(seconds(5), 1);
-    let mut stopped = BotRunState {
-        run_id: RUN.to_string(),
-        market: market(),
-        strategy_name: cfg.strategy.name.clone(),
-        strategy_config: cfg.strategy.config.clone(),
-        execution_mode: ExecutionMode::Live,
-        status: RunStatus::Failed,
-        last_processed_open_time_ms: Some(decided.open_time_ms),
-        started_at_ms: now_utc_ms() - 60_000,
-        updated_at_ms: now_utc_ms(),
-        stopped_at_ms: Some(now_utc_ms()),
-        last_error: Some("no answer came back".to_string()),
-        position: PositionState::flat(),
-    };
-    store.create_run(&stopped, &cfg.identity).expect("the run");
+    store
+        .create_run(&stopped(&cfg, &decided), &cfg.identity)
+        .expect("the run");
     // What the run left as it stopped: its order requested, and no answer.
     OrderJournal::new(store)
         .request(subject(Some(RUN), Side::Buy, "MARKET", &entry))
@@ -596,8 +603,7 @@ async fn an_order_whose_answer_was_lost_is_found_by_the_run_that_resumes<
     assert_eq!(exchange.times_asked(&format!("query {entry}")), 1);
     assert_eq!(exchange.times_asked("order "), 0);
     // The run is told to compare, and adopts nothing by itself.
-    stopped = state(store);
-    assert_eq!(stopped.position, PositionState::flat());
+    assert_eq!(state(store).position, PositionState::flat());
 }
 
 async fn credentials_the_stream_refuses_leave_the_run_polling_and_say_why<
@@ -764,6 +770,59 @@ fn sqlite() -> (tempfile::TempDir, SqliteStore, TimestampMs) {
     (tempdir, store, anchor)
 }
 
+/// A run whose entry's answer is lost and which no lookup finds, the last
+/// of them failing thirty seconds on, at the moment the stream reports the
+/// order, or says nothing of it.
+async fn an_entry_no_request_finds(
+    reported: bool,
+) -> (Result<LiveTradeSummary, EngineError>, Vec<String>, Decimal) {
+    let (_tempdir, store, anchor) = sqlite();
+    let decided = bar(anchor, 3);
+    let entry = sent_as(SpotOrderLeg::Entry, &decided);
+    let exchange = Exchange::new(vec![(Duration::ZERO, decided)])
+        .answering([Answer::Lost(Duration::ZERO)])
+        .pushing_after(seconds(30))
+        .losing_lookups();
+    exchange.mute(!reported);
+    let ran = run(&store, &exchange, &config(SECOND, 1), enters()).await;
+    let (last, _) = exchange
+        .asked()
+        .into_iter()
+        .rfind(|(_, asked)| asked.starts_with("query"))
+        .expect("a lookup");
+    assert_eq!(last, seconds(30));
+    assert_eq!(exchange.times_asked("order"), 1);
+    (ran, moves(&store, &entry), state(&store).position.qty)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_that_came_by_the_time_the_last_lookup_fails_settles_the_order() {
+    let (ran, moves, held) = an_entry_no_request_finds(true).await;
+    assert_eq!(ran.expect("the run").submitted_orders, 1);
+    assert_eq!(
+        moves,
+        [
+            "PENDING_NEW 0 request",
+            "NEW 0 stream",
+            "PARTIALLY_FILLED 0.004 stream",
+            "FILLED 0.01 stream",
+        ]
+    );
+    assert_eq!(held, decimal("0.00999"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_order_no_lookup_finds_and_no_report_settles_fails_the_run_by_its_client_id() {
+    let (ran, moves, held) = an_entry_no_request_finds(false).await;
+    let failed = ran.expect_err("an unknown outcome").to_string();
+    assert!(
+        failed.contains("look it up by that client order id"),
+        "{failed}"
+    );
+    assert_eq!(moves, ["PENDING_NEW 0 request"]);
+    assert_eq!(held, Decimal::ZERO);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_fills_of_a_runs_last_order_are_waited_for_once_it_has_ended() {
     let (_tempdir, store, anchor) = sqlite();
@@ -891,7 +950,7 @@ async fn funds_moved_outside_trading_are_read_again_where_they_are_the_runs() {
 #[tokio::test(start_paused = true)]
 async fn a_fill_the_store_does_not_take_is_read_back_on_the_next_connection() {
     let (_tempdir, store, anchor) = sqlite();
-    let journal = Faulty::refusing(&store, [AccountEventKind::Fill]);
+    let journal = Faulty::refusing(&store, AccountEventKind::Fill, 0);
     let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]);
     run_on(
         &store,
@@ -919,6 +978,88 @@ async fn a_fill_the_store_does_not_take_is_read_back_on_the_next_connection() {
             "ended",
         ]
     );
+}
+
+// The trades are read for the fill of an order known to have executed. The
+// store takes that one, and not the next, of an order the journal lacks.
+#[tokio::test(start_paused = true)]
+async fn a_fill_the_store_does_not_take_from_a_poll_is_read_again_by_the_next_one() {
+    let (_tempdir, store, _) = sqlite();
+    let journal = Faulty::refusing(&store, AccountEventKind::Fill, 1);
+    let exchange = Exchange::new(Vec::new()).opening([Opening::Hangs]);
+    let id = exchange.rests("operators", "1.0");
+    placed(&journal, "operators", &exchange.order(&id)).await;
+    let script = async {
+        exchange.asked_times("trades", 1).await;
+        exchange.fills(&id, "1.0", "9000");
+        exchange.takes("elsewhere", Side::Buy, "100");
+    };
+    let cfg = config(seconds(5), 6);
+    let (ran, ()) = tokio::join!(run_on(&store, &journal, &exchange, &cfg, holds()), script);
+    ran.expect("the run");
+    let read: Vec<Duration> = exchange
+        .asked()
+        .into_iter()
+        .filter(|(_, asked)| asked == "trades")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(read, [seconds(5), seconds(12), seconds(17)]);
+    assert_eq!(
+        fills(&store),
+        [
+            "query BUY 1.0 at 9000 of 100",
+            "query BUY 0.004 at 10000 of 101",
+            "query BUY 0.006 at 10001 of 101",
+        ]
+    );
+}
+
+// The entry's fills were made while no stream was up, and are read before
+// its answer is known to be lost: by the next connection as it comes up, or
+// by a poll while none does.
+#[tokio::test(start_paused = true)]
+async fn fills_read_while_an_order_is_on_its_way_are_logged_once_the_run_has_recorded_it() {
+    for (next, poll) in [
+        (Opening::Opens(SECOND), seconds(60)),
+        (Opening::Hangs, seconds(5)),
+    ] {
+        let hangs = matches!(next, Opening::Hangs);
+        let (_tempdir, store, anchor) = sqlite();
+        let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))])
+            .opening([Opening::Opens(Duration::ZERO), next])
+            .answering([Answer::Lost(seconds(10))]);
+        exchange.mute(true);
+        let script = async {
+            exchange.asked_times("order", 1).await;
+            exchange.cut_stream(broke_off());
+            exchange.asked_times("trades", 2).await;
+            sleep(SECOND).await;
+            assert_eq!(state(&store).position, PositionState::flat());
+            assert_eq!(fills(&store), [""; 0]);
+        };
+        let cfg = config(poll, 4);
+        let (ran, ()) = tokio::join!(run(&store, &exchange, &cfg, enters()), script);
+        ran.expect("the run");
+        assert_eq!(state(&store).position.qty, decimal("0.00999"));
+        assert_eq!(
+            fills(&store),
+            [
+                "query BUY 0.004 at 10000 of 100",
+                "query BUY 0.006 at 10001 of 100",
+            ]
+        );
+        let mut fed = vec![
+            "live 1 as 0, orders 0, fills 0, complete",
+            "polling, Some(\"transport\") None: transport error: the connection broke off",
+        ];
+        // The stream that came back is not given up for lost over fills it
+        // was not up to bring.
+        if !hangs {
+            fed.push("live 2 as 1, orders 0, fills 2, complete");
+        }
+        fed.push("ended");
+        assert_eq!(feeds(&store), fed);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -949,6 +1090,91 @@ async fn a_read_that_does_not_reach_back_to_the_log_is_said_to_be_incomplete() {
             "ended",
         ]
     );
+}
+
+// A poll may be what reads past the end of a page, and the connection after
+// it then finds every trade it reads in the log.
+#[tokio::test(start_paused = true)]
+async fn a_poll_that_does_not_reach_back_to_the_log_leaves_it_incomplete_for_good() {
+    let (_tempdir, store, _) = sqlite();
+    let journal = Faulty::in_memory(&store);
+    let exchange = Exchange::new(Vec::new()).opening([
+        Opening::Opens(Duration::ZERO),
+        Opening::Opens(seconds(20)),
+        Opening::Opens(SECOND),
+    ]);
+    let id = exchange.rests("operators", "2.0");
+    placed(&journal, "operators", &exchange.order(&id)).await;
+    let script = async {
+        sleep(SECOND).await;
+        exchange.end_stream(StreamEnd::Shutdown);
+        exchange.asked_times("stream", 2).await;
+        for _ in 0..1_001 {
+            exchange.fills(&id, "0.001", "9000");
+        }
+        sleep(seconds(18)).await;
+        let logged = journal.list_account_events(RUN, AccountEventKind::Fill, 2_000);
+        assert_eq!(logged.expect("the account log").len(), 1_000);
+        sleep(seconds(5)).await;
+        exchange.end_stream(StreamEnd::Shutdown);
+    };
+    let cfg = config(seconds(5), 10);
+    let (ran, ()) = tokio::join!(run_on(&store, &journal, &exchange, &cfg, holds()), script);
+    ran.expect("the run");
+    assert_eq!(
+        feeds(&journal),
+        [
+            "live 1 as 0, orders 0, fills 0, complete",
+            "polling, None None: the exchange announced that it ends the connection",
+            "live 2 as 1, orders 0, fills 0, incomplete",
+            "polling, None None: the exchange announced that it ends the connection",
+            "live 3 as 2, orders 0, fills 0, incomplete",
+            "ended",
+        ]
+    );
+}
+
+// The order journal holds the end of the entry, so that no poll asks for it,
+// and the account log was still to take its fills as the run was killed.
+#[tokio::test(start_paused = true)]
+async fn the_first_poll_of_a_resumed_run_reads_the_fills_its_log_lacks() {
+    let (_tempdir, store, anchor) = sqlite();
+    let decided = bar(anchor, 3);
+    let entry = sent_as(SpotOrderLeg::Entry, &decided);
+    let cfg = config(seconds(5), 4);
+    store
+        .create_run(&stopped(&cfg, &decided), &cfg.identity)
+        .expect("the run");
+    let exchange = Exchange::new(Vec::new()).opening((0..100).map(|_| Opening::Fails(broke_off())));
+    let id = exchange.takes(&entry, Side::Buy, "100");
+    let orders = OrderJournal::new(&store);
+    let mut sent = orders
+        .request(subject(Some(RUN), Side::Buy, "MARKET", &entry))
+        .await
+        .expect("the request recorded");
+    orders
+        .report(&mut sent, &exchange.order(&id), TransitionSource::Answer)
+        .await
+        .expect("the answer recorded");
+
+    run(&store, &exchange, &cfg, holds())
+        .await
+        .expect("the run");
+    assert_eq!(
+        fills(&store),
+        [
+            "query BUY 0.004 at 10000 of 100",
+            "query BUY 0.006 at 10001 of 100",
+        ]
+    );
+    // Read once: nothing was made since.
+    let read: Vec<Duration> = exchange
+        .asked()
+        .into_iter()
+        .filter(|(_, asked)| asked == "trades")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(read, [seconds(5)]);
 }
 
 #[tokio::test(start_paused = true)]

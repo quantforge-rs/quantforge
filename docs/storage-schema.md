@@ -476,27 +476,32 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   other row's key ends in an ID of its own.
 - **Balances as they stand.** A row holds what the account had free and
   locked of the run's base and quote assets after a change, not the change,
-  so the newest row is all the run knew last. A change of another asset's
-  balance is not recorded.
+  so the newest row is all the run knew last. What the account held between
+  two rows is not there where no stream was up, or the store did not take
+  the row that said so. A change of another asset's balance is not recorded.
 - **What fed the run.** `Live` says a connection was up and what it missed
   made up for: which of the run's connections it was, how many orders had
-  moved meanwhile, how many fills were read back, and whether those reads
-  reached back to what the log held, which `complete` denies where the
-  account had made more trades than one read lists. `Polling` says the
-  stream was lost, or never opened, and why, with the exchange error's kind
-  and code where one said so. `Ended` is the run's end; a run that was
-  killed has none.
+  moved meanwhile, how many fills were read back, and whether every such
+  read since the run was started or resumed reached back to what the log
+  held. `complete` denies it from the first one that did not, where the
+  account had made more trades than the 1,000 a read lists: the fills before
+  them may be missing from the log for good. `Polling` says the stream was
+  lost, or never opened, and why, with the exchange error's kind and code
+  where one said so. `Ended` is the run's end; a run that was killed has
+  none.
 - **No credential.** The adapter takes the API key and the signature out of
   an error before anything reads it, so a `reason` never holds one, though
   the exchange's answer may.
 - **Written beside the run, never before its position.** The fills of an
   order the run sent are recorded once the run has recorded what the order
-  left, or has failed to. A row the store does not take costs the run
-  nothing: it is read back from the exchange once the next connection is up
+  left, or has failed to, whether the stream brought them or a read of the
+  account's trades did. A fill the store does not take costs the run
+  nothing: it is read back from the exchange
   ([storage-durability.md](storage-durability.md#retrying)).
 
 `monitor status` shows the newest `Feed` and `Balances` of the run it
-reports. The scenarios `journal.account_*` hold both backends to one answer
+reports, and when the first `Live` row that is not `complete` was recorded.
+The scenarios `journal.account_*` hold both backends to one answer
 ([storage-conformance.md](storage-conformance.md#the-run-journal)).
 
 ## SQLite DDL

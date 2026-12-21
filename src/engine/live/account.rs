@@ -6,10 +6,11 @@
 //! An order on its way ([`OrderWatch`]) is the run's alone: its reports go
 //! to the run, which settles the order by them, and the fills they carry
 //! wait here until the run has recorded what the order left, or has failed
-//! to. Only then does the account log take them, so that nothing is written
-//! of an executed order while its position is still to be. What an order
-//! executed is then owed to the log until its fills are in it, by the
-//! stream or by a read of the account's trades.
+//! to. So do the fills found meanwhile by a read of the account's trades,
+//! any of which may be the order's. Only then does the account log take
+//! them, so that nothing is written of an executed order while its position
+//! is still to be. What an order executed is then owed to the log until its
+//! fills are in it, by the stream or by a read of the account's trades.
 //!
 //! Both sides run in one task, and the lock is let go before anything is
 //! waited for.
@@ -21,7 +22,9 @@ use rust_decimal::Decimal;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::{AccountTrade, AssetBalance, ExchangeOrder, OrderUpdate, VenueOrderId};
+use crate::{
+    AccountTrade, AssetBalance, ExchangeOrder, OrderUpdate, TransitionSource, VenueOrderId,
+};
 
 /// A live run's account, as the follower keeps it for the run. Where
 /// nothing follows it, no report comes and no balance is known: the run
@@ -41,8 +44,9 @@ struct State {
     tried: bool,
     /// The order on its way.
     watched: Option<Watched>,
-    /// The fills the stream brought of an order while it was on its way.
-    held: Vec<AccountTrade>,
+    /// The fills met while an order was on its way, each with what brought
+    /// it: the ones the stream reported of that order, and any a read found.
+    held: Vec<(TransitionSource, AccountTrade)>,
     /// The executions the account log may lack fills of, oldest first.
     owed: Vec<Owed>,
     /// The balances of the run's assets, for as long as the stream keeps
@@ -160,7 +164,10 @@ impl RunAccount {
         if !ours {
             return Some(update);
         }
-        state.held.extend(update.trade.clone());
+        let fill = update.trade.clone();
+        state
+            .held
+            .extend(fill.map(|trade| (TransitionSource::Stream, trade)));
         if let Some(watched) = &mut state.watched {
             watched.reports.push_back(update);
         }
@@ -169,9 +176,21 @@ impl RunAccount {
         None
     }
 
+    /// Keeps `trade`, which a read of the account's trades found, until the
+    /// run has recorded the order on its way, whose it may be; or gives it
+    /// back, where none is.
+    pub(super) fn hold(&self, trade: AccountTrade) -> Option<AccountTrade> {
+        let mut state = self.state();
+        if state.watched.is_none() {
+            return Some(trade);
+        }
+        state.held.push((TransitionSource::Query, trade));
+        None
+    }
+
     /// The fills kept while an order was on its way, once the run has
     /// recorded it.
-    pub(super) fn take_held(&self) -> Vec<AccountTrade> {
+    pub(super) fn take_held(&self) -> Vec<(TransitionSource, AccountTrade)> {
         let mut state = self.state();
         if state.watched.is_some() {
             return Vec::new();
@@ -230,11 +249,6 @@ impl RunAccount {
         self.changed.notified().await;
     }
 
-    /// The oldest report of the order on its way that the run has not taken.
-    fn next_report(&self) -> Option<OrderUpdate> {
-        self.state().watched.as_mut()?.reports.pop_front()
-    }
-
     /// Returns once `holds`.
     async fn until(&self, holds: impl Fn(&State) -> bool) {
         loop {
@@ -288,11 +302,17 @@ impl OrderWatch<'_> {
     pub(super) async fn report(&mut self) -> OrderUpdate {
         loop {
             let changed = self.account.changed.notified();
-            if let Some(update) = self.account.next_report() {
+            if let Some(update) = self.next_report() {
                 return update;
             }
             changed.await;
         }
+    }
+
+    /// The oldest report the stream has brought of the order that was not
+    /// taken yet.
+    pub(super) fn next_report(&mut self) -> Option<OrderUpdate> {
+        self.account.state().watched.as_mut()?.reports.pop_front()
     }
 
     /// The order can fill no more, as `order` has it.

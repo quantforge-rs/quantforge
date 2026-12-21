@@ -7,8 +7,9 @@
 //! stream may report it filled before the request is answered, and does so
 //! where the answer is lost. The run then acts on the report at once and
 //! waits for no answer: the request, which the report proves was taken, is
-//! let go, and nothing is sent again. A refusal is the answer's to give,
-//! which carries why the exchange refused.
+//! let go, and nothing is sent again. A report that has come by the time the
+//! last lookup finds nothing still settles the order. A refusal is the
+//! answer's to give, which carries why the exchange refused.
 
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use super::orders::OrderJournal;
 use crate::EngineError;
 use crate::{
     AccountConnector, AccountTrade, ExchangeError, ExchangeOrder, Fill, Lookup, MarketOrderRequest,
-    OrderLifecycle, OrderStatus, OrderSubject, SignedConnectors, TransitionSource,
+    OrderLifecycle, OrderStatus, OrderSubject, OrderUpdate, SignedConnectors, TransitionSource,
     submit_once_reported,
 };
 
@@ -92,25 +93,51 @@ async fn settle(
     );
     tokio::pin!(answer);
     let mut trades = Vec::new();
-    loop {
+    let unknown = loop {
         let report = tokio::select! {
             biased;
-            answered = &mut answer => return answered,
+            answered = &mut answer => match answered {
+                Err(error) if error.order_rejection().is_none() => break error,
+                answered => return answered,
+            },
             report = watch.report() => report,
         };
-        trades.extend(report.trade);
-        let order = report.order;
-        if order.status == OrderStatus::Rejected {
-            continue;
+        if let Some(order) = settled(orders, lifecycle, &mut trades, report) {
+            return Ok((order, TransitionSource::Stream));
         }
-        if order.status.is_terminal() {
-            let fills = order
-                .executed_qty
-                .and_then(|executed| fills_of(executed, trades));
-            return Ok((ExchangeOrder { fills, ..order }, TransitionSource::Stream));
+    };
+    // No answer will come, but the stream may have brought it by now.
+    while let Some(report) = watch.next_report() {
+        if let Some(order) = settled(orders, lifecycle, &mut trades, report) {
+            return Ok((order, TransitionSource::Stream));
         }
-        orders.note(lifecycle, &order, TransitionSource::Stream);
     }
+    Err(unknown)
+}
+
+/// The order as `report` has it, where it can fill no more, with its fills:
+/// the `trades` of the reports before this one, and this one's. A report
+/// before that is recorded in the order journal, but for a refusal's.
+fn settled(
+    orders: &OrderJournal<'_>,
+    lifecycle: &mut OrderLifecycle,
+    trades: &mut Vec<AccountTrade>,
+    report: OrderUpdate,
+) -> Option<ExchangeOrder> {
+    let OrderUpdate { order, trade } = report;
+    trades.extend(trade);
+    if order.status == OrderStatus::Rejected {
+        return None;
+    }
+    if !order.status.is_terminal() {
+        orders.note(lifecycle, &order, TransitionSource::Stream);
+        return None;
+    }
+    let trades = std::mem::take(trades);
+    let fills = order
+        .executed_qty
+        .and_then(|executed| fills_of(executed, trades));
+    Some(ExchangeOrder { fills, ..order })
 }
 
 /// `order` with its fills read back from the account's trades, where it

@@ -1,7 +1,8 @@
 //! A stand-in for Binance on one port of this machine: its clock, an hour
 //! ahead of this machine's, and its WebSocket API, each of whose connections
 //! the next script plays. It records every path asked of it and every call
-//! made on a connection.
+//! made on a connection. What a script asserts fails its test through
+//! [`StandIn::played`], which every test of a script waits for.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -16,6 +17,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use url::Url;
 
@@ -64,6 +67,8 @@ struct Record {
     paths: Vec<String>,
     calls: Vec<Value>,
     scripts: VecDeque<Script>,
+    /// The scripts of the connections accepted.
+    playing: Vec<JoinHandle<()>>,
 }
 
 type Shared = Arc<Mutex<Record>>;
@@ -109,6 +114,32 @@ impl StandIn {
     pub(crate) fn calls(&self) -> Vec<Value> {
         self.record.lock().expect("the record").calls.clone()
     }
+
+    /// Returns once every script has been played to its end, and fails as
+    /// the first of them that failed. One that holds its connection open
+    /// ends once the test has let go of it.
+    pub(crate) async fn played(&self) {
+        let playing = {
+            let mut record = self.record.lock().expect("the record");
+            assert!(record.scripts.is_empty(), "a connection was never made");
+            std::mem::take(&mut record.playing)
+        };
+        for script in playing {
+            if let Err(failed) = timeout(BOUND, script).await.expect("in time") {
+                std::panic::resume_unwind(failed.into_panic());
+            }
+        }
+    }
+}
+
+/// Fails a test that did not wait for its scripts.
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let record = self.record.lock().expect("the record");
+            assert!(record.playing.is_empty(), "a script was not waited for");
+        }
+    }
 }
 
 /// The stand-in's time.
@@ -135,7 +166,16 @@ async fn connection(
     let script = record.lock().expect("the record").scripts.pop_front();
     match script {
         Some(Script::Play(play)) => {
-            upgrade.on_upgrade(move |socket| play(Session { socket, record }))
+            let (opened, socket) = oneshot::channel();
+            let played = record.clone();
+            let script = tokio::spawn(async move {
+                let socket = socket.await.expect("a connection");
+                play(Session { socket, record }).await;
+            });
+            played.lock().expect("the record").playing.push(script);
+            upgrade.on_upgrade(async move |socket| {
+                let _ = opened.send(socket);
+            })
         }
         Some(Script::Refuse(response)) => *response,
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),

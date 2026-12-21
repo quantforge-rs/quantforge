@@ -5,9 +5,7 @@
 use crate::cli::context::AppContext;
 use anyhow::Result;
 use clap::Subcommand;
-// The execution vocabulary is used through its module (src/lib.rs).
 use quantforge::SignedConnectors;
-use quantforge::model::execution::ExecutionScope;
 
 mod cancel_order;
 mod close_position;
@@ -82,24 +80,9 @@ pub(crate) async fn dispatch(
     signed: SignedConnectors<'_>,
     command: MonitorCommand,
 ) -> Result<()> {
-    let (store, market_data) = (&ctx.store, ctx.exchange.market_data.as_ref());
-    // The scope the credentials' account records its operations under, as
-    // `monitor replace-order` records them: a store bound to no
-    // environment holds none.
-    let account =
-        ctx.identity
-            .environment
-            .zip(ctx.venue_account())
-            .map(|(environment, account)| {
-                ExecutionScope::of_account(ctx.exchange_id(), environment, account)
-            });
     match command {
-        MonitorCommand::Status(args) => {
-            handle_monitor_status(store, market_data, signed, account.as_ref(), args).await
-        }
-        MonitorCommand::Watch(args) => {
-            handle_monitor_watch(store, market_data, signed, account.as_ref(), args).await
-        }
+        MonitorCommand::Status(args) => handle_monitor_status(ctx, signed, args).await,
+        MonitorCommand::Watch(args) => handle_monitor_watch(ctx, signed, args).await,
         MonitorCommand::Orders(args) => handle_monitor_orders(signed.trading, args).await,
         MonitorCommand::OrderHistory(args) => {
             handle_monitor_order_history(ctx, signed.trading, args).await

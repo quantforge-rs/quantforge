@@ -73,6 +73,7 @@ async fn a_call_answered_429_or_418_holds_back_every_request_until_the_end_it_na
         }
         assert_eq!(stand_in.paths(), asked, "{status}: something was sent");
         assert!(paused.slept().is_empty(), "{status}");
+        stand_in.played().await;
     }
 }
 
@@ -121,6 +122,7 @@ async fn the_weight_an_answer_states_counts_for_every_read_after_it() {
             "/api/v3/klines"
         ]
     );
+    stand_in.played().await;
 }
 
 #[tokio::test]

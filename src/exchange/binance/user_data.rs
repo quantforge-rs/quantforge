@@ -71,6 +71,7 @@ pub(super) async fn open(
         socket,
         id: subscribed.subscription_id,
         name: subscribed.subscription_id.to_string(),
+        ended: None,
     })
 }
 
@@ -82,6 +83,9 @@ pub(super) struct BinanceUserDataStream {
     id: i64,
     /// `id` as text.
     name: String,
+    /// How Binance ended the stream, kept from the event that says so on: a
+    /// call dropped as it closes the connection leaves it to the next one.
+    ended: Option<StreamEnd>,
 }
 
 #[async_trait]
@@ -92,6 +96,10 @@ impl UserDataStream for BinanceUserDataStream {
 
     async fn next_update(&mut self) -> Result<UserDataUpdate, ExchangeError> {
         loop {
+            if let Some(end) = self.ended {
+                self.socket.close().await;
+                return Ok(UserDataUpdate::Ended(end));
+            }
             let text = match self.socket.next().await? {
                 Read::Text(text) => text,
                 Read::Lifetime => return Ok(UserDataUpdate::Ended(StreamEnd::Lifetime)),
@@ -114,8 +122,7 @@ impl UserDataStream for BinanceUserDataStream {
                 Event::Update(update) => return Ok(UserDataUpdate::Event(update)),
                 Event::Ended(end) => {
                     debug!(subscription = self.id, %end, "binance's user data stream ended");
-                    self.socket.close().await;
-                    return Ok(UserDataUpdate::Ended(end));
+                    self.ended = Some(end);
                 }
                 Event::Other => {}
             }

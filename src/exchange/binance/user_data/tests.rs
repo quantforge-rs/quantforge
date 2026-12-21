@@ -7,10 +7,15 @@
 mod events;
 pub(crate) mod stand_in;
 
+use std::future::poll_fn;
+use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use serde_json::json;
-use tokio::time::timeout;
+use tokio::sync::Notify;
+use tokio::task::{coop, yield_now};
+use tokio::time::{sleep, timeout};
 use url::Url;
 
 use super::*;
@@ -74,6 +79,7 @@ async fn a_stream_is_one_signed_subscription_at_binances_time_and_makes_no_liste
     let after = exchange_ms();
     assert_eq!(stream.subscription(), "7");
     drop(stream);
+    stand_in.played().await;
 
     // The clock, then the connection: no `/api/v3/userDataStream` among them.
     assert_eq!(stand_in.paths(), ["/api/v3/time", "/ws-api/v3"]);
@@ -170,6 +176,7 @@ async fn a_refused_subscription_says_why_and_never_with_the_key_or_the_signature
         for secret in [signature, SENTINEL_NAME, SENTINEL_SIGNER] {
             assert!(!text.contains(secret), "{code}: a credential is shown");
         }
+        stand_in.played().await;
     }
 }
 
@@ -196,6 +203,8 @@ async fn a_key_binance_stops_taking_fails_the_stream_it_opened() {
         failed.to_string(),
         "api error: code=Some(-2015) message=Invalid API-key, IP, or permissions for action."
     );
+    drop(stream);
+    stand_in.played().await;
 }
 
 #[tokio::test]
@@ -235,6 +244,8 @@ async fn a_refused_timestamp_is_called_once_more_at_binances_clock_read_again() 
     let refused = open(&transport, FAST).await.expect_err("refused twice");
     assert_eq!(refused.kind(), ExchangeErrorKind::ClockSkew);
     assert_eq!(stand_in.calls().len(), 4);
+    drop(stream);
+    stand_in.played().await;
 }
 
 #[tokio::test]
@@ -295,6 +306,86 @@ async fn the_stream_ends_with_its_subscription_its_connection_or_its_lifetime() 
             next(&mut stream).await.expect("an end"),
             UserDataUpdate::Ended(expected)
         );
+        stand_in.played().await;
+    }
+}
+
+/// Polls `stream` for its next update once, as a task that may read once
+/// more and write nothing before tokio has it yield, and drops the call: what
+/// it answered, where it did.
+async fn polled_once(
+    stream: &mut BinanceUserDataStream,
+) -> Option<Result<UserDataUpdate, ExchangeError>> {
+    yield_now().await;
+    let whole = poll_fn(|cx| {
+        let mut spent = 0;
+        while let Poll::Ready(unit) = coop::poll_proceed(cx) {
+            unit.made_progress();
+            spent += 1;
+        }
+        Poll::Ready(spent)
+    })
+    .await;
+    yield_now().await;
+    let mut next = stream.next_update();
+    poll_fn(|cx| {
+        for _ in 1..whole {
+            if let Poll::Ready(unit) = coop::poll_proceed(cx) {
+                unit.made_progress();
+            }
+        }
+        Poll::Ready(match next.as_mut().poll(cx) {
+            Poll::Ready(answered) => Some(answered),
+            Poll::Pending => None,
+        })
+    })
+    .await
+}
+
+// A run drops the call where it has something else to do by then.
+#[tokio::test]
+async fn a_call_dropped_as_it_closes_the_connection_leaves_the_end_to_the_next_one() {
+    for (end, event) in [
+        (
+            StreamEnd::Terminated,
+            json!({ "subscriptionId": 0, "event": { "e": "eventStreamTerminated", "E": 1 } }),
+        ),
+        (
+            StreamEnd::Shutdown,
+            json!({ "event": { "e": "serverShutdown", "E": 1, "T": 2 } }),
+        ),
+    ] {
+        let up = Arc::new(Notify::new());
+        let stand_in = StandIn::start(vec![play({
+            let up = up.clone();
+            move |mut session| async move {
+                session.subscribe(0).await;
+                // Not in one read with the answer.
+                up.notified().await;
+                session.send(&event).await;
+                assert!(session.gone().await, "a close");
+            }
+        })])
+        .await;
+        let mut stream = opened(&stand_in, FAST).await;
+        up.notify_one();
+        let mut dropped = 0;
+        let answered = timeout(BOUND, async {
+            loop {
+                if let Some(answered) = polled_once(&mut stream).await {
+                    return answered;
+                }
+                dropped += usize::from(stream.ended.is_some());
+                sleep(Duration::from_millis(1)).await;
+            }
+        });
+        let answered = answered.await.expect("in time").expect("an end");
+        assert_eq!(answered, UserDataUpdate::Ended(end));
+        assert_eq!(
+            dropped, 1,
+            "no call was dropped as it closed the connection"
+        );
+        stand_in.played().await;
     }
 }
 
@@ -352,6 +443,8 @@ async fn a_stream_that_falls_silent_breaks_off_or_cannot_be_read_fails() {
         let failed = next(&mut stream).await.expect_err("a failure");
         assert_eq!(failed.kind(), kind, "{message}");
         assert!(chain(&failed).starts_with(message), "{}", chain(&failed));
+        drop(stream);
+        stand_in.played().await;
     }
 }
 
@@ -378,6 +471,7 @@ async fn a_connection_refused_or_closed_before_it_answers_opens_no_stream() {
         chain(&failed),
         "transport error: binance closed its user data stream before it answered"
     );
+    stand_in.played().await;
 }
 
 // A connection that ended is never taken up again: the next one subscribes
@@ -403,7 +497,7 @@ async fn every_connection_is_subscribed_by_a_call_of_its_own() {
             UserDataUpdate::Ended(StreamEnd::Terminated)
         );
         // So that the next call is signed at another millisecond.
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        sleep(Duration::from_millis(5)).await;
     }
     let calls = stand_in.calls();
     let of = |name: &str| [&calls[0]["params"][name], &calls[1]["params"][name]];
@@ -416,4 +510,5 @@ async fn every_connection_is_subscribed_by_a_call_of_its_own() {
         stand_in.paths(),
         ["/api/v3/time", "/ws-api/v3", "/ws-api/v3"]
     );
+    stand_in.played().await;
 }

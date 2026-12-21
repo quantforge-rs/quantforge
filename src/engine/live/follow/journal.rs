@@ -3,10 +3,10 @@
 //! ([`AccountRecord`]).
 //!
 //! Each row is tried once. The store that does not take one is the stream
-//! lost, and what the row held is read back from the exchange once the next
-//! connection is up. A row made again lands once: the journal keeps a row by
-//! the point it moved an order to, and the log a fill by the exchange's IDs
-//! for it.
+//! lost. An order's move and a fill are then read back from the exchange,
+//! and of the balances how they stand by then, not each state in between. A
+//! row made again lands once: the journal keeps a row by the point it moved
+//! an order to, and the log a fill by the exchange's IDs for it.
 
 use tracing::{debug, warn};
 
@@ -105,11 +105,11 @@ impl Follower<'_> {
         balances
     }
 
-    /// Logs the fills the stream brought of an order while it was on its
-    /// way, once the run has recorded it.
+    /// Logs the fills kept while an order was on its way, once the run has
+    /// recorded it.
     pub(super) fn log_held(&mut self) -> Result<(), StorageError> {
-        for trade in self.account.take_held() {
-            self.log_fill(TransitionSource::Stream, trade)?;
+        for (source, trade) in self.account.take_held() {
+            self.log_fill(source, trade)?;
         }
         Ok(())
     }
