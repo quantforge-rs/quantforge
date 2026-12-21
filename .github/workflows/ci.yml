@@ -24,10 +24,12 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # the linux leg runs on a runs-on runner, named beside its os
         # (docs/ci.md, "Moving a job to RunsOn"): one whose fsync waits for
-        # the disk, since the leg's tests hold a store to its durability
+        # the disk, since the leg's tests hold a store to its durability, and
+        # whose root volume has room for the test builds of both feature sets,
+        # which the 12 GiB that the image leaves free of its own did not
         include:
           - os: ubuntu-latest
-            runner: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64/extras=real-fsync
+            runner: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64/extras=real-fsync/volume=80gb
     # a fork's pull request runs every leg on github's runners (docs/ci.md,
     # "Runners and untrusted code")
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
@@ -37,6 +39,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
+      # a runner that brought any fails here, before anything else of the
+      # repository's runs, a build script or a test that could sign a request
+      # with them
+      - name: no exchange keys
+        shell: bash
+        run: ./scripts/no-exchange-keys.sh
       # the size budget runs on the linux leg only (line counts are the same on
       # every platform) and inside this required job, so a failure blocks merging
       # without a branch protection change
@@ -59,12 +68,6 @@ jobs:
       # the sqlite-only build, which holds no postgresql code (adr 0001)
       - name: clippy (sqlite only)
         run: cargo clippy --all-targets --no-default-features -- -D warnings
-      # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
-      # a runner that brought any fails here, before a test could sign a
-      # request with them
-      - name: no exchange keys
-        shell: bash
-        run: ./scripts/no-exchange-keys.sh
       # on linux the job workers' sandbox has to hold (docs/ci.md): there a
       # test of a guard the workers do not enforce fails, where on the other
       # platforms, which have no such guard, it skips. empty is as if unset
@@ -85,6 +88,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in checks
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       # the oldest rust the crate declares (`rust-version`), with and without
       # the default features: adr 0001's msrv check, in a job already required
       - uses: dtolnay/rust-toolchain@1.89
@@ -113,10 +119,11 @@ jobs:
       max-parallel: 2
       matrix:
         version: ["16", "17", "18"]
-    # each leg on a runs-on runner of its own, whose fsync waits for the disk,
+    # each leg on a runs-on runner of its own, whose fsync waits for the disk
+    # and whose root volume has room for the build beside the three servers,
     # as in checks, and a fork's pull request on github's (docs/ci.md, "Moving
     # a job to RunsOn")
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64/extras=real-fsync', github.run_id, matrix.version) }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64/extras=real-fsync/volume=80gb', github.run_id, matrix.version) }}
     timeout-minutes: 30
     services:
       # tls is turned on once it runs, under a ca made for the run
@@ -166,6 +173,9 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in checks
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       - name: servers
         run: ./scripts/postgres-test-servers.sh configure "$SERVER" "$WEAK" "$RESTART" "$RUNNER_TEMP/postgres-tls"
         env:
@@ -177,9 +187,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ runner.environment }}
-      # no job holds an exchange's keys, as in checks
-      - name: no exchange keys
-        run: ./scripts/no-exchange-keys.sh
       - name: test
         run: cargo test --all-features --locked --no-fail-fast
         env:

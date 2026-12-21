@@ -243,7 +243,12 @@ checks the first three:
   base and the default branch. RunsOn warns that this is no trust boundary:
   the runner's role can still read and write the bucket's shared `cache/`
   prefix. So no job uses `runs-on/cache`, sccache's S3 backend or any other
-  client that writes to the bucket itself.
+  client that writes to the bucket itself. Since the move, each push to a
+  branch's pull request runs under that role: the code of someone who can
+  write to the repository, and so could dispatch a workflow onto a RunsOn
+  runner before it. RunsOn's own copies of actions lie under the prefix,
+  and a runner takes one only where its files match the commit GitHub
+  resolved ([The runner pilot](#the-runner-pilot)).
 - **Secrets stay with trusted events.** The conformance suite takes its
   testnet keys from its environment, on a schedule or a maintainer's
   dispatch. `publish.yml` takes the registry token, and only a maintainer
@@ -564,6 +569,16 @@ would block every merge.
   disk: the durability tests, and the waits they bound, would pass on a
   disk that kept nothing. `package` and `storage` open no store, and take
   the runner as RunsOn gives it.
+- **A leg that builds the test suite asks for a root volume of 80 GB**
+  (`volume=80gb`), as the Linux leg of `checks` and each `postgres` leg do.
+  RunsOn's image fills 16.3 GiB of the 28 GiB that a runner's root volume
+  holds where its label names no size, and leaves a job 11.75 GiB. In the
+  first run of the moved jobs, on 2026-12-21, `checks` built and ran the
+  tests of one feature set there, and ran out of room while linking those
+  of the other: `rust-lld` ended with a bus error, which names no disk.
+  `postgres 16` and `postgres 17`, which build one set beside their three
+  servers, passed with the volume 95% full, as RunsOn's report of each job
+  says. `package` filled 69% of it, and takes the volume as it comes.
 - **It boots RunsOn's own image,** Ubuntu 24.04 (`ubuntu24-full-x64`), the
   one `2cpu-linux-x64` takes where its label names no `image`, as the
   pilot's did. `ubuntu-latest`, which a fork's pull request and every job
@@ -581,6 +596,10 @@ would block every merge.
   each one open at a move, and at a rollback. With the key, each side
   starts cold once instead, and so do the job's legs that stay where they
   were.
+- **It checks its runner for exchange keys first.** A job that checks the
+  repository out on a RunsOn runner runs `scripts/no-exchange-keys.sh` as
+  the step after its checkout, before anything else of the repository's
+  ([The workers' sandbox](#the-workers-sandbox)).
 - **It counts against the quotas.** A moved job adds its vCPUs to what a
   push runs at once, which [Capacity](#capacity) says has to fit, and the
   section's table gives the job its row.
@@ -596,9 +615,9 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 <!-- begin: runs-on -->
 | Workflow | Job | On RunsOn | What its label asks for |
 | --- | --- | --- | --- |
-| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync` |
+| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
 | `ci.yml` | `package` | The job | `runner=2cpu-linux-x64` |
-| `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync` |
+| `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
 | `ci.yml` | `storage` | The job | `runner=2cpu-linux-x64` |
 | `runner-pilot.yml` | `fmt` | The `pilot` leg | `runner=2cpu-linux-x64` |
 <!-- end: runs-on -->
@@ -606,9 +625,12 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 `tests/workflows.rs` holds the workflows to this table: a job has a row
 where its `runs-on` can give a label of RunsOn's, and the row states what
 that label asks for after the part that names its run and its job. So a
-job that moves, goes back, or gains or loses an `extras` changes its row in
-the same change. The test fails a RunsOn label that it cannot read so:
-one whose parts stand after commas, in a list, or behind a bare `runs-on`.
+job that moves, goes back, or gains or loses an `extras` or a `volume`
+changes its row in the same change. The test fails a RunsOn label that it
+cannot read so: one whose parts stand after commas, in a list, or behind a
+bare `runs-on`. A part beside a label it can read fails it too, such as an
+`extras=real-fsync` that a list holds as an item of its own, which the row
+would otherwise leave out.
 
 **A rollback sends a job back to GitHub's runners by the same lines,** in
 one pull request: a leg's `runner` line comes out, or a job's `runs-on`
@@ -740,14 +762,23 @@ these tests skip in every job, and are run by hand
 ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). Every other
 live test trades at an exchange of the test's own.
 
-**`checks` and each `postgres` leg hold their runner to that** before
-their tests: `scripts/no-exchange-keys.sh` fails the job where the
-runner's environment holds a value in `QF_API_KEY` or `QF_API_SECRET`, a
-blank one counting as none, and names the variable, never its value.
-`ci.yml` names no secret, so GitHub hands its jobs none; the step holds
-the runner to bringing none of its own, on GitHub's runners and on
-RunsOn's, whose instances start with an environment that RunsOn made.
-Without keys no test can sign a request, so none reads an account either.
+**Every job that checks the repository out on a RunsOn runner holds its
+runner to that** in the step after its checkout, before a build script, a
+server's setup or a test runs: `checks`, on each of its legs, `package`,
+each `postgres` leg and the pilot's `fmt`. `scripts/no-exchange-keys.sh`
+fails the job where the runner's environment holds a value in `QF_API_KEY`
+or `QF_API_SECRET`, a blank one counting as none, and names the variable,
+never its value. `ci.yml` names no secret, so GitHub hands its jobs none;
+the step holds the runner to bringing none of its own, on GitHub's runners
+and on RunsOn's, whose instances start with an environment that RunsOn
+made. Without keys no test can sign a request, so none reads an account
+either. `tests/workflows.rs` fails a job that can take a RunsOn runner and
+checks the repository out, where its next step is not that script, or is
+one that an `if` could skip or `continue-on-error` let fail. The step
+reads what its job was given, and is no boundary of its own. What keeps
+keys from a runner is that no workflow on a pull request names a secret,
+and that the runner's role reads none of the stack's secrets or parameters
+([Runners and untrusted code](#runners-and-untrusted-code)).
 
 What runs, on every leg:
 

@@ -7,7 +7,9 @@
 //! vCPUs of Linux, and the page's table states each job's `max-parallel`
 //! and `timeout-minutes` as its workflow sets them. And to its move ("Moving
 //! a job to RunsOn"): the page's table states what each job on RunsOn asks
-//! of it, as the job's `runs-on` does. And to the checks branch
+//! of it, as the job's `runs-on` does, and a job that checks the repository
+//! out there fails first where its runner holds an exchange's keys ("The
+//! workers' sandbox"). And to the checks branch
 //! protection requires, as the page lists them ("Required checks"): each is
 //! the name of one leg of the job the page names, in a workflow on
 //! `pull_request`, so that moving a job to another runner keeps its name.
@@ -1234,7 +1236,9 @@ fn the_capacity_table_states_each_jobs_cap_and_timeout_as_its_workflow_sets_them
 /// (`runs-on=<run>-<job>/`), such as `runner=2cpu-linux-x64/extras=real-fsync`.
 /// None for a job that takes no runner of RunsOn's. The error is a label of
 /// RunsOn's that the check cannot read so, whose parts stand elsewhere: after
-/// a comma, in a list, or behind a bare `runs-on`.
+/// a comma, in a list, or behind a bare `runs-on`. Any other label that holds
+/// a `=` is such a part, an `extras=real-fsync` beside the label in a list
+/// among them: GitHub's own labels hold none.
 fn runs_on_asks(job: &[&str]) -> Result<Vec<String>, String> {
     let keys = entries(job);
     let Some((_, line, below)) = keys.iter().find(|(key, _, _)| *key == "runs-on") else {
@@ -1248,9 +1252,7 @@ fn runs_on_asks(job: &[&str]) -> Result<Vec<String>, String> {
             .map(|(_, ask)| ask.to_string());
         match ask {
             Some(ask) => asks.push(ask),
-            None if label.starts_with("runs-on") || runs_on_labels(&label).next().is_some() => {
-                return Err(label);
-            }
+            None if label.starts_with("runs-on") || label.contains('=') => return Err(label),
             None => {}
         }
     }
@@ -1305,6 +1307,68 @@ fn the_runs_on_table_states_what_each_job_asks_of_runs_on_as_its_workflow_sets_i
         listed, set,
         "docs/ci.md's table of the jobs on RunsOn and the workflows"
     );
+}
+
+/// The script that fails a runner holding an exchange's keys, as a step runs
+/// it (`docs/ci.md`, "The workers' sandbox").
+const KEY_CHECK: &str = "./scripts/no-exchange-keys.sh";
+
+/// What a step holds under `key`, without its quotes: on the line of its `-`
+/// or below it.
+fn step_value<'a>(step: &Entry<'a>, key: &str) -> Option<&'a str> {
+    let (first, line, below) = step;
+    if *first == key {
+        return Some(unquote(value(line)));
+    }
+    entries(below)
+        .into_iter()
+        .find(|(name, _, _)| *name == key)
+        .map(|(_, line, _)| unquote(value(line)))
+}
+
+/// How a job leaves a runner of RunsOn's unchecked for an exchange's keys, if
+/// it does: its `runs-on` can give a label of RunsOn's, or one the check
+/// cannot read ([`runs_on_asks`]), it checks the repository out, and the step
+/// after its checkout is not [`KEY_CHECK`], run whatever came before it and
+/// failing the job where it fails. So nothing of the repository's runs there
+/// before the check has passed. A job that checks nothing out runs none of
+/// the repository's files, the script among them.
+fn key_check_breach(job: &[&str]) -> Option<String> {
+    if runs_on_asks(job).is_ok_and(|asks| asks.is_empty()) {
+        return None;
+    }
+    let keys = entries(job);
+    let (_, _, steps) = keys.iter().find(|(key, _, _)| *key == "steps")?;
+    let steps = entries(steps);
+    let checkout = steps.iter().position(|step| {
+        step_value(step, "uses")
+            .is_some_and(|action| action.to_ascii_lowercase().starts_with("actions/checkout@"))
+    })?;
+    let checked = steps.get(checkout + 1).is_some_and(|step| {
+        step_value(step, "run") == Some(KEY_CHECK)
+            && ["if", "continue-on-error"]
+                .iter()
+                .all(|key| step_value(step, key).is_none())
+    });
+    (!checked).then(|| {
+        format!("can take a RunsOn runner, and the step after its checkout is not `{KEY_CHECK}`")
+    })
+}
+
+/// The workflow's jobs that leave a runner of RunsOn's unchecked for an
+/// exchange's keys ([`key_check_breach`]), and jobs the reader cannot read.
+fn key_checks(text: &str) -> Vec<String> {
+    let (jobs, mut breaches) = jobs(text);
+    breaches.extend(jobs.into_iter().filter_map(|(job, _, lines)| {
+        key_check_breach(&lines).map(|breach| format!("job `{job}` {breach}"))
+    }));
+    breaches
+}
+
+#[test]
+fn every_job_that_checks_out_on_a_runs_on_runner_checks_it_for_exchange_keys_first() {
+    let breaches = breaches(key_checks);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
 /// The policy `docs/ci.md` prescribes, kept: the five rules find nothing.
@@ -2848,8 +2912,41 @@ fn a_job_asks_of_runs_on_what_follows_its_runs_name_and_a_label_in_another_form_
         ),
         (
             nightly("", "[extras=real-fsync, runner=2cpu-linux-x64]"),
-            Err("runner=2cpu-linux-x64".to_string()),
+            Err("extras=real-fsync".to_string()),
         ),
+        // and a part beside a label that the check reads, which would
+        // otherwise go unread: the runner alone, where the job asks for more
+        (
+            nightly(
+                "",
+                "[runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64, extras=real-fsync]",
+            ),
+            Err("extras=real-fsync".to_string()),
+        ),
+        (
+            nightly(
+                "",
+                "[volume=80gb, runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64]",
+            ),
+            Err("volume=80gb".to_string()),
+        ),
+        // a list that holds the label whole, alone or beside labels that
+        // are not RunsOn's, asks what the label asks
+        (
+            nightly(
+                "",
+                "[runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64/extras=real-fsync]",
+            ),
+            asks(&["runner=2cpu-linux-x64/extras=real-fsync"]),
+        ),
+        (
+            nightly(
+                "",
+                "[self-hosted, runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64]",
+            ),
+            asks(&["runner=2cpu-linux-x64"]),
+        ),
+        (nightly("", "[self-hosted, linux]"), asks(&[])),
         (
             nightly("", "runs-on/runner=2cpu-linux-x64"),
             Err("runs-on/runner=2cpu-linux-x64".to_string()),
@@ -2867,6 +2964,83 @@ fn a_job_asks_of_runs_on_what_follows_its_runs_name_and_a_label_in_another_form_
         assert_eq!(
             asked(&workflow),
             [("nightly".to_string(), expected)],
+            "{workflow}"
+        );
+    }
+}
+
+#[test]
+fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is_the_key_check() {
+    // the policy's own workflow: its jobs on RunsOn check nothing out, and
+    // the one that does runs on GitHub's runners
+    assert_eq!(key_checks(KEPT), Vec::<String>::new());
+    let job = |runs_on: &str, steps: &str| {
+        format!(
+            "name: nightly\n\non:\n  schedule:\n    - cron: \"43 4 * * *\"\n\npermissions:\n  contents: read\n\njobs:\n  nightly:\n    timeout-minutes: 30\n    runs-on: {runs_on}\n    steps:\n{steps}"
+        )
+    };
+    let runs_on = "runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64";
+    let checkout = "      - uses: actions/checkout@v4\n";
+    let check = "      - name: no exchange keys\n        run: ./scripts/no-exchange-keys.sh\n";
+    let test = "      - run: cargo test\n";
+    let kept: [(&str, String); 6] = [
+        // the check right after the checkout, by name or not, in a shell
+        // of the step's own, and after a step that came before the checkout
+        (runs_on, format!("{checkout}{check}{test}")),
+        (
+            runs_on,
+            format!(
+                "{checkout}      - run: \"./scripts/no-exchange-keys.sh\"\n        shell: bash\n{test}"
+            ),
+        ),
+        (
+            runs_on,
+            format!(
+                "      - run: nproc\n      - name: checkout\n        uses: \"actions/checkout@v4\"\n{check}"
+            ),
+        ),
+        // a job that checks nothing out, which holds no script to run
+        (runs_on, test.to_string()),
+        // a job that takes no runner of RunsOn's, by one label or a list
+        ("ubuntu-latest", format!("{checkout}{test}")),
+        ("[self-hosted, linux]", format!("{checkout}{test}")),
+    ];
+    for (runs_on, steps) in kept {
+        let workflow = job(runs_on, &steps);
+        assert_eq!(key_checks(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+    let broken: [(&str, String); 8] = [
+        // no check, or a checkout that ends the job
+        (runs_on, format!("{checkout}{test}")),
+        (runs_on, checkout.to_string()),
+        // the check after another step of the repository's, or before the
+        // checkout that brings its script
+        (runs_on, format!("{checkout}{test}{check}")),
+        (runs_on, format!("{check}{checkout}{test}")),
+        // a check that may not run, or whose failure the job goes on from
+        (
+            runs_on,
+            format!("{checkout}{check}        if: runner.os == 'Linux'\n{test}"),
+        ),
+        (
+            runs_on,
+            format!("{checkout}{check}        continue-on-error: true\n{test}"),
+        ),
+        // the script among other commands, which could hide its failure
+        (
+            runs_on,
+            format!("{checkout}      - run: ./scripts/no-exchange-keys.sh || true\n{test}"),
+        ),
+        // a runner the check cannot read could be RunsOn's
+        ("${{ vars.LINUX_RUNNER }}", format!("{checkout}{test}")),
+    ];
+    for (runs_on, steps) in broken {
+        let workflow = job(runs_on, &steps);
+        assert_eq!(
+            key_checks(&workflow),
+            [format!(
+                "job `nightly` can take a RunsOn runner, and the step after its checkout is not `{KEY_CHECK}`"
+            )],
             "{workflow}"
         );
     }
