@@ -23,6 +23,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # a leg took at most 10 minutes on linux, 14 on macos and 27 on windows
+    # in the 30 days to 2026-12-20: a hung one gives its runner back here,
+    # not after github's 6 hours (docs/ci.md, "Capacity")
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       # the size budget runs on the linux leg only (line counts are the same on
@@ -56,6 +60,8 @@ jobs:
 
   package:
     runs-on: ubuntu-latest
+    # at most 4 minutes in the 30 days to 2026-12-20, on a warm cache
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       # the oldest rust the crate declares (`rust-version`), with and without
@@ -77,6 +83,10 @@ jobs:
     name: postgres ${{ matrix.version }}
     strategy:
       fail-fast: false
+      # two legs at a time: then a push runs at most eight linux jobs at
+      # once, and two pushes fit in the on-demand vcpu quota together
+      # (docs/ci.md, "Capacity"). the third leg ends before python does
+      max-parallel: 2
       matrix:
         version: ["16", "17", "18"]
     runs-on: ubuntu-latest
@@ -163,6 +173,7 @@ jobs:
     needs: postgres
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: every postgres leg passed
         run: test "$RESULT" = success
@@ -331,6 +342,7 @@ jobs:
     needs: wheel
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: every wheel leg passed
         run: test "$RESULT" = success
