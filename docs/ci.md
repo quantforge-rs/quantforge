@@ -81,10 +81,14 @@ code scanning and from CodeRabbit.
 holds the table to the workflows: a check the table gives a workflow is
 the name of one leg of the job it names, and of no other leg of any
 workflow, and every pull request to `main` starts that workflow, whose
-`pull_request` takes no filter but `branches`, with `main` among them. A
-check that no job reports, or whose workflow a pull request does not
-start, is waited for forever, and one that two jobs report could pass a
-merge on the other job's result. The test fails where it cannot tell: a
+`pull_request` takes no filter but `branches`, with `main` among them. The
+job runs on each of them, too: it has no `if` but `always()`, and one that
+needs another job has that, since GitHub skips a job once one it needs has
+failed, and counts a skipped required check as passed. A job that calls a
+reusable workflow reports that one's jobs, as `<name> / <job>`, and never
+its own name, so the table names no such job. A check that no job reports,
+or whose workflow a pull request does not start, is waited for forever,
+and one that two jobs report could pass a merge on the other job's result. The test fails where it cannot tell: a
 row that gives neither `None` nor a workflow and a job, each in a code
 span, a filter or a job it cannot read, and a job whose legs' names it
 cannot work out, where its `name` could give a required check's: one whose

@@ -3129,8 +3129,9 @@ fn follows(name: &str, parts: &[String]) -> bool {
 /// names follow: its `name`'s ([`name_pattern`]), any name at all where it
 /// cannot decode that, or `<job> (…)` for a matrix's job with no `name`,
 /// whose legs GitHub names after their values, and its id beside it where
-/// the reader cannot tell whether it has a matrix. A job the reader cannot
-/// read could report any name.
+/// the reader cannot tell whether it has a matrix. A job that calls another
+/// workflow reports that one's jobs, `<name> / <job>`, and a job the reader
+/// cannot read could report any name.
 fn check_names(file: &str, text: &str) -> Vec<(String, Reported)> {
     let (jobs, unread) = jobs(text);
     let any = || Reported::Pattern(vec![String::new(), String::new()]);
@@ -3163,7 +3164,7 @@ fn check_names(file: &str, text: &str) -> Vec<(String, Reported)> {
                 exact_scalar(&text)
             }
         });
-        let reported = match (&name, legs) {
+        let mut reported = match (&name, legs) {
             (Some(Some(name)), legs) => legs
                 .and_then(|legs| legs.iter().map(|leg| leg_name(name, leg)).collect())
                 .map_or_else(
@@ -3180,6 +3181,21 @@ fn check_names(file: &str, text: &str) -> Vec<(String, Reported)> {
                 .chain([Reported::Pattern(vec![format!("{job} ("), ")".to_string()])])
                 .collect(),
         };
+        // a job that calls another workflow reports each of that one's jobs,
+        // as `<name> / <job>`, and nothing under its own name
+        if key("uses").is_some() {
+            for leg in &mut reported {
+                let mut parts = match leg {
+                    Reported::Name(name) => vec![std::mem::take(name)],
+                    Reported::Pattern(parts) => std::mem::take(parts),
+                };
+                if let Some(last) = parts.last_mut() {
+                    last.push_str(" / ");
+                }
+                parts.push(String::new());
+                *leg = Reported::Pattern(parts);
+            }
+        }
         names.extend(
             reported
                 .into_iter()
@@ -3235,11 +3251,39 @@ fn misses_main(text: &str) -> Option<String> {
     })
 }
 
+/// Why GitHub might skip a job on a pull request, which it counts as a pass
+/// where a merge requires the job's check: its `if`, unless that is
+/// `always()`, or, for a job that `needs` another, no `if: always()`, since
+/// GitHub skips it once one of them fails. `None` where every pull request
+/// that starts the workflow runs the job.
+fn may_be_skipped(text: &str, job: &str) -> Option<String> {
+    let (jobs, _) = jobs(text);
+    let (_, _, lines) = jobs.into_iter().find(|(id, _, _)| *id == job)?;
+    let keys = entries(&lines);
+    let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
+    if let Some((_, line, below)) = key("if") {
+        let condition = scalar(line, below);
+        let condition = unquote(&condition);
+        let condition = expression(condition).unwrap_or(condition);
+        return (condition != "always()").then(|| {
+            format!(
+                "runs only `if: {condition}`, and GitHub counts a skipped required check as passed"
+            )
+        });
+    }
+    let (_, line, below) = key("needs")?;
+    Some(format!(
+        "needs `{}` and does not run `if: always()`, so a failure there skips it, and GitHub counts a skipped required check as passed",
+        scalar(line, below)
+    ))
+}
+
 /// The breaches of the required checks the page lists, for the workflows by
 /// file name: a check that no leg of the job the page names reports, that
 /// another leg reports as well or could report where the reader cannot work
-/// out its legs, or whose workflow a pull request to `main` might not start
-/// ([`misses_main`]), where a merge waits for it.
+/// out its legs, whose workflow a pull request to `main` might not start
+/// ([`misses_main`]), where a merge waits for it, or whose job a pull request
+/// might skip ([`may_be_skipped`]), where a merge takes it for passed.
 fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<String> {
     let reported: Vec<(String, Reported)> = workflows
         .iter()
@@ -3280,6 +3324,13 @@ fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<Stri
         );
         if let Some(why) = misses {
             breaches.push(format!("`{check}`: {file} {why}"));
+        }
+        let skipped = workflows
+            .iter()
+            .find(|(name, _)| name == file)
+            .and_then(|(_, text)| may_be_skipped(text, job));
+        if let Some(why) = skipped {
+            breaches.push(format!("`{check}`: {named} {why}"));
         }
     }
     breaches
@@ -3491,6 +3542,15 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
     );
     assert_ne!(flowed, NAMED);
     assert_eq!(names(&flowed)[last - 1..], ["storage", "storage (…)"]);
+    // a job that calls another workflow, with a name or without one, a leg
+    // of its matrix or not
+    let calls = format!(
+        "{NAMED}  call:\n    uses: ./.github/workflows/reusable.yml\n  build:\n    name: build (${{{{ matrix.os }}}})\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    uses: ./.github/workflows/reusable.yml\n"
+    );
+    assert_eq!(
+        names(&calls)[last..],
+        ["call / …", "build (ubuntu-latest) / …"]
+    );
     let unread = format!("{NAMED}  other: {{name: package, runs-on: ubuntu-latest}}\n");
     assert_eq!(names(&unread)[0], "…");
     let single = NAMED.replace(
@@ -4054,5 +4114,84 @@ fn a_job_the_reader_cannot_tell_the_name_of_is_a_breach_of_each_required_check_i
             "  db:\n    name: postgres ${{ matrix.version }}\n    strategy:\n      matrix:\n        version: [16.0000000000000001]\n    runs-on: ubuntu-latest\n"
         ),
         [could("postgres 16", "postgres", "job `db` of other.yml")]
+    );
+}
+
+#[test]
+fn a_required_checks_job_that_calls_a_workflow_or_that_a_pull_request_could_skip_is_a_breach() {
+    let required: [Required; 2] = [
+        (
+            "checks (ubuntu-latest)".to_string(),
+            Some(("ci.yml".to_string(), "checks".to_string())),
+        ),
+        (
+            "package".to_string(),
+            Some(("ci.yml".to_string(), "package".to_string())),
+        ),
+    ];
+    let breaches =
+        |workflow: &str| unreported(&[("ci.yml".to_string(), workflow.to_string())], &required);
+    let package = |keys: &str| {
+        let workflow = NAMED.replace(
+            "  package:\n    runs-on: ubuntu-latest\n",
+            &format!("  package:\n{keys}    runs-on: ubuntu-latest\n"),
+        );
+        assert_ne!(workflow, NAMED, "{keys}");
+        breaches(&workflow)
+    };
+    // `always()` runs the job whatever came before it, however it is spelled
+    for condition in [
+        "always()",
+        "${{ always() }}",
+        "\"${{ always() }}\"",
+        "'always()'",
+        ">-\n      always()",
+    ] {
+        assert_eq!(
+            package(&format!("    needs: checks\n    if: {condition}\n")),
+            Vec::<String>::new(),
+            "{condition}"
+        );
+    }
+    let skipped = "GitHub counts a skipped required check as passed";
+    assert_eq!(
+        package("    if: github.event_name == 'push'\n"),
+        [format!(
+            "`package`: job `package` of ci.yml runs only `if: github.event_name == 'push'`, and {skipped}"
+        )]
+    );
+    assert_eq!(
+        package("    needs: [checks, postgres]\n"),
+        [format!(
+            "`package`: job `package` of ci.yml needs `[checks, postgres]` and does not run `if: always()`, so a failure there skips it, and {skipped}"
+        )]
+    );
+    assert_eq!(
+        package("    needs: checks\n    if: ${{ success() }}\n"),
+        [format!(
+            "`package`: job `package` of ci.yml runs only `if: success()`, and {skipped}"
+        )]
+    );
+    // a matrix's job too, each of whose legs is a check of its own
+    let pushed = NAMED.replace(
+        "    name: checks (${{ matrix.os }})\n",
+        "    name: checks (${{ matrix.os }})\n    if: github.event_name == 'push'\n",
+    );
+    assert_ne!(pushed, NAMED);
+    assert_eq!(
+        breaches(&pushed),
+        [format!(
+            "`checks (ubuntu-latest)`: job `checks` of ci.yml runs only `if: github.event_name == 'push'`, and {skipped}"
+        )]
+    );
+    // a job that calls another workflow reports `package / build`
+    let called = NAMED.replace(
+        "  package:\n    runs-on: ubuntu-latest\n",
+        "  package:\n    uses: ./.github/workflows/build.yml\n",
+    );
+    assert_ne!(called, NAMED);
+    assert_eq!(
+        breaches(&called),
+        ["`package`: the page names job `package` of ci.yml, and no leg reports it"]
     );
 }
