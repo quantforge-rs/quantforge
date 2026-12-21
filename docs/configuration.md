@@ -397,8 +397,9 @@ its requests by are what it subscribes by. A dry run follows no account.
   exchange at every `--poll-secs` for the orders whose end the journal does
   not hold. It reads the account's latest trades once one of them has
   executed, at the first of these polls, and at the one after a poll that
-  failed. The run goes on trading meanwhile, and warns that its stream is
-  down, and why.
+  failed. Where they list less than an order executed, as a trade may be
+  listed late, the next poll reads them once more. The run goes on trading
+  meanwhile, and warns that its stream is down, and why.
 - **The next connection makes up for the gap.** It is opened at once where
   the last one ended in the ordinary way, as each does before the
   exchange's limit of 24 hours, and otherwise after the waits of a
@@ -409,9 +410,10 @@ its requests by are what it subscribes by. A dry run follows no account.
   made and the balances, and records each once. It reads the fills from the
   account's latest 1,000 trades on the market: where those do not reach back
   to what the run has logged, it warns, and `monitor status` says since when
-  fills may be missing, `fill_gap:`. That report goes by the newest 10,000
-  rows of what fed the run: with more of them it says `or earlier` after the
-  time, or `unknown` where none of those says so.
+  fills may be missing, `fill_gap:`. It says so as well once two reads in a
+  row have listed less than an order executed. That report goes by the
+  newest 10,000 rows of what fed the run: with more of them it says
+  `or earlier` after the time, or `unknown` where none of those says so.
 - **The run waits for it twice.** A run asks for its first bars once its
   stream is up, or has failed to come up, or after 15 seconds; and it ends
   once the fills of its last order are recorded, or after 5 seconds. Ctrl-C

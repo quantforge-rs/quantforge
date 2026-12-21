@@ -84,9 +84,14 @@ struct State {
     loses_lookups: bool,
     /// How many of the next fills are pushed without their order's report.
     unreported_fills: usize,
+    /// Whether the balances a fill leaves are not pushed.
+    unreported_balances: bool,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
+    /// When each of `trades` was made, and how long after that it is listed.
+    traded: Vec<Instant>,
+    lists_after: Duration,
     base: Balance,
     quote: Balance,
     asked: Vec<Asked>,
@@ -159,11 +164,23 @@ impl Exchange {
         self
     }
 
+    /// A trade is listed among the account's `after` it was made.
+    pub fn listing_trades_after(self, after: Duration) -> Self {
+        self.state().lists_after = after;
+        self
+    }
+
     /// The stream loses the report of each of the next `fills` fills, and
     /// brings the balances they left.
     pub fn losing_reports_of(self, fills: usize) -> Self {
         self.state().unreported_fills = fills;
         self
+    }
+
+    /// The stream brings no report of the balances a fill leaves from here
+    /// on, and each report of the order still.
+    pub fn loses_balances(&self) {
+        self.state().unreported_balances = true;
     }
 
     /// Pushes no change from here on, or pushes them again.
@@ -421,15 +438,18 @@ impl State {
             time_ms: now_utc_ms(),
         };
         self.trades.push(trade.clone());
+        self.traded.push(Instant::now());
         match self.unreported_fills.checked_sub(1) {
             Some(left) => self.unreported_fills = left,
             None => self.report(id, Some(trade)),
         }
-        let balances = self.balances();
-        self.push(UserDataEvent::Balances {
-            balances,
-            time_ms: now_utc_ms(),
-        });
+        if !self.unreported_balances {
+            let balances = self.balances();
+            self.push(UserDataEvent::Balances {
+                balances,
+                time_ms: now_utc_ms(),
+            });
+        }
     }
 
     fn report(&mut self, id: &VenueOrderId, trade: Option<AccountTrade>) {
@@ -567,8 +587,14 @@ impl AccountConnector for Exchange {
         assert_eq!(symbol.as_str(), "BTCUSDT");
         self.note("trades");
         let state = self.state();
-        let from = state.trades.len().saturating_sub(limit);
-        Ok(state.trades[from..].to_vec())
+        let now = Instant::now();
+        let made = state.trades.iter().zip(&state.traded);
+        let listed: Vec<AccountTrade> = made
+            .filter(|(_, made)| **made + state.lists_after <= now)
+            .map(|(trade, _)| trade.clone())
+            .collect();
+        let from = listed.len().saturating_sub(limit);
+        Ok(listed[from..].to_vec())
     }
 
     async fn stream_user_data(&self) -> Result<Box<dyn UserDataStream>, ExchangeError> {

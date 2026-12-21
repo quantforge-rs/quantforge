@@ -2,7 +2,7 @@
 //! while nothing was pushed, the fills made meanwhile, and the balances as
 //! they stand. A new connection makes up for all three before the run goes
 //! by it; while none is up, the polls ask for the orders, and for the fills
-//! of one that executed.
+//! of one that executed, once more where the trades list less than it did.
 //!
 //! Nothing here sends or cancels anything. An order the journal holds as
 //! requested and never answered, whose request was sent and its answer
@@ -183,12 +183,20 @@ impl Follower<'_> {
             );
         }
         if let Some(read) = asked.checked_sub(LISTED) {
-            for order_id in self.account.forgive(read) {
+            let (unlisted, waiting) = self.account.put_off(read);
+            // A trade may be listed later than this: the next poll reads
+            // them again, or the next connection.
+            self.unread = waiting;
+            for (order_id, forgotten) in unlisted {
+                self.gap |= forgotten;
+                let then = match forgotten {
+                    false => "they are read once more, at the next poll or connection",
+                    true => "a fill may be missing from the run's account log",
+                };
                 warn!(
                     run_id = self.run_id,
                     %order_id,
-                    "the account's trades list less than the order executed: a fill may be \
-                     missing from the run's account log"
+                    "the account's trades list less than the order executed: {then}"
                 );
             }
         }

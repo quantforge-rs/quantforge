@@ -23,7 +23,7 @@ use quantforge::{
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 #[path = "../../src/sdk/double.rs"]
 mod double;
@@ -844,9 +844,12 @@ async fn an_entry_reported_without_a_fill(answer: Answer) -> (Vec<String>, Durat
         assert_eq!(state(&store).position.qty, decimal("0.00999"));
         (sent.elapsed(), exchange.times_asked("trades"))
     };
+    // A run that fails records no position: the watch ends all the same.
+    let watching = timeout(seconds(60), watching);
     let cfg = config(SECOND, 1);
-    let (ran, (took, read)) = tokio::join!(run(&store, &exchange, &cfg, enters()), watching);
+    let (ran, watched) = tokio::join!(run(&store, &exchange, &cfg, enters()), watching);
     assert_eq!(ran.expect("the run").submitted_orders, 1);
+    let (took, read) = watched.expect("the entry recorded within a minute");
     assert_eq!(exchange.times_asked("order"), 1);
     (moves(&store, &entry), took, read)
 }
@@ -1055,6 +1058,23 @@ async fn an_exit_goes_by_the_stream_again_once_the_run_has_traded_since_the_bala
     assert_eq!(exits(2, again).await, (2, decimal("0.009")));
 }
 
+// A report from before the second entry says the account has 0.5 BTC free,
+// the stream loses the balances that entry left, and the account has 0.004
+// by the exit: what was reported before the run's last order is not gone by.
+#[tokio::test(start_paused = true)]
+async fn an_exit_does_not_go_by_a_report_from_before_the_runs_last_order() {
+    let before = async |exchange: &Exchange| {
+        // Twenty seconds after the first exit, and ten before the entry.
+        sleep(seconds(30)).await;
+        exchange.push(base_free("0.5", Duration::ZERO));
+        exchange.loses_balances();
+        sleep(seconds(20)).await;
+        exchange.holds_base("0.004");
+    };
+    // Asked by the second exit alone, which sells what is left.
+    assert_eq!(exits(2, before).await, (1, decimal("0.004")));
+}
+
 #[tokio::test(start_paused = true)]
 async fn funds_moved_outside_trading_are_read_again_where_they_are_the_runs() {
     let (_tempdir, store, _) = sqlite();
@@ -1170,6 +1190,56 @@ async fn a_fill_the_store_does_not_take_from_a_poll_is_read_again_by_the_next_on
             "query BUY 0.004 at 10000 of 101",
             "query BUY 0.006 at 10001 of 101",
         ]
+    );
+}
+
+/// A run that polls every five seconds, whose stream opens after half a
+/// minute, beside an operator's order that fills as the first poll has read
+/// the account's trades, which list a trade `listed_after` it was made: when
+/// the trades were read, the fills the log holds, and what fed the run.
+async fn a_fill_listed(listed_after: Duration) -> (Vec<Duration>, Vec<String>, Vec<String>) {
+    let (_tempdir, store, _) = sqlite();
+    let exchange = Exchange::new(Vec::new())
+        .opening([Opening::Opens(seconds(30))])
+        .listing_trades_after(listed_after);
+    let id = exchange.rests("operators", "1.0");
+    placed(&store, "operators", &exchange.order(&id)).await;
+    let script = async {
+        exchange.asked_times("trades", 1).await;
+        exchange.fills(&id, "1.0", "9000");
+    };
+    let cfg = config(seconds(5), 8);
+    let (ran, ()) = tokio::join!(run(&store, &exchange, &cfg, holds()), script);
+    ran.expect("the run");
+    let asked = exchange.asked().into_iter();
+    let read = asked.filter(|(_, asked)| asked == "trades");
+    (
+        read.map(|(at, _)| at).collect(),
+        fills(&store),
+        feeds(&store),
+    )
+}
+
+// The poll at 10 s finds the order filled, and the trades are read 2 s on,
+// which list its trade from 15 s: the next poll reads them once more, and
+// the connection that comes up at 30 s has no fill to add.
+#[tokio::test(start_paused = true)]
+async fn a_fill_the_exchange_lists_late_is_read_by_the_next_poll() {
+    let (read, fills, feeds) = a_fill_listed(seconds(10)).await;
+    assert_eq!(read, [5, 12, 17, 30].map(seconds));
+    assert_eq!(fills, ["query BUY 1.0 at 9000 of 100"]);
+    assert_eq!(feeds, ["live 1 as 0, orders 0, fills 0, complete", "ended"]);
+}
+
+// Two reads, five seconds apart, list nothing of what the order executed.
+#[tokio::test(start_paused = true)]
+async fn a_fill_the_exchange_does_not_list_in_two_reads_leaves_the_log_incomplete() {
+    let (read, fills, feeds) = a_fill_listed(HOUR).await;
+    assert_eq!(read, [5, 12, 17, 30].map(seconds));
+    assert_eq!(fills, [""; 0]);
+    assert_eq!(
+        feeds,
+        ["live 1 as 0, orders 0, fills 0, incomplete", "ended"]
     );
 }
 

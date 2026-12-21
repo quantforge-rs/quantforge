@@ -263,6 +263,19 @@ fn an_event_that_cannot_be_read_is_named_by_its_kind_and_shows_nothing_it_holds(
             json!({ "E": 1, "u": 1, "B": [balance(json!("10000.5"))] }),
             ": missing field `e`",
         ),
+        // Read, and then not what a report has to say.
+        (
+            report(&[("x", json!("TRADE")), ("t", json!(77)), ("n", Value::Null)]),
+            " (executionReport): a trade without its commission, `n`",
+        ),
+        (
+            report(&[("S", json!("HOLD"))]),
+            " (executionReport): `S` is not a side",
+        ),
+        (
+            report(&[("s", json!(""))]),
+            " (executionReport): `s` is not a symbol",
+        ),
     ];
     for (event, why) in unreadable {
         let failed = read_event(0, Some(0), event).expect_err("an unreadable event");

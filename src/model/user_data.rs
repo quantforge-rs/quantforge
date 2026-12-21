@@ -93,7 +93,8 @@ pub enum AccountFeed {
         /// How many of its fills were read back from the account's trades.
         fills: u64,
         /// Whether every read of the account's trades since the run was
-        /// started or resumed reached back to what its log held: a `false`
+        /// started or resumed reached back to what its log held, and none
+        /// listed less than an order had executed twice in a row: a `false`
         /// says that fills may be missing from the log for good.
         complete: bool,
     },

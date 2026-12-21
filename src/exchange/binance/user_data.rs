@@ -229,15 +229,30 @@ fn unexpected(err: &serde_json::Error) -> String {
     }
 }
 
+/// An `executionReport` that says `what` in place of what it has to: by the
+/// field's name, and never by its value or the order's IDs, as [`read`]
+/// does.
+fn misreported(what: &str) -> ExchangeError {
+    ExchangeError::InvalidResponse {
+        message: format!(
+            "an event of binance's {WHAT} could not be read (executionReport): {what}"
+        ),
+    }
+}
+
 /// The order `report` is of, as it stands after it, and the trade that
 /// moved it where it reports one. `event` is the report as it came.
 fn order_update(
     report: BinanceExecutionReport,
     event: Value,
 ) -> Result<OrderUpdate, ExchangeError> {
-    let symbol = Symbol::new(report.symbol)?;
-    let side = report.side.parse::<Side>()?;
-    let order_id = VenueOrderId::new(report.order_id.to_string())?;
+    let symbol = Symbol::new(report.symbol).map_err(|_| misreported("`s` is not a symbol"))?;
+    let side = report
+        .side
+        .parse::<Side>()
+        .map_err(|_| misreported("`S` is not a side"))?;
+    let order_id = VenueOrderId::new(report.order_id.to_string())
+        .map_err(|_| misreported("`i` is not an order's ID"))?;
     let executed_qty = parse_decimal(&report.executed_qty, "z")?;
     let cumulative_quote_qty = parse_decimal(&report.cumulative_quote_qty, "Z")?;
     let requested_quote_qty = report
@@ -251,7 +266,8 @@ fn order_update(
         .then(|| {
             Ok::<_, ExchangeError>(AccountTrade {
                 symbol: symbol.clone(),
-                trade_id: VenueTradeId::new(report.trade_id.to_string())?,
+                trade_id: VenueTradeId::new(report.trade_id.to_string())
+                    .map_err(|_| misreported("`t` is not a trade's ID"))?,
                 order_id: order_id.clone(),
                 side,
                 price: parse_decimal(&report.last_price, "L")?,
@@ -262,12 +278,7 @@ fn order_update(
                     .as_deref()
                     .map(|value| parse_decimal(value, "n"))
                     .transpose()?
-                    .ok_or_else(|| ExchangeError::InvalidResponse {
-                        message: format!(
-                            "binance reported trade {} of order {order_id} without its commission",
-                            report.trade_id
-                        ),
-                    })?,
+                    .ok_or_else(|| misreported("a trade without its commission, `n`"))?,
                 commission_asset: report.commission_asset.clone(),
                 time_ms: report.transact_time,
             })

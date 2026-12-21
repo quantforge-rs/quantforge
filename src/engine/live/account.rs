@@ -10,14 +10,15 @@
 //! any of which may be the order's. Only then does the account log take
 //! them, so that nothing is written of an executed order while its position
 //! is still to be. What an order executed is then owed to the log until its
-//! fills are in it, by the stream or by a read of the account's trades.
+//! fills are in it, by the stream or by a read of the account's trades; a
+//! read that lists less of it puts it off to the next one, once.
 //!
 //! The run goes by a balance the stream reported only where the report is
 //! known to be newer than every answer the follower had as it asked for the
-//! balances: a report it reads after such an answer may have been made
-//! before it. The exchange dates both a report and a fill, so the reports
-//! count from a fill of an order the run sent after the answer, and each
-//! one from the one before it. Until then the run asks for itself.
+//! balances, and than the last order the run sent: a report it reads after
+//! either may have been made before it. The exchange dates both a report
+//! and a fill, so the reports count from a fill of the run's last order,
+//! and each one from the one before it. Until then the run asks for itself.
 //!
 //! Both sides run in one task, and the lock is let go before anything is
 //! waited for.
@@ -61,9 +62,10 @@ struct State {
     /// were last asked for and answered: it fills after that answer.
     sent: Option<String>,
     /// The exchange's time from which a report of the balances is newer
-    /// than the last answer to a request for them: that of the first fill
-    /// the stream reported of `sent`, and then of the last report gone by.
-    /// `None` from such an answer until such a fill.
+    /// than the last answer to a request for them, and than `sent`: that of
+    /// the first fill the stream reported of `sent`, and then of the last
+    /// report gone by. `None` from such an answer, and from each order the
+    /// run sends, until such a fill.
     newer_from: Option<TimestampMs>,
     /// The balances of the run's assets, as the reports from `newer_from`
     /// on have them.
@@ -83,7 +85,11 @@ struct Owed {
     executed: Decimal,
     /// How much each of its trades met since filled, by the trade's ID.
     met: BTreeMap<String, Decimal>,
+    /// Since when: its execution, or the read that put it off.
     since: Instant,
+    /// Whether a read of the account's trades listed less of it: the next
+    /// one is what it waits for, and nothing waits for it.
+    put_off: bool,
 }
 
 impl Owed {
@@ -100,10 +106,13 @@ impl Owed {
 impl RunAccount {
     /// Watches the order the run is about to send as `client_order_id`,
     /// until what this returns is dropped, once the run has recorded what
-    /// the order left.
+    /// the order left. What the stream reported of the balances is from
+    /// before the order, and is gone by no more.
     pub(super) fn watch(&self, client_order_id: &str) -> OrderWatch<'_> {
         let mut state = self.state();
         state.sent = Some(client_order_id.to_string());
+        state.newer_from = None;
+        state.balances.clear();
         state.watched = Some(Watched {
             client_order_id: client_order_id.to_string(),
             reports: VecDeque::new(),
@@ -116,8 +125,8 @@ impl RunAccount {
     }
 
     /// How much of `asset` the account has free, where the stream has
-    /// reported it since the run last traded, and the balances were not
-    /// asked for since.
+    /// reported it since the run's last order filled, and the balances were
+    /// not asked for since.
     pub(super) fn free(&self, asset: &str) -> Option<Decimal> {
         let state = self.state();
         state
@@ -132,9 +141,9 @@ impl RunAccount {
         self.until(|state| state.tried).await;
     }
 
-    /// Returns once the account log owes nothing.
+    /// Returns once the account log owes nothing but what is put off.
     pub(super) async fn paid(&self) {
-        self.until(|state| state.held.is_empty() && state.owed.is_empty())
+        self.until(|state| state.held.is_empty() && state.owed.iter().all(|owed| owed.put_off))
             .await;
     }
 }
@@ -274,25 +283,36 @@ impl RunAccount {
         self.changed.notify_waiters();
     }
 
-    /// The orders the log owes fills of, and since when, the oldest first.
+    /// The orders the log owes fills of, and since when, the oldest first,
+    /// but for the ones put off.
     pub(super) fn owed(&self) -> Vec<(VenueOrderId, Instant)> {
         let state = self.state();
-        let owed = state.owed.iter();
+        let owed = state.owed.iter().filter(|owed| !owed.put_off);
         owed.map(|owed| (owed.order_id.clone(), owed.since))
             .collect()
     }
 
-    /// Forgets what the log has owed since `before`, and names those
-    /// orders: a read of the account's trades listed no more of them.
-    pub(super) fn forgive(&self, before: Instant) -> Vec<VenueOrderId> {
+    /// A read of the account's trades listed less than the orders the log
+    /// has owed since `before` executed. Each is put off to the next read,
+    /// once, and the ones put off since `before` are forgotten instead.
+    /// Names each, with whether it is forgotten, and says whether any is
+    /// put off still.
+    pub(super) fn put_off(&self, before: Instant) -> (Vec<(VenueOrderId, bool)>, bool) {
         let mut state = self.state();
-        let (old, owed) = std::mem::take(&mut state.owed)
-            .into_iter()
-            .partition(|owed: &Owed| owed.since <= before);
-        state.owed = owed;
+        let mut unlisted = Vec::new();
+        state.owed.retain_mut(|owed| {
+            if owed.since > before {
+                return true;
+            }
+            let forgotten = owed.put_off;
+            unlisted.push((owed.order_id.clone(), forgotten));
+            (owed.put_off, owed.since) = (true, Instant::now());
+            !forgotten
+        });
+        let waiting = state.owed.iter().any(|owed| owed.put_off);
         drop(state);
         self.changed.notify_waiters();
-        old.into_iter().map(|owed| owed.order_id).collect()
+        (unlisted, waiting)
     }
 
     /// Returns at the next change either side makes.
@@ -334,6 +354,7 @@ impl State {
             executed,
             met: BTreeMap::new(),
             since: Instant::now(),
+            put_off: false,
         });
     }
 }
