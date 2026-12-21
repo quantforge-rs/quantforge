@@ -29,6 +29,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 
 use super::{ExchangeOrder, OrderStatus, Side};
 use crate::model::exact::Exact;
@@ -41,7 +42,7 @@ use crate::model::{
 pub const AVERAGE_PRICE_PLACES: u32 = 12;
 
 /// What reported a transition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TransitionSource {
     /// The order recorded before its request, which nothing has answered.
     Request,
@@ -50,19 +51,28 @@ pub enum TransitionSource {
     Answer,
     /// A lookup of the order.
     Query,
+    /// A report the exchange pushed on the account's stream.
+    Stream,
     /// A dry run's simulated answer, which no exchange gave.
     Simulation,
 }
 
 impl TransitionSource {
-    pub const ALL: [Self; 4] = [Self::Request, Self::Answer, Self::Query, Self::Simulation];
+    pub const ALL: [Self; 5] = [
+        Self::Request,
+        Self::Answer,
+        Self::Query,
+        Self::Stream,
+        Self::Simulation,
+    ];
 
-    /// `request`, `answer`, `query` or `simulation`.
+    /// `request`, `answer`, `query`, `stream` or `simulation`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Request => "request",
             Self::Answer => "answer",
             Self::Query => "query",
+            Self::Stream => "stream",
             Self::Simulation => "simulation",
         }
     }
@@ -84,7 +94,7 @@ impl FromStr for TransitionSource {
             .ok_or_else(|| ModelError::InvalidIdentifier {
                 what: "transition source",
                 value: value.to_string(),
-                rule: "request, answer, query or simulation",
+                rule: "request, answer, query, stream or simulation",
             })
     }
 }
@@ -132,6 +142,43 @@ pub struct OrderIdentity {
     pub account: Option<VenueAccountId>,
     pub symbol: Symbol,
     pub client_order_id: String,
+}
+
+impl OrderIdentity {
+    /// The orders it is one of: those of its market that its account
+    /// placed.
+    pub fn scope(&self) -> OrderScope {
+        OrderScope {
+            exchange: self.exchange,
+            environment: self.environment,
+            account: self.account.clone(),
+            symbol: self.symbol.clone(),
+        }
+    }
+}
+
+/// Where orders of the journal were sent, and from which account: every
+/// order of one market that one account placed. What names one of them is
+/// an [`OrderIdentity`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderScope {
+    pub exchange: ExchangeId,
+    pub environment: Option<Environment>,
+    pub account: Option<VenueAccountId>,
+    pub symbol: Symbol,
+}
+
+impl OrderScope {
+    /// The order of this scope whose client ID is `client_order_id`.
+    pub fn order(&self, client_order_id: &str) -> OrderIdentity {
+        OrderIdentity {
+            exchange: self.exchange,
+            environment: self.environment,
+            account: self.account.clone(),
+            symbol: self.symbol.clone(),
+            client_order_id: client_order_id.to_string(),
+        }
+    }
 }
 
 /// Why an exchange refused an order, which then never rested or filled:

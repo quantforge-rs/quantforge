@@ -13,8 +13,9 @@ use std::future::Future;
 use std::time::Duration;
 
 use quantforge::{
-    AnyStore, BotRunState, ClosedTrade, EngineError, ExchangeOrder, MarketId, OrderIdentity,
-    OrderTransition, RunIdentity, RunJournalStore, StorageError, Symbol,
+    AccountEventKind, AccountRecord, AnyStore, BotRunState, ClosedTrade, EngineError,
+    ExchangeOrder, MarketId, OrderIdentity, OrderScope, OrderTransition, RunIdentity,
+    RunJournalStore, StorageError, Symbol,
 };
 use tokio::time::Instant;
 
@@ -183,6 +184,23 @@ impl<S: Bounded> RunJournalStore for AnswerWindow<'_, S> {
     ) -> Result<Vec<OrderTransition>, StorageError> {
         self.left()?.list_order_transitions(order)
     }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.left()?.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.left()?.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.left()?.list_account_events(run_id, kind, limit)
+    }
 }
 
 #[cfg(test)]
@@ -267,6 +285,23 @@ mod tests {
             &self,
             _: &OrderIdentity,
         ) -> Result<Vec<OrderTransition>, StorageError> {
+            unreachable!("only the answer's row is written")
+        }
+
+        fn unsettled_orders(&self, _: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+            unreachable!("only the answer's row is written")
+        }
+
+        fn append_account_event(&self, _: &AccountRecord) -> Result<bool, StorageError> {
+            unreachable!("only the answer's row is written")
+        }
+
+        fn list_account_events(
+            &self,
+            _: &str,
+            _: AccountEventKind,
+            _: usize,
+        ) -> Result<Vec<AccountRecord>, StorageError> {
             unreachable!("only the answer's row is written")
         }
     }

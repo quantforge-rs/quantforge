@@ -184,21 +184,22 @@ pub mod storage;
 /// `CandleColumns`, `decimal_to_f64` and `decimal_from_f64` are the Python
 /// interchange, which no command uses yet.
 pub use model::{
-    AccountTrade, Asset, AssetBalance, BotRunState, BundleHash, CancelOrderRequest,
-    CancelReplaceRequest, Candle, CandleBatch, CandleColumns, Category, ClosedTrade, ControlEvent,
-    DurabilityReport, DurabilitySetting, Environment, ExchangeId, ExchangeOrder, ExecutionMode,
-    Fill, IdentitySource, InputsIdentity, InstrumentId, Interval, JobId, JobOutcome, JobPhase,
-    JobRecord, KeyFingerprint, KlineRequest, LegacyRun, LimitOrderRequest, MarketCoverage,
-    MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance, OrderIdentity, OrderLifecycle,
-    OrderQueryRequest, OrderRejection, OrderReport, OrderStatus, OrderSubject, OrderTransition,
-    PackedSegment, PositionState, ProvenanceRecord, ResultHash, RuleBreach, RunIdentity, RunStatus,
-    RunStrategy, SchemaMigration, SegmentHash, SegmentPlan, SegmentRef, SegmentRefresh, SegmentTip,
-    Shortfall, Side, SpotClientOrderId, SpotOrderLeg, StoreActivation, StoreId, StoreIdentity,
-    StoredResult, Symbol, SymbolRule, SymbolRules, TargetPosition, TimeInForce, TimestampMs,
-    TopOfBook, TransferRecord, TransferState, TransitionSource, ValidationIssue, ValidationReport,
-    Venue, VenueAccountId, VenueOrderId, VenueTradeId, decimal_from_f64, decimal_to_f64,
-    describe_account, describe_environment, ms_to_rfc3339, now_utc_ms, parse_rfc3339_to_ms,
-    round_down_to_step, validate_candles,
+    AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AccountTrade, Asset, AssetBalance,
+    BotRunState, BundleHash, CancelOrderRequest, CancelReplaceRequest, Candle, CandleBatch,
+    CandleColumns, Category, ClosedTrade, ControlEvent, DurabilityReport, DurabilitySetting,
+    Environment, ExchangeId, ExchangeOrder, ExecutionMode, Fill, IdentitySource, InputsIdentity,
+    InstrumentId, Interval, JobId, JobOutcome, JobPhase, JobRecord, KeyFingerprint, KlineRequest,
+    LegacyRun, LimitOrderRequest, MarketCoverage, MarketId, MarketOrderRequest, ModelError, NewJob,
+    NewProvenance, OrderIdentity, OrderLifecycle, OrderQueryRequest, OrderRejection, OrderReport,
+    OrderScope, OrderStatus, OrderSubject, OrderTransition, OrderUpdate, PackedSegment,
+    PositionState, ProvenanceRecord, ResultHash, RuleBreach, RunIdentity, RunStatus, RunStrategy,
+    SchemaMigration, SegmentHash, SegmentPlan, SegmentRef, SegmentRefresh, SegmentTip, Shortfall,
+    Side, SpotClientOrderId, SpotOrderLeg, StoreActivation, StoreId, StoreIdentity, StoredResult,
+    Symbol, SymbolRule, SymbolRules, TargetPosition, TimeInForce, TimestampMs, TopOfBook,
+    TransferRecord, TransferState, TransitionSource, UserDataEvent, ValidationIssue,
+    ValidationReport, Venue, VenueAccountId, VenueOrderId, VenueTradeId, decimal_from_f64,
+    decimal_to_f64, describe_account, describe_environment, ms_to_rfc3339, now_utc_ms,
+    parse_rfc3339_to_ms, round_down_to_step, validate_candles,
 };
 
 /// The seams. An out-of-tree exchange or storage backend implements the
@@ -217,9 +218,9 @@ pub use ports::{
     ExchangeConnector, ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages,
     KlineStream, Lookup, MarketDataCapabilities, MarketDataConnector, OrderCapabilities,
     PolicyStore, ReplaceLeg, RunJournalStore, SegmentStore, SignedConnectors, StorageError,
-    StorageErrorKind, StoreControl, StreamCapabilities, SystemClock, TradingConnector,
-    TransferBegun, TransferSnapshot, TransferSource, TransferTarget, submit_once,
-    submit_once_reported,
+    StorageErrorKind, StoreControl, StreamCapabilities, StreamEnd, SystemClock, TradingConnector,
+    TransferBegun, TransferSnapshot, TransferSource, TransferTarget, UserDataStream,
+    UserDataUpdate, submit_once, submit_once_reported,
 };
 
 /// What building an exchange's connectors takes and returns. The registry

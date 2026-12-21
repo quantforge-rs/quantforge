@@ -1,62 +1,35 @@
 //! Binance's candle stream: one market's kline stream over a combined-stream
 //! connection, read for the candles that close ([`KlineStream`]).
 //!
-//! A connection goes to the stream host that serves the REST endpoint's
-//! market data, at `/stream?streams=<symbol>@kline_<interval>`, the symbol
-//! in lowercase as Binance names its streams. On it Binance pushes the
-//! market's candle as it forms, every second or two, with `"x": false`, and
-//! once more as it closes, with `"x": true`: only those are handed on, read
-//! as the klines page is read, every decimal its text read exactly.
+//! A connection ([`Socket`]) goes to the stream host that serves the REST
+//! endpoint's market data, at `/stream?streams=<symbol>@kline_<interval>`,
+//! the symbol in lowercase as Binance names its streams. On it Binance
+//! pushes the market's candle as it forms, every second or two, with
+//! `"x": false`, and once more as it closes, with `"x": true`: only those
+//! are handed on, read as the klines page is read, every decimal its text
+//! read exactly.
 //!
 //! A connection ends in the ordinary way, `Ok(None)`, where Binance closes
 //! it, where it announces with its `serverShutdown` event that it soon
-//! will, and where it has been open for [`LIFETIME`]: Binance ends every
-//! connection at the 24-hour mark, so the stream ends it first. It fails
-//! where nothing has come on it for [`SILENCE`]: Binance pings every 20
-//! seconds and drops a connection whose pong takes a minute, and
-//! tungstenite answers each ping as the next frame is read.
+//! will, and where it has been open its lifetime. It fails where nothing
+//! has come on it for a minute.
 
 use std::fmt;
-use std::time::Duration;
 
 use async_trait::async_trait;
-use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::net::TcpStream;
-use tokio::time::{Instant, timeout};
-use tokio_tungstenite::tungstenite::{self, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tracing::debug;
 use url::Url;
 
 use super::convert::parse_stream_candle;
-use super::errors;
-use super::types::{BinanceApiError, BinanceKlineEvent, BinanceStreamEvent, BinanceStreamFrame};
+use super::socket::{Limits, Read, Socket, served_from, shown};
+use super::types::{BinanceKlineEvent, BinanceStreamEvent, BinanceStreamFrame};
 use crate::ports::KlineStream;
 use crate::{Candle, ExchangeError, Interval, Symbol};
 
-/// How long a connection is kept: half an hour short of the 24 hours after
-/// which Binance ends one, so that the stream is opened again when its
-/// reader asks for the next candle rather than wherever Binance cuts it.
-pub(super) const LIFETIME: Duration = Duration::from_secs(23 * 3_600 + 30 * 60);
-
-/// How long a connection may bring nothing before it is given up for lost:
-/// three of Binance's pings.
-pub(super) const SILENCE: Duration = Duration::from_secs(60);
-
-/// How long opening a connection may take: TCP, TLS and the upgrade.
-const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// How long a close frame is given to go out before the socket is dropped.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// How much of an unreadable frame, or of a refusal's body, an error shows.
-const SHOWN: usize = 200;
-
 /// Binance's REST hosts, each beside the host its market streams come from:
 /// the Spot testnet's, the market-data endpoint's and the demo's by their
-/// names, and the production systems' by their domains, written with a
-/// leading dot, which also stand for every host under them.
+/// names, and the production systems' by their domains.
 const STREAM_HOSTS: [(&str, &str); 5] = [
     (
         "testnet.binance.vision",
@@ -74,68 +47,11 @@ const STREAM_HOSTS: [(&str, &str); 5] = [
     (".binance.us", "wss://stream.binance.us:9443/"),
 ];
 
-/// Whether `host` is the REST host [`STREAM_HOSTS`] names as `rest`.
-fn is_rest_host(rest: &str, host: &str) -> bool {
-    match rest.strip_prefix('.') {
-        Some(domain) => host == domain || host.ends_with(rest),
-        None => host == rest,
-    }
-}
-
-/// How long a connection lasts, and how long it may stay quiet: Binance's
-/// [`Limits::BINANCE`], or a test's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Limits {
-    pub(super) lifetime: Duration,
-    pub(super) silence: Duration,
-}
-
-impl Limits {
-    pub(super) const BINANCE: Self = Self {
-        lifetime: LIFETIME,
-        silence: SILENCE,
-    };
-}
-
 /// Where Binance serves the market streams of the REST endpoint at
 /// `base_url`: its own stream host for each of its REST hosts
-/// ([`STREAM_HOSTS`]), and for any other host, such as a stand-in on this
-/// machine, the same host, port and path, `ws` where the endpoint is `http`
-/// and `wss` where it is `https`. A user name and a password stay behind.
+/// ([`STREAM_HOSTS`]), and for any other host that host itself.
 pub(super) fn stream_base(base_url: &Url) -> Result<Url, ExchangeError> {
-    let host = base_url
-        .host_str()
-        .unwrap_or_default()
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    if let Some((_, stream)) = STREAM_HOSTS
-        .iter()
-        .find(|(rest, _)| is_rest_host(rest, &host))
-    {
-        return Url::parse(stream).map_err(|err| ExchangeError::InvalidRequest {
-            message: format!("binance's stream host {stream} is no URL: {err}"),
-        });
-    }
-    let scheme = match base_url.scheme() {
-        "http" => "ws",
-        "https" => "wss",
-        other => {
-            return Err(ExchangeError::InvalidRequest {
-                message: format!(
-                    "a {other} base URL serves no stream of candles: give an http or https one"
-                ),
-            });
-        }
-    };
-    let mut stream = base_url.clone();
-    // Both schemes are special, so this cannot fail; nor can taking out the
-    // user and password of a URL with a host.
-    let _ = stream.set_scheme(scheme);
-    let _ = stream.set_username("");
-    let _ = stream.set_password(None);
-    stream.set_query(None);
-    stream.set_fragment(None);
-    Ok(stream)
+    served_from(base_url, &STREAM_HOSTS, "stream of candles")
 }
 
 /// The name of `symbol`'s `interval` kline stream, `btcusdt@kline_1m`.
@@ -172,51 +88,31 @@ pub(super) async fn open(
     let name = stream_name(symbol, interval);
     let url = stream_url(base_url, &name)?;
     debug!(url = %url, "opening binance's kline stream");
-    let socket = match timeout(OPEN_TIMEOUT, tokio_tungstenite::connect_async(url.as_str())).await {
-        Ok(Ok((socket, _))) => socket,
-        Ok(Err(err)) => return Err(refused(&name, err)),
-        Err(_) => {
-            return Err(lost(format!(
-                "binance's kline stream {name} did not open within {OPEN_TIMEOUT:?}"
-            )));
-        }
-    };
+    let what = format!("kline stream {name}");
+    let socket = Socket::open(&url, what.clone(), limits)
+        .await
+        .map_err(|unopened| unopened.into_error(&what))?;
     Ok(BinanceKlineStream {
         socket,
         name,
         symbol: symbol.clone(),
         interval,
-        opened: Instant::now(),
-        limits,
     })
 }
 
 /// An open connection to one market's kline stream.
 pub(super) struct BinanceKlineStream {
-    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: Socket,
     name: String,
     symbol: Symbol,
     interval: Interval,
-    opened: Instant,
-    limits: Limits,
-}
-
-impl BinanceKlineStream {
-    /// Sends a close frame, or the reply to Binance's, if it can go within
-    /// [`CLOSE_TIMEOUT`]: the connection ends either way.
-    async fn close(&mut self) {
-        if let Ok(Err(err)) = timeout(CLOSE_TIMEOUT, SinkExt::close(&mut self.socket)).await {
-            debug!(stream = %self.name, %err, "binance's kline stream did not take its close");
-        }
-    }
 }
 
 impl fmt::Debug for BinanceKlineStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BinanceKlineStream")
             .field("stream", &self.name)
-            .field("opened", &self.opened)
-            .field("limits", &self.limits)
+            .field("socket", &self.socket)
             .finish_non_exhaustive()
     }
 }
@@ -225,59 +121,21 @@ impl fmt::Debug for BinanceKlineStream {
 impl KlineStream for BinanceKlineStream {
     async fn next_closed(&mut self) -> Result<Option<Candle>, ExchangeError> {
         loop {
-            let left = self.limits.lifetime.saturating_sub(self.opened.elapsed());
-            if left.is_zero() {
-                debug!(
-                    stream = %self.name,
-                    "binance's kline stream has been open its lifetime: closing it"
-                );
-                self.close().await;
-                return Ok(None);
-            }
-            let quiet = left.min(self.limits.silence);
-            let message = match timeout(quiet, self.socket.next()).await {
-                // Where the lifetime ends first, the next turn closes it.
-                Err(_) if quiet == left => continue,
-                Err(_) => {
-                    return Err(lost(format!(
-                        "nothing came on binance's kline stream {} for {:?}",
-                        self.name, self.limits.silence
-                    )));
-                }
-                Ok(None) => {
-                    debug!(stream = %self.name, "binance's kline stream ended");
-                    return Ok(None);
-                }
-                Ok(Some(Err(err))) => {
-                    return Err(lost(format!(
-                        "binance's kline stream {} broke off: {err}",
-                        self.name
-                    )));
-                }
-                Ok(Some(Ok(message))) => message,
+            let text = match self.socket.next().await? {
+                Read::Text(text) => text,
+                Read::Lifetime | Read::Closed => return Ok(None),
             };
-            match message {
-                Message::Text(text) => {
-                    match read_frame(text.as_str(), &self.name, &self.symbol, self.interval)? {
-                        Frame::Closed(candle) => return Ok(Some(candle)),
-                        Frame::Shutdown => {
-                            debug!(
-                                stream = %self.name,
-                                "binance announced its kline stream's shutdown"
-                            );
-                            self.close().await;
-                            return Ok(None);
-                        }
-                        Frame::Forming | Frame::Other => {}
-                    }
-                }
-                Message::Close(frame) => {
-                    debug!(stream = %self.name, ?frame, "binance closed its kline stream");
-                    self.close().await;
+            match read_frame(text.as_str(), &self.name, &self.symbol, self.interval)? {
+                Frame::Closed(candle) => return Ok(Some(candle)),
+                Frame::Shutdown => {
+                    debug!(
+                        stream = %self.name,
+                        "binance announced its kline stream's shutdown"
+                    );
+                    self.socket.close().await;
                     return Ok(None);
                 }
-                // A ping is answered as the next frame is read.
-                Message::Ping(_) | Message::Pong(_) | Message::Binary(_) | Message::Frame(_) => {}
+                Frame::Forming | Frame::Other => {}
             }
         }
     }
@@ -331,64 +189,6 @@ pub(super) fn read_frame(
         return Ok(Frame::Forming);
     }
     parse_stream_candle(&kline.kline).map(Frame::Closed)
-}
-
-/// The start of `text`, as an error shows it.
-fn shown(text: &str) -> String {
-    let mut shown: String = text.chars().take(SHOWN).collect();
-    if shown.len() < text.len() {
-        shown.push('…');
-    }
-    shown
-}
-
-/// Why a connection failed, as its error's source says.
-#[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct Lost(String);
-
-fn lost(why: String) -> ExchangeError {
-    ExchangeError::transport(Lost(why))
-}
-
-/// The error a connection to the stream `name` that could not be opened
-/// fails with: an answer to the upgrade other than its acceptance is
-/// Binance's refusal, classified as a refused REST request is, and
-/// anything else a connection that was never made.
-fn refused(name: &str, err: tungstenite::Error) -> ExchangeError {
-    let tungstenite::Error::Http(response) = &err else {
-        return lost(format!(
-            "binance's kline stream {name} could not be opened: {err}"
-        ));
-    };
-    let status = response.status();
-    let body = response
-        .body()
-        .as_deref()
-        .map(String::from_utf8_lossy)
-        .unwrap_or_default();
-    let (kind, code, said) = match serde_json::from_str::<BinanceApiError>(&body) {
-        Ok(api_error) => (
-            errors::classify(status, Some(api_error.code), &api_error.msg),
-            Some(api_error.code),
-            api_error.msg,
-        ),
-        Err(_) => (
-            errors::classify(status, None, &body),
-            Some(i64::from(status.as_u16())),
-            shown(&body),
-        ),
-    };
-    let said = if said.is_empty() {
-        String::new()
-    } else {
-        format!(": {said}")
-    };
-    ExchangeError::api(
-        kind,
-        code,
-        format!("binance refused to open its kline stream {name} with http {status}{said}"),
-    )
 }
 
 #[cfg(test)]

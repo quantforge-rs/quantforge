@@ -23,7 +23,8 @@
 //! - `provenance`: each job's provenance, recorded once in a transaction
 //!   that holds its job and finds every segment it names.
 //! - `journal`: `RunJournalStore`, one statement per call, with
-//!   `transitions`, the order journal, each row appended once by its key.
+//!   `transitions`, the order journal, and `account_events`, the account
+//!   log, each row of both appended once by its key.
 //! - `policies`: `PolicyStore`, a profile with its first revision in one
 //!   transaction, and each later revision one guarded insert.
 //! - `control`: `StoreControl`, the store's record, its activation and
@@ -40,6 +41,7 @@
 //! [`PostgresStore`] connects, answers, creates its schema, and serves
 //! every storage port. A host selects it through `storage::factory`.
 
+mod account_events;
 mod activation;
 mod batch;
 mod bridge;

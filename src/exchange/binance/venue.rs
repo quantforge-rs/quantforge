@@ -1,23 +1,24 @@
 //! The connector implementations on top of the [`super::client`] transport:
 //! `ExchangeConnector` (identity, capabilities, endpoint),
 //! `MarketDataConnector` (klines, their stream, symbol rules, server time,
-//! the best bid and ask),
-//! and `AccountConnector` (balances and trades). `TradingConnector` is in
+//! the best bid and ask), and `AccountConnector` (balances, trades, and the
+//! stream of what moves in the account). `TradingConnector` is in
 //! [`super::orders`].
 
 use async_trait::async_trait;
 
 use super::client::BinanceSpotClient;
 use super::convert::{parse_decimal, parse_symbol_rules};
+use super::socket::Limits;
 use super::transport::Effect;
 use super::types::{
     BinanceAccountResponse, BinanceAccountTrade, BinanceBookTicker, BinanceExchangeInfoResponse,
     BinanceKlineRow,
 };
-use super::ws;
+use super::{user_data, ws};
 use crate::ports::{
     AccountConnector, ExchangeCapabilities, ExchangeConnector, KlineStream, MarketDataCapabilities,
-    MarketDataConnector, OrderCapabilities, StreamCapabilities,
+    MarketDataConnector, OrderCapabilities, StreamCapabilities, UserDataStream,
 };
 use crate::{
     AccountTrade, AssetBalance, Candle, ExchangeError, ExchangeId, Interval, KlineRequest, Side,
@@ -26,9 +27,10 @@ use crate::{
 
 /// What Binance Spot supports through this adapter: market orders sized
 /// either way, limit orders of each time in force, a cancel-replace that
-/// answers for each half, client order ids, the REST market data, and the
-/// candles of its kline streams ([`ws`]). The account's own updates are not
-/// streamed. The trading connector itself is in [`super::orders`].
+/// answers for each half, client order ids, the REST market data, the
+/// candles of its kline streams ([`ws`]), and the account's orders and
+/// balances of its user data stream ([`user_data`]). The trading connector
+/// itself is in [`super::orders`].
 pub(super) const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
     orders: OrderCapabilities {
         market_by_base_quantity: true,
@@ -48,7 +50,7 @@ pub(super) const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
     },
     streams: StreamCapabilities {
         klines: true,
-        user_data: false,
+        user_data: true,
     },
 };
 
@@ -149,7 +151,7 @@ impl MarketDataConnector for BinanceSpotClient {
         symbol: &Symbol,
         interval: Interval,
     ) -> Result<Box<dyn KlineStream>, ExchangeError> {
-        let stream = ws::open(self.base_url(), symbol, interval, ws::Limits::BINANCE).await?;
+        let stream = ws::open(self.base_url(), symbol, interval, Limits::BINANCE).await?;
         Ok(Box::new(stream))
     }
 
@@ -249,6 +251,11 @@ impl AccountConnector for BinanceSpotClient {
 
         Ok(trades)
     }
+
+    async fn stream_user_data(&self) -> Result<Box<dyn UserDataStream>, ExchangeError> {
+        let stream = user_data::open(self.transport(), Limits::BINANCE).await?;
+        Ok(Box::new(stream))
+    }
 }
 
 #[cfg(test)]
@@ -340,7 +347,7 @@ mod tests {
                 },
                 streams: StreamCapabilities {
                     klines: true,
-                    user_data: false,
+                    user_data: true,
                 },
             }
         );

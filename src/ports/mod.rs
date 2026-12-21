@@ -19,11 +19,12 @@
 //! obtain connectors from the registry in [`crate::exchange`].
 //!
 //! The futures contract's connector ports, split by what each may do, are
-//! in [`futures`]; [`Clock`] is the time source automation is given,
-//! [`KlinePages`] walks a window of candles a page at a time, a
-//! [`KlineStream`] brings the candles an exchange pushes as each closes,
-//! and [`submit_once`] looks an order up by its client ID where its request
-//! ended with no answer, and never sends it again.
+//! in [`futures`]; [`Clock`] is the time source automation is given;
+//! [`KlinePages`] walks a window of candles a page at a time; a
+//! [`KlineStream`] brings the candles an exchange pushes as each closes, and
+//! a [`UserDataStream`] what moves in an account; and [`submit_once`] looks
+//! an order up by its client ID where its request ended with no answer, and
+//! never sends it again.
 
 pub mod futures;
 
@@ -46,7 +47,7 @@ pub use storage::{
     CandleQuery, CandleStore, RunJournalStore, SegmentStore, StorageError, StorageErrorKind,
     StoreControl,
 };
-pub use stream::KlineStream;
+pub use stream::{KlineStream, StreamEnd, UserDataStream, UserDataUpdate};
 pub use trading::{CancelReplaceOutcome, Lookup, ReplaceLeg, submit_once, submit_once_reported};
 pub use transfer::{TransferBegun, TransferSnapshot, TransferSource, TransferTarget};
 
@@ -291,8 +292,8 @@ pub struct StreamCapabilities {
     /// Candles pushed as each one closes:
     /// [`MarketDataConnector::stream_klines`].
     pub klines: bool,
-    /// Account and order updates pushed as they happen. No connector pushes
-    /// them yet.
+    /// An account's orders and balances pushed as they move:
+    /// [`AccountConnector::stream_user_data`].
     pub user_data: bool,
 }
 
@@ -440,6 +441,22 @@ pub trait AccountConnector: ExchangeConnector {
         symbol: &Symbol,
         limit: usize,
     ) -> Result<Vec<AccountTrade>, ExchangeError>;
+
+    /// The account's orders and balances as the exchange pushes each one
+    /// that moves, over a connection opened and subscribed now
+    /// ([`UserDataStream`]), where [`StreamCapabilities::user_data`] says
+    /// the exchange pushes them. A connector whose exchange does not refuses
+    /// it as an invalid request, which is what this method does unless a
+    /// connector says otherwise.
+    async fn stream_user_data(&self) -> Result<Box<dyn UserDataStream>, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!(
+                "{} pushes no account updates, so its orders and balances cannot be followed by a \
+                 stream: ask for them instead",
+                self.exchange_id()
+            ),
+        })
+    }
 }
 
 /// The signed half of an exchange, which needs credentials: the live

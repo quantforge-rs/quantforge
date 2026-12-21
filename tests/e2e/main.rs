@@ -49,6 +49,12 @@
 //! run` on PostgreSQL crashing under it, on the server the tests may
 //! restart.
 //!
+//! [`account_stream`] follows the account of a live `trade run` by the
+//! exchange's stream, which the mock serves on its WebSocket API: the
+//! subscription signed, the fills and balances logged as they are pushed, a
+//! dropped connection made up for by the next one, credentials that are
+//! refused, and none of it printed at any log level.
+//!
 //! [`streams`] follows a market with `data sync --transport ws` against a
 //! stand-in that serves the klines pages and the kline stream on one
 //! loopback port: a lost network, a daily cut and a shutdown waited out,
@@ -85,6 +91,7 @@
 
 use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPosition};
 
+mod account_stream;
 mod backends;
 #[path = "../../src/sdk/double.rs"]
 mod double;

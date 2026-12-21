@@ -4,15 +4,15 @@ parity matrix's spot_order machine, written independently of the Rust code
 under test.
 
 Each case is an order and the steps it meets: the row recorded before its
-request, the exchange's reports of it (its answers, lookups, duplicates and
-late polls), and its refusal. The reference model below applies the rules
-of docs/storage-schema.md ("The order journal") to each step and records
-the row it leaves, or that it leaves none, or that it is refused; every
-case also states what it expects of the steps that matter, so the model and
-the case's author have to agree before anything is written. The rows a
-case leaves are what each backend must read back after appending them,
-each twice (tests/storage/conformance/transitions.rs), and what the model
-must produce (tests/order_lifecycle.rs).
+request, the exchange's reports of it (its answers, lookups, pushes,
+duplicates and late polls), and its refusal. The reference model below
+applies the rules of docs/storage-schema.md ("The order journal") to each
+step and records the row it leaves, or that it leaves none, or that it is
+refused; every case also states what it expects of the steps that matter,
+so the model and the case's author have to agree before anything is
+written. The rows a case leaves are what each backend must read back after
+appending them, each twice (tests/storage/conformance/transitions.rs), and
+what the model must produce (tests/order_lifecycle.rs).
 
 Run with ``python3 -I spikes/storage-contract/order_lifecycle_cases.py``
 from the repository root; it writes
@@ -518,6 +518,42 @@ def cases():
              "expect_refused": "a final order moves no more"},
         ],
         {"status": "FILLED", "executed_qty": "0.01000000"},
+    ))
+    # The exchange pushes each fill as it happens, one of them twice, and
+    # its answer comes after the last: neither the push that repeats nor the
+    # answer nor a lookup says more than the rows do.
+    out.append(run_case(
+        "a market sell whose fills are pushed before its answer counts each of them once",
+        subject(order_type="MARKET", side="SELL", client_order_id="qf-exit-1a2b3c4d-lmn2",
+                run_id="run-a"),
+        [
+            {"do": "request", "recorded_at_ms": 110_000, "expect_row": True},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_020,
+             "report": report("NEW", venue_order_id="9101", executed="0.00000000",
+                              quote="0.00000000", time=110_010),
+             "expect_row": True},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_021,
+             "report": report("PARTIALLY_FILLED", venue_order_id="9101",
+                              executed="0.00600000", quote="180.00600000", time=110_010),
+             "expect_row": True},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_022,
+             "report": report("PARTIALLY_FILLED", venue_order_id="9101",
+                              executed="0.00600000", quote="180.00600000", time=110_010),
+             "expect_row": False},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_023,
+             "report": report("FILLED", venue_order_id="9101", executed="0.01000000",
+                              quote="300.01000000", time=110_010),
+             "expect_row": True},
+            {"do": "report", "source": "answer", "recorded_at_ms": 110_030,
+             "report": report("FILLED", venue_order_id="9101", executed="0.01000000",
+                              quote="300.01000000", time=110_010),
+             "expect_row": False},
+            {"do": "report", "source": "query", "recorded_at_ms": 111_000,
+             "report": report("FILLED", venue_order_id="9101", executed="0.01000000",
+                              quote="300.01000000"),
+             "expect_row": False},
+        ],
+        {"status": "FILLED", "executed_qty": "0.01000000", "average_price": "30001"},
     ))
     return out
 

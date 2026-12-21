@@ -3,6 +3,7 @@
 //! store into another. A run that polls stops when its caller's
 //! [`Interrupts`] are asked.
 
+mod backoff;
 pub mod backtest;
 pub mod data_sync;
 mod interrupts;

@@ -1,12 +1,23 @@
 //! Polling live/dry-run trading engine: public surface and the run
 //! lifecycle. The work is split across private sibling modules — `runner`
-//! owns the poll loop, `execution` places orders, `record` writes what a
+//! owns the poll loop, `execution` places orders and `submit` sends each
+//! live one, `follow` follows a live run's account beside the loop and
+//! `account` is what the two tell each other, `record` writes what a
 //! filled order leaves in the journal until the store takes it, `orders`
 //! writes each order's lifecycle into the order journal, `state` owns
 //! run-state identity and resume checks. Only [`LiveTradeConfig`],
 //! [`LiveTradeEngine`], [`LiveTradeSummary`], and [`FillJournal`] and
 //! [`OrderJournal`], which `trade close` and the `monitor` commands that
 //! send orders write through too, leave this namespace.
+//!
+//! A live run polls for its bars, and is told of its orders. Where the
+//! exchange pushes an account's orders and balances
+//! ([`AccountConnector::stream_user_data`](crate::AccountConnector::stream_user_data)),
+//! the run follows them from before its first order: a fill reaches the
+//! order journal and the run's account log as the exchange reports it, not
+//! at the next poll. A stream that is lost is made up for by the run's own
+//! requests until it is back. A dry run, whose orders no exchange sees,
+//! follows none.
 //!
 //! The engine drives whatever [`Strategy`] its caller hands it
 //! ([`LiveTradeEngine::run_with_strategy`]), such as the one that answers
@@ -20,15 +31,19 @@
 //! [`Interrupts`] it was handed ([`LiveTradeEngine::with_interrupts`]), as
 //! `trade run` hands it the Ctrl-C and SIGTERM it hears.
 
+mod account;
 mod execution;
+mod follow;
 mod orders;
 mod record;
 mod runner;
 mod state;
+mod submit;
 
 pub use orders::OrderJournal;
 pub use record::FillJournal;
 
+use self::account::RunAccount;
 use crate::engine::{EngineError, Interrupts};
 use crate::{
     BotRunState, CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity,
@@ -109,8 +124,10 @@ impl<'a> LiveTradeEngine<'a> {
     /// first bar was decided enters nothing and records no bar. The wait
     /// for a store that cannot take what a filled order left ends on one
     /// asked while it waits, and the run then fails naming the order
-    /// ([`FillJournal::with_interrupts`]). Without them a run stops only
-    /// after `max_loops` polls, or on a failure.
+    /// ([`FillJournal::with_interrupts`]). A run waiting for its account's
+    /// stream to open, or for the fills of its last order once it ended,
+    /// waits no longer once asked. Without them a run stops only after
+    /// `max_loops` polls, or on a failure.
     pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
         self.interrupts = interrupts.clone();
         self
@@ -242,8 +259,10 @@ impl<'a> LiveTradeEngine<'a> {
     }
 
     /// The run from its first request on: the market's rules, read afresh
-    /// past any copy the connector keeps, then the loop. A failure here,
-    /// the rules' among them, is the run's.
+    /// past any copy the connector keeps, then the loop, with the account
+    /// followed beside it where the run is live and its exchange pushes
+    /// one's. A failure here, the rules' among them, is the run's, but for
+    /// the follower's, which are none.
     ///
     /// A run that holds nothing enters next, so its entry size is held to
     /// the rules before it asks for anything else: one they refuse fails
@@ -277,6 +296,12 @@ impl<'a> LiveTradeEngine<'a> {
         if !run_state.position.is_open() {
             execution::entry_size(&rules, cfg.quote_order_qty)?;
         }
-        self.run_inner(cfg, run_state, strategy, summary).await
+        let account = RunAccount::default();
+        let follower = self.follower(cfg, run_state, &rules, &account);
+        let run = self.run_inner(cfg, run_state, strategy, summary, &account);
+        match follower {
+            Some(follower) => follower.beside(run).await,
+            None => run.await,
+        }
     }
 }

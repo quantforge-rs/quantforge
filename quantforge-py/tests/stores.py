@@ -345,7 +345,8 @@ class Exchange:
     and, where it was made with an `account`, the signed requests a live
     run and the commands beside it send: `GET /api/v3/account`,
     `POST /api/v3/order` for a market order, `GET /api/v3/openOrders` and
-    `GET /api/v3/myTrades`. Nothing else.
+    `GET /api/v3/myTrades`. Nothing else: it has no WebSocket API, so a live
+    run that asks to follow its account there goes by its polls.
 
     It shows every kline it has, unless `shows` says how many of a market's
     oldest it shows: an exchange in whose time the rest have not closed yet.

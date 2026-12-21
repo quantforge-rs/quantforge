@@ -160,7 +160,7 @@ pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: N
         };
     }
 
-    let (kind, code, mut message) = match serde_json::from_str::<BinanceApiError>(&body) {
+    let (kind, code, message) = match serde_json::from_str::<BinanceApiError>(&body) {
         Ok(api_error) => (
             errors::classify(status, Some(api_error.code), &api_error.msg),
             Some(api_error.code),
@@ -173,31 +173,7 @@ pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: N
         ),
     };
     let pause_ms = retry_after_ms.map(|ms| i64::try_from(ms).unwrap_or(i64::MAX));
-    let shortest_ban_ms = now.steady_ms.saturating_add(DEFAULT_BAN_MS);
-    let limit = if status == StatusCode::TOO_MANY_REQUESTS {
-        pause_ms.map(|pause_ms| Limit::Hold {
-            until_ms: now.steady_ms.saturating_add(pause_ms),
-            scope: match code {
-                Some(-1015) => Scope::Orders,
-                _ => Scope::All,
-            },
-        })
-    } else if status.as_u16() == 418 {
-        let until_ms = match (pause_ms, banned_until(&message)) {
-            (Some(pause_ms), _) => now.steady_ms.saturating_add(pause_ms),
-            (None, Some(until_ms)) if now.synced => now.on_steady(until_ms),
-            (None, Some(until_ms)) => now.on_steady(until_ms).max(shortest_ban_ms),
-            (None, None) => shortest_ban_ms,
-        };
-        message = format!(
-            "binance has banned this ip until {}, and no request is sent to it before then: \
-             {message}",
-            ms_to_rfc3339(now.on_exchange(until_ms))
-        );
-        Some(Limit::Ban { until_ms })
-    } else {
-        None
-    };
+    let (limit, message) = announced_limit(status, code, message, pause_ms, now);
     Answer {
         limit,
         result: Err(Failure {
@@ -209,6 +185,45 @@ pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: N
     }
 }
 
+/// The pause or the ban that a refusal of `status` and `code` announces, and
+/// its message, which for a ban names the end. A 429 pauses for `pause_ms`,
+/// where it asks for one; a 418 bans for `pause_ms`, or else until the
+/// message says, or else for Binance's shortest ban, counted from `now`.
+pub(super) fn announced_limit(
+    status: StatusCode,
+    code: Option<i64>,
+    message: String,
+    pause_ms: Option<i64>,
+    now: Now,
+) -> (Option<Limit>, String) {
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let limit = pause_ms.map(|pause_ms| Limit::Hold {
+            until_ms: now.steady_ms.saturating_add(pause_ms),
+            scope: match code {
+                Some(-1015) => Scope::Orders,
+                _ => Scope::All,
+            },
+        });
+        return (limit, message);
+    }
+    if status.as_u16() != 418 {
+        return (None, message);
+    }
+    let shortest_ban_ms = now.steady_ms.saturating_add(DEFAULT_BAN_MS);
+    let until_ms = match (pause_ms, banned_until(&message)) {
+        (Some(pause_ms), _) => now.steady_ms.saturating_add(pause_ms),
+        (None, Some(until_ms)) if now.synced => now.on_steady(until_ms),
+        (None, Some(until_ms)) => now.on_steady(until_ms).max(shortest_ban_ms),
+        (None, None) => shortest_ban_ms,
+    };
+    let message = format!(
+        "binance has banned this ip until {}, and no request is sent to it before then: \
+         {message}",
+        ms_to_rfc3339(now.on_exchange(until_ms))
+    );
+    (Some(Limit::Ban { until_ms }), message)
+}
+
 /// The JSON of an error body that carries `data`, as the 400 and the 409
 /// answering a cancel-replace's halves do; `None` for any other body.
 pub(super) fn refusal_data(body: &str) -> Option<Value> {
@@ -217,12 +232,16 @@ pub(super) fn refusal_data(body: &str) -> Option<Value> {
         .filter(|value| value.get("data").is_some_and(Value::is_object))
 }
 
-/// `text` without the signature `query` carries or `api_key`: for an
-/// answer, such as a proxy's error page, that echoes the request it got.
-pub(super) fn scrub(mut text: String, query: &str, api_key: Option<&str>) -> String {
-    let signature = query
+/// The signature a REST request's `query` carries.
+pub(super) fn signature_of(query: &str) -> Option<&str> {
+    query
         .rsplit_once("signature=")
-        .map(|(_, signature)| signature);
+        .map(|(_, signature)| signature)
+}
+
+/// `text` without `signature` or `api_key`: for an answer, such as a
+/// proxy's error page, that echoes the request it got.
+pub(super) fn scrub(mut text: String, signature: Option<&str>, api_key: Option<&str>) -> String {
     for (secret, mark) in [(signature, "[signature]"), (api_key, "[api key]")] {
         if let Some(secret) = secret.filter(|secret| !secret.is_empty())
             && text.contains(secret)

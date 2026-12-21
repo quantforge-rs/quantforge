@@ -17,10 +17,10 @@ use crate::model::futures::{
     PolicyRevision, PolicyStamp, PositionKey, ProfileId, ProfileIdentity, ProfilePolicy,
 };
 use crate::model::{
-    BotRunState, Candle, ClosedTrade, ControlEvent, DurabilityReport, Environment, ExchangeOrder,
-    ExecutionMode, LegacyRun, MarketCoverage, MarketId, OrderIdentity, OrderTransition,
-    RunIdentity, SchemaMigration, SegmentHash, SegmentPlan, SegmentRefresh, StoreIdentity,
-    TimestampMs,
+    AccountEventKind, AccountRecord, BotRunState, Candle, ClosedTrade, ControlEvent,
+    DurabilityReport, Environment, ExchangeOrder, ExecutionMode, LegacyRun, MarketCoverage,
+    MarketId, OrderIdentity, OrderScope, OrderTransition, RunIdentity, SchemaMigration,
+    SegmentHash, SegmentPlan, SegmentRefresh, StoreIdentity, TimestampMs,
 };
 use crate::ports::{
     CandleQuery, CandleStore, ExecutionStore, PolicyStore, RunJournalStore, SegmentStore,
@@ -217,6 +217,23 @@ impl RunJournalStore for AnyStore {
         order: &OrderIdentity,
     ) -> Result<Vec<OrderTransition>, StorageError> {
         delegate!(self, store => store.list_order_transitions(order))
+    }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        delegate!(self, store => store.unsettled_orders(scope))
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        delegate!(self, store => store.append_account_event(record))
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        delegate!(self, store => store.list_account_events(run_id, kind, limit))
     }
 }
 

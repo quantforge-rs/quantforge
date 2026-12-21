@@ -243,9 +243,13 @@ fn scrub_takes_out_the_signature_and_the_api_key_and_nothing_else() {
     let query = "symbol=BTCUSDT&timestamp=1&signature=abcdef";
     let text = "GET /api/v3/order?symbol=BTCUSDT&timestamp=1&signature=abcdef key=apikeyvalue";
     assert_eq!(
-        scrub(text.to_string(), query, Some("apikeyvalue")),
+        scrub(text.to_string(), signature_of(query), Some("apikeyvalue")),
         "GET /api/v3/order?symbol=BTCUSDT&timestamp=1&signature=[signature] key=[api key]"
     );
-    assert_eq!(scrub(text.to_string(), "symbol=BTCUSDT", None), text);
-    assert_eq!(scrub(text.to_string(), "signature=", Some("")), text);
+    assert_eq!(signature_of("symbol=BTCUSDT"), None);
+    assert_eq!(scrub(text.to_string(), None, None), text);
+    assert_eq!(
+        scrub(text.to_string(), signature_of("signature="), Some("")),
+        text
+    );
 }

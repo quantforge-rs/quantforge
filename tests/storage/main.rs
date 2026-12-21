@@ -25,6 +25,10 @@
 //! - [`migration_transitions`]: the step that gives a store its order
 //!   journal, from a store the build before it wrote, with every row kept
 //!   and no row made up for an order an earlier build sent;
+//! - [`migration_account_events`]: the step that gives a store its account
+//!   log, from a store the build before it wrote, with every row kept, no
+//!   row made up for a run an earlier build drove, and the orders that
+//!   build left open still found;
 //! - [`docs`]: the documents held to the code and the fixtures;
 //! - [`boundary`]: nothing opens a store but the factory, and nothing asks
 //!   the factory but the CLI's context;
@@ -49,6 +53,7 @@ mod docs;
 mod faults;
 mod measure;
 mod migration;
+mod migration_account_events;
 mod migration_execution;
 mod migration_provenance;
 mod migration_transitions;

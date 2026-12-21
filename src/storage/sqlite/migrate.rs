@@ -39,7 +39,7 @@ struct Step {
 
 /// The chain, in order. Each step's DDL is the text the build that
 /// introduced it wrote, which never changes again.
-const STEPS: [Step; 12] = [
+const STEPS: [Step; 13] = [
     Step {
         to: 1,
         apply: step_1_candles,
@@ -87,6 +87,10 @@ const STEPS: [Step; 12] = [
     Step {
         to: 12,
         apply: step_12_order_transitions,
+    },
+    Step {
+        to: 13,
+        apply: step_13_account_events,
     },
 ];
 
@@ -272,6 +276,13 @@ fn step_11_provenance(transaction: &Transaction<'_>) -> Result<(), StorageError>
 /// kept one; its order events stay as they were.
 fn step_12_order_transitions(transaction: &Transaction<'_>) -> Result<(), StorageError> {
     batch(transaction, journal::transitions::SCHEMA_DDL)
+}
+
+/// Schema 13 (QUA-365): the account log, what the exchange told each live
+/// run of its fills and balances, and what fed it. No run an earlier build
+/// drove has a row, since no earlier build kept any.
+fn step_13_account_events(transaction: &Transaction<'_>) -> Result<(), StorageError> {
+    batch(transaction, journal::account_events::SCHEMA_DDL)
 }
 
 fn mark_every_window(transaction: &Transaction<'_>) -> Result<(), StorageError> {

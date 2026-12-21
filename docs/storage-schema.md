@@ -1,6 +1,6 @@
 # The storage schema
 
-**Schema 12.** Every QuantForge store holds the same tables under one schema
+**Schema 13.** Every QuantForge store holds the same tables under one schema
 version, on SQLite and on PostgreSQL. This page is the contract between
 them: the identities their rows carry, the record a store keeps
 about itself and the activation contract behind it, who owns which tables
@@ -11,7 +11,7 @@ hold every backend to the identities. [upgrading.md](upgrading.md) is the
 operator's side of the same contract.
 
 <!-- begin: schema version -->
-12
+13
 <!-- end: schema version -->
 
 ## Contents
@@ -24,6 +24,7 @@ operator's side of the same contract.
 - [Legacy runs](#legacy-runs)
 - [Writing the journal](#writing-the-journal)
 - [The order journal](#the-order-journal)
+- [The account log](#the-account-log)
 - [SQLite DDL](#sqlite-ddl)
 - [PostgreSQL DDL](#postgresql-ddl)
 - [Segments on PostgreSQL](#segments-on-postgresql)
@@ -189,6 +190,7 @@ story exist yet.
 | `signal_inbox`, `signal_deliveries`, `execution_operations`, `execution_intents`, `execution_orders`, `execution_fills`, `position_cycles`, `margin_reservations`, `execution_incidents`, `outbox_events`, and the store's own `position_leases`, `reservation_pools` and `store_control_events` | QUA-206 (ALG-738) | schema 10 |
 | `job_provenance` | QUA-352 (ALG-516) | schema 11 |
 | `order_transitions` | QUA-366 (ALG-690) | schema 12 |
+| `account_events` | QUA-365 (ALG-691) | schema 13 |
 | Notifications | ALG-749 | a later schema |
 <!-- end: table owners -->
 
@@ -246,6 +248,7 @@ untouched (`StorageError::SchemaUnsupported`).
 | 9 → 10 | QUA-206 | The execution store's tables: the signal inbox and its deliveries, the operations, the intents, orders, fills, position cycles, reservations and incidents, the event outbox, and the store's own leases, pool revisions and activation log. All start empty, and the store's record stays as it was: bound or not, and never activated by a step. |
 | 10 → 11 | QUA-352 | `job_provenance`: each job's provenance, the reproducibility ledger. No job an earlier build ran has one, since no earlier build recorded any. |
 | 11 → 12 | QUA-366 | `order_transitions`: the order journal, each order's lifecycle as its rows. No order an earlier build sent has any, since no earlier build kept one, and its `order_events` stay as they were. |
+| 12 → 13 | QUA-365 | `account_events`: the account log, what an exchange told each live run of its fills and balances, and what fed the run. No run an earlier build drove has a row, since no earlier build kept any. |
 
 ## The chain on PostgreSQL
 
@@ -274,6 +277,7 @@ committed, and the waiting process would apply the step again.
 | 9 → 10 | QUA-206 | The execution store's tables, as [below](#schema-10-on-postgresql). Every table a transfer copies is keyed by a number, so none needs a collation of its own. |
 | 10 → 11 | QUA-352 | `job_provenance`, as [below](#schema-11-on-postgresql), its job IDs collated `"C"` from the start. |
 | 11 → 12 | QUA-366 | `order_transitions`, as [below](#schema-12-on-postgresql). A transfer reads it by its sequence number, so it needs no collation of its own. |
+| 12 → 13 | QUA-365 | `account_events`, as [below](#schema-13-on-postgresql), read by a transfer by its sequence number too. |
 
 Refused untouched, before anything is created:
 
@@ -354,8 +358,9 @@ resume checks on both.
   they held, text and JSON.
 - **Raw, not semantic.** The order events and closed trades record what
   they are given: the same order event twice is two rows, and nothing here
-  deduplicates signals. The [order journal](#the-order-journal) beside
-  them is the one exception, each of its rows kept once by its key; the
+  deduplicates signals. The [order journal](#the-order-journal) and the
+  [account log](#the-account-log) beside them are the exceptions, each of
+  their rows kept once by its key; the
   [execution store](#keeping-the-execution-store)'s signal inbox, intents
   and ledger deduplicate in transactions and tables of their own.
 - **Closed trades keep their Spot meaning.** A `closed_trades` row is a
@@ -385,8 +390,9 @@ the `journal.order_lifecycles` and `journal.transition*` scenarios).
 - **A row before the request.** An order is recorded `PENDING_NEW`, with
   nothing executed, before its request goes out; where the store cannot
   take that row, the order is not sent. The exchange's answer, a lookup of
-  the order, or a dry run's simulated fill moves it from there, each row
-  saying which (`source`: `request`, `answer`, `query` or `simulation`).
+  the order, a report the exchange pushed on the account's stream, or a dry
+  run's simulated fill moves it from there, each row saying which
+  (`source`: `request`, `answer`, `query`, `stream` or `simulation`).
 - **Its identity, whole.** A row names the exchange, the environment of
   the store that recorded it and the account the order was sent from
   (both as `bot_runs` spells them, and empty where there is none), the run
@@ -424,9 +430,74 @@ the `journal.order_lifecycles` and `journal.transition*` scenarios).
   exchange takes a client ID again once its order is final, so the rows of
   one order are those with its exchange order ID, after the `PENDING_NEW`
   its first answer moved it from.
+- **What is left open.** `RunJournalStore::unsettled_orders` answers the
+  orders of one market and account (`OrderScope`) whose end the journal
+  does not hold, each as its last row: every order the exchange gave an ID
+  that none of its rows has final, and every request nothing has answered,
+  which no row of its client ID follows. Two writers may append an order's
+  rows out of the order of its life, so an order with an end anywhere among
+  its rows has ended, whichever row came last. A live run asks the exchange
+  for these, and for no other, as its [stream](#the-account-log) comes up
+  and at each poll while it has none.
 
-The order events stay beside it as they were: the raw answers of a run's
-orders, duplicates kept.
+The order events stay beside it as they were, raw and with duplicates
+kept: what the exchange answered to a run's orders or, where the stream
+settled one first, the report it pushed.
+
+## The account log
+
+`account_events` (schema 13, ALG-691) holds what an exchange told a live
+run of its account while the run went on: the fills on its market, the
+balances of the two assets it trades, and what fed it, which is the
+exchange's stream or, while that is down, the run's own polls. A dry run
+has no rows, nor has a run on an exchange that pushes nothing. Each row is
+one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
+
+```json
+{"Fill":{"source":"Stream","trade":{"symbol":"BTCUSDT","trade_id":"28457","order_id":"99","side":"Buy","price":"9990.00000000","qty":"0.01000000","quote_qty":"99.90000000","commission":"0.00001000","commission_asset":"BTC","time_ms":1767225600123}}}
+{"Balances":{"source":"Query","balances":[{"asset":"USDT","free":"900.10000000","locked":"0.00000000"}]}}
+{"Feed":{"Live":{"connection":2,"subscription":"0","orders":1,"fills":3,"complete":true}}}
+{"Feed":{"Polling":{"reason":"the exchange closed the connection","kind":null,"code":null}}}
+{"Feed":"Ended"}
+```
+
+- **The JSON is the row.** `event_json` is what a read answers, exactly:
+  amounts are decimal text with their scale, and a row whose JSON does not
+  read back as it is written is refused, never rounded. `kind` (`fill`,
+  `balances` or `feed`) is the copy a read selects by, `venue_time_ms` when
+  the exchange says it happened, and empty for a row that is the run's own,
+  and `recorded_at_ms` when the run recorded it.
+- **Each fill once.** A fill's `event_key` is
+  `fill|<symbol>|<order id>|<trade id>`, in the exchange's own IDs, so a
+  fill the stream pushed, pushed again, or that was read back from the
+  account's trades after an outage leaves one row, whichever came first,
+  and its `source` says which: `Stream` or `Query`. Every fill of the
+  account's on the market is one, an operator's order's among them. Any
+  other row's key ends in an ID of its own.
+- **Balances as they stand.** A row holds what the account had free and
+  locked of the run's base and quote assets after a change, not the change,
+  so the newest row is all the run knew last. A change of another asset's
+  balance is not recorded.
+- **What fed the run.** `Live` says a connection was up and what it missed
+  made up for: which of the run's connections it was, how many orders had
+  moved meanwhile, how many fills were read back, and whether those reads
+  reached back to what the log held, which `complete` denies where the
+  account had made more trades than one read lists. `Polling` says the
+  stream was lost, or never opened, and why, with the exchange error's kind
+  and code where one said so. `Ended` is the run's end; a run that was
+  killed has none.
+- **No credential.** The adapter takes the API key and the signature out of
+  an error before anything reads it, so a `reason` never holds one, though
+  the exchange's answer may.
+- **Written beside the run, never before its position.** The fills of an
+  order the run sent are recorded once the run has recorded what the order
+  left, or has failed to. A row the store does not take costs the run
+  nothing: it is read back from the exchange once the next connection is up
+  ([storage-durability.md](storage-durability.md#retrying)).
+
+`monitor status` shows the newest `Feed` and `Balances` of the run it
+reports. The scenarios `journal.account_*` hold both backends to one answer
+([storage-conformance.md](storage-conformance.md#the-run-journal)).
 
 ## SQLite DDL
 
@@ -898,6 +969,19 @@ CREATE TABLE order_transitions (
 );
 CREATE INDEX idx_order_transitions_order
   ON order_transitions(exchange, symbol, client_order_id, seq);
+
+CREATE TABLE account_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL,
+  event_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  event_json TEXT NOT NULL,
+  venue_time_ms INTEGER,
+  recorded_at_ms INTEGER NOT NULL,
+  UNIQUE (run_id, event_key)
+);
+CREATE INDEX idx_account_events_run
+  ON account_events(run_id, kind, seq DESC);
 ```
 <!-- end: sqlite schema -->
 
@@ -1465,6 +1549,27 @@ CREATE INDEX idx_order_transitions_order
   ON order_transitions(exchange, symbol, client_order_id, seq);
 ```
 <!-- end: postgres step 12 -->
+
+### Schema 13 on PostgreSQL
+
+The step after schema 12, `SCHEMA_13`, held to this text the same way:
+
+<!-- begin: postgres step 13 -->
+```sql
+CREATE TABLE account_events (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  event_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  event_json TEXT NOT NULL,
+  venue_time_ms BIGINT,
+  recorded_at_ms BIGINT NOT NULL,
+  UNIQUE (run_id, event_key)
+);
+CREATE INDEX idx_account_events_run
+  ON account_events(run_id, kind, seq DESC);
+```
+<!-- end: postgres step 13 -->
 
 ## Segments on PostgreSQL
 

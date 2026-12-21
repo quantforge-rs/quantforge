@@ -2,8 +2,9 @@
 //! venues, product families and product lines, the candle grid and its
 //! validation, the columnar candle batch, the candle segments a store packs,
 //! exchange orders, the exchange-agnostic requests that produce them and
-//! the client IDs a Spot order is sent and looked up by, bot-run state, and
-//! the timestamp and decimal helpers they are built from, including the
+//! the client IDs a Spot order is sent and looked up by, bot-run state, what
+//! an exchange pushes of an account and a run keeps of it, and the
+//! timestamp and decimal helpers they are built from, including the
 //! decimal ↔ float64 conversions. Execution identity,
 //! units and refusals are shared too; the futures contract of ADR 0002
 //! lives in [`futures`], and the records an execution store keeps of it,
@@ -35,6 +36,7 @@ pub mod store;
 pub mod timestamp;
 pub mod transfer;
 pub mod units;
+pub mod user_data;
 
 use thiserror::Error;
 
@@ -55,8 +57,8 @@ pub use job::{
 pub use market::{Category, ExchangeId, MarketId, Symbol, Venue};
 pub use money::{Asset, Money};
 pub use order::lifecycle::{
-    AVERAGE_PRICE_PLACES, OrderIdentity, OrderLifecycle, OrderRejection, OrderReport, OrderSubject,
-    OrderTransition, TransitionSource,
+    AVERAGE_PRICE_PLACES, OrderIdentity, OrderLifecycle, OrderRejection, OrderReport, OrderScope,
+    OrderSubject, OrderTransition, TransitionSource,
 };
 pub use order::{AccountTrade, ExchangeOrder, Fill, OrderStatus, Side, TimeInForce};
 pub use provenance::{InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord};
@@ -83,6 +85,9 @@ pub use transfer::{
     TransferValue,
 };
 pub use units::{BaseQty, Contracts, FaceValue, Leverage, PositionSide, Price, Quantity};
+pub use user_data::{
+    AccountEvent, AccountEventKind, AccountFeed, AccountRecord, OrderUpdate, UserDataEvent,
+};
 
 /// The names a message offers its reader, in the order given: `a, b, c`.
 fn listed<'a>(names: impl IntoIterator<Item = &'a str>) -> String {

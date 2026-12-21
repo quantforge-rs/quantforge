@@ -6,9 +6,11 @@ A reference model of the candle, journal and segment ports, taken from the
 documents (docs/storage-conformance.md, docs/segment-spec.md,
 docs/storage-schema.md), runs every scenario and records what each step
 must return. The order journal's rows are those of every case of
-order_lifecycle_cases.py, the lifecycle's own oracle, keys and all. The segment packer is the one docs/segment-spec.md prints; it
-is checked against every case of tests/fixtures/segment_cases.json before
-anything is written.
+order_lifecycle_cases.py, the lifecycle's own oracle, keys and all, and the
+account log's hold the JSON that docs/storage-schema.md gives each event.
+The segment packer is the one docs/segment-spec.md prints; it is checked
+against every case of tests/fixtures/segment_cases.json before anything is
+written.
 
 Run with ``python3 -I spikes/storage-contract/conformance_cases.py`` from
 the repository root; it writes tests/fixtures/storage_conformance_cases.json.
@@ -24,8 +26,11 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from order_lifecycle_cases import TERMINAL as ORDER_ENDS  # noqa: E402
+from order_lifecycle_cases import Lifecycle  # noqa: E402
 from order_lifecycle_cases import cases as lifecycle_cases  # noqa: E402
 from order_lifecycle_cases import key as transition_key  # noqa: E402
+from order_lifecycle_cases import resumptions as lifecycle_resumptions  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "tests" / "fixtures" / "storage_conformance_cases.json"
@@ -39,7 +44,7 @@ T = 1_792_454_400_000
 # 29 decimal places: more than a Decimal holds.
 INEXACT = "1.00000000000000000000000000001"
 # The schema every backend creates; a new store logs one step to it from 0.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 WINDOW_BARS = 1440
 STEP_MS = {
     "1s": 1_000,
@@ -254,6 +259,8 @@ class Model:
         self.edits = {}  # (run_id, trade name) -> columns written behind the store's back
         self.transitions = []  # (name, row) of the order journal, in append order
         self.transition_edits = {}  # name -> columns written behind the store's back
+        self.account_log = []  # names of the account log's rows, in append order
+        self.account_edits = {}  # name -> columns written behind the store's back
         self.environment = None  # the store's binding
         self.activation = "inactive"  # the store's authority to execute
         self.epoch = 0  # one more with each activation
@@ -758,6 +765,48 @@ class Model:
                     return names, refusal(row[column])
         return names, None
 
+    def unsettled(self, scope):
+        """The orders of `scope` whose end no row holds, each as its last
+        row, in the order those were appended: the orders the exchange gave
+        an ID, and the requests no row of their client ID follows."""
+        held = [(at, name, row) for at, (name, row) in enumerate(self.transitions)
+                if order_scope(row["subject"]) == scope]
+        placed, last = {}, {}
+        for at, name, row in held:
+            client = row["subject"]["client_order_id"]
+            last[client] = (at, name, row)
+            if row["venue_order_id"] is not None:
+                placed.setdefault((client, row["venue_order_id"]), []).append((at, name, row))
+        unsettled = [rows[-1] for rows in placed.values()
+                     if not any(row["to"] in ORDER_ENDS for _, _, row in rows)]
+        unsettled += [(at, name, row) for at, name, row in last.values()
+                      if row["venue_order_id"] is None and row["to"] not in ORDER_ENDS]
+        return [name for _, name, _ in sorted(unsettled, key=lambda found: found[0])]
+
+    # The account log.
+
+    def append_account_event(self, name):
+        """Appends a row unless its run has one with its key: whether it was
+        appended."""
+        row = ACCOUNT_LOG[name]
+        if any((ACCOUNT_LOG[held]["run_id"], ACCOUNT_LOG[held]["key"])
+               == (row["run_id"], row["key"]) for held in self.account_log):
+            return False
+        self.account_log.append(name)
+        return True
+
+    def listed_account_events(self, run_id, kind, limit):
+        """The last `limit` rows of `kind` in a run's log, the newest first,
+        and the refusal of reading them."""
+        rows = [(name, {**ACCOUNT_LOG[name], **self.account_edits.get(name, {})})
+                for name in reversed(self.account_log)]
+        listed = [(name, row) for name, row in rows
+                  if row["run_id"] == run_id and row["kind"] == kind][:limit]
+        for name, row in listed:
+            if row["event"] != ACCOUNT_LOG[name]["event"] or row["kind"] != ACCOUNT_LOG[name]["kind"]:
+                return None, refusal(row["key"])
+        return [name for name, _ in listed], None
+
 
 # --- Scenarios ---------------------------------------------------------------
 
@@ -986,6 +1035,18 @@ class Scenario:
         expect, refused = self.model.listed_transitions(order)
         answer = {"refused": refused} if refused else {"expect": expect}
         self.step("list_transitions", order=order, **answer)
+
+    def unsettled_orders(self, scope):
+        self.step("unsettled_orders", scope=scope, expect=self.model.unsettled(scope))
+
+    def append_account_event(self, name):
+        expect = self.model.append_account_event(name)
+        self.step("append_account_event", event=name, expect=expect)
+
+    def list_account_events(self, run_id, kind, limit=10):
+        expect, refused = self.model.listed_account_events(run_id, kind, limit)
+        answer = {"refused": refused} if refused else {"expect": expect}
+        self.step("list_account_events", run_id=run_id, kind=kind, limit=limit, **answer)
 
     def store_record(self):
         expect = {
@@ -1268,6 +1329,12 @@ def order_identity(subject):
             for field in ("exchange", "environment", "account", "symbol", "client_order_id")}
 
 
+def order_scope(subject):
+    """What the orders of one market that one account placed share: an
+    order's identity but for its client order ID."""
+    return {field: subject[field] for field in ("exchange", "environment", "account", "symbol")}
+
+
 def moved(row, **subject):
     """`row` as the same order under another identity would leave it, its
     key derived again."""
@@ -1294,6 +1361,95 @@ TRANSITIONS.update({
     "elsewhere.venue_account": moved(FIRST, account={"kind": "venue", "id": "71002233"}),
     "elsewhere.nowhere": moved(FIRST, environment=None, account=None),
 })
+# A client ID the exchange took three times: an order refused, one filled,
+# and a request nothing has answered.
+TRANSITIONS.update({
+    f"reused.{index}": row
+    for index, row in enumerate(lifecycle_resumptions()[1]["rows"], 1)
+})
+# The first case's client ID sent again while that order rests, and refused
+# for it.
+AGAIN, AGAIN_REQUEST = Lifecycle.requested(FIRST["subject"], 200_000)
+TRANSITIONS["again.1"] = AGAIN_REQUEST
+TRANSITIONS["again.2"] = AGAIN.rejected(
+    {"kind": "rejected", "code": -2010, "reason": "Duplicate order sent."}, 200_010)
+
+
+# --- The account log's rows --------------------------------------------------
+
+
+def stored(event):
+    """An event as the log's column holds it: compact JSON, its members in
+    the order docs/storage-schema.md gives them."""
+    return json.dumps(event, separators=(",", ":"), ensure_ascii=False)
+
+
+def filled(run_id, source, trade_id, order_id, qty, quote_qty, recorded_at_ms,
+           commission="0.00000000", commission_asset="BTC", price="30000.43"):
+    """One trade of the account: its key is its market and the exchange's
+    IDs for its order and itself, whichever report brought it."""
+    return {
+        "run_id": run_id,
+        "key": f"fill|BTCUSDT|{order_id}|{trade_id}",
+        "kind": "fill",
+        "event": stored({"Fill": {"source": source, "trade": {
+            "symbol": "BTCUSDT", "trade_id": trade_id, "order_id": order_id, "side": "Buy",
+            "price": price, "qty": qty, "quote_qty": quote_qty, "commission": commission,
+            "commission_asset": commission_asset, "time_ms": T + 100}}}),
+        "venue_time_ms": T + 100,
+        "recorded_at_ms": recorded_at_ms,
+    }
+
+
+def balances(run_id, name, source, held, venue_time_ms, recorded_at_ms):
+    return {
+        "run_id": run_id,
+        "key": f"balances|{name}",
+        "kind": "balances",
+        "event": stored({"Balances": {"source": source, "balances": [
+            {"asset": asset, "free": free, "locked": locked} for asset, free, locked in held]}}),
+        "venue_time_ms": venue_time_ms,
+        "recorded_at_ms": recorded_at_ms,
+    }
+
+
+def feed(run_id, name, state, recorded_at_ms):
+    return {"run_id": run_id, "key": f"feed|{name}", "kind": "feed",
+            "event": stored({"Feed": state}), "venue_time_ms": None,
+            "recorded_at_ms": recorded_at_ms}
+
+
+PUSHED = filled("run-1", "Stream", "28457", "4242", "0.00400000", "120.00172000", T + 150,
+                commission="0.00000400")
+ACCOUNT_LOG = {
+    "live": feed("run-1", "a1", {"Live": {
+        "connection": 1, "subscription": "0", "orders": 0, "fills": 0, "complete": True}}, T),
+    "pushed": PUSHED,
+    # The same fill, read back from the account's trades after an outage.
+    "read": filled("run-1", "Query", "28457", "4242", "0.00400000", "120.00172000", T + 9_000,
+                   commission="0.00000400"),
+    # A trade of zero cost, paid in an asset that is not ASCII, and one whose
+    # exchange named no asset.
+    "second": filled("run-1", "Stream", "28458", "4242", "0.0030", "90.00345000", T + 160,
+                     commission_asset="BTCÜ"),
+    "unnamed": filled("run-1", "Query", "28459", "4243", "1", "30000.43", T + 170,
+                      commission="1.10", commission_asset=None),
+    "other": filled("run-2", "Stream", "28457", "4242", "0.00400000", "120.00172000", T + 150,
+                    commission="0.00000400"),
+    "opening": balances("run-1", "b1", "Query",
+                        [("BTC", "0.00000000", "0.00000000"),
+                         ("USDT", "900.10000000", "0.00000000")], None, T + 10),
+    "after": balances("run-1", "b2", "Stream",
+                      [("BTC", "0.00399600", "0"), ("USDT", "780.09828000", "10.50")],
+                      T + 100, T + 155),
+    "refused": feed("run-1", "a2", {"Polling": {
+        "reason": "exchange request failed: signature: status 401, code -1022: Signature for "
+                  "this request is not valid.",
+        "kind": "signature", "code": -1022}}, T + 5_000),
+    "closed": feed("run-1", "a3", {"Polling": {
+        "reason": "the exchange closed the connection", "kind": None, "code": None}}, T + 6_000),
+    "ended": feed("run-1", "a4", "Ended", T + 60_000),
+}
 
 # --- The candle scenarios ----------------------------------------------------
 
@@ -1881,6 +2037,150 @@ def transition_scenarios():
     )
     for column in ["executed_qty", "cumulative_quote_qty", "average_price", "venue_order_id"]:
         s.value_types("order_transitions", column, ["text"])
+    out.append(s)
+    return out + unsettled_scenarios() + account_log_scenarios()
+
+
+def unsettled_scenarios():
+    out = []
+    scope = order_scope(FIRST["subject"])
+
+    s = Scenario(
+        "journal.unsettled_orders",
+        "each order whose end the journal does not hold is answered as its last row, and none once a row ends it",
+    )
+    s.unsettled_orders(scope)
+    # A limit buy that rests, fills in part twice and is cancelled, with
+    # another placed beside it, and a request nothing answers.
+    for name in ["c1.1", "c12.1", "c1.2", "c12.2", "c1.3", "c9.1", "c1.4", "c1.5", "c12.3"]:
+        s.append_transition(name)
+        s.unsettled_orders(scope)
+    for number, case in enumerate(LIFECYCLE, 1):
+        for index in range(1, len(case["rows"]) + 1):
+            s.append_transition(f"c{number}.{index}")
+    s.unsettled_orders(scope)
+    out.append(s)
+
+    s = Scenario(
+        "journal.unsettled_out_of_order",
+        "an order with an end anywhere among its rows has ended, whichever row came last",
+    )
+    for name in ["c1.1", "c1.2", "c1.5", "c1.3", "c1.4"]:
+        s.append_transition(name)
+        s.unsettled_orders(scope)
+    out.append(s)
+
+    s = Scenario(
+        "journal.unsettled_client_id_reused",
+        "of several orders under one client ID, each is answered for itself, and a request until a row follows it",
+    )
+    for name in [*(f"reused.{index}" for index in range(1, 6)),
+                 "c1.1", "c1.2", "again.1", "again.2", "c1.5"]:
+        s.append_transition(name)
+        s.unsettled_orders(scope)
+    out.append(s)
+
+    s = Scenario(
+        "journal.unsettled_apart",
+        "an order of another symbol, exchange, environment or account is never answered among a market's own",
+    )
+    names = ["c1.1", "elsewhere.symbol", "elsewhere.exchange", "elsewhere.environment",
+             "elsewhere.account", "elsewhere.venue_account", "elsewhere.nowhere", "c1.2"]
+    for name in names:
+        s.append_transition(name)
+    for name in names[:-1]:
+        s.unsettled_orders(order_scope(TRANSITIONS[name]["subject"]))
+    s.unsettled_orders({**scope, "symbol": "BTCUSDC"})
+    out.append(s)
+    return out
+
+
+def account_log_scenarios():
+    out = []
+
+    s = Scenario(
+        "journal.account_log",
+        "what a run was told of its fills and balances, and what fed it, reads back a kind at a time, the newest first, every amount as its text",
+    )
+    for kind in ["fill", "balances", "feed"]:
+        s.list_account_events("run-1", kind)
+    for name in ["live", "opening", "pushed", "after", "second", "unnamed", "refused", "closed",
+                 "other", "ended"]:
+        s.append_account_event(name)
+    for run_id in ["run-1", "run-2", "run-3"]:
+        for kind in ["fill", "balances", "feed"]:
+            s.list_account_events(run_id, kind)
+    for limit in [0, 1, 2, 3]:
+        s.list_account_events("run-1", "fill", limit)
+    s.list_account_events("run-1", "feed", 1)
+    out.append(s)
+
+    s = Scenario(
+        "journal.account_event_once",
+        "a fill pushed twice, or read back after it was pushed, is held once in its run, as it first came, and the append says so",
+    )
+    for name in ["pushed", "pushed", "read", "other", "other", "second", "read"]:
+        s.append_account_event(name)
+    s.list_account_events("run-1", "fill")
+    s.list_account_events("run-2", "fill")
+    s.raw_select("SELECT CAST(COUNT(*) AS TEXT) FROM account_events", [["3"]])
+    out.append(s)
+
+    s = Scenario(
+        "journal.account_log_reopened",
+        "a store opened again on the same database reads a run's account log as it was appended, and holds each row once",
+    )
+    for name in ["live", "pushed", "opening"]:
+        s.append_account_event(name)
+    s.reopen()
+    for name in ["read", "live", "second"]:
+        s.append_account_event(name)
+    for kind in ["fill", "balances", "feed"]:
+        s.list_account_events("run-1", kind)
+    out.append(s)
+
+    s = Scenario(
+        "journal.account_event_foreign_text_refused",
+        "an event whose stored text is not the one its values are written as is refused when read, never rounded, and so is one stored as another kind",
+    )
+    for name in ["pushed", "opening", "after", "live"]:
+        s.append_account_event(name)
+    # Written behind the store's back: 29 decimal places, then a number in
+    # an amount's place, then an event moved to another kind.
+    for name, text in [
+        ("pushed", ACCOUNT_LOG["pushed"]["event"].replace('"30000.43"', f'"{INEXACT}"')),
+        ("after", ACCOUNT_LOG["after"]["event"].replace('"10.50"', "10.50")),
+    ]:
+        assert text != ACCOUNT_LOG[name]["event"]
+        s.raw_execute(f"UPDATE account_events SET event_json = '{text}' "
+                      f"WHERE event_key = '{ACCOUNT_LOG[name]['key']}'")
+        s.model.account_edits[name] = {"event": text}
+        s.list_account_events("run-1", ACCOUNT_LOG[name]["kind"])
+    s.raw_execute(f"UPDATE account_events SET kind = 'balances' "
+                  f"WHERE event_key = '{ACCOUNT_LOG['live']['key']}'")
+    s.model.account_edits["live"] = {"kind": "balances"}
+    s.list_account_events("run-1", "feed")
+    s.raw_execute("DELETE FROM account_events WHERE event_key = "
+                  f"'{ACCOUNT_LOG['after']['key']}'")
+    s.model.account_log.remove("after")
+    s.list_account_events("run-1", "balances", 1)
+    s.list_account_events("run-1", "balances")
+    out.append(s)
+
+    s = Scenario(
+        "journal.account_event_wire_forms",
+        "the account log's columns hold the kind, the key that tells a row apart in its run and the event as its JSON, and no time where the exchange gave none",
+    )
+    for name in ["pushed", "refused"]:
+        s.append_account_event(name)
+    s.raw_select(
+        "SELECT run_id, event_key, kind, event_json, CAST(venue_time_ms AS TEXT), "
+        "CAST(recorded_at_ms AS TEXT) FROM account_events ORDER BY seq",
+        [[row["run_id"], row["key"], row["kind"], row["event"],
+          None if row["venue_time_ms"] is None else str(row["venue_time_ms"]),
+          str(row["recorded_at_ms"])]
+         for row in (ACCOUNT_LOG["pushed"], ACCOUNT_LOG["refused"])],
+    )
     out.append(s)
     return out
 
@@ -3053,6 +3353,7 @@ def main() -> int:
     cases["orders"] = {key: strip(value) for key, value in ORDERS.items()}
     cases["trades"] = {key: strip(value) for key, value in TRADES.items()}
     cases["transitions"] = TRANSITIONS
+    cases["account_log"] = ACCOUNT_LOG
     cases["candles"] = [s.out() for s in candle_scenarios()]
     cases["journal"] = [s.out() for s in journal_scenarios()]
     cases["segments"] = [s.out() for s in segment_scenarios()]

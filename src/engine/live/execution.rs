@@ -5,12 +5,13 @@
 //!
 //! An order's client ID comes from the run, what the order is, and the bar
 //! the run decided on ([`SpotClientOrderId`]), so the same decision asks
-//! for the same order. A request that ends with no answer is looked up by
-//! that ID for as long as an order may take to reach the books, and never
-//! sent again ([`submit_once`]); one still not found fails the run, which
-//! names it. An entry whose answer carried no fills reads them from the
-//! account's trades; where they never add up to what it executed, it
-//! records the gross quantity and stops the run.
+//! for the same order. It is sent once ([`submit::send`]), and settled by
+//! its answer, by the stream's report of it, or, where its request ended
+//! with no answer, by a lookup of that ID for as long as an order may take
+//! to reach the books; one still not found fails the run, which names it.
+//! An entry reported without its fills reads them from the account's
+//! trades; where they never add up to what it executed, it records the
+//! gross quantity and stops the run.
 //!
 //! Every order, a dry run's simulated one too, is recorded in the order
 //! journal before it is sent ([`OrderJournal::request`]), and nothing is
@@ -18,18 +19,18 @@
 //! left in the run's journal, and a refusal is recorded with the
 //! exchange's reason.
 
+use super::account::RunAccount;
 use super::orders::{OrderJournal, run_order};
 use super::record::{FillJournal, together};
+use super::submit::{self, Sent, with_fills};
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
-    AccountConnector, BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, Fill, Lookup,
-    MarketOrderRequest, OrderStatus, PositionState, RunStatus, Side, SpotClientOrderId,
-    SpotOrderLeg, SymbolRules, TargetPosition, TransitionSource, VenueOrderId, now_utc_ms,
-    submit_once_reported,
+    BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, MarketOrderRequest,
+    OrderStatus, PositionState, RunStatus, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg,
+    SymbolRules, TargetPosition, TransitionSource, VenueOrderId, now_utc_ms,
 };
 use rust_decimal::Decimal;
-use std::time::Duration;
 use tracing::{info, warn};
 
 impl<'a> LiveTradeEngine<'a> {
@@ -40,6 +41,7 @@ impl<'a> LiveTradeEngine<'a> {
         target: TargetPosition,
         reference_bar: &Candle,
         summary: &mut LiveTradeSummary,
+        account: &RunAccount,
     ) -> Result<(), EngineError> {
         // The rules as they stand for this order: the connector keeps them
         // a while and reads them again once they are old, so a long run
@@ -72,7 +74,9 @@ impl<'a> LiveTradeEngine<'a> {
 
         let orders = OrderJournal::new(self.journal_store).with_interrupts(&self.interrupts);
         let run_id = run_state.run_id.clone();
-        let (order, source, mut lifecycle) = match cfg.execution_mode {
+        // The watch is held until the end: what the run records of the order
+        // goes before what the account log takes of it.
+        let (order, source, mut lifecycle, _watch) = match cfg.execution_mode {
             ExecutionMode::DryRun => {
                 let order = synthetic_market_order(
                     rules,
@@ -85,91 +89,44 @@ impl<'a> LiveTradeEngine<'a> {
                 let lifecycle = orders
                     .request(run_order(cfg, &run_id, order.side, id.as_str()))
                     .await?;
-                (order, TransitionSource::Simulation, lifecycle)
+                (order, TransitionSource::Simulation, lifecycle, None)
             }
             ExecutionMode::Live => {
                 let venue = self.signed.ok_or_else(|| {
                     EngineError::InvalidConfig("live mode requires a trading venue".to_string())
                 })?;
-                match target {
-                    TargetPosition::LongAllIn => {
-                        let id = client_order_id(SpotOrderLeg::Entry, run_state, reference_bar);
-                        let request = MarketOrderRequest {
-                            symbol: cfg.market.symbol.clone(),
-                            side: Side::Buy,
-                            quantity: None,
-                            quote_order_qty: Some(quote_order_qty),
-                            new_client_order_id: Some(id.to_string()),
-                        };
-                        let mut lifecycle = orders
-                            .request(run_order(cfg, &run_id, Side::Buy, id.as_str()))
-                            .await?;
-                        let (order, source) = match submit_once_reported(
-                            venue.trading,
-                            &cfg.market.symbol,
-                            id.as_str(),
-                            Lookup::PROPAGATION.until_final(),
-                            venue.trading.submit_market_order(&request),
-                        )
-                        .await
-                        {
-                            Ok(answered) => answered,
-                            Err(error) => return Err(orders.refused(&mut lifecycle, error).await),
-                        };
-                        (with_fills(venue.account, order).await, source, lifecycle)
-                    }
+                let (leg, side) = match target {
+                    TargetPosition::LongAllIn => (SpotOrderLeg::Entry, Side::Buy),
+                    TargetPosition::Flat => (SpotOrderLeg::Exit, Side::Sell),
+                };
+                let quantity = match target {
+                    TargetPosition::LongAllIn => None,
                     TargetPosition::Flat => {
-                        // A position too small to sell under the rules as
-                        // they stand, a minimum risen since its entry among
-                        // them, is dust: written off as the remnant of an
-                        // exit is, so that the run does not wedge on it.
-                        if rules.is_dust(run_state.position.qty) {
-                            warn!(
-                                written_off_qty = %run_state.position.qty,
-                                "position is below the tradeable minimum, so no sell is sent; \
-                                 writing it off so the run does not wedge on unsellable dust"
-                            );
-                            run_state.position = PositionState::flat();
-                            return Ok(());
-                        }
-                        let balances = venue.account.account_balances().await?;
-                        let free_base_qty = balances
-                            .into_iter()
-                            .find(|balance| balance.asset.eq_ignore_ascii_case(&rules.base_asset))
-                            .map(|balance| balance.free)
-                            .unwrap_or(Decimal::ZERO);
-
-                        let held = free_base_qty.min(run_state.position.qty);
-                        let Some(requested_qty) = exit_size(rules, held, run_state.position.qty)?
-                        else {
-                            return Ok(());
-                        };
-
-                        let id = client_order_id(SpotOrderLeg::Exit, run_state, reference_bar);
-                        let request = MarketOrderRequest {
-                            symbol: cfg.market.symbol.clone(),
-                            side: Side::Sell,
-                            quantity: Some(requested_qty),
-                            quote_order_qty: None,
-                            new_client_order_id: Some(id.to_string()),
-                        };
-                        let mut lifecycle = orders
-                            .request(run_order(cfg, &run_id, Side::Sell, id.as_str()))
-                            .await?;
-                        match submit_once_reported(
-                            venue.trading,
-                            &cfg.market.symbol,
-                            id.as_str(),
-                            Lookup::PROPAGATION.until_final(),
-                            venue.trading.submit_market_order(&request),
-                        )
-                        .await
-                        {
-                            Ok((order, source)) => (order, source, lifecycle),
-                            Err(error) => return Err(orders.refused(&mut lifecycle, error).await),
+                        match exit_quantity(venue, account, rules, run_state).await? {
+                            Some(quantity) => Some(quantity),
+                            None => return Ok(()),
                         }
                     }
+                };
+                let id = client_order_id(leg, run_state, reference_bar);
+                let request = MarketOrderRequest {
+                    symbol: cfg.market.symbol.clone(),
+                    side,
+                    quantity,
+                    quote_order_qty: quantity.is_none().then_some(quote_order_qty),
+                    new_client_order_id: Some(id.to_string()),
+                };
+                let subject = run_order(cfg, &run_id, side, id.as_str());
+                let Sent {
+                    mut order,
+                    source,
+                    lifecycle,
+                    watch,
+                } = submit::send(venue, &orders, account, subject, &request).await?;
+                if side == Side::Buy {
+                    order = with_fills(venue.account, order).await;
                 }
+                (order, source, lifecycle, Some(watch))
             }
         };
 
@@ -179,6 +136,7 @@ impl<'a> LiveTradeEngine<'a> {
             status = %order.status.as_str(),
             executed_qty = ?order.executed_qty,
             avg_price = ?order.average_price(),
+            reported_by = %source,
             "order submitted"
         );
 
@@ -370,80 +328,6 @@ fn id_text(id: &Option<VenueOrderId>) -> &str {
     id.as_ref().map_or("none", |id| id.as_str())
 }
 
-/// How many of the account's latest trades on the market are read for an
-/// entry's fills: the most one request returns.
-const RECENT_TRADES: usize = 1_000;
-
-/// How often the account's trades are read for an entry's fills, and the
-/// pause between two reads: a trade may be listed a moment after its order
-/// reads as filled.
-const TRADE_READS: u32 = 3;
-const TRADE_PAUSE: Duration = Duration::from_secs(2);
-
-/// `order` with its fills read back from the account's trades, where it
-/// executed and its answer carried none, as an order found by its client
-/// ID does: a fee in the base asset comes off the position only through
-/// them. The trades are read up to [`TRADE_READS`] times, until they add up
-/// to what the order executed; where they never do, the order is left as it
-/// was, and the entry records the gross quantity and stops the run.
-async fn with_fills(account: &dyn AccountConnector, order: ExchangeOrder) -> ExchangeOrder {
-    let (Some(executed), Some(order_id), None) = (
-        order.executed_qty,
-        order.order_id.clone(),
-        order.fills.as_ref(),
-    ) else {
-        return order;
-    };
-    if executed <= Decimal::ZERO {
-        return order;
-    }
-    for read in 1..=TRADE_READS {
-        if read > 1 {
-            tokio::time::sleep(TRADE_PAUSE).await;
-        }
-        let trades = match account.recent_trades(&order.symbol, RECENT_TRADES).await {
-            Ok(trades) => trades,
-            Err(error) => {
-                warn!(
-                    order_id = order_id.as_str(),
-                    read,
-                    %error,
-                    "the entry's trades could not be read"
-                );
-                continue;
-            }
-        };
-        let fills: Vec<Fill> = trades
-            .into_iter()
-            .filter(|trade| trade.order_id == order_id)
-            .map(|trade| Fill {
-                price: trade.price,
-                qty: trade.qty,
-                commission: trade.commission,
-                commission_asset: trade.commission_asset,
-                trade_id: Some(trade.trade_id),
-            })
-            .collect();
-        let traded = fills
-            .iter()
-            .try_fold(Decimal::ZERO, |sum, fill| sum.checked_add(fill.qty));
-        if traded == Some(executed) {
-            return ExchangeOrder {
-                fills: Some(fills),
-                ..order
-            };
-        }
-        warn!(
-            order_id = order_id.as_str(),
-            read,
-            %executed,
-            traded = ?traded,
-            "the entry's trades do not add up to what it executed"
-        );
-    }
-    order
-}
-
 /// The quote amount an entry spends: `quote_order_qty`, refused where the
 /// market's minimum notional is more. The refusal is the run's
 /// configuration's, and names the rule and the smallest entry size the
@@ -455,6 +339,46 @@ pub(super) fn entry_size(
     rules
         .market_quote(quote_order_qty)
         .map_err(|breach| EngineError::InvalidConfig(breach.worded("quote_order_qty")))
+}
+
+/// The quantity an exit sells of the position `run_state` holds, as far as
+/// the account has it free: `None` where there is nothing to sell. A
+/// position too small to sell under the rules as they stand, a minimum
+/// risen since its entry among them, is dust: written off as the remnant
+/// of an exit is, so that the run does not wedge on it.
+///
+/// The exchange is asked for the balance, unless the stream keeps one that
+/// covers the whole position, of which nothing more could be sold. One the
+/// stream has below it may lag what the position's own entry left.
+async fn exit_quantity(
+    venue: SignedConnectors<'_>,
+    account: &RunAccount,
+    rules: &SymbolRules,
+    run_state: &mut BotRunState,
+) -> Result<Option<Decimal>, EngineError> {
+    let position_qty = run_state.position.qty;
+    if rules.is_dust(position_qty) {
+        warn!(
+            written_off_qty = %position_qty,
+            "position is below the tradeable minimum, so no sell is sent; writing it off so the \
+             run does not wedge on unsellable dust"
+        );
+        run_state.position = PositionState::flat();
+        return Ok(None);
+    }
+    let streamed = account.free(&rules.base_asset);
+    let free = match streamed.filter(|free| *free >= position_qty) {
+        Some(free) => free,
+        None => venue
+            .account
+            .account_balances()
+            .await?
+            .into_iter()
+            .find(|balance| balance.asset.eq_ignore_ascii_case(&rules.base_asset))
+            .map(|balance| balance.free)
+            .unwrap_or(Decimal::ZERO),
+    };
+    exit_size(rules, free.min(position_qty), position_qty)
 }
 
 /// The quantity an exit sells of the `held` base asset: floored onto the

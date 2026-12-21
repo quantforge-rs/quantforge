@@ -7,8 +7,8 @@
 use std::str::FromStr;
 
 use crate::model::{
-    ExchangeId, ModelError, OrderIdentity, OrderRejection, OrderStatus, OrderSubject,
-    OrderTransition, Side, Symbol, TransitionSource, VenueOrderId,
+    ExchangeId, ModelError, OrderRejection, OrderScope, OrderStatus, OrderSubject, OrderTransition,
+    Side, Symbol, TransitionSource, VenueOrderId,
 };
 use crate::ports::StorageError;
 use crate::storage::common::read_decimal;
@@ -27,30 +27,38 @@ macro_rules! columns {
 }
 pub(crate) use columns;
 
-/// The columns that name an order, as a read of its rows matches them:
-/// those of [`OrderIdentity`], each as its column spells it.
+/// The states that end an order, as the `status` column spells them, for a
+/// statement to look for.
+macro_rules! final_states {
+    () => {
+        "'FILLED', 'CANCELED', 'REJECTED', 'EXPIRED'"
+    };
+}
+pub(crate) use final_states;
+
+/// The columns that name the orders of one market that one account placed,
+/// as a read of their rows matches them: those of [`OrderScope`], each as
+/// its column spells it.
 #[derive(Debug)]
-pub(crate) struct IdentityColumns {
+pub(crate) struct ScopeColumns {
     pub(crate) exchange: String,
     pub(crate) environment: Option<String>,
     pub(crate) account_kind: Option<String>,
     pub(crate) account_id: Option<String>,
     pub(crate) symbol: String,
-    pub(crate) client_order_id: String,
 }
 
-impl IdentityColumns {
-    pub(crate) fn of(order: &OrderIdentity) -> Self {
-        let (account_kind, account_id) = account_columns(order.account.as_ref());
+impl ScopeColumns {
+    pub(crate) fn of(scope: &OrderScope) -> Self {
+        let (account_kind, account_id) = account_columns(scope.account.as_ref());
         Self {
-            exchange: order.exchange.as_str().to_string(),
-            environment: order
+            exchange: scope.exchange.as_str().to_string(),
+            environment: scope
                 .environment
                 .map(|environment| environment.as_str().to_string()),
             account_kind: account_kind.map(str::to_string),
             account_id: account_id.map(str::to_string),
-            symbol: order.symbol.as_str().to_string(),
-            client_order_id: order.client_order_id.clone(),
+            symbol: scope.symbol.as_str().to_string(),
         }
     }
 }
@@ -190,5 +198,20 @@ impl TransitionRow {
             venue_time_ms: self.venue_time_ms,
             recorded_at_ms: self.recorded_at_ms,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_states_a_statement_takes_for_an_orders_end_are_the_machines_final_ones() {
+        let ends: Vec<String> = OrderStatus::ALL
+            .into_iter()
+            .filter(|status| status.is_terminal())
+            .map(|status| format!("'{status}'"))
+            .collect();
+        assert_eq!(final_states!(), ends.join(", "));
     }
 }

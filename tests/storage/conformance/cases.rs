@@ -20,7 +20,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use super::transitions::{OrderIdentityText, TransitionText};
+use super::account_log::AccountRowText;
+use super::transitions::{OrderIdentityText, OrderScopeText, TransitionText};
 
 pub fn fixture(relative: &str) -> PathBuf {
     relative.split('/').fold(
@@ -49,6 +50,7 @@ pub struct Cases {
     pub orders: BTreeMap<String, OrderText>,
     pub trades: BTreeMap<String, TradeText>,
     pub transitions: BTreeMap<String, TransitionText>,
+    pub account_log: BTreeMap<String, AccountRowText>,
     pub candles: Vec<Scenario>,
     pub journal: Vec<Scenario>,
     pub segments: Vec<Scenario>,
@@ -322,6 +324,23 @@ pub enum Step {
     },
     ListTransitions {
         order: OrderIdentityText,
+        #[serde(default)]
+        expect: Option<Vec<String>>,
+        #[serde(default)]
+        refused: Option<Refusal>,
+    },
+    UnsettledOrders {
+        scope: OrderScopeText,
+        expect: Vec<String>,
+    },
+    AppendAccountEvent {
+        event: String,
+        expect: bool,
+    },
+    ListAccountEvents {
+        run_id: String,
+        kind: String,
+        limit: usize,
         #[serde(default)]
         expect: Option<Vec<String>>,
         #[serde(default)]

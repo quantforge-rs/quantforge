@@ -1,9 +1,9 @@
-//! Binance Spot's signing sequence for its signed REST endpoints. The
-//! functions here are pure — the caller supplies the secret and the
-//! timestamp — so a signature is reproducible and can be checked against
-//! fixed vectors.
+//! Binance Spot's signing sequences: one for its signed REST endpoints, and
+//! another for its WebSocket API. The functions here are pure — the caller
+//! supplies the secret and the timestamp — so a signature is reproducible
+//! and can be checked against fixed vectors.
 //!
-//! Since 2026-01-15, Binance signs a request's payload as it is
+//! Since 2026-01-15, Binance signs a REST request's payload as it is
 //! percent-encoded and refuses a signature computed over the raw values
 //! with -1022 (the Spot API changelog's entry of 2025-12-17). The sequence:
 //!
@@ -19,8 +19,15 @@
 //!
 //! The encoded string is what goes on the wire, byte for byte: it is
 //! encoded once, here, and nothing re-encodes it or re-orders it after it
-//! is signed. `tests/fixtures/binance_signing_cases.json`, which
-//! `spikes/binance-signing/signing_cases.py` writes, holds this to
+//! is signed.
+//!
+//! A WebSocket API call carries its parameters as JSON, and its signature is
+//! of another string ([`call_signature`]): the parameters sorted by name,
+//! each written `name=value` with its value's raw UTF-8 text, joined with
+//! `&` and percent-encoded nowhere.
+//!
+//! `tests/fixtures/binance_signing_cases.json`, which
+//! `spikes/binance-signing/signing_cases.py` writes, holds both to
 //! Binance's own worked examples and to the cases they leave open.
 
 use hmac::{Hmac, Mac};
@@ -82,6 +89,27 @@ pub(super) fn signed_query(
     Ok(format!("{query}&signature={signature}"))
 }
 
+/// What a WebSocket API call with `params`, its `apiKey` and `timestamp`
+/// among them, signs: the parameters sorted by name, their raw text joined.
+fn call_payload(params: &[(&str, String)]) -> String {
+    let mut sorted: Vec<&(&str, String)> = params.iter().collect();
+    sorted.sort_by_key(|(name, _)| *name);
+    let pairs: Vec<String> = sorted
+        .into_iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    pairs.join("&")
+}
+
+/// The signature of a WebSocket API call with `params`, every parameter it
+/// carries but the signature itself, in any order.
+pub(super) fn call_signature(
+    secret: &str,
+    params: &[(&str, String)],
+) -> Result<String, ExchangeError> {
+    sign(secret, &call_payload(params))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +123,18 @@ mod tests {
     struct Cases {
         format: u32,
         cases: Vec<Case>,
+        calls: Vec<Call>,
+    }
+
+    /// A WebSocket API call: its parameters, but for the signature, in the
+    /// order the call carries them.
+    #[derive(Deserialize)]
+    struct Call {
+        name: String,
+        signer: String,
+        params: Vec<(String, String)>,
+        payload: String,
+        signature: String,
     }
 
     #[derive(Deserialize)]
@@ -108,10 +148,52 @@ mod tests {
         signature: String,
     }
 
-    fn cases() -> Vec<Case> {
+    fn fixture() -> Cases {
         let cases: Cases = serde_json::from_str(CASES).expect("signing cases");
         assert_eq!(cases.format, 1, "a signing case format this test reads");
-        cases.cases
+        cases
+    }
+
+    fn cases() -> Vec<Case> {
+        fixture().cases
+    }
+
+    #[test]
+    fn every_call_case_is_reproduced_byte_for_byte() {
+        let calls = fixture().calls;
+        assert!(calls.len() >= 5, "found {} call cases", calls.len());
+        for call in &calls {
+            let params: Vec<(&str, String)> = call
+                .params
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.clone()))
+                .collect();
+            assert_eq!(call_payload(&params), call.payload, "{}", call.name);
+            assert_eq!(
+                call_signature(&call.signer, &params).expect("a signature"),
+                call.signature,
+                "{}",
+                call.name
+            );
+        }
+        // Binance's worked examples are among them, under the signatures its
+        // documentation states.
+        for (name, signature) in [
+            (
+                "binance_documented_call_ascii",
+                "aa1b5712c094bc4e57c05a1a5c1fd8d88dcd628338ea863fec7b88e59fe2db24",
+            ),
+            (
+                "binance_documented_call_unicode",
+                "b33892ae8e687c939f4468c6268ddd4c40ac1af18ad19a064864c47bae0752cd",
+            ),
+        ] {
+            let call = calls
+                .iter()
+                .find(|call| call.name == name)
+                .unwrap_or_else(|| panic!("{name} is missing"));
+            assert_eq!(call.signature, signature, "{name}");
+        }
     }
 
     #[test]

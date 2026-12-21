@@ -8,10 +8,10 @@ use std::fmt;
 use thiserror::Error;
 
 use crate::model::{
-    BotRunState, Candle, ClosedTrade, ControlEvent, DurabilityReport, Environment, ExchangeOrder,
-    ExecutionMode, LegacyRun, MarketCoverage, MarketId, OrderIdentity, OrderTransition,
-    RunIdentity, SchemaMigration, SegmentHash, SegmentPlan, SegmentRefresh, StoreIdentity,
-    TimestampMs,
+    AccountEventKind, AccountRecord, BotRunState, Candle, ClosedTrade, ControlEvent,
+    DurabilityReport, Environment, ExchangeOrder, ExecutionMode, LegacyRun, MarketCoverage,
+    MarketId, OrderIdentity, OrderScope, OrderTransition, RunIdentity, SchemaMigration,
+    SegmentHash, SegmentPlan, SegmentRefresh, StoreIdentity, TimestampMs,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -207,7 +207,9 @@ pub trait SegmentStore: Send + Sync {
 /// The order journal beside them holds every order sent, a run's or an
 /// operator's, as its lifecycle's rows ([`OrderTransition`]): each kept
 /// once by its key, so that a row appended again, after an append whose
-/// outcome is unknown or from a report delivered twice, adds nothing.
+/// outcome is unknown or from a report delivered twice, adds nothing. A
+/// run's account log ([`AccountRecord`]), what the exchange told a live run
+/// of its fills and balances and what fed it, keeps its rows the same way.
 pub trait RunJournalStore: Send + Sync {
     fn init(&self) -> Result<(), StorageError>;
     /// Records a new run with its identity. Refuses a `run_id` already
@@ -249,6 +251,24 @@ pub trait RunJournalStore: Send + Sync {
         &self,
         order: &OrderIdentity,
     ) -> Result<Vec<OrderTransition>, StorageError>;
+    /// The orders of `scope` whose end the order journal does not hold,
+    /// each as its last row, in the order those rows were appended: every
+    /// order the exchange gave an ID that none of its rows has final, and
+    /// every request nothing has answered, which no row of its client ID
+    /// follows.
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError>;
+    /// Appends `record` to its run's account log unless that run has a row
+    /// with its key: `true` where it was appended, `false` where the log
+    /// held it already.
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError>;
+    /// The last `limit` rows of `kind` in run `run_id`'s account log, the
+    /// newest first.
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError>;
 }
 
 /// The store's own record: its identity, the environment it is bound to,

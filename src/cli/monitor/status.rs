@@ -2,7 +2,8 @@
 //! open orders, recent trades, and the replacements still open. The run is
 //! the latest on the market of the strategy `--entry` names, or the one
 //! `--run-id` does; with neither, the report shows the account alone, and
-//! says so.
+//! says so. Beside a live run stands what its account log holds: whether
+//! the exchange's stream feeds it, and the balances it last knew.
 
 use crate::cli::common::{MarketArgs, parse_market, venue_id};
 use anyhow::{Result, anyhow, bail};
@@ -10,8 +11,9 @@ use clap::Args;
 // The execution vocabulary is used through its module (src/lib.rs).
 use quantforge::model::execution::ExecutionScope;
 use quantforge::{
-    AnyStore, BotRunState, ExecutionStore, MarketDataConnector, MarketId, RunJournalStore,
-    SignedConnectors, ms_to_rfc3339, now_utc_ms,
+    AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AnyStore, BotRunState,
+    ExecutionStore, MarketDataConnector, MarketId, RunJournalStore, SignedConnectors,
+    ms_to_rfc3339, now_utc_ms,
 };
 
 /// `--entry` or `--run-id`, and at most one of them: the run a report shows
@@ -124,6 +126,9 @@ pub(super) async fn render_status(
                 .map(|value| value.to_string())
                 .unwrap_or_else(|| "none".to_string())
         );
+        let newest = |kind| store.list_account_events(&run.run_id, kind, 1);
+        print_feed(&newest(AccountEventKind::Feed)?);
+        print_known_balances(&newest(AccountEventKind::Balances)?);
     } else if run_args.entry.is_some() {
         println!("latest_run_id: none");
         println!(
@@ -212,6 +217,50 @@ pub(super) async fn render_status(
     }
 
     Ok(())
+}
+
+/// What feeds the run of its orders and balances, as the newest row of its
+/// account log says, and since when: `stream`, `polling` with why, or
+/// `ended` with the run; `none` where the run has no such row, as a dry run
+/// has none.
+fn print_feed(newest: &[AccountRecord]) {
+    let feed = newest.iter().find_map(|row| match &row.event {
+        AccountEvent::Feed(feed) => Some((feed, ms_to_rfc3339(row.recorded_at_ms))),
+        _ => None,
+    });
+    match feed {
+        Some((AccountFeed::Live { connection, .. }, since)) => {
+            println!("account_feed: stream since={since} connection={connection}");
+        }
+        // Quoted, as the exchange's own words may be among it.
+        Some((AccountFeed::Polling { reason, .. }, since)) => {
+            println!("account_feed: polling since={since} reason={reason:?}");
+        }
+        Some((AccountFeed::Ended, since)) => println!("account_feed: ended since={since}"),
+        None => println!("account_feed: none"),
+    }
+}
+
+/// The balances the run last knew, as the newest row of its account log
+/// has them, and since when: beside the exchange's own, which this command
+/// asks for.
+fn print_known_balances(newest: &[AccountRecord]) {
+    let known = newest.iter().find_map(|row| match &row.event {
+        AccountEvent::Balances { source, balances } => Some((row, source, balances)),
+        _ => None,
+    });
+    let Some((row, source, balances)) = known else {
+        println!("run_balances: none");
+        return;
+    };
+    let since = ms_to_rfc3339(row.recorded_at_ms);
+    println!("run_balances: since={since} source={source}");
+    for balance in balances {
+        println!(
+            "  {} free={} locked={}",
+            balance.asset, balance.free, balance.locked
+        );
+    }
 }
 
 /// The run a report shows: the one `--run-id` names, or the latest run on

@@ -1,0 +1,142 @@
+//! A journal that is the store behind it but for its account log, which
+//! refuses a row when a test says so, or is kept in memory, for a test that
+//! writes more rows than it would wait for a disk to take.
+
+use quantforge::{
+    AccountEventKind, AccountRecord, BotRunState, ClosedTrade, ExchangeOrder, MarketId,
+    OrderIdentity, OrderScope, OrderTransition, RunIdentity, RunJournalStore, StorageError,
+};
+use std::sync::Mutex;
+
+pub struct Faulty<'a, S> {
+    inner: &'a S,
+    /// The kinds of the next rows it refuses, each once.
+    refuses: Mutex<Vec<AccountEventKind>>,
+    /// The account log, oldest first, where it is kept here.
+    kept: Option<Mutex<Vec<AccountRecord>>>,
+}
+
+impl<'a, S> Faulty<'a, S> {
+    /// Refuses the next row of each kind `kinds` lists, once.
+    pub fn refusing(inner: &'a S, kinds: impl IntoIterator<Item = AccountEventKind>) -> Self {
+        Self {
+            inner,
+            refuses: Mutex::new(kinds.into_iter().collect()),
+            kept: None,
+        }
+    }
+
+    /// Keeps the account log in memory.
+    pub fn in_memory(inner: &'a S) -> Self {
+        Self {
+            inner,
+            refuses: Mutex::default(),
+            kept: Some(Mutex::default()),
+        }
+    }
+}
+
+impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        let mut refuses = self.refuses.lock().expect("the kinds to refuse");
+        let kind = record.event.kind();
+        if let Some(at) = refuses.iter().position(|refused| *refused == kind) {
+            refuses.remove(at);
+            return Err(StorageError::Unavailable("the store is away".to_string()));
+        }
+        let Some(kept) = &self.kept else {
+            return self.inner.append_account_event(record);
+        };
+        let mut kept = kept.lock().expect("the account log");
+        let new = kept.iter().all(|row| row.key != record.key);
+        if new {
+            kept.push(record.clone());
+        }
+        Ok(new)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        let Some(kept) = &self.kept else {
+            return self.inner.list_account_events(run_id, kind, limit);
+        };
+        let kept = kept.lock().expect("the account log");
+        let rows = kept.iter().rev();
+        Ok(rows
+            .filter(|row| row.run_id == run_id && row.event.kind() == kind)
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    fn init(&self) -> Result<(), StorageError> {
+        self.inner.init()
+    }
+
+    fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
+        self.inner.create_run(state, identity)
+    }
+
+    fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
+        self.inner.save_run_state(state)
+    }
+
+    fn load_run_state(&self, run_id: &str) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.load_run_state(run_id)
+    }
+
+    fn run_identity(&self, run_id: &str) -> Result<Option<RunIdentity>, StorageError> {
+        self.inner.run_identity(run_id)
+    }
+
+    fn latest_run_for_market(
+        &self,
+        market: &MarketId,
+        strategy_name: &str,
+    ) -> Result<Option<BotRunState>, StorageError> {
+        self.inner.latest_run_for_market(market, strategy_name)
+    }
+
+    fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        self.inner.append_order_event(run_id, order)
+    }
+
+    fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
+        self.inner.append_closed_trade(run_id, trade)
+    }
+
+    fn list_order_events(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ExchangeOrder>, StorageError> {
+        self.inner.list_order_events(run_id, limit)
+    }
+
+    fn list_closed_trades(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ClosedTrade>, StorageError> {
+        self.inner.list_closed_trades(run_id, limit)
+    }
+
+    fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
+        self.inner.append_order_transition(transition)
+    }
+
+    fn list_order_transitions(
+        &self,
+        order: &OrderIdentity,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions(order)
+    }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+}

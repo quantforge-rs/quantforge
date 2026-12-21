@@ -4,12 +4,15 @@
 
 mod stand_in;
 
-use self::stand_in::{Asked, PUSHED_AFTER, Plan, StandIn, Then, bar, failure, open_until};
+use std::time::Duration;
+
+use self::stand_in::{Asked, PUSHED_AFTER, Plan, StandIn, Then, bar, open_until};
 use super::*;
 use crate::engine::Interrupts;
+use crate::engine::backoff::{FIRST_WAIT, LONGEST_WAIT};
 use crate::{
-    CandleQuery, CandleStore, DataSyncSummary, ExchangeId, Interval, MarketId, SqliteStore, Symbol,
-    SyncTransport, validate_candles,
+    CandleQuery, CandleStore, DataSyncSummary, ExchangeErrorKind, ExchangeId, Interval, MarketId,
+    SqliteStore, Symbol, SyncTransport, validate_candles,
 };
 
 /// The exchange the stand-in plays.
@@ -82,45 +85,6 @@ fn assert_continuous(cfg: &DataSyncConfig, stored: &[Candle], first_ms: i64, las
 }
 
 const MINUTE_MS: i64 = 60_000;
-
-#[test]
-fn the_waits_double_from_a_second_to_a_minute_each_cut_to_between_half_and_all() {
-    let mut backoff = Backoff::default();
-    for (failures, step_s) in [1_u64, 2, 4, 8, 16, 32, 60, 60, 60].into_iter().enumerate() {
-        let step = Duration::from_secs(step_s);
-        let failures = u32::try_from(failures).expect("a count");
-        let cut = |random| Backoff { failures }.failed(random);
-        assert_eq!(cut(0), step / 2);
-        assert_eq!(cut(step_s * 500), step);
-        assert_eq!(cut(step_s * 500 + 1), step / 2);
-        backoff.failed(0);
-        assert_eq!(backoff.step(), step);
-    }
-    backoff.reset();
-    assert_eq!(backoff.step(), FIRST_WAIT);
-}
-
-#[test]
-fn only_a_failure_that_passes_is_waited_out() {
-    for kind in [
-        ExchangeErrorKind::Transport,
-        ExchangeErrorKind::Unavailable,
-        ExchangeErrorKind::OutcomeUnknown,
-        ExchangeErrorKind::RateLimited,
-    ] {
-        assert!(passes(&failure(kind)), "{kind}");
-    }
-    for kind in [
-        ExchangeErrorKind::InvalidResponse,
-        ExchangeErrorKind::InvalidRequest,
-        ExchangeErrorKind::Unauthorized,
-        ExchangeErrorKind::UnknownSymbol,
-        ExchangeErrorKind::Rejected,
-        ExchangeErrorKind::Other,
-    ] {
-        assert!(!passes(&failure(kind)), "{kind}");
-    }
-}
 
 fn pages(stand_in: &StandIn) -> Vec<Asked> {
     stand_in

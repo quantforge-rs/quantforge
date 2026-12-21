@@ -1,9 +1,11 @@
 //! Journal tables: their schema as QuantForge 0.2.0 created them and as
 //! schema 5 rebuilt them, the identity every run carries beside its state,
 //! and the `RunJournalStore` implementation. The order-event and
-//! closed-trade journals are in [`events`], and the order journal, which
-//! schema 12 adds, in [`transitions`].
+//! closed-trade journals are in [`events`], the order journal, which
+//! schema 12 adds, in [`transitions`], and the account log, which schema 13
+//! adds, in [`account_events`].
 
+pub(super) mod account_events;
 pub(super) mod events;
 mod identity;
 pub(super) mod transitions;
@@ -12,7 +14,7 @@ use identity::decode_identity;
 
 use super::SqliteStore;
 use super::errors::{commit_failed, failed};
-use crate::model::RunIdentity;
+use crate::model::{AccountEventKind, AccountRecord, OrderScope, RunIdentity};
 use crate::storage::runs::{
     already_exists, decode_state, identity_columns, never_created, refuse_legacy_creation,
 };
@@ -326,5 +328,22 @@ impl RunJournalStore for SqliteStore {
         order: &OrderIdentity,
     ) -> Result<Vec<OrderTransition>, StorageError> {
         transitions::list(self, order)
+    }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        transitions::unsettled(self, scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        account_events::append(self, record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        account_events::list(self, run_id, kind, limit)
     }
 }

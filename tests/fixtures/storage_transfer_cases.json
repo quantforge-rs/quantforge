@@ -648,6 +648,82 @@
         ]
       ]
     },
+    "account_events": {
+      "columns": [
+        "seq",
+        "run_id",
+        "event_key",
+        "kind",
+        "event_json",
+        "venue_time_ms",
+        "recorded_at_ms"
+      ],
+      "rows": [
+        [
+          1,
+          "run-a",
+          "feed|6f0c5a3e8b1d4c27a9e2f05b7d3c1e48",
+          "feed",
+          "{\"Feed\":{\"Live\":{\"connection\":1,\"subscription\":\"0\",\"orders\":0,\"fills\":0,\"complete\":true}}}",
+          null,
+          1792454599000
+        ],
+        [
+          2,
+          "run-a",
+          "balances|c41d7e90ab5f4d6c8e3b2a1f0d9c8b7a",
+          "balances",
+          "{\"Balances\":{\"source\":\"Query\",\"balances\":[{\"asset\":\"BTC\",\"free\":\"0.00000000\",\"locked\":\"0.00000000\"},{\"asset\":\"USDT\",\"free\":\"900.10000000\",\"locked\":\"0.00000000\"}]}}",
+          null,
+          1792454599010
+        ],
+        [
+          3,
+          "run-a",
+          "fill|BTCUSDT|1321003749386328001|28457",
+          "fill",
+          "{\"Fill\":{\"source\":\"Stream\",\"trade\":{\"symbol\":\"BTCUSDT\",\"trade_id\":\"28457\",\"order_id\":\"1321003749386328001\",\"side\":\"Buy\",\"price\":\"30000.43\",\"qty\":\"0.00400000\",\"quote_qty\":\"120.00172000\",\"commission\":\"0.00000400\",\"commission_asset\":\"BTC\",\"time_ms\":1792454600500}}}",
+          1792454600500,
+          1792454600510
+        ],
+        [
+          5,
+          "run-a",
+          "feed|0b9a8c7d6e5f4a3b2c1d0e9f8a7b6c5d",
+          "feed",
+          "{\"Feed\":{\"Polling\":{\"reason\":\"the exchange closed the connection\",\"kind\":null,\"code\":null}}}",
+          null,
+          1792454600700
+        ],
+        [
+          6,
+          "run-a",
+          "fill|BTCUSDT|1321003749386328001|28458",
+          "fill",
+          "{\"Fill\":{\"source\":\"Query\",\"trade\":{\"symbol\":\"BTCUSDT\",\"trade_id\":\"28458\",\"order_id\":\"1321003749386328001\",\"side\":\"Buy\",\"price\":\"30000.43\",\"qty\":\"0.0030\",\"quote_qty\":\"90.00345000\",\"commission\":\"0.00000400\",\"commission_asset\":\"BTCÜ\",\"time_ms\":1792454600500}}}",
+          1792454600800,
+          1792454601020
+        ],
+        [
+          7,
+          "run-ü",
+          "fill|BTCUSDT|1321003749386328001|28457",
+          "fill",
+          "{\"Fill\":{\"source\":\"Query\",\"trade\":{\"symbol\":\"BTCUSDT\",\"trade_id\":\"28457\",\"order_id\":\"1321003749386328001\",\"side\":\"Buy\",\"price\":\"30000.43\",\"qty\":\"0.00400000\",\"quote_qty\":\"120.00172000\",\"commission\":\"0.00000400\",\"commission_asset\":null,\"time_ms\":1792454600500}}}",
+          1792454600500,
+          1792454601030
+        ],
+        [
+          8,
+          "run-a",
+          "feed|d2e3f4a5b6c7489d8e9f0a1b2c3d4e5f",
+          "feed",
+          "{\"Feed\":\"Ended\"}",
+          null,
+          1792454602020
+        ]
+      ]
+    },
     "segments": {
       "columns": [
         "hash",
@@ -2103,6 +2179,14 @@
       "first": 1,
       "last": 9,
       "checksum": "sha256:ab56d6362ceb542770c014a65d943d76c08404f12d08fe9fbaa1bdd87c71faa1"
+    },
+    {
+      "table": "account_events",
+      "market": null,
+      "rows": 7,
+      "first": 1,
+      "last": 8,
+      "checksum": "sha256:695a2d6a0487811467756037101b8c4f9cddcbc02ed6d112e0a0c3b9feba3aaa"
     },
     {
       "table": "segments",

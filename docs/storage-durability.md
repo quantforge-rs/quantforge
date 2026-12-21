@@ -244,6 +244,15 @@ live run also appends, which are looked for first:
   keyed by the moment it was recorded, and is made again only by its own
   retry, which keeps that moment. The order itself is never part of what is
   made again.
+- **What follows a live run's account** (`trade run --mode live`, on an
+  exchange that streams it) tries each of its rows once and never waits for
+  the store: the moves of the order journal its stream reports, and the
+  [account log](storage-schema.md#the-account-log). A row the store does
+  not take ends the connection, as a network that broke off would, and what
+  the row held is read back from the exchange, by the next connection or by
+  a poll before it, landing once by its key like any other. The run goes on
+  meanwhile, and what it writes of its own orders waits for the store as
+  above.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other

@@ -37,7 +37,7 @@ pub(super) struct Step {
 }
 
 /// The chain, in order. A step's DDL never changes once a build ran it.
-pub(super) const STEPS: [Step; 8] = [
+pub(super) const STEPS: [Step; 9] = [
     Step {
         to: 5,
         apply: step_5_schema,
@@ -69,6 +69,10 @@ pub(super) const STEPS: [Step; 8] = [
     Step {
         to: 12,
         apply: step_12_order_transitions,
+    },
+    Step {
+        to: 13,
+        apply: step_13_account_events,
     },
 ];
 
@@ -326,4 +330,11 @@ fn step_11_provenance<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
 /// kept one.
 fn step_12_order_transitions<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     Box::pin(async move { transaction.batch_execute(schema::SCHEMA_12).await })
+}
+
+/// Schema 13 (QUA-365): the account log, what the exchange told each live
+/// run of its fills and balances, and what fed it. No run an earlier build
+/// drove has a row, since no earlier build kept any.
+fn step_13_account_events<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
+    Box::pin(async move { transaction.batch_execute(schema::SCHEMA_13).await })
 }

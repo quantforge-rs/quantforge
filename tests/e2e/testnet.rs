@@ -8,10 +8,13 @@
 //! tests — and the signed read-only `monitor status` tests use them for
 //! real, once passed as flags and once as env vars.
 //!
-//! The one test that places orders, a limit order placed, looked up,
-//! replaced and cancelled, each state of it in the order journal, is gated
-//! by [`crate::harness::skip_unless_testnet_orders!`] as well: it runs only
-//! where `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside the keys.
+//! The two tests that place orders are gated by
+//! [`crate::harness::skip_unless_testnet_orders!`] as well: they run only
+//! where `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside the keys. One has
+//! a limit order placed, looked up, replaced and cancelled, each state of
+//! it in the order journal; the other a live run's market order filled, and
+//! its fills logged as the account's stream brings them, before the run
+//! polls again.
 //!
 //! Every command carrying those keys runs through
 //! [`crate::harness::assert_testnet_success`] rather than `.assert()`, so a
@@ -20,15 +23,18 @@
 //! Fixtures use relative time windows only: testnet history is reset
 //! periodically, so absolute dates would silently return zero candles.
 //! Every command carries the harness's 30-second timeout because the HTTP
-//! client has none of its own.
+//! client has none of its own, or a longer one where it runs for longer.
 
 use crate::harness::{
     CliOutput, TESTNET_BASE_URL, TestBed, TestnetEnv, assert_testnet_success, cli_cmd,
     skip_unless_testnet, skip_unless_testnet_orders, testnet_cmd, testnet_flag_cmd,
 };
 use crate::stand_in;
-use quantforge::ms_to_rfc3339;
+use quantforge::{
+    AccountEvent, AccountEventKind, AccountFeed, RunJournalStore, TransitionSource, ms_to_rfc3339,
+};
 use rust_decimal::Decimal;
+use std::time::Duration;
 
 #[test]
 fn testnet_smoke_bounded_sync_then_validate_reports_no_issues() {
@@ -286,6 +292,112 @@ fn testnet_limit_order_is_placed_looked_up_replaced_and_cancelled_through_the_cl
         history("--order-id", &new_id),
         ["none -> NEW", "NEW -> CANCELED"]
     );
+}
+
+// Places a market order: a buy of 20 USDT by a live run that enters as it
+// starts, whose first poll follows at once and the next one twenty seconds
+// later. The account's stream brings the order's fills, all of them, before
+// that next poll. The position is sold again, as it is where the test fails.
+#[test]
+fn testnet_market_orders_fills_come_by_the_stream_before_the_next_poll() {
+    let testnet = skip_unless_testnet_orders!();
+    let bed = TestBed::new();
+    let mut bind = testnet_cmd(&bed, &testnet);
+    bind.args(["store", "bind", "--environment", "testnet", "--yes"]);
+    assert_testnet_success(&mut bind);
+
+    const POLL_SECS: i64 = 20;
+    let run_id = format!("e2e-{}", quantforge::now_utc_ms());
+    let mut held = Held {
+        bed: &bed,
+        testnet: &testnet,
+        run_id: Some(run_id.clone()),
+    };
+    let mut live = testnet_cmd(&bed, &testnet);
+    live.timeout(Duration::from_secs(90))
+        .args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
+        .args(["--mode", "live", "--yes", "--run-id", &run_id])
+        .args(["--bootstrap-bars", "5", "--bootstrap-enter"])
+        .args(["--quote-order-qty", "20", "--max-loops", "2"])
+        .args(["--poll-secs", &POLL_SECS.to_string()])
+        .args(stand_in::strategy(&[1, 2, 3, 4, 5, 6], &[]));
+    let ran = CliOutput::parse(&assert_testnet_success(&mut live).stdout);
+    assert_eq!(ran.get("submitted_orders"), Some("1"));
+
+    let store = bed.store();
+    let log = |kind| {
+        store
+            .list_account_events(&run_id, kind, 100)
+            .expect("the account log")
+    };
+    let orders = store.list_order_events(&run_id, 10).expect("order events");
+    let entry = orders.first().expect("the entry");
+    let mut filled = Decimal::ZERO;
+    for row in log(AccountEventKind::Fill) {
+        let AccountEvent::Fill { source, trade } = row.event else {
+            panic!("a row of another kind");
+        };
+        assert_eq!(source, TransitionSource::Stream, "a fill was read back");
+        assert_eq!(Some(&trade.order_id), entry.order_id.as_ref());
+        // The run polled as it had entered, and again after this long.
+        let started_ms = entry.transact_time_ms.expect("the order's time");
+        assert!(
+            row.recorded_at_ms - started_ms < POLL_SECS * 1_000,
+            "logged {} ms after the order",
+            row.recorded_at_ms - started_ms
+        );
+        filled += trade.qty;
+    }
+    assert_eq!(Some(filled), entry.executed_qty, "a fill is missing");
+    let feeds: Vec<AccountEvent> = log(AccountEventKind::Feed)
+        .into_iter()
+        .rev()
+        .map(|row| row.event)
+        .collect();
+    assert!(
+        matches!(
+            feeds.as_slice(),
+            [
+                AccountEvent::Feed(AccountFeed::Live { connection: 1, .. }),
+                AccountEvent::Feed(AccountFeed::Ended),
+            ]
+        ),
+        "{feeds:?}"
+    );
+
+    let closed = held.sell().expect("a position to sell");
+    assert!(
+        closed.status.success(),
+        "the position was not sold: {}",
+        String::from_utf8_lossy(&closed.stderr)
+    );
+}
+
+/// The run a test entered a position by, sold as the test ends, so that
+/// none is left open on the testnet.
+struct Held<'t> {
+    bed: &'t TestBed,
+    testnet: &'t TestnetEnv,
+    run_id: Option<String>,
+}
+
+impl Held<'_> {
+    /// Sells what the run holds, once. Never `.assert()`: its report prints
+    /// the keys.
+    fn sell(&mut self) -> Option<std::process::Output> {
+        let run_id = self.run_id.take()?;
+        let mut close = testnet_cmd(self.bed, self.testnet);
+        close
+            .args(["trade", "close", "--symbol", "BTCUSDT"])
+            .args(["--run-id", &run_id, "--yes"]);
+        close.output().ok()
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let _ = self.sell();
+    }
 }
 
 /// A testnet command's output, the command run as [`assert_testnet_success`]

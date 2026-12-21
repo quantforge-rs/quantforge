@@ -434,6 +434,13 @@ and never sends the order a second time. Stopped with Ctrl-C meanwhile, it
 fails naming the order, which its journal then does not hold: reconcile it with
 `monitor status` before resuming the run.
 
+A live run follows its account by the stream on which the exchange pushes its
+orders, fills and balances, so a fill is in the store as the exchange reports
+it, not at the next poll. While that stream is down the run goes on: it asks
+for its orders at each poll, and reads back what the stream missed once the
+next connection is up
+([configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#following-a-live-runs-account)).
+
 A run that fails sends nothing more, and never an exit of its own. A live
 run that fails with a position open says so, naming the run, the quantity
 and the command that sells it: the position stays at the exchange and in
@@ -507,6 +514,11 @@ cargo run -- monitor close-position --symbol BTCUSDT --yes
 cargo run -- monitor order-history --symbol BTCUSDT \
   --client-order-id my-first-order
 ```
+
+`monitor status` says what feeds the live run it reports, `account_feed:`,
+the exchange's stream or the run's own polls, and then why the stream was
+lost; and what the run last knew of the market's two assets,
+`run_balances:`, beside the balances the exchange reports.
 
 `trade close` sells what a run holds and records the trade in its journal;
 `monitor close-position` sells the account's whole free balance of the base
@@ -1091,7 +1103,8 @@ export QF_BASE_URL=https://testnet.binance.vision/
 - prices and volumes use decimal arithmetic, never floating point
 - strategies see only closed bars
 - backtests fill a decision at the **next bar's open**
-- live trading polls closed bars and records run state in the selected store
+- live trading polls closed bars, follows its account by the exchange's
+  stream, and records run state in the selected store
 
 ## 🧱 Architecture
 

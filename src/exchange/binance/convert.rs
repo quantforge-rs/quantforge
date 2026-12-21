@@ -156,12 +156,7 @@ pub(super) fn parse_order(raw: Value) -> Result<ExchangeOrder, ExchangeError> {
         .as_deref()
         .map(|value| parse_decimal(value, "cumulativeQuoteQty"))
         .transpose()?;
-    let avg_price = match (executed_qty, cumulative_quote_qty) {
-        (Some(executed), Some(cumulative)) if executed > Decimal::ZERO => {
-            Some(cumulative / executed)
-        }
-        _ => None,
-    };
+    let avg_price = average_price(executed_qty, cumulative_quote_qty);
 
     Ok(ExchangeOrder {
         symbol,
@@ -184,6 +179,20 @@ pub(super) fn parse_order(raw: Value) -> Result<ExchangeOrder, ExchangeError> {
         fills,
         raw,
     })
+}
+
+/// What an order that `executed` for `cumulative` in the quote asset paid
+/// for each unit, where it executed and both are reported.
+pub(super) fn average_price(
+    executed: Option<Decimal>,
+    cumulative: Option<Decimal>,
+) -> Option<Decimal> {
+    match (executed, cumulative) {
+        (Some(executed), Some(cumulative)) if executed > Decimal::ZERO => {
+            cumulative.checked_div(executed)
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn parse_decimal(raw: &str, field: &str) -> Result<Decimal, ExchangeError> {
