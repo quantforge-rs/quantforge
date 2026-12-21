@@ -183,14 +183,12 @@ impl Follower<'_> {
             );
         }
         if let Some(read) = asked.checked_sub(LISTED) {
-            let (unlisted, waiting) = self.account.put_off(read);
-            // A trade may be listed later than this: the next poll reads
-            // them again, or the next connection.
-            self.unread = waiting;
-            for (order_id, forgotten) in unlisted {
+            // A trade may be listed later than this: an order put off is
+            // owed from now, and read for as one that has just executed.
+            for (order_id, forgotten) in self.account.put_off(read) {
                 self.gap |= forgotten;
                 let then = match forgotten {
-                    false => "they are read once more, at the next poll or connection",
+                    false => "they are read once more",
                     true => "a fill may be missing from the run's account log",
                 };
                 warn!(

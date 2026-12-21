@@ -10,8 +10,8 @@
 //! any of which may be the order's. Only then does the account log take
 //! them, so that nothing is written of an executed order while its position
 //! is still to be. What an order executed is then owed to the log until its
-//! fills are in it, by the stream or by a read of the account's trades; a
-//! read that lists less of it puts it off to the next one, once.
+//! fills are in it, by the stream or by a read of the account's trades. A
+//! read that lists less of it puts it off, once: it is owed from then on.
 //!
 //! The run goes by a balance the stream reported only where the report is
 //! known to be newer than every answer the follower had as it asked for the
@@ -87,8 +87,8 @@ struct Owed {
     met: BTreeMap<String, Decimal>,
     /// Since when: its execution, or the read that put it off.
     since: Instant,
-    /// Whether a read of the account's trades listed less of it: the next
-    /// one is what it waits for, and nothing waits for it.
+    /// Whether a read of the account's trades listed less of it, and one
+    /// more is what it waits for.
     put_off: bool,
 }
 
@@ -141,9 +141,9 @@ impl RunAccount {
         self.until(|state| state.tried).await;
     }
 
-    /// Returns once the account log owes nothing but what is put off.
+    /// Returns once the account log owes nothing.
     pub(super) async fn paid(&self) {
-        self.until(|state| state.held.is_empty() && state.owed.iter().all(|owed| owed.put_off))
+        self.until(|state| state.held.is_empty() && state.owed.is_empty())
             .await;
     }
 }
@@ -283,21 +283,20 @@ impl RunAccount {
         self.changed.notify_waiters();
     }
 
-    /// The orders the log owes fills of, and since when, the oldest first,
-    /// but for the ones put off.
+    /// The orders the log owes fills of, and since when, the oldest first.
     pub(super) fn owed(&self) -> Vec<(VenueOrderId, Instant)> {
         let state = self.state();
-        let owed = state.owed.iter().filter(|owed| !owed.put_off);
+        let owed = state.owed.iter();
         owed.map(|owed| (owed.order_id.clone(), owed.since))
             .collect()
     }
 
     /// A read of the account's trades listed less than the orders the log
-    /// has owed since `before` executed. Each is put off to the next read,
-    /// once, and the ones put off since `before` are forgotten instead.
-    /// Names each, with whether it is forgotten, and says whether any is
-    /// put off still.
-    pub(super) fn put_off(&self, before: Instant) -> (Vec<(VenueOrderId, bool)>, bool) {
+    /// has owed since `before` executed. Each is put off once, and owed
+    /// from now, so that the trades are read for it again; the ones put off
+    /// since `before` are forgotten instead. Names each, with whether it is
+    /// forgotten.
+    pub(super) fn put_off(&self, before: Instant) -> Vec<(VenueOrderId, bool)> {
         let mut state = self.state();
         let mut unlisted = Vec::new();
         state.owed.retain_mut(|owed| {
@@ -309,10 +308,9 @@ impl RunAccount {
             (owed.put_off, owed.since) = (true, Instant::now());
             !forgotten
         });
-        let waiting = state.owed.iter().any(|owed| owed.put_off);
         drop(state);
         self.changed.notify_waiters();
-        (unlisted, waiting)
+        unlisted
     }
 
     /// Returns at the next change either side makes.

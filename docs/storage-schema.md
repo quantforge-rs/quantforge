@@ -487,7 +487,8 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   account had made more trades than the 1,000 a read lists: the fills before
   them may be missing from the log for good. It denies it as well once two
   reads in a row, the second 2 seconds or more after the first, have listed
-  less than an order had executed. `Polling` says the stream was
+  less than an order had executed. No other row says so: what a poll found
+  is in the log once the next connection is up. `Polling` says the stream was
   lost, or never opened, and why, with the exchange error's kind and code
   where one said so. `Ended` is the run's end; a run that was killed has
   none.

@@ -86,8 +86,8 @@ pub(super) struct Follower<'a> {
     /// Whether the last poll failed.
     failing: bool,
     /// Whether the account's trades are still to be read since the run
-    /// started, a stream was lost, a poll failed or a read listed less than
-    /// an order executed: the log may lack some no order is waited for.
+    /// started, a stream was lost or a poll failed: the log may lack some
+    /// that no order is known to owe it.
     unread: bool,
     /// Whether a read of them did not reach back to what the log held, or
     /// two listed less than an order executed: it may lack some for good.

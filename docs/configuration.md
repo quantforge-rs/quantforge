@@ -398,8 +398,11 @@ its requests by are what it subscribes by. A dry run follows no account.
   not hold. It reads the account's latest trades once one of them has
   executed, at the first of these polls, and at the one after a poll that
   failed. Where they list less than an order executed, as a trade may be
-  listed late, the next poll reads them once more. The run goes on trading
-  meanwhile, and warns that its stream is down, and why.
+  listed late, it reads them once more 2 seconds later. The run goes on
+  trading meanwhile, and warns that its stream is down, and why. A
+  connection that has not brought the fills of an order 10 seconds after
+  it executed, as none brings a fill made before it was up, is given up as
+  lost, so that the trades are read for them.
 - **The next connection makes up for the gap.** It is opened at once where
   the last one ended in the ordinary way, as each does before the
   exchange's limit of 24 hours, and otherwise after the waits of a
@@ -411,12 +414,16 @@ its requests by are what it subscribes by. A dry run follows no account.
   account's latest 1,000 trades on the market: where those do not reach back
   to what the run has logged, it warns, and `monitor status` says since when
   fills may be missing, `fill_gap:`. It says so as well once two reads in a
-  row have listed less than an order executed. That report goes by the
-  newest 10,000 rows of what fed the run: with more of them it says
-  `or earlier` after the time, or `unknown` where none of those says so.
+  row have listed less than an order executed. Only a connection's row in
+  the log says either, so what a poll found is reported once the next
+  connection is up, and a run that ends before that has only warned. That
+  report goes by the newest 10,000 rows of what fed the run: with more of
+  them it says `or earlier` after the time, or `unknown` where none of
+  those says so.
 - **The run waits for it twice.** A run asks for its first bars once its
   stream is up, or has failed to come up, or after 15 seconds; and it ends
-  once the fills of its last order are recorded, or after 5 seconds. Ctrl-C
+  once the fills of its last order are recorded, or given up after a second
+  read of the account's trades, or after 5 seconds. Ctrl-C
   ends either wait, where it comes during that wait.
 - **The stream's host** is the one that serves the WebSocket API of the
   host `--base-url` names, and the connection goes to it directly, through
@@ -433,7 +440,10 @@ its requests by are what it subscribes by. A dry run follows no account.
 
 - **No log shows a credential.** What subscribes the run carries its API
   key and a signature, so what goes over a WebSocket connection is printed
-  at no `--log-level`, `trace` included.
+  at no `--log-level`, `trace` included. That is the binary's doing: a
+  program of your own that follows an account through the library has to
+  keep the `trace` records of `tungstenite`, which hold each frame whole,
+  out of its logs.
 
 ## Stopping a command
 

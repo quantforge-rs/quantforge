@@ -1221,25 +1221,119 @@ async fn a_fill_listed(listed_after: Duration) -> (Vec<Duration>, Vec<String>, V
 }
 
 // The poll at 10 s finds the order filled, and the trades are read 2 s on,
-// which list its trade from 15 s: the next poll reads them once more, and
-// the connection that comes up at 30 s has no fill to add.
+// which list its trade from 13 s: they are read once more 2 s later, and the
+// connection that comes up at 30 s has no fill to add.
 #[tokio::test(start_paused = true)]
-async fn a_fill_the_exchange_lists_late_is_read_by_the_next_poll() {
-    let (read, fills, feeds) = a_fill_listed(seconds(10)).await;
-    assert_eq!(read, [5, 12, 17, 30].map(seconds));
+async fn a_fill_the_exchange_lists_late_is_read_once_more_two_seconds_later() {
+    let (read, fills, feeds) = a_fill_listed(seconds(8)).await;
+    assert_eq!(read, [5, 12, 14, 30].map(seconds));
     assert_eq!(fills, ["query BUY 1.0 at 9000 of 100"]);
     assert_eq!(feeds, ["live 1 as 0, orders 0, fills 0, complete", "ended"]);
 }
 
-// Two reads, five seconds apart, list nothing of what the order executed.
+// Two reads, two seconds apart, list nothing of what the order executed.
 #[tokio::test(start_paused = true)]
 async fn a_fill_the_exchange_does_not_list_in_two_reads_leaves_the_log_incomplete() {
     let (read, fills, feeds) = a_fill_listed(HOUR).await;
-    assert_eq!(read, [5, 12, 17, 30].map(seconds));
+    assert_eq!(read, [5, 12, 14, 30].map(seconds));
     assert_eq!(fills, [""; 0]);
     assert_eq!(
         feeds,
         ["live 1 as 0, orders 0, fills 0, incomplete", "ended"]
+    );
+}
+
+// No stream comes up, the run enters after 15 s and has no more to do, and
+// the exchange lists a trade 3 s after it was made: the read at 17 s lists
+// nothing of the entry, and the run ends once the one at 19 s has.
+#[tokio::test(start_paused = true)]
+async fn a_run_ends_only_once_the_trades_of_its_last_order_were_read_once_more() {
+    let (_tempdir, store, anchor) = sqlite();
+    let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))])
+        .opening([Opening::Hangs])
+        .listing_trades_after(seconds(3));
+    let started = Instant::now();
+    run(&store, &exchange, &config(HOUR, 1), enters())
+        .await
+        .expect("the run");
+    assert_eq!(started.elapsed(), seconds(19));
+    let asked = exchange.asked().into_iter();
+    let read: Vec<Duration> = asked
+        .filter(|(_, asked)| asked == "trades")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(read, [17, 19].map(seconds));
+    assert_eq!(
+        fills(&store),
+        [
+            "query BUY 0.004 at 10000 of 100",
+            "query BUY 0.006 at 10001 of 100",
+        ]
+    );
+}
+
+/// A run beside an operator's order that filled before the run's stream
+/// came up, at 2 s, on an exchange that lists a trade `listed_after` it was
+/// made: when the trades were read in the first 20 s, the fills the log
+/// holds, and what fed the run.
+async fn a_fill_from_before_the_stream_listed(
+    listed_after: Duration,
+) -> (Vec<Duration>, Vec<String>, Vec<String>) {
+    let (_tempdir, store, _) = sqlite();
+    let exchange = Exchange::new(Vec::new())
+        .opening([Opening::Opens(seconds(2))])
+        .listing_trades_after(listed_after);
+    let id = exchange.rests("operators", "1.0");
+    placed(&store, "operators", &exchange.order(&id)).await;
+    exchange.fills(&id, "1.0", "9000");
+    let cfg = config(seconds(30), 2);
+    run(&store, &exchange, &cfg, holds())
+        .await
+        .expect("the run");
+    let asked = exchange.asked().into_iter();
+    let read = asked.filter(|(at, asked)| asked == "trades" && *at < seconds(20));
+    (
+        read.map(|(at, _)| at).collect(),
+        fills(&store),
+        feeds(&store),
+    )
+}
+
+// The connection finds the order filled and reads the trades 2 s on, which
+// list its trade from 8 s. No stream brings a fill made before it, so the
+// connection is given up 10 s later, and the trades read once more.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_read_less_than_an_order_executed_is_given_up_for_the_trades_to_be_read()
+{
+    let (read, fills, feeds) = a_fill_from_before_the_stream_listed(seconds(8)).await;
+    assert_eq!(read[..2], [4, 14].map(seconds));
+    assert_eq!(fills, ["query BUY 1.0 at 9000 of 100"]);
+    assert_eq!(
+        feeds,
+        [
+            "live 1 as 0, orders 1, fills 0, complete",
+            "polling, None None: it brought no fills of order 100 within 10 s of its execution",
+            "live 2 as 1, orders 0, fills 0, complete",
+            "ended",
+        ]
+    );
+}
+
+// The second read lists nothing of it either, and the next connection's row
+// says that the log may lack fills.
+#[tokio::test(start_paused = true)]
+async fn a_connection_after_two_reads_that_list_less_than_an_order_executed_says_so() {
+    let (read, fills, feeds) = a_fill_from_before_the_stream_listed(HOUR).await;
+    assert_eq!(read[..2], [4, 14].map(seconds));
+    assert_eq!(fills, [""; 0]);
+    assert_eq!(
+        feeds,
+        [
+            "live 1 as 0, orders 1, fills 0, complete",
+            "polling, None None: it brought no fills of order 100 within 10 s of its execution",
+            "live 2 as 1, orders 0, fills 0, incomplete",
+            "ended",
+        ]
     );
 }
 

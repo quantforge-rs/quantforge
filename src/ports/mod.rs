@@ -448,6 +448,12 @@ pub trait AccountConnector: ExchangeConnector {
     /// the exchange pushes them. A connector whose exchange does not refuses
     /// it as an invalid request, which is what this method does unless a
     /// connector says otherwise.
+    ///
+    /// A connector may subscribe by a request that carries the API key and
+    /// a signature, and every frame after it is the account's. The
+    /// WebSocket library, `tungstenite`, logs each frame whole at trace
+    /// level: a program that calls this keeps those records out of its
+    /// logs, as the `quantforge` binary does at every `--log-level`.
     async fn stream_user_data(&self) -> Result<Box<dyn UserDataStream>, ExchangeError> {
         Err(ExchangeError::InvalidRequest {
             message: format!(
