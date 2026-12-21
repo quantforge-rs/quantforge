@@ -2777,37 +2777,157 @@ fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
 /// A leg of a job's matrix: the value it gives each of its variables.
 type Leg = Vec<(String, String)>;
 
-/// A scalar on one line as YAML decodes it: without its pair of quotes,
-/// `''` in single quotes being one quote. `None` for one in double quotes
-/// that holds a backslash, as `"pack\\u0061ge"` does, which YAML decodes and
-/// the reader does not.
-fn decoded(scalar: &str) -> Option<String> {
+/// A scalar as YAML decodes it and GitHub writes it, where the reader can
+/// read it exactly: in single quotes, `''` being one quote; in double
+/// quotes, with neither a backslash, which starts an escape the reader does
+/// not decode, nor a quote inside; or bare, starting with no character YAML
+/// gives a meaning there, as `*` starts an alias, holding no `: `, and
+/// written as GitHub writes it ([`written_as_read`]). `None` otherwise.
+fn exact_scalar(scalar: &str) -> Option<String> {
     let scalar = scalar.trim();
-    if let Some(inner) = scalar
-        .strip_prefix('"')
-        .and_then(|inner| inner.strip_suffix('"'))
-    {
-        return (!inner.contains('\\')).then(|| inner.to_string());
+    let inside = |quote: char| scalar.strip_prefix(quote)?.strip_suffix(quote);
+    match scalar.chars().next()? {
+        '"' => inside('"')
+            .filter(|inner| !inner.contains(['\\', '"']))
+            .map(str::to_string),
+        '\'' => inside('\'')
+            .filter(|inner| !inner.replace("''", "").contains('\''))
+            .map(|inner| inner.replace("''", "'")),
+        first if "*&!|>[]{}%@`#,?:".contains(first) => None,
+        '-' if scalar == "-" || scalar.starts_with("- ") => None,
+        _ if scalar.contains(": ") || scalar.ends_with(':') => None,
+        _ => written_as_read(scalar).then(|| scalar.to_string()),
     }
-    Some(
-        scalar
-            .strip_prefix('\'')
-            .and_then(|inner| inner.strip_suffix('\''))
-            .map_or_else(|| scalar.to_string(), |inner| inner.replace("''", "'")),
-    )
+}
+
+/// Whether GitHub writes a bare scalar as it stands: any text that YAML
+/// reads as no number, boolean or null, and of those `true`, `false` and a
+/// number in its shortest form, as `16` or `1.89` is. GitHub writes `3.10`
+/// as `3.1`, `016` as `16`, `1e3` as `1000`, `True` as `true` and a null as
+/// nothing.
+fn written_as_read(bare: &str) -> bool {
+    if matches!(bare, "true" | "false") {
+        return true;
+    }
+    let unsigned = bare.strip_prefix(['+', '-']).unwrap_or(bare);
+    if ["true", "false", "null", "~"]
+        .iter()
+        .any(|word| bare.eq_ignore_ascii_case(word))
+        || [".inf", ".nan"]
+            .iter()
+            .any(|word| unsigned.eq_ignore_ascii_case(word))
+    {
+        return false;
+    }
+    let digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    // what YAML may read as a number, a hexadecimal, an octal or an exponent
+    // among them
+    let numeric = unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.')
+        && unsigned.chars().all(|c| {
+            c.is_ascii_hexdigit() || matches!(c, '.' | '_' | 'x' | 'X' | 'o' | 'O' | '+' | '-')
+        });
+    if !numeric {
+        return true;
+    }
+    let (whole, fraction) = unsigned
+        .split_once('.')
+        .map_or((unsigned, None), |(whole, fraction)| {
+            (whole, Some(fraction))
+        });
+    !bare.starts_with('+')
+        && digits(whole)
+        && whole.len() <= 15
+        && (whole == "0" || !whole.starts_with('0'))
+        && fraction.is_none_or(|fraction| digits(fraction) && !fraction.ends_with('0'))
+        && !(bare.starts_with('-') && whole == "0" && fraction.is_none())
+}
+
+/// The items of a flow list, what stands between its `[` and `]`: its
+/// commas outside quotes stand between items, and one after the last is as
+/// if not there. `None` where the reader cannot tell the items: a quote that
+/// opens after an item has begun or never closes, or a list or a mapping
+/// among them.
+fn flow_items(inner: &str) -> Option<Vec<String>> {
+    let mut items = vec![String::new()];
+    let mut quote = None;
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        let item = items.last_mut()?;
+        match quote {
+            // a quote doubled inside single quotes closes nothing
+            Some('\'') if c == '\'' && chars.peek() == Some(&'\'') => {
+                item.push_str("''");
+                chars.next();
+            }
+            Some(open) => {
+                item.push(c);
+                if c == open {
+                    quote = None;
+                }
+            }
+            None if matches!(c, '"' | '\'') => {
+                if !item.trim().is_empty() {
+                    return None;
+                }
+                item.push(c);
+                quote = Some(c);
+            }
+            None if matches!(c, '[' | ']' | '{' | '}') => return None,
+            None if c == ',' => items.push(String::new()),
+            None => item.push(c),
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if items.len() > 1 && items.last().is_some_and(|item| item.trim().is_empty()) {
+        items.pop();
+    }
+    Some(items)
+}
+
+/// The values a key gives, where the reader can read every one exactly
+/// ([`exact_scalar`]): one on the key's line, a list there, `[a, b]`
+/// ([`flow_items`]), or a list's items, each on a line of its own below it.
+/// `None` otherwise, as for a list that goes on below its line, an item in
+/// quotes with a comma in it where it is cut, or a list inside the list.
+fn exact_values(line: &str, below: &[&str]) -> Option<Vec<String>> {
+    let head = value(line);
+    if head.is_empty() {
+        return below
+            .iter()
+            .map(|line| {
+                let rest = line
+                    .trim()
+                    .strip_prefix('-')
+                    .filter(|rest| separates(rest))?;
+                exact_scalar(rest)
+            })
+            .collect();
+    }
+    if !below.is_empty() {
+        return None;
+    }
+    match head.strip_prefix('[') {
+        Some(inner) => flow_items(inner.strip_suffix(']')?)?
+            .iter()
+            .map(|item| exact_scalar(item))
+            .collect(),
+        None => Some(vec![exact_scalar(head)?]),
+    }
 }
 
 /// The pairs an `include` entry gives: those of its first line, after the
-/// `- `, and of the lines below it, each value as YAML decodes it
-/// ([`decoded`]). `None` where a line holds no key the reader can read, or a
-/// value it cannot decode.
+/// `- `, and of the lines below it, each value read exactly
+/// ([`exact_scalar`]). `None` where a line holds no key the reader can read,
+/// or a value it cannot.
 fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
     std::iter::once(head)
         .chain(below.iter().copied())
         .map(|line| {
             let (key, value) = key_of(item(line))?;
             plain_key(key).then_some(())?;
-            Some((key.to_string(), decoded(value)?))
+            Some((key.to_string(), exact_scalar(value)?))
         })
         .collect()
 }
@@ -2832,7 +2952,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
     if !value(line).is_empty() {
         return None;
     }
-    let mut variable: Option<(String, Vec<&str>)> = None;
+    let mut variable: Option<(String, Vec<String>)> = None;
     let mut include = Vec::new();
     for (key, line, below) in entries(&matrix) {
         if key == "include" {
@@ -2846,16 +2966,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
                 include.push(include_pairs(head, &rest)?);
             }
         } else if variable.is_none() && key != "exclude" && plain_key(key) {
-            // the reader takes a label's quotes off without decoding it, so
-            // one that YAML would decode is a value it cannot tell
-            let values = value_labels(value(line), &below)?;
-            if values
-                .iter()
-                .any(|value| value.contains('\\') || value.contains("''"))
-            {
-                return None;
-            }
-            variable = Some((key.to_string(), values));
+            variable = Some((key.to_string(), exact_values(line, &below)?));
         } else {
             return None;
         }
@@ -2865,7 +2976,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
         .flat_map(|(key, values)| {
             values
                 .iter()
-                .map(|value| vec![(key.clone(), value.to_string())])
+                .map(|value| vec![(key.clone(), value.clone())])
         })
         .collect();
     // an entry is added to the variable's own legs alone, never to a leg
@@ -3035,13 +3146,13 @@ fn check_names(text: &str) -> Vec<(String, Reported)> {
             Some(_) => None,
         };
         // a block's text (`>-`, `|`) stands as it is written, and any other
-        // scalar decodes; `Some(None)` is a name the reader cannot decode
+        // scalar the reader reads exactly; `Some(None)` is one it cannot
         let name = key("name").map(|(_, line, below)| {
             let text = scalar(line, below);
             if value(line).starts_with(['>', '|']) {
                 Some(text)
             } else {
-                decoded(&text)
+                exact_scalar(&text)
             }
         });
         let legs: Option<Vec<String>> = match (&name, strategy) {
@@ -3094,12 +3205,15 @@ fn misses_main(text: &str) -> Option<String> {
                 "filters `pull_request` by `{filter}`, which could start no run"
             ));
         }
-        let names_main = value_labels(value(line), below).is_some_and(|branches| {
-            branches.iter().all(|branch| !branch.starts_with('!'))
-                && branches
-                    .iter()
-                    .any(|branch| matches!(*branch, "main" | "*" | "**"))
-        });
+        let Some(branches) = exact_values(line, below) else {
+            return Some(
+                "filters `pull_request` by `branches` in a form the check cannot read".to_string(),
+            );
+        };
+        let names_main = branches.iter().all(|branch| !branch.starts_with('!'))
+            && branches
+                .iter()
+                .any(|branch| matches!(branch.as_str(), "main" | "*" | "**"));
         (!names_main)
             .then(|| "filters `pull_request` by `branches` that do not name `main`".to_string())
     })
@@ -3293,6 +3407,12 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
             "    name: checks (${{ matrix.os }})\n",
             "    name: checks (${{ matrix.os }}${{ github.run_id }})\n".to_string(),
         ),
+        // a number bare, which GitHub writes `3.1`, and an item in quotes
+        // with a comma in it, which the reader does not cut
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os: [3.10, macos-latest]\n".to_string(),
+        ),
         // the matrix's value, and an entry's, in an escape YAML decodes
         (
             "        os: [ubuntu-latest, macos-latest]\n",
@@ -3335,6 +3455,13 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
     );
     assert_ne!(inline, NAMED);
     assert_eq!(names(&inline)[0], "checks (…)");
+    // a quote left open runs on into the lines below, so the check cannot
+    // follow the workflow at all
+    let open = NAMED.replace(
+        "        os: [ubuntu-latest, macos-latest]\n",
+        "        os: [\"ubuntu-latest, macos-latest\", 'x]\n",
+    );
+    assert_eq!(names(&open), Vec::<String>::new());
     // a name YAML decodes from an escape could be any, and one it decodes
     // from quotes alone the reader decodes too
     let escaped = NAMED.replace(
@@ -3485,6 +3612,29 @@ fn a_required_check_no_leg_reports_two_legs_report_a_leg_the_reader_cannot_work_
             vec![("ci.yml", on("on:\n  pull_request:\n    branches: ['**', '!main']\n"))],
             vec![
                 "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `branches` that do not name `main`"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches: ['**', \"\\u0021main\"]\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `branches` in a form the check cannot read"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches: [\"develop, main, release\"]\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `branches` that do not name `main`"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches: [**]\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and no leg reports it"
+                    .to_string(),
+                "`checks (ubuntu-latest)`: ci.yml holds `branches: [**]`, which the check cannot read"
                     .to_string(),
             ],
         ),
@@ -3711,4 +3861,108 @@ fn a_pattern_keeps_a_names_literal_parts_in_order_and_takes_any_text_where_an_ex
         "closed (ubuntu-latest)",
         &parts(&["unclosed ", ""])
     ));
+}
+
+#[test]
+fn a_value_is_read_only_where_yaml_and_github_leave_it_as_the_reader_reads_it() {
+    let read = |scalar: &str| exact_scalar(scalar);
+    for scalar in [
+        "ubuntu-latest",
+        "checks (${{ matrix.os }})",
+        "runs-on=${{ github.run_id }}/runner=2cpu-linux-x64",
+        "postgres:16",
+        "2cpu",
+        "-x",
+        "16",
+        "-16",
+        "0",
+        "1.89",
+        "0.5",
+        "true",
+        "ubuntu-24.04",
+    ] {
+        assert_eq!(read(scalar), Some(scalar.to_string()), "{scalar}");
+    }
+    for (scalar, decoded) in [
+        ("'**'", "**"),
+        ("\"3.10\"", "3.10"),
+        ("'it''s'", "it's"),
+        ("' main '", " main "),
+        ("\"a, b\"", "a, b"),
+    ] {
+        assert_eq!(read(scalar), Some(decoded.to_string()), "{scalar}");
+    }
+    for scalar in [
+        "",
+        "3.10",
+        "16.0",
+        "016",
+        "+16",
+        "-0",
+        "1e3",
+        "0x1F",
+        ".5",
+        "True",
+        "null",
+        "~",
+        ".inf",
+        "**",
+        "!main",
+        "&anchor",
+        "[a, b]",
+        "{a: b}",
+        ">-",
+        "os: ubuntu-latest",
+        "- a",
+        "'a' b",
+        "'it's'",
+        "\"\\u0021main\"",
+        "\"a\"b\"",
+        "'unclosed",
+    ] {
+        assert_eq!(read(scalar), None, "{scalar}");
+    }
+    let items = |inner: &str| {
+        flow_items(inner).map(|items| {
+            items
+                .iter()
+                .map(|item| item.trim().to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        items("a, 'b, c', \"d, e\""),
+        Some(vec!["a".into(), "'b, c'".into(), "\"d, e\"".into()])
+    );
+    assert_eq!(
+        items("'it''s, x', y,"),
+        Some(vec!["'it''s, x'".into(), "y".into()])
+    );
+    for inner in ["it's, x", "'unclosed, x", "a, [b]", "a, {b: c}"] {
+        assert_eq!(items(inner), None, "{inner}");
+    }
+    let values = |line: &str, below: &[&str]| exact_values(line, below);
+    assert_eq!(
+        values("branches: main", &[]),
+        Some(vec!["main".to_string()])
+    );
+    assert_eq!(
+        values("branches: ['**', main]", &[]),
+        Some(vec!["**".to_string(), "main".to_string()])
+    );
+    assert_eq!(
+        values("branches:", &["  - main", "  - 'release/**'"]),
+        Some(vec!["main".to_string(), "release/**".to_string()])
+    );
+    for (line, below) in [
+        ("branches: [main", &[][..]),
+        ("branches: [main,", &["    release]"][..]),
+        ("branches: [main, [release]]", &[][..]),
+        ("branches:", &["  - - main"][..]),
+        ("branches:", &["  - >-", "    main"][..]),
+        ("branches: >-", &["  main"][..]),
+        ("branches: [a, , b]", &[][..]),
+    ] {
+        assert_eq!(values(line, below), None, "{line} {below:?}");
+    }
 }
