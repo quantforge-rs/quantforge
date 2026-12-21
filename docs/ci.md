@@ -4,7 +4,9 @@ What a pull request to `main` must pass, what each check runs, and how to
 run the same locally. The checks live in `.github/workflows/ci.yml`. CodeQL,
 gitleaks and CodeRabbit check every pull request beside them, and the
 conformance suite runs live against the exchanges on a schedule
-([CONTRIBUTING.md](../CONTRIBUTING.md#the-conformance-suite)).
+([CONTRIBUTING.md](../CONTRIBUTING.md#the-conformance-suite)). A maintainer
+tries a RunsOn runner with the runner pilot
+([The runner pilot](#the-runner-pilot)).
 
 ## Contents
 
@@ -12,6 +14,8 @@ conformance suite runs live against the exchanges on a schedule
 - [Required checks](#required-checks)
 - [Runners and untrusted code](#runners-and-untrusted-code)
 - [Capacity](#capacity)
+- [The runner pilot](#the-runner-pilot)
+- [Moving a job to RunsOn](#moving-a-job-to-runson)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
@@ -38,7 +42,7 @@ request that changes only documentation can still break the PostgreSQL
 legs, which compare the server's catalog to the DDL in
 [storage-schema.md](storage-schema.md).
 
-Every job runs on GitHub's standard runners, so a copy of the repository
+Every check runs on GitHub's standard runners, so a copy of the repository
 runs them all as they are. No check's name depends on its runner: the
 `checks` legs are named after their platform
 (`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job in
@@ -46,17 +50,51 @@ runs them all as they are. No check's name depends on its runner: the
 
 ## Required checks
 
-Branch protection on `main` requires these checks by name:
+Branch protection on `main` requires these checks by name, each from the
+app that reports it: a job's check from GitHub Actions, and the others from
+code scanning and from CodeRabbit.
 
-- `checks (ubuntu-latest)`, `checks (macos-latest)`, `checks (windows-latest)`
-- `package`
-- `storage`, and `postgres 16`, `postgres 17` and `postgres 18` beside it
-- `python`
-- `wheels`, and `wheel (ubuntu-latest)`, `wheel (macos-latest)` and
-  `wheel (windows-latest)` beside it
-- `analyze` and `CodeQL`, from `.github/workflows/codeql.yml`
-- `scan` and `gitleaks`, from `.github/workflows/gitleaks.yml`
-- `CodeRabbit`
+<!-- begin: required checks -->
+| Check | Workflow | Job |
+| --- | --- | --- |
+| `checks (ubuntu-latest)` | `ci.yml` | `checks` |
+| `checks (macos-latest)` | `ci.yml` | `checks` |
+| `checks (windows-latest)` | `ci.yml` | `checks` |
+| `package` | `ci.yml` | `package` |
+| `postgres 16` | `ci.yml` | `postgres` |
+| `postgres 17` | `ci.yml` | `postgres` |
+| `postgres 18` | `ci.yml` | `postgres` |
+| `storage` | `ci.yml` | `storage` |
+| `python` | `ci.yml` | `python` |
+| `wheel (ubuntu-latest)` | `ci.yml` | `wheel` |
+| `wheel (macos-latest)` | `ci.yml` | `wheel` |
+| `wheel (windows-latest)` | `ci.yml` | `wheel` |
+| `wheels` | `ci.yml` | `wheels` |
+| `analyze` | `codeql.yml` | `analyze` |
+| `scan` | `gitleaks.yml` | `scan` |
+| `CodeQL` | None | Code scanning, from what `analyze` uploads |
+| `gitleaks` | None | Code scanning, from what `scan` uploads |
+| `CodeRabbit` | None | The CodeRabbit app |
+<!-- end: required checks -->
+
+**Each check a job reports is that job's alone.** `tests/workflows.rs`
+holds the table to the workflows: a check the table gives a workflow is
+the name of one leg of the job it names, and of no other leg of any
+workflow, and every pull request to `main` starts that workflow, whose
+`pull_request` takes no filter but `branches`, with `main` among them. The
+job runs on each of them, too: it has no `if` but `always()`, and one that
+needs another job has that, since GitHub skips a job once one it needs has
+failed, and counts a skipped required check as passed. A job that calls a
+reusable workflow reports that one's jobs, as `<name> / <job>`, and never
+its own name, so the table names no such job. A check that no job reports,
+or whose workflow a pull request does not start, is waited for forever,
+and one that two jobs report could pass a merge on the other job's result. The test fails where it cannot tell: a
+row that gives neither `None` nor a workflow and a job, each in a code
+span, a filter or a job it cannot read, and a job whose legs' names it
+cannot work out, where its `name` could give a required check's: one whose
+matrix has an `exclude`, say, whose name takes a value that an expression
+gives, or whose matrix holds a value it cannot read exactly, such as a bare
+`3.10`, which GitHub writes as `3.1`.
 
 A maintainer adds a check to them once, by its name:
 
@@ -98,17 +136,19 @@ A renamed job is waited for the same way: every merge waits until its new
 name replaces the old one in branch protection. That is why a `checks`
 leg that is to run elsewhere is given a runner beside its `os` in the
 matrix, for `runs-on` to read, never another `os`, which its check is
-named after.
+named after ([Moving a job to RunsOn](#moving-a-job-to-runson)).
 
 ## Runners and untrusted code
 
-Every job runs on GitHub's runners today. The Linux jobs are moving to
-[RunsOn](https://runs-on.com), under its free license for open-source
-projects: it runs each job on an EC2 instance of its own in QuantForge's
-AWS account, and terminates the instance when the job ends. The macOS jobs
-stay on GitHub's runners. A fork's pull request brings code that no
-maintainer has reviewed, so it never runs in that account. Every workflow
-keeps these rules, and `tests/workflows.rs` checks the first three:
+Every check runs on GitHub's runners today, and only the runner pilot's
+`fmt (pilot)` leg on RunsOn ([The runner pilot](#the-runner-pilot)). The
+Linux jobs are moving to [RunsOn](https://runs-on.com), under its free
+license for open-source projects: it runs each job on an EC2 instance of
+its own in QuantForge's AWS account, and terminates the instance when the
+job ends. The macOS jobs stay on GitHub's runners. A fork's pull request
+brings code that no maintainer has reviewed, so it never runs in that
+account. Every workflow keeps these rules, and `tests/workflows.rs` checks
+the first three:
 
 - **No workflow runs on `pull_request_target` or `workflow_run`.** Both run
   with the repository's secrets and a token that can write, on behalf of a
@@ -149,10 +189,11 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   `"'${{ matrix.os }}'"`, or quotes in a block scalar, give a label such
   as `'ubuntu-latest'`, quotes and all.
   On `pull_request`, and where another workflow calls it, a job may
-  instead ask first where the pull request comes from:
+  instead ask first where the pull request comes from, as one named
+  `package` does here:
 
   ```yaml
-  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}
+  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64', github.run_id) }}
   ```
 
   A pull request from a fork, or from a fork since deleted, gets
@@ -278,11 +319,12 @@ run that passed would have ended more than a minute and a half later.
 
 **Two pushes leave no room beside them.** `analyze` and `scan` also run
 after a merge to `main` and on their schedules, `testnet` on its schedule,
-and `scan`, `testnet` and `publish` on a dispatch, one runner each, and no
-push to a pull request cancels them. The budget above keeps no On-Demand
-headroom for them: while two pushes hold the whole quota and Spot has no
-room either, such a job waits for a runner to end, and so does a pull
-request's job that asks after it, as "When there is no room" says below.
+and `scan`, `testnet`, `publish` and the [runner pilot](#the-runner-pilot)
+on a dispatch, one runner each, and no push to a pull request cancels them.
+The budget above keeps no On-Demand headroom for them: while two pushes
+hold the whole quota and Spot has no room either, such a job waits for a
+runner to end, and so does a pull request's job that asks after it, as
+"When there is no room" says below.
 
 <!-- begin: capacity -->
 | Workflow | Job | Linux runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
@@ -298,6 +340,7 @@ request's job that asks after it, as "When there is no room" says below.
 | `gitleaks.yml` | `scan` | 1 | none | 3 min | 15 |
 | `conformance.yml` | `testnet` | 1, on its schedule | none | 2 min | 30 |
 | `publish.yml` | `publish` | 1, on a maintainer's dispatch | none | it has not run | 60 |
+| `runner-pilot.yml` | `fmt` | 1, the `pilot` leg, on a maintainer's dispatch | none | under a minute | 30 |
 <!-- end: capacity -->
 
 The longest runs are on GitHub's standard runners, which have four vCPUs
@@ -401,6 +444,144 @@ aws ec2 describe-spot-instance-requests --region eu-central-1 --filters Name=sta
 is no quota until AWS applies it. The change goes in only where its new
 worst case fits beside what else runs in the region, and it updates this
 section, its table and the date of the reading in the same change.
+
+## The runner pilot
+
+`.github/workflows/runner-pilot.yml` tries a RunsOn runner before a check
+moves to one. Its job, `fmt`, runs the steps of `checks (ubuntu-latest)` up
+to its fmt step, on one commit, in two legs: `fmt (baseline)` on
+`ubuntu-latest`, GitHub's runner, and `fmt (pilot)` on
+`runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`, a RunsOn runner of 2
+vCPUs on x64, which RunsOn starts as a Spot instance where it can. Neither
+name is a required check, so a run of the pilot neither passes nor blocks
+a merge.
+
+Only a maintainer's dispatch runs the pilot, never a pull request, so no
+fork's code reaches its RunsOn runner. A copy of the repository skips it,
+having no RunsOn runner to give it. Two inputs make the first attempt of a
+run go wrong, so that a re-run has something to put right:
+
+```bash
+# both legs, on main or on the branch that --ref names
+gh workflow run runner-pilot.yml
+# the check fails on the first attempt, for a re-run to pass
+gh workflow run runner-pilot.yml -f fail=true
+# the first attempt waits 5 minutes before the check, for a cancel to land
+gh workflow run runner-pilot.yml -f hold=5
+gh run cancel <run>
+# the legs that failed or were cancelled, once more
+gh run rerun <run> --failed
+```
+
+Each leg keeps a report with the run for each attempt, as the artifact
+`runner-pilot-<leg>-attempt-<n>`, whether the check passed or failed: the
+runner, its image and system, its CPUs, memory and disk; the versions of
+rustup, rustc, cargo, rustfmt and git; whether the cache hit; and what the
+check found, and in how long. On the RunsOn runner the report adds the EC2
+instance as its metadata service describes it: its id, type, architecture,
+image, zone and lifecycle, and the account, cut to its last four digits.
+Where that service does not answer, the report says so, and the check runs
+all the same. A re-run keeps the reports of the attempts before it. A cancelled attempt
+keeps none, but each line of its report is in its log too, as far as it
+got.
+
+Each leg keeps a cache entry of its own, keyed by its name, so that one
+leg's entry is never the other's hit: a leg that finds no entry of its own
+saves one, and the next run restores it.
+
+**What the pilot found** on 2026-12-20, for QUA-679, in five runs of one
+commit, three of them run again, and a run of the rollback below:
+
+- **The RunsOn leg ran on an EC2 Spot instance of its own each time,** in
+  QuantForge's account: an `m8i.large` or an `m8id.large`, 2 vCPUs and
+  7.6 GiB on x86-64, in each of eu-central-1's three zones, under RunsOn
+  3.8.0. Its image was RunsOn's Ubuntu 24.04, where `ubuntu-latest` was
+  Ubuntu 26.04, with 4 vCPUs and 15.6 GiB. Both had rustc and cargo
+  1.100.1, rustfmt 1.11.0 and git 2.56.1.
+- **It waited 19 to 21 seconds for its runner,** the instance's start
+  among them, and ran 19 to 24; GitHub's leg waited 6 to 22 seconds and ran
+  11 to 22. The check itself took 1.6 to 1.7 seconds on the RunsOn leg, and
+  1.6 to 2.8 on GitHub's.
+- **The cache is GitHub's on both runners.** Without `extras=s3-cache`,
+  `Swatinem/rust-cache` keeps its entries in GitHub's cache service, not in
+  the stack's bucket. The first run missed on both legs and saved 69.5 MB,
+  and the next restored it on both, the RunsOn leg at 22 MB/s and GitHub's
+  at 33. A key names no image: after the rollback, the leg on GitHub's
+  runner restored the entry the RunsOn leg had saved.
+- **RunsOn keeps its own in the stack's bucket:** each runner's
+  configuration and telemetry, its job's metrics, and the actions it
+  downloads, under `cache/actions/v1/`, which every runner of the stack can
+  write. A runner takes an action from there only where its files match the
+  commit GitHub resolved it to, and from GitHub otherwise
+  ([RunsOn's action downloads](https://runs-on.com/docs/performance/caching/action-downloads/)).
+- **Each leg kept its report with the run,** from either runner.
+- **A check that failed, a run cancelled in a step and one cancelled
+  before its runner came** each passed when run again with
+  `gh run rerun --failed`, every attempt on an instance of its own.
+- **Every instance ended with its job.** RunsOn started one for each job
+  queued for it, eight in all. Each that ran a job, the failed and the
+  cancelled one among them, shut itself down 15 to 19 seconds after its
+  job ended, and was terminated within 30. RunsOn terminated the one whose
+  job was cancelled before it started 16 seconds after the cancel. No
+  instance, volume, network interface or Spot request was left behind.
+- **RunsOn makes `fsync` return at once,** as its runner reports, unless
+  the label asks for `extras=real-fsync`.
+
+## Moving a job to RunsOn
+
+A job moves to a RunsOn runner by its `runs-on` alone, and its check keeps
+its name ([Required checks](#required-checks)): a check renamed in the move
+would never be reported under the name branch protection waits for, and
+would block every merge.
+
+- **A job named after itself,** such as `package` or `python`, keeps its
+  id, and its `runs-on` takes the form that
+  [Runners and untrusted code](#runners-and-untrusted-code) gives, which
+  sends a fork's pull request to `ubuntu-latest` and every other run to
+  RunsOn, with the job's own id in the label.
+- **A leg named after its `os`,** in `checks` and `wheel`, keeps its `os`,
+  and its `include` entry gets a `runner` beside it, such as
+  `runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64`, which
+  `runs-on` reads behind the same condition, as `matrix.runner ||
+  matrix.os`. The pilot's legs are written so.
+- **A leg named after another value,** as each `postgres` leg is after its
+  `version`, keeps that value, and its job's `runs-on` takes the form of a
+  job named after itself, with the leg's value after the job's id:
+  `format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version)`.
+- **A leg whose tests hold a store to its durability,** as `checks` and
+  the `postgres` legs do, decides in its move whether its label asks for
+  `extras=real-fsync`. Without it, a RunsOn runner makes `fsync` return at
+  once, as [the pilot](#the-runner-pilot) found, and no commit there waits
+  for the disk.
+- **It counts against the quotas.** A moved job adds its vCPUs to what a
+  push runs at once, which [Capacity](#capacity) says has to fit, and the
+  section's table gives the job its row.
+- **Each job of a run asks for a label of its own,** as these do: the
+  run's id, the job's id, and a leg's value where several of its legs move.
+  GitHub gives a runner to any job whose labels match it, so jobs and legs
+  that ask for the same label take each other's runners. A run with one job
+  on RunsOn, as the pilot's, needs the run's id alone.
+
+**A rollback sends a job back to GitHub's runners by the same lines,** in
+one pull request: a leg's `runner` line comes out, or a job's `runs-on`
+goes back to `ubuntu-latest`. Its check keeps its name, so branch
+protection needs no change. The pull request's own checks already run on
+GitHub's runners, since a pull request's run takes the workflows of its
+merge commit, so they pass even while RunsOn is down. **While RunsOn is
+down, that pull request takes back every required job on RunsOn at
+once:** a required check it leaves there waits for a runner that never
+comes, and blocks its merge as it blocks any other. Every other open pull
+request then needs a new push, or its branch updated from `main`: a re-run
+takes the workflows its first run took. A job left queued for a RunsOn
+runner that never comes is cancelled with `gh run cancel`, or GitHub fails
+it once it has waited 24 hours.
+
+**The pilot tested the rollback** on 2026-12-20, of one leg that no merge
+waits for: with its `runner` line taken out, `fmt (pilot)` ran on GitHub's
+`ubuntu-latest` under its own name, and passed. Once no leg gives a
+`runner`, actionlint reports `matrix.runner` as undefined, and GitHub
+reads it as empty. A rollback during an outage, with required jobs on
+RunsOn, is untested until a required job moves.
 
 ## PostgreSQL
 

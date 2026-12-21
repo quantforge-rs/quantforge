@@ -1,0 +1,156 @@
+name: runner-pilot
+
+# the pilot of a RunsOn runner (docs/ci.md, "The runner pilot"): the steps of
+# `checks (ubuntu-latest)` up to its fmt step, on one commit, on GitHub's
+# runner and on a RunsOn runner in AWS, each leg keeping a report of where it
+# ran and what it found. only a maintainer's dispatch runs it, never a pull
+# request: no fork's code reaches the RunsOn runner (docs/ci.md, "Runners and
+# untrusted code")
+on:
+  workflow_dispatch:
+    inputs:
+      fail:
+        description: Misformat a file on the first attempt, so that the check fails there and passes on a re-run
+        type: boolean
+        default: false
+      hold:
+        description: Minutes to wait before the check on the first attempt, 0 to 20, for a cancel to land while the leg runs
+        type: number
+        default: 0
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    # no check branch protection requires has either leg's name (docs/ci.md,
+    # "Required checks"), so a pilot run neither passes nor blocks a merge
+    name: fmt (${{ matrix.leg }})
+    # a copy of the repository has no RunsOn runner: the pilot runs here alone
+    if: github.repository == 'quantforge-rs/quantforge'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # GitHub's runner, which `checks (ubuntu-latest)` runs on
+          - leg: baseline
+            os: ubuntu-latest
+          # a RunsOn runner beside the leg's os, as a job moves (docs/ci.md,
+          # "Moving a job to RunsOn"). without it, as after a rollback, the
+          # leg runs on its os under the same name
+          - leg: pilot
+            os: ubuntu-latest
+            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
+    runs-on: ${{ matrix.runner || matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      LEG: ${{ matrix.leg }}
+    steps:
+      # where the leg runs, before anything of its own: the runner, its image
+      # and, on an EC2 instance, the instance its metadata service describes,
+      # with the account cut to its last four digits
+      - name: runner
+        run: |
+          mkdir -p "$RUNNER_TEMP/pilot"
+          report="$RUNNER_TEMP/pilot/report.txt"
+          {
+            echo "leg: $LEG"
+            echo "attempt: $GITHUB_RUN_ATTEMPT"
+            echo "commit: $GITHUB_SHA"
+            echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "runner: $RUNNER_NAME, $RUNNER_ENVIRONMENT, $RUNNER_OS $RUNNER_ARCH"
+            echo "image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "system: $(. /etc/os-release && echo "$PRETTY_NAME"), kernel $(uname -r), $(uname -m)"
+            echo "cpus: $(nproc)"
+            echo "memory: $(awk '/^MemTotal:/ { printf "%.1f GiB", $2 / 1048576 }' /proc/meminfo)"
+            echo "disk: $(df -h --output=size,avail / | awk 'NR == 2 { print $1 " size, " $2 " free" }')"
+          } | tee "$report"
+          if [ "$RUNNER_ENVIRONMENT" != self-hosted ]; then
+            echo "instance: none, a runner of GitHub's" | tee -a "$report"
+            exit 0
+          fi
+          # an answer that does not come is reported, and the check still runs:
+          # where the leg ran is one finding, whether the check passed another
+          metadata=http://169.254.169.254/latest
+          ask() { curl -sSf -m 5 --retry 2 --retry-connrefused "$@"; }
+          instance() {
+            local token document lifecycle
+            token=$(ask -X PUT "$metadata/api/token" -H 'X-aws-ec2-metadata-token-ttl-seconds: 300') || return
+            document=$(ask -H "X-aws-ec2-metadata-token: $token" "$metadata/dynamic/instance-identity/document") || return
+            lifecycle=$(ask -H "X-aws-ec2-metadata-token: $token" "$metadata/meta-data/instance-life-cycle") || return
+            jq -er '"instance: \(.instanceId), \(.instanceType), \(.architecture), \(.imageId)",
+              "zone: \(.availabilityZone)",
+              "account: ********\(.accountId[-4:])"' <<<"$document" || return
+            echo "lifecycle: $lifecycle"
+          }
+          if lines=$(instance); then
+            echo "$lines" | tee -a "$report"
+          else
+            echo "instance: not read, the metadata service did not answer" | tee -a "$report"
+            echo "::warning title=runner pilot::the EC2 metadata service did not answer, so the report names no instance"
+          fi
+      # the steps of `checks (ubuntu-latest)` up to its fmt step, as ci.yml
+      # has them
+      - uses: actions/checkout@v4
+      - name: file-size
+        run: ./scripts/file-size-check.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # each leg a cache entry of its own, keyed by its name, so that one
+      # leg's entry is never the other's hit: a leg that finds no entry of its
+      # own saves one, and the next run restores it
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          key: ${{ matrix.leg }}
+      - name: tools
+        run: |
+          {
+            echo "rustup: $(rustup --version 2>/dev/null)"
+            echo "rustc: $(rustc --version), host $(rustc -vV | sed -n 's/^host: //p')"
+            echo "cargo: $(cargo --version)"
+            echo "rustfmt: $(rustfmt --version)"
+            echo "git: $(git --version)"
+            echo "cache hit: ${CACHE_HIT:-false}"
+          } | tee -a "$RUNNER_TEMP/pilot/report.txt"
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      # for a cancel to land while the leg runs: the first attempt waits, and
+      # a re-run goes straight on
+      - name: hold
+        if: inputs.hold > 0 && github.run_attempt == '1'
+        run: |
+          case "$HOLD" in
+            [1-9] | 1[0-9] | 20) ;;
+            *) echo "::error::hold is a whole number of minutes, 0 to 20, not $HOLD"; exit 1 ;;
+          esac
+          echo "hold: $HOLD min" | tee -a "$RUNNER_TEMP/pilot/report.txt"
+          sleep "$((HOLD * 60))"
+        env:
+          HOLD: ${{ inputs.hold }}
+      # a fault for a re-run to clear: on the first attempt, a line that
+      # rustfmt would write otherwise, in a file the check reads
+      - name: misformat
+        if: inputs.fail && github.run_attempt == '1'
+        run: printf 'fn  pilot ( ) { }\n' >> src/lib.rs
+      - name: fmt
+        run: |
+          start=$(date +%s%N)
+          status=0
+          cargo fmt --all -- --check || status=$?
+          echo "fmt: exit $status in $((($(date +%s%N) - start) / 1000000)) ms" | tee -a "$RUNNER_TEMP/pilot/report.txt"
+          exit "$status"
+      # the report, kept with the run for each attempt, whether the check
+      # passed or failed, so that a re-run keeps the attempt before it. a
+      # cancelled attempt keeps none: each line of its report is in its log
+      - name: report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-pilot-${{ matrix.leg }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pilot/report.txt
+          if-no-files-found: error
