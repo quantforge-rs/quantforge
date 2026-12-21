@@ -850,19 +850,20 @@ fn minutes(value: &str, below: &[&str]) -> Option<u32> {
 /// The workflow's breaches of the fourth rule: a job that does not state
 /// `timeout-minutes` as a whole number of minutes ([`minutes`]), from 1 to
 /// [`LONGEST_TIMEOUT`], and jobs the reader cannot read. A job that calls
-/// another workflow states none, since GitHub takes none there: the called
-/// workflow's jobs state theirs.
+/// another workflow breaks it by stating one, since GitHub takes none there:
+/// the called workflow's jobs state theirs.
 fn timeouts(text: &str) -> Vec<String> {
     let (jobs, mut breaches) = jobs(text);
     for (job, _, lines) in jobs {
         let keys = entries(&lines);
         let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
-        if key("uses").is_some() {
-            continue;
-        }
-        let breach = match key("timeout-minutes") {
-            None => "states no `timeout-minutes`".to_string(),
-            Some((_, line, below)) => match minutes(value(line), below) {
+        let breach = match (key("timeout-minutes"), key("uses")) {
+            (None, Some(_)) => continue,
+            (Some(_), Some(_)) => {
+                "calls another workflow, and GitHub takes no `timeout-minutes` there".to_string()
+            }
+            (None, None) => "states no `timeout-minutes`".to_string(),
+            (Some((_, line, below)), None) => match minutes(value(line), below) {
                 Some(minutes) if (1..=LONGEST_TIMEOUT).contains(&minutes) => continue,
                 _ => format!(
                     "sets `timeout-minutes: {}`, not a whole number of minutes from 1 to {LONGEST_TIMEOUT}",
@@ -942,9 +943,15 @@ fn expression_texts(expression: &str, job: &[&str]) -> Result<Vec<String>, Strin
 /// Every text an operand of an expression can give, if the check can tell: an
 /// expression in parentheses; one of [`NUMBERS`], as `0`; a variable of the
 /// job's matrix, as each value the matrix gives it ([`matrix_labels`]), and as
-/// nothing, for a leg without one; `format` of a literal, with each text of
+/// nothing, since a leg can lack it; `format` of a literal, with each text of
 /// each argument in its place; and a literal. Anything else, such as
 /// `vars.RUNNER` or `fromJSON(…)`, could give any label.
+///
+/// The check does not tell a matrix's legs apart: it would have to fit each
+/// `include` and `exclude` to them as GitHub does, which takes `3.10` for
+/// `'3.1'`, and a wrong guess would miss a runner. So a label put together from
+/// parts fails where any of their texts would make another runner, though no
+/// leg has them together. A matrix that gives a label whole has no such parts.
 fn operand_texts(operand: &str, job: &[&str]) -> Result<Vec<String>, String> {
     if let Some(expression) = in_parentheses(operand) {
         return expression_texts(expression, job);
@@ -2289,6 +2296,15 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             vec![not_whole("${{ matrix.minutes }}")],
         ),
         (build_lasts(">-\n      30"), timeouts, vec![not_whole(">-")]),
+        // a job that calls another workflow and states one, where GitHub
+        // takes none
+        (
+            KEPT.replace("  reusable:\n", "  reusable:\n    timeout-minutes: 30\n"),
+            timeouts,
+            says(&[
+                "job `reusable` calls another workflow, and GitHub takes no `timeout-minutes` there",
+            ]),
+        ),
         (
             "name: breach\n\non: push\n\npermissions:\n  contents: read\n\njobs: {build: {runs-on: ubuntu-latest}}\n".to_string(),
             timeouts,
@@ -2364,6 +2380,28 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             leg_takes("pool=small-x64"),
             runner_sizes,
             says(&["job `matrix` takes a RunsOn runner from a pool: `pool=small-x64`"]),
+        ),
+        // a label put together from a matrix's values, though its legs make the
+        // two-vCPU runner alone: a value counts beside each of another's, and
+        // beside none
+        (
+            KEPT.replace(
+                "[ubuntu-latest, macos-latest, windows-latest]\n    runs-on: ${{ matrix.os }}",
+                "[2cpu-linux-x64]\n    runs-on: runs-on/runner=${{ matrix.os }}",
+            ),
+            runner_sizes,
+            says(&["job `checks` names the RunsOn runner ``, not `2cpu-linux-x64`"]),
+        ),
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n    runs-on: ${{ matrix.os }}",
+                "        include:\n          - head: runs-on/runner=2\n            tail: cpu-linux-x64\n          - head: runs-on/runner=\n            tail: 2cpu-linux-x64\n    runs-on: ${{ format('{0}{1}', matrix.head || 'runs-on/runner=', matrix.tail || '2cpu-linux-x64') }}",
+            ),
+            runner_sizes,
+            says(&[
+                "job `checks` names the RunsOn runner `22cpu-linux-x64`, not `2cpu-linux-x64`",
+                "job `checks` names the RunsOn runner `cpu-linux-x64`, not `2cpu-linux-x64`",
+            ]),
         ),
         // a list at the depth of a key whose line ends in a space
         (
@@ -2607,11 +2645,11 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         assert_eq!(found, [format!("job `nightly` {breach}")], "{workflow}");
     }
     // GitHub's runners and the two-vCPU one keep the rule: as RunsOn's
-    // documentation writes its label, with a number for the run and the leg,
-    // from an expression however it is spaced and whatever its conditions ask,
-    // for an alternative that gives nothing or fails leaves it to the next, and
-    // beside a leg's `os`, whose entry may lose it again, with a value that
-    // `runs-on` does not read
+    // documentation writes its label, with a number for the run and the leg, or
+    // a value of the matrix that tells the leg, from an expression however it is
+    // spaced and whatever its conditions ask, for an alternative that gives
+    // nothing or fails leaves it to the next, and beside a leg's `os`, whose
+    // entry may lose it again, with a value that `runs-on` does not read
     for workflow in [
         nightly("ubuntu-24.04"),
         nightly("runs-on/runner=2cpu-linux-x64/image=ubuntu24_full"),
@@ -2631,6 +2669,10 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         ),
         legs(
             "runs-on=${{ github.run_id }}-${{ strategy.job-index }}/runner=2cpu-linux-x64/volume=80gb:gp3",
+            "size: cpu=4",
+        ),
+        legs(
+            "runs-on=${{ github.run_id }}-${{ matrix.os }}/runner=2cpu-linux-x64",
             "size: cpu=4",
         ),
         legs(

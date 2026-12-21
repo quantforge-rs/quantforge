@@ -253,7 +253,12 @@ label from anywhere else, such as `vars`, `inputs`, `needs` or
 `fromJSON(…)`, a matrix that does not write each value out, a label that
 holds an escape, a space, a tag or an alias, a label or a list that goes on
 below its line, unless it is one whole expression, and a job that calls
-another repository's workflow.
+another repository's workflow. It does not tell a matrix's legs apart: a
+variable counts as each value it is given, and as none, beside each value of
+another. So a matrix gives a leg its label whole, as `matrix.runner` does
+above. A label put together from parts, such as
+`runs-on/runner=${{ matrix.size }}`, fails where any of their values would
+make another runner, though no leg has them together.
 
 **Two pushes fit in the On-Demand quota together.** Once every Linux job
 has moved, a push to a pull request runs at most eight of them at once: the
@@ -308,7 +313,11 @@ its workflow sets them.
   RunsOn 3.8 removes a cancelled job's runner at once, so a superseded run
   gives its runners back. A runner idles for up to ten minutes first only
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
-  or while RunsOn runs short of GitHub API tokens.
+  or while RunsOn runs short of GitHub API tokens. The newer run does not
+  wait for the older one's instances to end: until they have, the two count
+  as two pushes, which the On-Demand quota just holds. Beside another pull
+  request's push, their jobs can wait for room, as "When there is no room"
+  says below.
 - **`conformance` is never cancelled:** one run at a time, so that no run
   stops between its buy and its sell-back, holding one runner for 30
   minutes at most.
@@ -324,9 +333,9 @@ its workflow sets them.
   room for a cold cache and for a runner with half the vCPUs of GitHub's;
   `postgres`, `python`, `wheel` and `conformance` keep the timeouts they
   had. `tests/workflows.rs` fails a job that states no timeout, or one of
-  more than 120 minutes; a job that calls another workflow states none,
-  since GitHub takes none there, and the called workflow's jobs state
-  theirs.
+  more than 120 minutes. A job that calls another workflow fails if it
+  states one, since GitHub takes none there: the called workflow's jobs
+  state theirs.
 
 **When there is no room:**
 
