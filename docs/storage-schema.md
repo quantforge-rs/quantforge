@@ -496,11 +496,14 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   order the run sent are recorded once the run has recorded what the order
   left, or has failed to, whether the stream brought them or a read of the
   account's trades did. A fill the store does not take costs the run
-  nothing: it is read back from the exchange
+  nothing: it is read back from the exchange, or logged with the next where
+  it was waiting for its order
   ([storage-durability.md](storage-durability.md#retrying)).
 
 `monitor status` shows the newest `Feed` and `Balances` of the run it
-reports, and when the first `Live` row that is not `complete` was recorded.
+reports, and when the first `Live` row that is not `complete` was recorded,
+of the newest 10,000 `Feed` rows: where the run has more, an older one may
+have said so first, and the report says that.
 The scenarios `journal.account_*` hold both backends to one answer
 ([storage-conformance.md](storage-conformance.md#the-run-journal)).
 

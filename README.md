@@ -519,7 +519,8 @@ cargo run -- monitor order-history --symbol BTCUSDT \
 the exchange's stream or the run's own polls, and then why the stream was
 lost; since when fills may be missing from what the run logged, `fill_gap:`,
 after an outage in which the account made more than 1,000 trades on the
-market; and what the run last knew of the market's two assets,
+market, `or earlier` or `unknown` where the run has more than 10,000 rows of
+what fed it; and what the run last knew of the market's two assets,
 `run_balances:`, beside the balances the exchange reports.
 
 `trade close` sells what a run holds and records the trade in its journal;

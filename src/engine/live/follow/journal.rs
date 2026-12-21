@@ -5,12 +5,15 @@
 //! Each row is tried once. The store that does not take one is the stream
 //! lost. An order's move and a fill are then read back from the exchange,
 //! and of the balances how they stand by then, not each state in between. A
-//! row made again lands once: the journal keeps a row by the point it moved
-//! an order to, and the log a fill by the exchange's IDs for it.
+//! fill kept for an order on its way stays kept instead, with the ones
+//! after it, and is tried again by the next connection or poll. A row made
+//! again lands once: the journal keeps a row by the point it moved an order
+//! to, and the log a fill by the exchange's IDs for it.
 
+use tokio::time::Instant;
 use tracing::{debug, warn};
 
-use super::Follower;
+use super::{Follower, QUIET};
 use crate::{
     AccountEvent, AccountFeed, AccountRecord, AccountTrade, AssetBalance, ExchangeOrder,
     OrderLifecycle, OrderReport, StorageError, TimestampMs, TransitionSource, now_utc_ms,
@@ -106,10 +109,16 @@ impl Follower<'_> {
     }
 
     /// Logs the fills kept while an order was on its way, once the run has
-    /// recorded it.
+    /// recorded it. The one the store does not take stays kept, and so do
+    /// those after it.
     pub(super) fn log_held(&mut self) -> Result<(), StorageError> {
-        for (source, trade) in self.account.take_held() {
-            self.log_fill(source, trade)?;
+        let mut held = self.account.take_held().into_iter();
+        while let Some((source, trade)) = held.next() {
+            if let Err(error) = self.log_fill(source, trade.clone()) {
+                let unlogged = std::iter::once((source, trade)).chain(held);
+                self.account.keep_held(unlogged.collect());
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -171,7 +180,8 @@ impl Follower<'_> {
         self.journal.append_account_event(&record)
     }
 
-    /// Keeps what the account holds of the run's assets, of `balances`.
+    /// Keeps what the account holds of the run's assets, of `balances`: in
+    /// the log, and for the run once the stream has brought what it had.
     pub(super) fn keep(
         &mut self,
         balances: Vec<AssetBalance>,
@@ -180,7 +190,26 @@ impl Follower<'_> {
     ) -> Result<(), StorageError> {
         let balances = self.of_the_run(balances);
         self.log_balances(&balances, source, venue_time_ms)?;
-        self.account.live(balances);
+        if self.quiet.is_none() {
+            self.account.holds(balances);
+        }
         Ok(())
+    }
+
+    /// The stream has brought nothing for [`QUIET`]: the run goes by the
+    /// balances the log has last, and by each report from here on.
+    pub(super) fn settle(&mut self) {
+        self.quiet = None;
+        if let Some(balances) = &self.balances {
+            self.account.holds(balances.clone());
+        }
+    }
+
+    /// The balances are asked for, and a report the stream brings after the
+    /// answer may be older than it: the run goes by none until the stream
+    /// has brought nothing for [`QUIET`].
+    pub(super) fn unsettle(&mut self) {
+        self.quiet = Some(Instant::now() + QUIET);
+        self.account.unsure();
     }
 }

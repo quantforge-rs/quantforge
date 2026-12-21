@@ -398,7 +398,9 @@ its requests by are what it subscribes by. A dry run follows no account.
   made and the balances, and records each once. It reads the fills from the
   account's latest 1,000 trades on the market: where those do not reach back
   to what the run has logged, it warns, and `monitor status` says since when
-  fills may be missing, `fill_gap:`.
+  fills may be missing, `fill_gap:`. That report goes by the newest 10,000
+  rows of what fed the run: with more of them it says `or earlier` after the
+  time, or `unknown` where none of those says so.
 - **The run waits for it twice.** A run asks for its first bars once its
   stream is up, or has failed to come up, or after 15 seconds; and it ends
   once the fills of its last order are recorded, or after 5 seconds. Ctrl-C

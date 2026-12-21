@@ -1,7 +1,8 @@
 //! What a live run and the follower of its account tell each other
 //! ([`RunAccount`]). The run says which order it has on its way, and what
 //! became of it. The follower ([`super::follow`]) says what the exchange's
-//! stream reports of that order, and keeps the balances the stream brings.
+//! stream reports of that order, and what the account holds, for as long as
+//! the stream keeps that up to date.
 //!
 //! An order on its way ([`OrderWatch`]) is the run's alone: its reports go
 //! to the run, which settles the order by them, and the fills they carry
@@ -126,15 +127,24 @@ impl RunAccount {
         self.state().followed = true;
     }
 
-    /// The stream is up, and what it missed made up for: `balances` are
-    /// what the account holds of the run's assets, and the stream keeps
-    /// them so.
-    pub(super) fn live(&self, balances: Vec<AssetBalance>) {
-        let mut state = self.state();
-        state.tried = true;
-        state.balances = Some(balances);
-        drop(state);
+    /// The stream is up, and what it missed made up for. What the account
+    /// holds comes once the stream has brought what it had
+    /// ([`Self::holds`]).
+    pub(super) fn live(&self) {
+        self.state().tried = true;
         self.changed.notify_waiters();
+    }
+
+    /// The account holds `balances` of the run's assets, and the stream
+    /// keeps them so.
+    pub(super) fn holds(&self, balances: Vec<AssetBalance>) {
+        self.state().balances = Some(balances);
+    }
+
+    /// What the stream brings next may be older than what the account holds
+    /// by now: the balances are not to be gone by.
+    pub(super) fn unsure(&self) {
+        self.state().balances = None;
     }
 
     /// The stream is down: nothing keeps the balances up to date.
@@ -198,6 +208,14 @@ impl RunAccount {
         std::mem::take(&mut state.held)
     }
 
+    /// Keeps `held` again, ahead of any kept since: the log did not take
+    /// them.
+    pub(super) fn keep_held(&self, held: Vec<(TransitionSource, AccountTrade)>) {
+        let mut state = self.state();
+        let since = std::mem::replace(&mut state.held, held);
+        state.held.extend(since);
+    }
+
     /// The log owes the fills of `order_id`, which executed `executed` in
     /// all.
     pub(super) fn owe(&self, order_id: VenueOrderId, executed: Decimal) {
@@ -237,11 +255,6 @@ impl RunAccount {
         drop(state);
         self.changed.notify_waiters();
         old.into_iter().map(|owed| owed.order_id).collect()
-    }
-
-    /// The balances of the run's assets, where the stream keeps them.
-    pub(super) fn balances(&self) -> Option<Vec<AssetBalance>> {
-        self.state().balances.clone()
     }
 
     /// Returns at the next change either side makes.

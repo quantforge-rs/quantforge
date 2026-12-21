@@ -6,7 +6,9 @@
 //!   for ([`catch_up`]): what moves meanwhile waits on the stream. From
 //!   there on each report moves its order in the order journal and each
 //!   fill and balance enters the run's account log, one event at a time, as
-//!   the stream brings it.
+//!   the stream brings it. The run goes by those balances once the stream
+//!   has brought nothing for [`QUIET`]: a report it had not read yet may be
+//!   older than the balances the connection asked for.
 //! - **Polling.** Once the stream has ended or failed, and until the next
 //!   connection has caught up, the orders whose end the journal does not
 //!   hold are asked for at each poll, and the account's trades once one of
@@ -62,6 +64,10 @@ const OVERDUE: Duration = Duration::from_secs(10);
 /// How long a run that ended waits for the fills of its last order.
 const LAST_FILLS: Duration = Duration::from_secs(5);
 
+/// How long a stream has to bring nothing, after its connection caught up
+/// or funds were moved, before the run goes by the balances it keeps.
+const QUIET: Duration = Duration::from_secs(1);
+
 /// How much older than its run a trade may be and count as made during it:
 /// the exchange dates the one, and this machine's clock the other.
 const CLOCKS_APART_MS: TimestampMs = 60_000;
@@ -90,6 +96,9 @@ pub(super) struct Follower<'a> {
     /// Whether a read of them did not reach back to what the log held: it
     /// may lack some for good, as no later read reaches further.
     gap: bool,
+    /// When the stream will have brought nothing for [`QUIET`], until which
+    /// the run is told of no balance; `None` once it goes by them.
+    quiet: Option<Instant>,
     /// How many connections have caught up.
     connections: u64,
     /// What feeds the run, and its balances, as the log has them last.
@@ -137,6 +146,7 @@ impl<'a> LiveTradeEngine<'a> {
             failing: false,
             unread: true,
             gap: false,
+            quiet: None,
             connections: 0,
             feed: None,
             balances: None,
@@ -275,7 +285,8 @@ impl Follower<'_> {
         self.log(AccountEvent::Feed(live.clone()), None)?;
         self.feed = Some(live);
         self.failing = false;
-        self.account.live(made_up.balances);
+        self.quiet = Some(Instant::now() + QUIET);
+        self.account.live();
         info!(
             run_id = self.run_id,
             connection = self.connections,
@@ -301,15 +312,21 @@ impl Follower<'_> {
             let owed = self.account.owed();
             let update = tokio::select! {
                 biased;
-                update = stream.next_update() => update?,
+                update = stream.next_update() => Some(update?),
                 () = self.account.changed() => continue,
+                () = at(self.quiet) => None,
                 order_id = overdue(owed.first()) => return Err(Loss::Silent(order_id)),
             };
             let event = match update {
-                UserDataUpdate::Event(event) => event,
-                UserDataUpdate::Ended(end) => return Ok(end),
+                Some(UserDataUpdate::Event(event)) => event,
+                Some(UserDataUpdate::Ended(end)) => return Ok(end),
+                None => {
+                    self.settle();
+                    continue;
+                }
             };
             *delivered = true;
+            self.quiet = self.quiet.map(|_| Instant::now() + QUIET);
             self.take(event).await?;
         }
     }
@@ -332,13 +349,14 @@ impl Follower<'_> {
             }
             UserDataEvent::Order(_) => {}
             UserDataEvent::Balances { balances, time_ms } => {
-                let mut held = self.account.balances().unwrap_or_default();
+                let mut held = self.balances.clone().unwrap_or_default();
                 held.retain(|held| !balances.iter().any(|now| now.asset == held.asset));
                 held.extend(balances);
                 self.keep(held, TransitionSource::Stream, Some(time_ms))?;
             }
             UserDataEvent::Moved { asset, .. } => {
                 if self.trades(&asset) {
+                    self.unsettle();
                     let held = self.venue.account.account_balances().await?;
                     self.keep(held, TransitionSource::Query, None)?;
                 }
@@ -393,6 +411,14 @@ impl Follower<'_> {
                 }
             }
         }
+    }
+}
+
+/// Returns at `at`; never, where there is none.
+async fn at(at: Option<Instant>) {
+    match at {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

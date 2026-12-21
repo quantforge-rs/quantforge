@@ -253,8 +253,11 @@ live run also appends, which are looked for first:
   both are one task. A row the store does not take ends the connection, as
   a network that broke off would. An order's move and a fill are then read
   back from the exchange, by the next connection or by a poll before it,
-  each landing once by its key like any other. Balances are read as they
-  stand by then, so what the account held in between stays out of the log.
+  each landing once by its key like any other. A fill that was waiting for
+  the run to record its order is not read back: it stays kept, with the
+  ones after it, and is tried again by that connection or poll. Balances
+  are read as they stand by then, so what the account held in between stays
+  out of the log.
   The run goes on meanwhile, and what it writes of its own orders waits for
   the store as above.
 

@@ -17,8 +17,8 @@ use tracing::{debug, warn};
 use super::loss::Loss;
 use super::{Follower, LISTED};
 use crate::{
-    AccountEvent, AccountEventKind, AccountRecord, AssetBalance, ExchangeErrorKind, ExchangeOrder,
-    Lookup, OrderQueryRequest, OrderTransition, TransitionSource, now_utc_ms,
+    AccountEvent, AccountEventKind, AccountRecord, ExchangeErrorKind, ExchangeOrder, Lookup,
+    OrderQueryRequest, OrderTransition, TransitionSource, now_utc_ms,
 };
 
 /// How many of the account's latest trades on the market are read for the
@@ -31,7 +31,6 @@ pub(super) struct MadeUp {
     pub(super) orders: u64,
     /// How many fills the log lacked.
     pub(super) fills: u64,
-    pub(super) balances: Vec<AssetBalance>,
 }
 
 impl Follower<'_> {
@@ -48,11 +47,7 @@ impl Follower<'_> {
         let held = self.venue.account.account_balances().await?;
         let balances = self.of_the_run(held);
         self.log_balances(&balances, TransitionSource::Query, None)?;
-        Ok(MadeUp {
-            orders,
-            fills,
-            balances,
-        })
+        Ok(MadeUp { orders, fills })
     }
 
     /// One poll, in the stream's place.

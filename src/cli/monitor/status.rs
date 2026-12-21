@@ -18,7 +18,8 @@ use quantforge::{
 };
 
 /// How many of a run's latest feed rows are searched for a gap in its fills:
-/// years of them, at the two or so that a day's reconnect leaves.
+/// years of them, at the two or so that a day's reconnect leaves. One more
+/// is read, which says whether older ones were left out.
 const FEED_ROWS: usize = 10_000;
 
 /// `--entry` or `--run-id`, and at most one of them: the run a report shows
@@ -126,9 +127,9 @@ pub(super) async fn render_status(
                 .unwrap_or_else(|| "none".to_string())
         );
         let newest = |kind, rows| store.list_account_events(&run.run_id, kind, rows);
-        let feeds = newest(AccountEventKind::Feed, FEED_ROWS)?;
+        let feeds = newest(AccountEventKind::Feed, FEED_ROWS + 1)?;
         print_feed(&feeds);
-        print_fill_gap(&feeds);
+        println!("fill_gap: {}", fill_gap(&feeds, FEED_ROWS));
         print_known_balances(&newest(AccountEventKind::Balances, 1)?);
     } else if run_args.entry.is_some() {
         println!("latest_run_id: none");
@@ -252,7 +253,10 @@ fn print_feed(rows: &[AccountRecord]) {
 /// Since when the account log may lack fills: since the first of `rows`,
 /// the newest first, that says so. No later read brings those back, so it
 /// holds however well the stream did since; `none` where no row says so.
-fn print_fill_gap(rows: &[AccountRecord]) {
+/// With more rows than the `searched` a report goes by, older ones were not
+/// read, and one of them may have said so first: the time is then `or
+/// earlier`, and where no row read says so the answer is `unknown`.
+fn fill_gap(rows: &[AccountRecord], searched: usize) -> String {
     let gap = rows.iter().rfind(|row| {
         matches!(
             row.event,
@@ -262,9 +266,12 @@ fn print_fill_gap(rows: &[AccountRecord]) {
             })
         )
     });
-    match gap {
-        Some(row) => println!("fill_gap: since={}", ms_to_rfc3339(row.recorded_at_ms)),
-        None => println!("fill_gap: none"),
+    let since = gap.map(|row| format!("since={}", ms_to_rfc3339(row.recorded_at_ms)));
+    match (since, rows.len() > searched) {
+        (Some(since), false) => since,
+        (Some(since), true) => format!("{since} or earlier"),
+        (None, false) => "none".to_string(),
+        (None, true) => "unknown".to_string(),
     }
 }
 
@@ -323,4 +330,37 @@ fn reported_run(
         );
     }
     Ok(Some(run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quantforge::TimestampMs;
+
+    fn live(recorded_at_ms: TimestampMs, complete: bool) -> AccountRecord {
+        let feed = AccountFeed::Live {
+            connection: 1,
+            subscription: "0".to_string(),
+            orders: 0,
+            fills: 0,
+            complete,
+        };
+        AccountRecord::new("run", AccountEvent::Feed(feed), None, recorded_at_ms)
+    }
+
+    #[test]
+    fn a_fill_gap_is_dated_no_further_back_than_the_feed_rows_read_reach() {
+        // The newest first, as a store lists them.
+        let rows = [
+            live(180_000, true),
+            live(120_000, false),
+            live(60_000, false),
+            live(0, true),
+        ];
+        assert_eq!(fill_gap(&rows, 4), "since=1970-01-01T00:01:00Z");
+        assert_eq!(fill_gap(&rows[..1], 4), "none");
+        // One row more than a report goes by: older ones were left out.
+        assert_eq!(fill_gap(&rows, 3), "since=1970-01-01T00:01:00Z or earlier");
+        assert_eq!(fill_gap(&rows[..1], 0), "unknown");
+    }
 }
