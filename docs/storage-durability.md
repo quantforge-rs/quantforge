@@ -251,13 +251,14 @@ live run also appends, which are looked for first:
   no longer than [one call may take](#how-long-a-call-may-take): a lock
   another writer holds, up to `wait_budget`, 5 s. The run waits with it, as
   both are one task. A row the store does not take ends the connection, as
-  a network that broke off would. An order's move and a fill are then read
-  back from the exchange, by the next connection or by a poll before it,
-  each landing once by its key like any other. A fill that was waiting for
-  the run to record its order is not read back: it stays kept, with the
-  ones after it, and is tried again by that connection or poll. Balances
-  are read as they stand by then, so what the account held in between stays
-  out of the log.
+  a network that broke off would. An order's move, and a fill that a read
+  of the account's trades found, are then read back from the exchange, by
+  the next connection or by a poll before it, each landing once by its key
+  like any other. A fill the stream brought is not read back, since the
+  account's trades may not list it yet: it stays kept, as one that was
+  waiting for the run to record its order does with the ones after it, and
+  is tried again by that connection or poll. Balances are read as they
+  stand by then, so what the account held in between stays out of the log.
   The run goes on meanwhile, and what it writes of its own orders waits for
   the store as above.
 

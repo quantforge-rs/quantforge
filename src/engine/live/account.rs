@@ -46,6 +46,7 @@ struct State {
     watched: Option<Watched>,
     /// The fills met while an order was on its way, each with what brought
     /// it: the ones the stream reported of that order, and any a read found.
+    /// And the ones the stream brought that the store did not take.
     held: Vec<(TransitionSource, AccountTrade)>,
     /// The executions the account log may lack fills of, oldest first.
     owed: Vec<Owed>,
@@ -174,8 +175,8 @@ impl RunAccount {
         std::mem::take(&mut state.held)
     }
 
-    /// Keeps `held` again, ahead of any kept since: the log did not take
-    /// them.
+    /// Keeps `held`, again or for the first time, ahead of any kept since:
+    /// the log did not take them.
     pub(super) fn keep_held(&self, held: Vec<(TransitionSource, AccountTrade)>) {
         let mut state = self.state();
         let since = std::mem::replace(&mut state.held, held);
@@ -212,9 +213,9 @@ impl RunAccount {
 
     /// A read of the account's trades listed less than the orders the log
     /// has owed since `before` executed. Each is put off once, and owed
-    /// from now, so that the trades are read for it again; the ones put off
-    /// since `before` are forgotten instead. Names each, with whether it is
-    /// forgotten.
+    /// from now, after the ones that executed since, so that the trades are
+    /// read for it again; the ones put off since `before` are forgotten
+    /// instead. Names each, with whether it is forgotten.
     pub(super) fn put_off(&self, before: Instant) -> Vec<(VenueOrderId, bool)> {
         let mut state = self.state();
         let mut unlisted = Vec::new();
@@ -227,6 +228,8 @@ impl RunAccount {
             (owed.put_off, owed.since) = (true, Instant::now());
             !forgotten
         });
+        // Oldest first still: what reads the first and the last goes by it.
+        state.owed.sort_by_key(|owed| owed.since);
         drop(state);
         self.changed.notify_waiters();
         unlisted
@@ -319,5 +322,42 @@ impl Drop for OrderWatch<'_> {
         }
         drop(state);
         self.account.changed.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::time::advance;
+
+    fn order(id: &str) -> VenueOrderId {
+        VenueOrderId::new(id).expect("an order id")
+    }
+
+    // One order executed 4 s before a read that listed nothing of it, and
+    // another 1 s before it, of which that read was not expected to list
+    // anything yet. The first is owed from the read on, and so after the
+    // second, whose trades are due first.
+    #[tokio::test(start_paused = true)]
+    async fn an_order_put_off_is_owed_after_the_ones_that_executed_since() {
+        let account = RunAccount::default();
+        account.follow();
+        let start = Instant::now();
+        account.owe(order("1"), Decimal::ONE);
+        advance(Duration::from_secs(3)).await;
+        account.owe(order("2"), Decimal::ONE);
+        advance(Duration::from_secs(1)).await;
+
+        let read = Instant::now();
+        let unlisted = account.put_off(read - Duration::from_secs(2));
+        assert_eq!(unlisted, [(order("1"), false)]);
+        assert_eq!(
+            account.owed(),
+            [
+                (order("2"), start + Duration::from_secs(3)),
+                (order("1"), read),
+            ]
+        );
     }
 }

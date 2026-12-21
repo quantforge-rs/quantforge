@@ -502,8 +502,8 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   order the run sent are recorded once the run has recorded what the order
   left, or has failed to, whether the stream brought them or a read of the
   account's trades did. A fill the store does not take costs the run
-  nothing: it is read back from the exchange, or logged with the next where
-  it was waiting for its order
+  nothing: it is kept and tried again where the stream brought it or it was
+  waiting for its order, and read back from the exchange otherwise
   ([storage-durability.md](storage-durability.md#retrying)).
 
 `monitor status` shows the newest `Feed` and `Balances` of the run it

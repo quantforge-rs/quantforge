@@ -328,7 +328,7 @@ impl Follower<'_> {
                     self.moved(&order, TransitionSource::Stream)?;
                 }
                 if let Some(trade) = trade {
-                    self.log_fill(TransitionSource::Stream, trade)?;
+                    self.log_pushed(trade)?;
                 }
             }
             UserDataEvent::Order(_) => {}

@@ -3,12 +3,14 @@
 //! ([`AccountRecord`]).
 //!
 //! Each row is tried once. The store that does not take one is the stream
-//! lost. An order's move and a fill are then read back from the exchange,
-//! and of the balances how they stand by then, not each state in between. A
-//! fill kept for an order on its way stays kept instead, with the ones
-//! after it, and is tried again by the next connection or poll. A row made
-//! again lands once: the journal keeps a row by the point it moved an order
-//! to, and the log a fill by the exchange's IDs for it.
+//! lost. An order's move and a fill a read found are then read back from
+//! the exchange, and of the balances how they stand by then, not each state
+//! in between. A fill the stream brought is kept instead, as one kept for
+//! an order on its way stays kept with the ones after it, and is tried
+//! again by the next connection or poll: the account's trades may not list
+//! it yet. A row made again lands once: the journal keeps a row by the
+//! point it moved an order to, and the log a fill by the exchange's IDs for
+//! it.
 
 use tracing::{debug, warn};
 
@@ -120,6 +122,19 @@ impl Follower<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Logs `trade`, which the stream brought of an order the run has not
+    /// on its way. Where the store does not take it, it is kept with the
+    /// fills of an order on its way, and tried again as they are: a read of
+    /// the account's trades made at once may not list it yet.
+    pub(super) fn log_pushed(&mut self, trade: AccountTrade) -> Result<(), StorageError> {
+        let logged = self.log_fill(TransitionSource::Stream, trade.clone());
+        if logged.is_err() {
+            let unlogged = vec![(TransitionSource::Stream, trade)];
+            self.account.keep_held(unlogged);
+        }
+        logged.map(|_| ())
     }
 
     /// Logs `trade` unless the log holds it, and says whether it did not.

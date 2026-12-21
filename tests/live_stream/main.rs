@@ -1026,12 +1026,14 @@ async fn funds_moved_outside_trading_are_read_again_where_they_are_the_runs() {
     );
 }
 
-// The fill is of an operator's order, which the run has not on its way.
+// The fill is of an operator's order, which the run has not on its way, and
+// the exchange lists a trade 5 s after it was made: the account's trades, as
+// the next connection reads them, do not have the fill the store refused.
 #[tokio::test(start_paused = true)]
-async fn a_fill_the_store_does_not_take_is_read_back_on_the_next_connection() {
+async fn a_pushed_fill_the_store_does_not_take_is_kept_for_the_next_connection_to_log() {
     let (_tempdir, store, _) = sqlite();
     let journal = Faulty::refusing(&store, AccountEventKind::Fill, 0);
-    let exchange = Exchange::new(Vec::new());
+    let exchange = Exchange::new(Vec::new()).listing_trades_after(seconds(5));
     let id = exchange.rests("operators", "1.0");
     placed(&journal, "operators", &exchange.order(&id)).await;
     let script = async {
@@ -1041,14 +1043,14 @@ async fn a_fill_the_store_does_not_take_is_read_back_on_the_next_connection() {
     let cfg = config(seconds(60), 2);
     let (ran, ()) = tokio::join!(run_on(&store, &journal, &exchange, &cfg, holds()), script);
     ran.expect("the run");
-    assert_eq!(fills(&store), ["query BUY 1.0 at 9000 of 100"]);
+    assert_eq!(fills(&store), ["stream BUY 1.0 at 9000 of 100"]);
     assert_eq!(
         feeds(&store),
         [
             "live 1 as 0, orders 0, fills 0, complete",
             "polling, None None: the store did not take what it brought: storage unavailable: \
              the store is away",
-            "live 2 as 1, orders 0, fills 1, complete",
+            "live 2 as 1, orders 0, fills 0, complete",
             "ended",
         ]
     );
