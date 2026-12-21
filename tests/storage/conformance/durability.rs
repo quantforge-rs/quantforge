@@ -178,7 +178,10 @@ fn contention_is_bounded<S: CandleStore + Bounded>(fixture: &Fixture<S>) {
     assert_eq!(rows(raw, "candles"), "0", "no acknowledgement, no candle");
 
     drop(held);
-    bounded
+    // Through the store itself, within its own limits: this write must go
+    // through, and a disk that stalls for seconds under its commit outlasts
+    // the budget (QUA-698).
+    store
         .upsert_candles(&market(), &[candle(OPEN)])
         .expect("the writer is done");
     assert_eq!(rows(raw, "candles"), "1");
