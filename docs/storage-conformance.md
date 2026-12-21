@@ -126,6 +126,20 @@ cases of [segment-spec.md](segment-spec.md#the-shared-cases).
   account, is found as the latest, and is never driven
 - `journal.legacy_without_mode`: a legacy run that recorded no execution
   mode is refused on load, never given one
+- `journal.order_lifecycles`: the rows of every order lifecycle case read
+  back in the order appended, every total and price as its text, and the
+  refusals word for word
+- `journal.transition_once`: a row appended again, after its append answered
+  or not, is held once, and the append says so
+- `journal.transitions_apart`: orders under one client ID on another symbol,
+  exchange, environment or account never read as one another's
+- `journal.transition_inexact_text_refused`: an order whose stored total a
+  decimal cannot hold exactly is refused when read, never rounded
+- `journal.transitions_reopened`: a store opened again on the same database
+  reads an order's rows as they were appended, and holds each once
+- `journal.transition_wire_forms`: the order journal's columns hold the wire
+  forms, every total as its text with its scale, and a refusal's code as a
+  number
 - `journal.identity_venue_ids`: venue IDs of every shape in the identity
   cases round-trip as text through both journals
 - `journal.environments_and_accounts`: runs recorded under two environments
@@ -587,6 +601,10 @@ rows behind the store's back.
   candles take one line;
 - `runs`, `orders` and `trades`: the records the journal scenarios write,
   every decimal as its exact text;
+- `transitions`: the rows of the order journal the journal scenarios
+  append, each a row of a case of `tests/fixtures/order_lifecycle_cases.json`
+  under the name `c<case>.<row>`, or the first case's request moved to
+  another symbol, exchange, environment or account, with its key;
 - `candles`, `journal`, `segments`, `control`, `jobs` and `policies`: the
   scenarios, each an `id`, the statement listed above, and its `steps`;
 - `races`: the interleavings each backend steps through itself.
@@ -612,6 +630,7 @@ A step is one operation and its answer: a result, or a refusal of a kind
 | `coverage` | the markets the candle store holds, by their stored keys, each with its first and last open time, in any order |
 | `create_run`, `save_run`, `load_run`, `run_identity`, `latest_run`, `identity_matches` | runs and their identities, every state compared as its JSON |
 | `append_order_event`, `list_order_events`, `append_closed_trade`, `list_closed_trades` | the two journals |
+| `append_transition`, `list_transitions` | the order journal: whether an append added the row, and an order's rows, read by its identity, each compared as its text and its key |
 | `refresh`, `resolve`, `load_segment` | the segment store; every listed segment must also load, open under its name, and be as long as listed |
 | `store_bundle`, `load_bundle`, `submit_job`, `job`, `jobs`, `claim_job`, `finish_job`, `cancel_job`, `fail_running_jobs` | the job store, every record compared as text, its JSON byte for byte |
 | `store_record`, `migrations`, `bind_environment`, `activate`, `deactivate`, `control_events`, `legacy_runs`, `adopt_run` | the store's record, its activation and the log of it |
@@ -654,6 +673,11 @@ The rules it models, beyond what the statements above say:
   one started last, then the one with the greatest run ID;
 - order events and closed trades are listed newest first, in the order they
   were appended, duplicates kept;
+- the order journal holds a row once by its key, and an append of a row
+  whose key it holds adds nothing and says so; an order's rows are those of
+  its exchange, environment, account, symbol and client order ID, a missing
+  environment or account matching only a missing one, listed in the order
+  they were appended;
 - a read refuses stored decimal text that a `Decimal` cannot hold exactly
   (more than 28 decimal places, or a mantissa of 2^96 or more), naming the
   text, and never rounds it; QuantForge writes only text it can read back,

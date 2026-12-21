@@ -10,9 +10,11 @@
 //! engines' checks themselves are `tests/live_engine.rs`'s.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use quantforge::{RunJournalStore, RunStatus, ms_to_rfc3339};
@@ -41,6 +43,23 @@ struct Target {
 }
 
 impl Target {
+    /// The command's process once it is known, or `None` where it is not
+    /// within [`PATIENCE`]: never 0, which `kill` reads as the test's own
+    /// process group.
+    fn child(&self) -> Option<u32> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let pid = self.pid.load(Ordering::SeqCst);
+            if pid != 0 {
+                return Some(pid);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// A hook that sends `signal` to the command the `call`th time it runs,
     /// counted from 1, and then holds that answer back for `pause`.
     fn sends(
@@ -56,19 +75,65 @@ impl Target {
             if calls != call {
                 return;
             }
-            let deadline = Instant::now() + PATIENCE;
-            let mut pid = target.pid.load(Ordering::SeqCst);
-            while pid == 0 && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(5));
-                pid = target.pid.load(Ordering::SeqCst);
-            }
+            let Some(pid) = target.child() else {
+                return;
+            };
             let _ = Command::new("kill")
                 .args(["-s", signal, &pid.to_string()])
                 .status();
             std::thread::sleep(pause);
         }
     }
+
+    /// A hook that, the first time it runs, takes the write lock of the
+    /// SQLite store at `db`, sends `signal` to the command once it has had
+    /// [`HELD`] to come to a write that waits for the lock, and lets the
+    /// lock go [`SIGNALLED`] after. A thread of its own does the waiting,
+    /// which it leaves in `waiting` for the test to join.
+    fn holds_the_store(
+        &self,
+        db: PathBuf,
+        signal: &'static str,
+        waiting: Arc<Mutex<Option<JoinHandle<()>>>>,
+    ) -> impl FnMut() + Send + 'static {
+        let target = self.clone();
+        let mut calls = 0;
+        move || {
+            calls += 1;
+            if calls != 1 {
+                return;
+            }
+            let lock = rusqlite::Connection::open(&db).expect("the store's file");
+            lock.execute_batch("BEGIN IMMEDIATE")
+                .expect("the store's write lock");
+            let target = target.clone();
+            let thread = std::thread::spawn(move || {
+                std::thread::sleep(HELD);
+                let child = target.child();
+                if let Some(pid) = child {
+                    let _ = Command::new("kill")
+                        .args(["-s", signal, &pid.to_string()])
+                        .status();
+                }
+                std::thread::sleep(SIGNALLED);
+                lock.execute_batch("ROLLBACK").expect("the lock let go");
+                assert!(
+                    child.is_some(),
+                    "the command's process was never known, so nothing was signalled"
+                );
+            });
+            *waiting.lock().expect("the waiting thread") = Some(thread);
+        }
+    }
 }
+
+/// How long the store's lock is held before the signal is sent: time
+/// enough for the command to come to the write that waits for it.
+const HELD: Duration = Duration::from_secs(1);
+
+/// How long the lock is held after the signal, for the command to count
+/// it before its write lands.
+const SIGNALLED: Duration = Duration::from_millis(300);
 
 /// How a command ended, and what it printed.
 struct Ended {
@@ -343,6 +408,72 @@ fn ctrl_c_before_trade_close_sends_its_sell_stops_it_with_nothing_sent() {
     ])
     .arg("--yes");
     let ended = run_to_end(cmd, &target);
+    assert_eq!(ended.status.code(), Some(1), "{}", ended.stdout);
+    assert_eq!(
+        ended.stderr,
+        "Error: interrupted before the sell was sent; no order sent\n"
+    );
+    let sells = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+        .count();
+    assert_eq!(sells, 0, "no sell was sent");
+    let state = bed
+        .store()
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("a read")
+        .expect("the run");
+    assert_eq!(state.position.qty, Decimal::new(1, 2));
+    assert_eq!(state.status, RunStatus::Running);
+}
+
+// Ctrl-C as `trade close` writes its sell's row in the order journal: the
+// sell is not sent once the row is written, and the command stops as one
+// stopped before the row does. The store's lock is taken as the account is
+// read, the last request before the row, so that the row's write waits for
+// it while the signal comes, and it is let go after.
+#[test]
+fn ctrl_c_while_trade_close_journals_its_sell_stops_it_with_nothing_sent() {
+    let bed = TestBed::new();
+    seed_open_live_run(&bed);
+    let target = Target::default();
+    let waiting = Arc::new(Mutex::new(None));
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    // The sell would fill, were it sent.
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    scenario.on_request(
+        "GET",
+        "/api/v3/account",
+        target.holds_the_store(bed.db_path(), "INT", Arc::clone(&waiting)),
+    );
+    let mock = MockBinance::start(scenario);
+
+    let mut cmd = command(&bed, &mock);
+    cmd.args([
+        "trade",
+        "close",
+        "--symbol",
+        "BTCUSDT",
+        "--run-id",
+        CLOSE_RUN_ID,
+    ])
+    .arg("--yes");
+    let ended = run_to_end(cmd, &target);
+    let thread = waiting.lock().expect("the waiting thread").take();
+    thread
+        .expect("the store's lock was taken")
+        .join()
+        .expect("the lock let go");
     assert_eq!(ended.status.code(), Some(1), "{}", ended.stdout);
     assert_eq!(
         ended.stderr,

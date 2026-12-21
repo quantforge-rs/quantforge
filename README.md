@@ -501,11 +501,34 @@ cargo run -- monitor cancel-order --symbol BTCUSDT --order-id 123456789 --yes
 # sell the whole free base balance at market
 cargo run -- monitor close-position --symbol BTCUSDT
 cargo run -- monitor close-position --symbol BTCUSDT --yes
+
+# ask the exchange where one order stands, record it, and print every
+# state the order journal holds of it
+cargo run -- monitor order-history --symbol BTCUSDT \
+  --client-order-id my-first-order
 ```
 
 `trade close` sells what a run holds and records the trade in its journal;
 `monitor close-position` sells the account's whole free balance of the base
-asset and records nothing.
+asset and records no trade, only its order.
+
+Every order that `trade run`, `trade close`, `monitor place-order` and
+`monitor close-position` send is in the store's order journal before it is
+sent, under its run for the first two, a dry run's simulated orders too;
+where the store cannot take it, nothing is sent. `monitor replace-order` and
+`monitor cancel-order` journal what the exchange answers them. Where the
+store does not take the row of an answer, `trade close`, once its closed
+trade is written, and `monitor place-order`, `monitor cancel-order` and
+`monitor close-position`, which give the store 30 s to take it, warn,
+naming the lookup that records it, and succeed, since what the exchange did
+stands. What the
+exchange reports of an order, and what a later lookup finds, moves it
+through its states there, each once, with what it executed, the quote
+amount and their average price as exact decimals, and a refusal's reason as
+the exchange worded it. `monitor order-history` prints them, one
+`transition:` line each, after it has recorded where the exchange says the
+order stands; by `--client-order-id`, it shows an order the exchange no
+longer knows from the journal alone.
 
 `monitor place-order` looks its `--client-order-id` up before it sends,
 which is what keeps a second run under that ID from placing a second order.

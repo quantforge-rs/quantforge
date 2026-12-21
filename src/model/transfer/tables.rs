@@ -196,6 +196,41 @@ pub const CLOSED_TRADES: TransferTable = TransferTable {
     max_batch: None,
 };
 
+/// The order journal, by the sequence number the store gave each row: a
+/// run's orders and an operator's alike, each row once by its key.
+pub const ORDER_TRANSITIONS: TransferTable = TransferTable {
+    name: "order_transitions",
+    columns: &[
+        integer("seq"),
+        text("transition_key"),
+        text("exchange"),
+        text("environment"),
+        text("account_kind"),
+        text("account_id"),
+        text("run_id"),
+        text("symbol"),
+        text("side"),
+        text("order_type"),
+        text("client_order_id"),
+        text("venue_order_id"),
+        text("from_status"),
+        text("status"),
+        text("executed_qty"),
+        text("cumulative_quote_qty"),
+        text("average_price"),
+        text("rejection_kind"),
+        integer("rejection_code"),
+        text("rejection_reason"),
+        text("source"),
+        integer("venue_time_ms"),
+        integer("recorded_at_ms"),
+    ],
+    key: "seq",
+    by_market: false,
+    numbered: true,
+    max_batch: None,
+};
+
 /// The segments' bytes, by their names: every one stored, a replaced one
 /// too. A batch holds at most 64 of them.
 pub const SEGMENTS: TransferTable = TransferTable {
@@ -292,11 +327,12 @@ pub const POLICY_REVISIONS: TransferTable = TransferTable {
 /// its intent, an operation before its orders, its fills, the cycle it
 /// opened and its reservation, and every record before the events that
 /// tell of it. Each part of a target is whole when read.
-pub const TRANSFER_TABLES: [TransferTable; 24] = [
+pub const TRANSFER_TABLES: [TransferTable; 25] = [
     CANDLES,
     BOT_RUNS,
     ORDER_EVENTS,
     CLOSED_TRADES,
+    ORDER_TRANSITIONS,
     SEGMENTS,
     SEGMENT_INDEX,
     SEGMENT_DIRTY,

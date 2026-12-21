@@ -5,10 +5,10 @@
 //! only reads, as a [`CandleReader`] ([`reader`]), which creates, migrates
 //! and writes nothing. SQLite and PostgreSQL,
 //! the latter in `postgres` and built with the `postgres` feature, have
-//! every store. `common`, `runs`, `jobs`, `policies`, `execution` and
-//! `refresh` hold what both backends share, the execution store's every
-//! decision among it, and [`retry_conflicts`] is how a caller runs a
-//! transaction again.
+//! every store. `common`, `runs`, `transitions`, `jobs`, `policies`,
+//! `execution` and `refresh` hold what both backends share, the execution
+//! store's every decision among it, and [`retry_conflicts`] is how a
+//! caller runs a transaction again.
 
 mod any;
 mod common;
@@ -27,6 +27,7 @@ mod runs;
 pub mod segments;
 pub mod settings;
 pub mod sqlite;
+mod transitions;
 
 pub use any::AnyStore;
 pub use reader::CandleReader;

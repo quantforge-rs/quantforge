@@ -10,6 +10,7 @@
 //! with the unit every write to one is made in, in [`execution`].
 
 pub mod account;
+pub mod book;
 pub mod candle;
 pub mod candle_batch;
 pub mod client_order_id;
@@ -38,6 +39,7 @@ pub mod units;
 use thiserror::Error;
 
 pub use account::{AccountRef, IssuedAccountId, KeyFingerprint, VenueAccountId};
+pub use book::TopOfBook;
 pub use candle::{Candle, MarketCoverage, ValidationIssue, ValidationReport, validate_candles};
 pub use candle_batch::{CandleBatch, CandleColumns};
 pub use client_order_id::{SpotClientOrderId, SpotOrderLeg};
@@ -52,6 +54,10 @@ pub use job::{
 };
 pub use market::{Category, ExchangeId, MarketId, Symbol, Venue};
 pub use money::{Asset, Money};
+pub use order::lifecycle::{
+    AVERAGE_PRICE_PLACES, OrderIdentity, OrderLifecycle, OrderRejection, OrderReport, OrderSubject,
+    OrderTransition, TransitionSource,
+};
 pub use order::{AccountTrade, ExchangeOrder, Fill, OrderStatus, Side, TimeInForce};
 pub use provenance::{InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord};
 pub use refusal::Refusal;
@@ -193,6 +199,9 @@ pub enum ModelError {
         from: &'static str,
         to: &'static str,
     },
+
+    #[error("order {order} cannot take the exchange's report: {reason}")]
+    OrderReport { order: String, reason: String },
 
     #[error("{machine} reaches {to} only on {evidence}")]
     MissingEvidence {

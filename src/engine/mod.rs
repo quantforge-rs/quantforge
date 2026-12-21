@@ -13,7 +13,7 @@ pub use interrupts::Interrupts;
 
 use thiserror::Error;
 
-use crate::{ExchangeError, ExchangeId, StorageError, StrategyError};
+use crate::{ExchangeError, ExchangeId, OrderRejection, StorageError, StrategyError};
 
 /// The version of the engine this build is: the crate's own, as
 /// `MAJOR.MINOR.PATCH`. A strategy bundle's `engine` requirement is held to
@@ -56,6 +56,20 @@ pub enum EngineError {
     #[error(transparent)]
     Exchange(#[from] ExchangeError),
 
+    /// The exchange refused an order's request, and placed nothing: the
+    /// refusal's kind, the exchange's code and its reason, word for word.
+    /// `unrecorded` says why the order journal does not hold the refusal,
+    /// where it does not.
+    #[error(
+        "the exchange refused order {order}, which placed nothing: {rejection}{}",
+        unrecorded_note(.unrecorded.as_deref())
+    )]
+    OrderRefused {
+        order: String,
+        rejection: OrderRejection,
+        unrecorded: Option<String>,
+    },
+
     #[error(transparent)]
     Storage(#[from] StorageError),
 
@@ -74,4 +88,12 @@ pub enum EngineError {
         #[source]
         source: StorageError,
     },
+}
+
+/// What an order refusal's message adds where the journal does not hold
+/// the refusal.
+fn unrecorded_note(unrecorded: Option<&str>) -> String {
+    unrecorded.map_or_else(String::new, |why| {
+        format!("; the order journal does not hold the refusal: {why}")
+    })
 }

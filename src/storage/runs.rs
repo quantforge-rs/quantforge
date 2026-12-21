@@ -1,6 +1,6 @@
 //! What every backend's run journal and store record share, so both apply
 //! one set of rules with one set of messages: a run's identity as its four
-//! columns, its state from `state_json`, the refusals of the journal, a
+//! columns, an account as its two, its state from `state_json`, the refusals of the journal, a
 //! legacy run as `StoreControl::legacy_runs` lists it, and the state an
 //! adoption writes.
 
@@ -33,14 +33,42 @@ pub(crate) fn identity_columns(
     identity: &RunIdentity,
 ) -> (Option<&'static str>, Option<&'static str>, Option<&str>) {
     let environment = identity.environment.map(Environment::as_str);
-    let (kind, id) = match &identity.account {
+    let (kind, id) = account_columns(identity.account.as_ref());
+    (environment, kind, id)
+}
+
+/// An account as its two columns, `account_kind` and `account_id`: both
+/// empty for none.
+pub(crate) fn account_columns(
+    account: Option<&VenueAccountId>,
+) -> (Option<&'static str>, Option<&str>) {
+    match account {
         None => (None, None),
         Some(VenueAccountId::Venue(id)) => (Some(KIND_VENUE), Some(id.as_str())),
         Some(VenueAccountId::KeyFingerprint(fingerprint)) => {
             (Some(KIND_KEY_FINGERPRINT), Some(fingerprint.as_str()))
         }
-    };
-    (environment, kind, id)
+    }
+}
+
+/// The account in the columns `account_kind` and `account_id`.
+pub(crate) fn account_from_columns(
+    kind: Option<&str>,
+    id: Option<&str>,
+) -> Result<Option<VenueAccountId>, StorageError> {
+    let invalid = |error: ModelError| StorageError::InvalidArgument(error.to_string());
+    Ok(match (kind, id) {
+        (None, None) => None,
+        (Some(KIND_VENUE), Some(id)) => Some(VenueAccountId::issued(id).map_err(invalid)?),
+        (Some(KIND_KEY_FINGERPRINT), Some(id)) => Some(VenueAccountId::KeyFingerprint(
+            KeyFingerprint::new(id).map_err(invalid)?,
+        )),
+        (kind, id) => {
+            return Err(StorageError::InvalidArgument(format!(
+                "account kind {kind:?} with account {id:?} is not an identity"
+            )));
+        }
+    })
 }
 
 /// The identity in the columns `environment`, `account_kind`, `account_id`
@@ -56,18 +84,7 @@ pub(crate) fn identity_from_columns(
         .map(parse_environment)
         .transpose()
         .map_err(invalid)?;
-    let account = match (kind, id) {
-        (None, None) => None,
-        (Some(KIND_VENUE), Some(id)) => Some(VenueAccountId::issued(id).map_err(invalid)?),
-        (Some(KIND_KEY_FINGERPRINT), Some(id)) => Some(VenueAccountId::KeyFingerprint(
-            KeyFingerprint::new(id).map_err(invalid)?,
-        )),
-        (kind, id) => {
-            return Err(StorageError::InvalidArgument(format!(
-                "account kind {kind:?} with account {id:?} is not an identity"
-            )));
-        }
-    };
+    let account = account_from_columns(kind, id)?;
     let source = IdentitySource::from_str(source).map_err(invalid)?;
     Ok(RunIdentity {
         environment,

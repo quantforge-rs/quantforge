@@ -7,15 +7,21 @@
 //! `--client-order-id` names is shown, before any rule that may have
 //! changed since is applied, nothing is sent, and the command fails, since
 //! the terms it was given were not sent: it succeeds only where its own
-//! order was placed.
+//! order was placed. The order is in the store's order journal before it
+//! is sent, and is not sent where the store cannot take it; what the
+//! exchange answers, or what a lookup finds, moves it there, and where the
+//! store does not take that row within 30 s, the command warns and still
+//! succeeds, as the order stands.
 
+use crate::cli::answer::{AnswerWindow, journal_answer};
 use crate::cli::common::{ConfirmArgs, SymbolArgs, parse_positive_decimal, print_order};
+use crate::cli::context::AppContext;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    ExchangeErrorKind, ExchangeOrder, LimitOrderRequest, Lookup, MarketDataConnector,
-    OrderQueryRequest, Shortfall, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, StoreId,
-    Symbol, TimeInForce, now_utc_ms, submit_once,
+    ExchangeErrorKind, ExchangeOrder, LimitOrderRequest, Lookup, OrderJournal, OrderQueryRequest,
+    Shortfall, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, Symbol, TimeInForce,
+    TransitionSource, now_utc_ms, submit_once_reported,
 };
 
 #[derive(Args, Debug)]
@@ -46,8 +52,7 @@ pub(crate) struct MonitorPlaceOrderArgs {
 }
 
 pub(crate) async fn handle_monitor_place_order(
-    store_id: &StoreId,
-    market_data: &dyn MarketDataConnector,
+    ctx: &AppContext,
     signed: SignedConnectors<'_>,
     args: MonitorPlaceOrderArgs,
 ) -> Result<()> {
@@ -61,6 +66,7 @@ pub(crate) async fn handle_monitor_place_order(
         .as_deref()
         .map(SpotClientOrderId::parse)
         .transpose()?;
+    let orders = OrderJournal::new(&ctx.store);
     // The same command again finds the order the first one placed, before
     // a rule or a capability that has changed since could refuse it. It
     // fails all the same: what it was asked to send was not sent, and the
@@ -71,6 +77,10 @@ pub(crate) async fn handle_monitor_place_order(
     {
         println!("An order is already placed as {id}, so nothing was sent.");
         print_order(&order);
+        let subject = ctx.order_subject(None, &symbol, order.side, &order.order_type, id.as_str());
+        orders
+            .observe(subject, &order, TransitionSource::Query)
+            .await?;
         bail!(
             "nothing was sent, since {id} names the order shown above: to place a new one, give \
              another --client-order-id"
@@ -85,7 +95,7 @@ pub(crate) async fn handle_monitor_place_order(
         bail!("this exchange takes no {time_in_force} limit order; nothing was sent");
     }
 
-    let rules = market_data.fetch_symbol_rules(&symbol).await?;
+    let rules = ctx.exchange.market_data.fetch_symbol_rules(&symbol).await?;
     let (price, quantity) = rules.limit_order(side, price, quantity).map_err(|breach| {
         anyhow!(
             "the order breaks the market's rules, so none was sent: {}",
@@ -95,7 +105,7 @@ pub(crate) async fn handle_monitor_place_order(
     let id = chosen.clone().unwrap_or_else(|| {
         SpotClientOrderId::new(
             SpotOrderLeg::Placement,
-            store_id.as_str(),
+            ctx.identity.store_id.as_str(),
             now_utc_ms().unsigned_abs(),
         )
     });
@@ -127,15 +137,29 @@ pub(crate) async fn handle_monitor_place_order(
         time_in_force,
         new_client_order_id: Some(id.to_string()),
     };
-    let order = submit_once(
+    let subject = ctx.order_subject(None, &symbol, side, "LIMIT", id.as_str());
+    let mut lifecycle = orders.request(subject).await?;
+    let (order, source) = match submit_once_reported(
         signed.trading,
         &symbol,
         id.as_str(),
         Lookup::PROPAGATION,
         signed.trading.submit_limit_order(&request),
     )
-    .await?;
+    .await
+    {
+        Ok(answered) => answered,
+        Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
+    };
     print_order(&order);
+    let window = AnswerWindow::open(&ctx.store);
+    journal_answer(
+        &window,
+        OrderJournal::new(&window).report(&mut lifecycle, &order, source),
+        &symbol,
+        id.as_str(),
+    )
+    .await;
     Ok(())
 }
 

@@ -46,12 +46,35 @@ impl fmt::Debug for FillJournal<'_> {
     }
 }
 
-/// Why a write that a filled order left was not taken.
-enum Unrecorded {
+/// Why a write was not taken.
+pub(super) enum Unrecorded {
     /// The store refused it for good.
     Refused(StorageError),
-    /// The store could not take it before the operator stopped the run.
+    /// The store could not take it before the operator stopped the wait.
     Stopped(StorageError),
+}
+
+impl Unrecorded {
+    /// The store's failure, and when the wait ended where the operator
+    /// ended it.
+    pub(super) fn parts(self) -> (StorageError, &'static str) {
+        match self {
+            Self::Refused(failure) => (failure, ""),
+            Self::Stopped(failure) => (failure, " before the run was stopped"),
+        }
+    }
+}
+
+/// What a write is waited for, which its warning says: what waits on it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Waiting {
+    /// What a filled order left: the order is never sent again.
+    Filled,
+    /// An order's request: the order is not sent before the store takes it.
+    Request,
+    /// What the exchange reported of an order: the exchange is not asked
+    /// again.
+    Report,
 }
 
 impl<'a> FillJournal<'a> {
@@ -85,15 +108,15 @@ impl<'a> FillJournal<'a> {
         state: &BotRunState,
         order: &ExchangeOrder,
     ) -> Result<(), EngineError> {
-        let saved = patiently("the run's position", &self.interrupts, || {
-            self.store.save_run_state(state)
-        })
+        let saved = patiently(
+            "the run's position",
+            Waiting::Filled,
+            &self.interrupts,
+            || self.store.save_run_state(state),
+        )
         .await;
         saved.map_err(|unrecorded| {
-            let (failure, when) = match unrecorded {
-                Unrecorded::Refused(failure) => (failure, ""),
-                Unrecorded::Stopped(failure) => (failure, " before the run was stopped"),
-            };
+            let (failure, when) = unrecorded.parts();
             EngineError::InvalidState(format!(
                 "order {} executed, but the store did not take the run's new position{when} \
                  ({failure}); run {} does not record it: reconcile manually with \
@@ -117,7 +140,7 @@ impl<'a> FillJournal<'a> {
         let mut first = Some(first);
         // Once an append's outcome is unknown, the event may be there.
         let mut unknown = false;
-        let appended = patiently("the order event", &self.interrupts, || {
+        let appended = patiently("the order event", Waiting::Filled, &self.interrupts, || {
             let answer = match first.take() {
                 Some(answer) => answer,
                 None => {
@@ -144,10 +167,7 @@ impl<'a> FillJournal<'a> {
         })
         .await;
         appended.map_err(|unrecorded| {
-            let (failure, when) = match unrecorded {
-                Unrecorded::Refused(failure) => (failure, ""),
-                Unrecorded::Stopped(failure) => (failure, " before the run was stopped"),
-            };
+            let (failure, when) = unrecorded.parts();
             EngineError::InvalidState(format!(
                 "order executed but journaling the order event failed{when} ({failure}); \
                  reconcile manually with `monitor status`"
@@ -166,20 +186,22 @@ impl<'a> FillJournal<'a> {
     ) -> Result<(), EngineError> {
         // Once an append's outcome is unknown, the trade may be there.
         let mut unknown = false;
-        let appended = patiently("the closed trade", &self.interrupts, || {
-            if unknown && self.holds_trade(run_id, trade)? {
-                return Ok(());
-            }
-            let answer = self.store.append_closed_trade(run_id, trade);
-            unknown = unknown || is_unknown(&answer);
-            answer
-        })
+        let appended = patiently(
+            "the closed trade",
+            Waiting::Filled,
+            &self.interrupts,
+            || {
+                if unknown && self.holds_trade(run_id, trade)? {
+                    return Ok(());
+                }
+                let answer = self.store.append_closed_trade(run_id, trade);
+                unknown = unknown || is_unknown(&answer);
+                answer
+            },
+        )
         .await;
         appended.map_err(|unrecorded| {
-            let (failure, when) = match unrecorded {
-                Unrecorded::Refused(failure) => (failure, ""),
-                Unrecorded::Stopped(failure) => (failure, " before the run was stopped"),
-            };
+            let (failure, when) = unrecorded.parts();
             EngineError::InvalidState(format!(
                 "order {} executed and the run's position is recorded, but journaling the \
                  closed trade failed{when} ({failure}); reconcile manually with `monitor trades`",
@@ -205,12 +227,39 @@ impl<'a> FillJournal<'a> {
     }
 }
 
+/// What a filled order's records came to: `first`'s failure, or `then`'s
+/// where only it failed, or both in one where both did, so that neither
+/// hides the other.
+pub(super) fn together(
+    first: Result<(), EngineError>,
+    then: Result<(), EngineError>,
+) -> Result<(), EngineError> {
+    match (first, then) {
+        (Ok(()), then) => then,
+        (Err(first), Ok(())) => Err(first),
+        (Err(first), Err(then)) => Err(EngineError::InvalidState(format!(
+            "{}; and {}",
+            stated(first),
+            stated(then)
+        ))),
+    }
+}
+
+/// What `error` says, without the words an invalid state opens with.
+fn stated(error: EngineError) -> String {
+    match error {
+        EngineError::InvalidState(reason) => reason,
+        other => other.to_string(),
+    }
+}
+
 /// Makes `attempt` until it lands, again after a pause while the store
 /// cannot answer or its outcome is unknown, each pause longer than the
-/// last; `interrupts` asked while it waits end the wait, and any other
-/// failure ends it at once.
-async fn patiently(
+/// last, warning each time of what waits on it; `interrupts` asked while it
+/// waits end the wait, and any other failure ends it at once.
+pub(super) async fn patiently(
     what: &str,
+    waiting: Waiting,
     interrupts: &Interrupts,
     mut attempt: impl FnMut() -> Result<(), StorageError>,
 ) -> Result<(), Unrecorded> {
@@ -224,13 +273,27 @@ async fn patiently(
             Err(failure) if worth_another_try(&failure) => failure,
             Err(failure) => return Err(Unrecorded::Refused(failure)),
         };
-        warn!(
-            kind = %failure.kind(),
-            error = %failure,
-            "the store could not take {what}, which a filled order left; trying again in {} s, \
-             without sending the order again",
-            pause.as_secs()
-        );
+        let seconds = pause.as_secs();
+        match waiting {
+            Waiting::Filled => warn!(
+                kind = %failure.kind(),
+                error = %failure,
+                "the store could not take {what}, which a filled order left; trying again in \
+                 {seconds} s, without sending the order again"
+            ),
+            Waiting::Request => warn!(
+                kind = %failure.kind(),
+                error = %failure,
+                "the store could not take {what}; trying again in {seconds} s, and the order is \
+                 not sent before it does"
+            ),
+            Waiting::Report => warn!(
+                kind = %failure.kind(),
+                error = %failure,
+                "the store could not take {what}; trying again in {seconds} s, without asking the \
+                 exchange again"
+            ),
+        }
         tokio::select! {
             () = tokio::time::sleep(pause) => {}
             () = interrupts.more_than(seen) => return Err(Unrecorded::Stopped(failure)),

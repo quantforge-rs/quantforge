@@ -503,6 +503,52 @@ fn monitor_replace_order_refuses_a_store_that_cannot_keep_its_commits() {
     ));
 }
 
+// The order journal takes every order a monitor command sends, the
+// request's row before the order is sent, and what a cancel or a lookup
+// reports of one.
+#[cfg(unix)]
+#[test]
+fn monitor_commands_that_record_orders_refuse_a_store_that_cannot_keep_its_commits() {
+    let commands: [&[&str]; 4] = [
+        &[
+            "place-order",
+            "--symbol",
+            "BTCUSDT",
+            "--side",
+            "buy",
+            "--quantity",
+            "0.001",
+            "--price",
+            "50000",
+            "--yes",
+        ],
+        &[
+            "cancel-order",
+            "--symbol",
+            "BTCUSDT",
+            "--order-id",
+            "7001",
+            "--yes",
+        ],
+        &["close-position", "--symbol", "BTCUSDT", "--yes"],
+        &["order-history", "--symbol", "BTCUSDT", "--order-id", "7001"],
+    ];
+    for args in commands {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut command = quantforge();
+        command
+            .current_dir(dir.path())
+            .args(["--db", WEAK_DB, "--log-level", "error"])
+            .args(["--base-url", "http://127.0.0.1:9/"])
+            .args(["--api-key", "key", "--api-secret", "secret"])
+            .arg("monitor")
+            .args(args);
+        command.assert().failure().stderr(predicate::str::contains(
+            "storage cannot keep its commits: journal_mode is delete, and needs wal",
+        ));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn any_other_command_on_such_a_store_runs_and_warns() {

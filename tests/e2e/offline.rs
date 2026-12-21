@@ -10,15 +10,16 @@ use crate::harness::{
 };
 use crate::mock_binance::{
     CannedResponse, MockBinance, RecordedRequest, Scenario, account_response,
-    exchange_info_btcusdt, kline_row, my_trade_row, order_ack_response, order_full_response,
-    order_query_response,
+    exchange_info_btcusdt, kline_row, my_trade_row, order_ack_response, order_cancel_answer,
+    order_full_response, order_query_response,
 };
 use crate::stand_in;
 use assert_cmd::Command;
 use predicates::prelude::*;
 use quantforge::{
-    BotRunState, ExchangeId, ExecutionMode, Interval, KeyFingerprint, MarketId, PositionState,
-    RunIdentity, RunJournalStore, RunStatus, RunStrategy, Symbol, VenueAccountId, VenueOrderId,
+    BotRunState, ExchangeId, ExecutionMode, Interval, KeyFingerprint, MarketId, OrderIdentity,
+    OrderRejection, OrderStatus, OrderTransition, PositionState, RunIdentity, RunJournalStore,
+    RunStatus, RunStrategy, Symbol, TransitionSource, VenueAccountId, VenueOrderId,
 };
 use rust_decimal::Decimal;
 use std::str::FromStr;
@@ -49,6 +50,46 @@ fn klines_fail_each_time(scenario: &mut Scenario) {
             ),
         );
     }
+}
+
+/// The order the offline harness sends as `client_order_id` on BTCUSDT, as
+/// the order journal holds it: in no environment, since the bed's store is
+/// bound to none, under the fake key's account.
+pub(crate) fn journaled(client_order_id: &str) -> OrderIdentity {
+    OrderIdentity {
+        exchange: ExchangeId::BinanceSpot,
+        environment: None,
+        account: Some(VenueAccountId::KeyFingerprint(KeyFingerprint::of(
+            FAKE_API_KEY,
+        ))),
+        symbol: Symbol::new("BTCUSDT").expect("symbol"),
+        client_order_id: client_order_id.to_string(),
+    }
+}
+
+/// Each row's move and what reported it.
+pub(crate) fn moves(
+    rows: &[OrderTransition],
+) -> Vec<(Option<OrderStatus>, OrderStatus, TransitionSource)> {
+    rows.iter()
+        .map(|row| (row.from, row.to, row.source))
+        .collect()
+}
+
+/// The client ID of the order the mock was sent: the one `POST` of an order.
+fn posted_client_id(mock: &MockBinance) -> String {
+    let posted: Vec<RecordedRequest> = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.method == "POST" && request.path == "/api/v3/order")
+        .collect();
+    let [posted] = posted.as_slice() else {
+        panic!("one order sent: {posted:?}");
+    };
+    posted
+        .param("newClientOrderId")
+        .expect("a client order id")
+        .to_string()
 }
 
 /// A live run of a strategy that buys on the third bar it is handed, the
@@ -240,9 +281,9 @@ fn live_entry_rejected_with_a_binance_error_body_fails_the_run(bed: &TestBed) {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "Account has insufficient balance for requested action.",
-        ))
-        .stderr(predicate::str::contains("-2010"));
+            ", which placed nothing: insufficient_balance (code -2010): Account has insufficient \
+             balance for requested action.",
+        ));
 
     // The failed entry is journaled as a failed run with no position.
     let store = bed.store();
@@ -252,6 +293,31 @@ fn live_entry_rejected_with_a_binance_error_body_fails_the_run(bed: &TestBed) {
         .expect("run state");
     assert_eq!(state.status, RunStatus::Failed);
     assert_eq!(state.position.qty, Decimal::ZERO);
+
+    // And the order as refused, in Binance's words.
+    let rows = store
+        .list_order_transitions(&journaled(&posted_client_id(&mock)))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![
+            (None, OrderStatus::PendingNew, TransitionSource::Request),
+            (
+                Some(OrderStatus::PendingNew),
+                OrderStatus::Rejected,
+                TransitionSource::Answer
+            ),
+        ]
+    );
+    assert_eq!(
+        rows[1].rejection,
+        Some(OrderRejection {
+            kind: "insufficient_balance".to_string(),
+            code: Some(-2010),
+            reason: "Account has insufficient balance for requested action.".to_string(),
+        })
+    );
+    assert_eq!(rows[1].subject.run_id.as_deref(), Some("e2e-reject-1"));
 }
 
 // A live run that fails once it holds a position sends nothing more, an
@@ -764,7 +830,12 @@ fn monitor_status_reads_account_orders_and_trades_offline(bed: &TestBed) {
 #[test]
 fn monitor_cancel_order_sends_a_delete_when_confirmed() {
     let mut scenario = Scenario::new();
-    scenario.order_cancel_response(order_query_response("SELL", 42, "0.00000000"));
+    scenario.order_cancel_response(order_cancel_answer(
+        42,
+        "mock-42",
+        "0.00000000",
+        "0.00000000",
+    ));
     let mock = MockBinance::start(scenario);
 
     let bed = TestBed::new();
@@ -804,7 +875,12 @@ fn cancel_refused_once_for_its_timestamp() -> MockBinance {
             "Timestamp for this request is outside of the recvWindow.",
         ),
     );
-    scenario.order_cancel_response(order_query_response("SELL", 42, "0.00000000"));
+    scenario.order_cancel_response(order_cancel_answer(
+        42,
+        "mock-42",
+        "0.00000000",
+        "0.00000000",
+    ));
     MockBinance::start(scenario)
 }
 
@@ -1477,6 +1553,267 @@ fn trade_close_with_yes_sells_the_position_and_journals_the_trade(bed: &TestBed)
     assert_eq!(trades.len(), 1);
     assert_eq!(trades[0].entry_price, Decimal::from(10_000));
     assert_eq!(trades[0].exit_price, Decimal::from(11_000));
+
+    // The sell, journaled before it was sent and filled from its answer,
+    // under the run.
+    let rows = store
+        .list_order_transitions(&journaled(&posted_client_id(&mock)))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![
+            (None, OrderStatus::PendingNew, TransitionSource::Request),
+            (
+                Some(OrderStatus::PendingNew),
+                OrderStatus::Filled,
+                TransitionSource::Answer
+            ),
+        ]
+    );
+    let filled = &rows[1];
+    assert_eq!(filled.subject.run_id.as_deref(), Some(CLOSE_RUN_ID));
+    assert_eq!(filled.venue_order_id, Some(venue_id(1_002)));
+    assert_eq!(
+        [
+            filled.executed_qty.to_string(),
+            filled
+                .cumulative_quote_qty
+                .map(|qty| qty.to_string())
+                .unwrap_or_default(),
+            filled
+                .average_price
+                .map(|price| price.to_string())
+                .unwrap_or_default(),
+        ],
+        ["0.01000000", "110.00000000", "11000"]
+    );
+}
+
+// The store refuses the order journal's row of the filled sell: the trade
+// is recorded all the same, and since the sell and what it closed stand,
+// the command warns of the row the journal lacks and succeeds.
+fn trade_close_records_the_trade_warns_and_succeeds_where_the_store_refuses_the_sells_journal_row(
+    bed: &TestBed,
+) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    seed_open_live_run(bed);
+    refuse_journal_rows(bed, "FILLED");
+
+    let output = offline_cmd_with_log(bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args([
+            "trade",
+            "close",
+            "--symbol",
+            "BTCUSDT",
+            "--run-id",
+            CLOSE_RUN_ID,
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}{stdout}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("order: id=1002 "), "{stdout}");
+    let id = posted_client_id(&mock);
+    let warned = journal_lacks_answer(&stdout);
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        format!("the store did not take the FILLED row of order {id}"),
+        format!("`monitor order-history --symbol BTCUSDT --client-order-id {id}`"),
+    ] {
+        assert!(warned[0].contains(&said), "{said}: {}", warned[0]);
+    }
+
+    let store = bed.store();
+    let trades = store.list_closed_trades(CLOSE_RUN_ID, 10).expect("trades");
+    assert_eq!(trades.len(), 1, "the round trip is recorded");
+    assert_eq!(
+        (trades[0].entry_price, trades[0].exit_price),
+        (Decimal::from(10_000), Decimal::from(11_000))
+    );
+    let state = store
+        .load_run_state(CLOSE_RUN_ID)
+        .expect("load run")
+        .expect("run state");
+    assert_eq!(
+        (state.status, state.position.qty),
+        (RunStatus::Stopped, Decimal::ZERO)
+    );
+    let rows = store
+        .list_order_transitions(&journaled(&id))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![(None, OrderStatus::PendingNew, TransitionSource::Request)]
+    );
+}
+
+// The closed trade is in the store before the order journal's row of the
+// filled sell is written, so that the row, however long the store keeps
+// it waiting, never holds the trade back: the store here takes that row
+// only once the run's closed trade is in.
+fn trade_close_writes_the_closed_trade_before_the_sells_journal_row(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    seed_open_live_run(bed);
+    let refusal = if bed.postgres_url().is_some() {
+        "CREATE FUNCTION fill_after_trade() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN IF NEW.status = 'FILLED' AND NOT EXISTS \
+         (SELECT 1 FROM closed_trades WHERE run_id = NEW.run_id) THEN \
+         RAISE EXCEPTION 'the fill came before its closed trade'; END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER fill_after_trade BEFORE INSERT ON order_transitions \
+         FOR EACH ROW EXECUTE FUNCTION fill_after_trade();"
+    } else {
+        "CREATE TRIGGER fill_after_trade BEFORE INSERT ON order_transitions \
+         WHEN NEW.status = 'FILLED' AND NOT EXISTS \
+         (SELECT 1 FROM closed_trades WHERE run_id = NEW.run_id) \
+         BEGIN SELECT RAISE(ABORT, 'the fill came before its closed trade'); END;"
+    };
+    bed.execute(refusal);
+
+    let output = offline_cmd_with_log(bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args([
+            "trade",
+            "close",
+            "--symbol",
+            "BTCUSDT",
+            "--run-id",
+            CLOSE_RUN_ID,
+            "--yes",
+        ])
+        .output()
+        .expect("the command runs");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}{stdout}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(journal_lacks_answer(&stdout), Vec::<&str>::new());
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled(&posted_client_id(&mock)))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![
+            (None, OrderStatus::PendingNew, TransitionSource::Request),
+            (
+                Some(OrderStatus::PendingNew),
+                OrderStatus::Filled,
+                TransitionSource::Answer
+            ),
+        ]
+    );
+}
+
+// The store refuses the order journal's row of the filled sell: the sell
+// stands, so `monitor close-position` warns of the row and still succeeds.
+fn close_position_warns_and_succeeds_where_the_store_refuses_its_sells_journal_row(bed: &TestBed) {
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_003,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let mock = MockBinance::start(scenario);
+    RunJournalStore::init(&bed.store()).expect("the store's tables");
+    refuse_journal_rows(bed, "FILLED");
+
+    let output = offline_cmd_with_log(bed, &mock, "warn")
+        .env("NO_COLOR", "1")
+        .args(["monitor", "close-position", "--symbol", "BTCUSDT", "--yes"])
+        .output()
+        .expect("the command runs");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{}{stdout}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("order: id=1003 "), "{stdout}");
+    let id = posted_client_id(&mock);
+    let warned = journal_lacks_answer(&stdout);
+    assert_eq!(warned.len(), 1, "{stdout}");
+    for said in [
+        format!("the store did not take the FILLED row of order {id}"),
+        format!("`monitor order-history --symbol BTCUSDT --client-order-id {id}`"),
+    ] {
+        assert!(warned[0].contains(&said), "{said}: {}", warned[0]);
+    }
+    let rows = bed
+        .store()
+        .list_order_transitions(&journaled(&id))
+        .expect("the order journal");
+    assert_eq!(
+        moves(&rows),
+        vec![(None, OrderStatus::PendingNew, TransitionSource::Request)]
+    );
+}
+
+/// Makes the order journal of `bed`'s store refuse every row that moves an
+/// order to `status`, such as `FILLED`.
+pub(crate) fn refuse_journal_rows(bed: &TestBed, status: &'static str) {
+    let refusal = if bed.postgres_url().is_some() {
+        format!(
+            "CREATE FUNCTION refuse_journal_rows() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN IF NEW.status = '{status}' THEN \
+             RAISE EXCEPTION 'scripted order-journal refusal'; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER refuse_journal_rows BEFORE INSERT ON order_transitions \
+             FOR EACH ROW EXECUTE FUNCTION refuse_journal_rows();"
+        )
+    } else {
+        format!(
+            "CREATE TRIGGER refuse_journal_rows BEFORE INSERT ON order_transitions \
+             WHEN NEW.status = '{status}' \
+             BEGIN SELECT RAISE(ABORT, 'scripted order-journal refusal'); END;"
+        )
+    };
+    bed.execute(&refusal);
+}
+
+/// The warning lines of `stdout` that say the order journal does not hold
+/// the exchange's answer to a command.
+pub(crate) fn journal_lacks_answer(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .filter(|line| {
+            line.contains("the exchange acted, but the order journal does not hold its answer")
+        })
+        .collect()
 }
 
 // A sell the market's rules refuse is refused before it is sent: more than
@@ -2122,6 +2459,9 @@ on_each_backend!(
     trade_close_refuses_a_run_recorded_for_another_symbol_before_any_request,
     trade_close_by_run_id_accepts_the_runs_symbol_in_any_case_at_any_interval,
     trade_close_with_yes_sells_the_position_and_journals_the_trade,
+    trade_close_records_the_trade_warns_and_succeeds_where_the_store_refuses_the_sells_journal_row,
+    trade_close_writes_the_closed_trade_before_the_sells_journal_row,
+    close_position_warns_and_succeeds_where_the_store_refuses_its_sells_journal_row,
     trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it,
     monitor_reports_by_run_id_the_run_a_newer_run_of_its_strategy_hides,
     monitor_refuses_a_run_id_of_another_market_or_of_no_run_before_any_request,

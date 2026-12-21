@@ -11,6 +11,7 @@ use quantforge::model::execution::ExecutionScope;
 
 mod cancel_order;
 mod close_position;
+mod order_history;
 mod orders;
 mod place_order;
 mod replace_order;
@@ -20,6 +21,7 @@ mod watch;
 
 use cancel_order::{MonitorCancelOrderArgs, handle_monitor_cancel_order};
 use close_position::{MonitorClosePositionArgs, handle_monitor_close_position};
+use order_history::{MonitorOrderHistoryArgs, handle_monitor_order_history};
 use orders::{MonitorOrdersArgs, handle_monitor_orders};
 use place_order::{MonitorPlaceOrderArgs, handle_monitor_place_order};
 use replace_order::{MonitorReplaceOrderArgs, handle_monitor_replace_order};
@@ -38,6 +40,9 @@ pub(crate) enum MonitorCommand {
     /// List current open orders on the symbol.
     Orders(MonitorOrdersArgs),
 
+    /// Look an order up, record it, and print every state the order journal holds of it.
+    OrderHistory(MonitorOrderHistoryArgs),
+
     /// List the account's recent trades on the symbol.
     Trades(MonitorTradesArgs),
 
@@ -55,11 +60,20 @@ pub(crate) enum MonitorCommand {
 }
 
 impl MonitorCommand {
-    /// Whether the command records what it sends in the store before it
-    /// sends it, so that the store must keep its commits: `replace-order`,
-    /// whose record is what a lost answer is settled from.
+    /// Whether the command records orders in the store, so that the store
+    /// must keep its commits: the order journal's rows of each order it
+    /// sends, written before the order is sent, of each it cancels, and of
+    /// each it looks up; and `replace-order`'s record, which a lost answer
+    /// is settled from.
     pub(crate) fn records_orders(&self) -> bool {
-        matches!(self, Self::ReplaceOrder(_))
+        matches!(
+            self,
+            Self::OrderHistory(_)
+                | Self::PlaceOrder(_)
+                | Self::ReplaceOrder(_)
+                | Self::CancelOrder(_)
+                | Self::ClosePosition(_)
+        )
     }
 }
 
@@ -87,16 +101,17 @@ pub(crate) async fn dispatch(
             handle_monitor_watch(store, market_data, signed, account.as_ref(), args).await
         }
         MonitorCommand::Orders(args) => handle_monitor_orders(signed.trading, args).await,
-        MonitorCommand::Trades(args) => handle_monitor_trades(signed.account, args).await,
-        MonitorCommand::PlaceOrder(args) => {
-            handle_monitor_place_order(&ctx.identity.store_id, market_data, signed, args).await
+        MonitorCommand::OrderHistory(args) => {
+            handle_monitor_order_history(ctx, signed.trading, args).await
         }
+        MonitorCommand::Trades(args) => handle_monitor_trades(signed.account, args).await,
+        MonitorCommand::PlaceOrder(args) => handle_monitor_place_order(ctx, signed, args).await,
         MonitorCommand::ReplaceOrder(args) => handle_monitor_replace_order(ctx, signed, args).await,
         MonitorCommand::CancelOrder(args) => {
-            handle_monitor_cancel_order(signed.trading, args).await
+            handle_monitor_cancel_order(ctx, signed.trading, args).await
         }
         MonitorCommand::ClosePosition(args) => {
-            handle_monitor_close_position(&ctx.identity.store_id, market_data, signed, args).await
+            handle_monitor_close_position(ctx, signed, args).await
         }
     }
 }

@@ -23,8 +23,8 @@ use crate::storage::runs::{
     refuse_legacy_creation,
 };
 use crate::{
-    BotRunState, ClosedTrade, ExchangeOrder, MarketId, RunJournalStore, StorageError, Symbol,
-    VenueOrderId, now_utc_ms,
+    BotRunState, ClosedTrade, ExchangeOrder, MarketId, OrderIdentity, OrderTransition,
+    RunJournalStore, StorageError, Symbol, VenueOrderId, now_utc_ms,
 };
 
 const CREATE: &str = concat!(
@@ -396,5 +396,16 @@ impl RunJournalStore for PostgresStore {
             })
         })?;
         rows.into_iter().map(StoredTrade::trade).collect()
+    }
+
+    fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
+        super::transitions::append(self, transition)
+    }
+
+    fn list_order_transitions(
+        &self,
+        order: &OrderIdentity,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        super::transitions::list(self, order)
     }
 }

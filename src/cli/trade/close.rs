@@ -1,18 +1,23 @@
 //! `quantforge trade close` — manual position exit with the confirmation
 //! flow, journal-deferral ordering, and dust write-off rules. The run is
 //! the latest of the strategy `--entry` names on the market, or the one
-//! `--run-id` does, and one of the two is always given. Ctrl-C or
-//! SIGTERM before the sell is sent stops it with nothing sent; one after it
-//! waits until the sell is recorded.
+//! `--run-id` does, and one of the two is always given. The sell is in the
+//! order journal before it is sent, and is not sent where the store cannot
+//! take it; once the sell and what it closed are recorded, a journal row
+//! of its answer the store does not take is a warning. Ctrl-C or SIGTERM
+//! before the sell is sent stops it with nothing sent; one after it waits
+//! until the sell is recorded.
 
+use crate::cli::answer::warn_unjournaled;
 use crate::cli::common::{ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity};
 use crate::cli::context::AppContext;
 use crate::cli::signals;
 use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
-    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, Lookup, MarketId,
-    PositionState, RunJournalStore, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms, submit_once,
+    AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, Lookup, MarketId, OrderJournal,
+    PositionState, RunJournalStore, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms,
+    submit_once_reported,
 };
 use rust_decimal::Decimal;
 use tracing::warn;
@@ -118,8 +123,9 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             market.symbol
         );
     }
-    // The last moment the operator's stop can keep the sell from going out;
-    // once it is sent, it is recorded before the command ends.
+    // The operator's stop keeps the sell from going out until it is sent,
+    // checked here and again once its row is written; once it is sent, it
+    // is recorded before the command ends.
     if interrupts.asked() {
         bail!("interrupted before the sell was sent; no order sent");
     }
@@ -138,14 +144,34 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         quote_order_qty: None,
         new_client_order_id: Some(id.to_string()),
     };
-    let order = submit_once(
+    // The sell is journaled before it is sent, and is not sent where the
+    // store cannot take that row.
+    let orders = OrderJournal::new(store).with_interrupts(&interrupts);
+    let subject = ctx.order_subject(
+        Some(&run_state.run_id),
+        &market.symbol,
+        Side::Sell,
+        "MARKET",
+        id.as_str(),
+    );
+    let mut lifecycle = orders.request(subject).await?;
+    // A stop that came while the store took the row keeps the sell from
+    // going out as well: the row then stands for an order never sent.
+    if interrupts.asked() {
+        bail!("interrupted before the sell was sent; no order sent");
+    }
+    let (order, source) = match submit_once_reported(
         signed.trading,
         &market.symbol,
         id.as_str(),
         Lookup::PROPAGATION.until_final(),
         signed.trading.submit_market_order(&request),
     )
-    .await?;
+    .await
+    {
+        Ok(answered) => answered,
+        Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
+    };
 
     // Journal the order event, but defer any journaling failure until the
     // position mutation below is persisted: the executed sell must be
@@ -193,43 +219,61 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
+        // The closed trade is written before the order journal's row, which
+        // never stands in its way, not even while the store keeps it
+        // waiting; once the trade is written, a row the store does not take
+        // is a warning: the sell and what it closed stand.
+        let closed = async {
+            let entry_price = position_before.entry_price.ok_or_else(|| {
+                anyhow!(
+                    "run {} lost its recorded entry price; position state was updated but no \
+                     closed-trade row was written",
+                    run_state.run_id
+                )
+            })?;
+            let exit_price = order.average_price().ok_or_else(|| {
+                anyhow!(
+                    "exchange did not report a fill price for order {:?}; position state was \
+                     updated but no closed-trade row was written because its PnL would be \
+                     fabricated",
+                    order.order_id
+                )
+            })?;
 
-        let entry_price = position_before.entry_price.ok_or_else(|| {
-            anyhow!(
-                "run {} lost its recorded entry price; position state was updated but no \
-                 closed-trade row was written",
-                run_state.run_id
-            )
-        })?;
-        let exit_price = order.average_price().ok_or_else(|| {
-            anyhow!(
-                "exchange did not report a fill price for order {:?}; position state was \
-                 updated but no closed-trade row was written because its PnL would be fabricated",
-                order.order_id
-            )
-        })?;
-
-        let trade = ClosedTrade {
-            symbol: market.symbol.clone(),
-            entry_time_ms: position_before
-                .entry_time_ms
-                .or(order.transact_time_ms)
-                .unwrap_or_else(now_utc_ms),
-            exit_time_ms: order.transact_time_ms.unwrap_or_else(now_utc_ms),
-            entry_price,
-            exit_price,
-            qty: closed_qty,
-            gross_quote_pnl: (exit_price - entry_price) * closed_qty,
-            entry_order_id: position_before.entry_order_id.clone(),
-            exit_order_id: order.order_id.clone(),
-        };
-        fills
-            .append_closed_trade(&run_state.run_id, &order, &trade)
-            .await?;
+            let trade = ClosedTrade {
+                symbol: market.symbol.clone(),
+                entry_time_ms: position_before
+                    .entry_time_ms
+                    .or(order.transact_time_ms)
+                    .unwrap_or_else(now_utc_ms),
+                exit_time_ms: order.transact_time_ms.unwrap_or_else(now_utc_ms),
+                entry_price,
+                exit_price,
+                qty: closed_qty,
+                gross_quote_pnl: (exit_price - entry_price) * closed_qty,
+                entry_order_id: position_before.entry_order_id.clone(),
+                exit_order_id: order.order_id.clone(),
+            };
+            fills
+                .append_closed_trade(&run_state.run_id, &order, &trade)
+                .await?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        let reported = orders.report(&mut lifecycle, &order, source).await;
+        match (closed, reported) {
+            (Ok(()), Ok(_)) => {}
+            (Err(closed), Ok(_)) => return Err(closed),
+            (Ok(()), Err(reported)) => warn_unjournaled(&reported, &market.symbol, id.as_str()),
+            (Err(closed), Err(reported)) => bail!("{closed:#}; and {reported}"),
+        }
     } else {
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
+        if let Err(unjournaled) = orders.report(&mut lifecycle, &order, source).await {
+            warn_unjournaled(&unjournaled, &market.symbol, id.as_str());
+        }
     }
 
     print_order(&order);

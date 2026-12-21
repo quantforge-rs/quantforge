@@ -22,6 +22,9 @@
 //! - [`migration_provenance`]: the step that gives a store its jobs'
 //!   provenance, from a store the build before it wrote, with every job
 //!   and execution row kept and no provenance made up for an earlier job;
+//! - [`migration_transitions`]: the step that gives a store its order
+//!   journal, from a store the build before it wrote, with every row kept
+//!   and no row made up for an order an earlier build sent;
 //! - [`docs`]: the documents held to the code and the fixtures;
 //! - [`boundary`]: nothing opens a store but the factory, and nothing asks
 //!   the factory but the CLI's context;
@@ -48,6 +51,7 @@ mod measure;
 mod migration;
 mod migration_execution;
 mod migration_provenance;
+mod migration_transitions;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod reader;

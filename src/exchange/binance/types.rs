@@ -26,6 +26,20 @@ pub(super) struct BinanceCancelReplace {
     pub(super) new_order_response: Option<Value>,
 }
 
+/// A symbol's best bid and ask, as `ticker/bookTicker` reports them.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceBookTicker {
+    pub(super) symbol: String,
+    #[serde(rename = "bidPrice")]
+    pub(super) bid_price: String,
+    #[serde(rename = "bidQty")]
+    pub(super) bid_qty: String,
+    #[serde(rename = "askPrice")]
+    pub(super) ask_price: String,
+    #[serde(rename = "askQty")]
+    pub(super) ask_qty: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct BinanceExchangeInfoResponse {
     pub(super) symbols: Vec<BinanceSymbolInfo>,
@@ -89,6 +103,10 @@ pub(super) struct BinanceOrderResponse {
     pub(super) order_id: Option<i64>,
     #[serde(rename = "clientOrderId")]
     pub(super) client_order_id: Option<String>,
+    /// The order's own client ID in a cancel's answer, whose
+    /// `clientOrderId` is the cancel's.
+    #[serde(rename = "origClientOrderId")]
+    pub(super) orig_client_order_id: Option<String>,
     pub(super) side: String,
     #[serde(rename = "type")]
     pub(super) order_type: String,

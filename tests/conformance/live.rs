@@ -96,7 +96,7 @@ async fn the_suite_passes_live_against_the_selected_testnet() {
         let _ = proxy.take();
         let target = Target {
             factory: factory.clone(),
-            symbol: profile.symbol(),
+            symbol: profile.symbol(check),
             interval: profile.interval,
             base_url: proxy.base_url(),
             credentials: Some(live.credentials.clone()),

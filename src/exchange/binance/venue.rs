@@ -1,6 +1,7 @@
 //! The connector implementations on top of the [`super::client`] transport:
 //! `ExchangeConnector` (identity, capabilities, endpoint),
-//! `MarketDataConnector` (klines, their stream, symbol rules, server time),
+//! `MarketDataConnector` (klines, their stream, symbol rules, server time,
+//! the best bid and ask),
 //! and `AccountConnector` (balances and trades). `TradingConnector` is in
 //! [`super::orders`].
 
@@ -10,7 +11,8 @@ use super::client::BinanceSpotClient;
 use super::convert::{parse_decimal, parse_symbol_rules};
 use super::transport::Effect;
 use super::types::{
-    BinanceAccountResponse, BinanceAccountTrade, BinanceExchangeInfoResponse, BinanceKlineRow,
+    BinanceAccountResponse, BinanceAccountTrade, BinanceBookTicker, BinanceExchangeInfoResponse,
+    BinanceKlineRow,
 };
 use super::ws;
 use crate::ports::{
@@ -19,7 +21,7 @@ use crate::ports::{
 };
 use crate::{
     AccountTrade, AssetBalance, Candle, ExchangeError, ExchangeId, Interval, KlineRequest, Side,
-    Symbol, SymbolRules, TimestampMs, VenueOrderId, VenueTradeId,
+    Symbol, SymbolRules, TimestampMs, TopOfBook, VenueOrderId, VenueTradeId,
 };
 
 /// What Binance Spot supports through this adapter: market orders sized
@@ -42,6 +44,7 @@ pub(super) const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
         max_klines_per_request: 1000,
         symbol_rules: true,
         server_time: true,
+        top_of_book: true,
     },
     streams: StreamCapabilities {
         klines: true,
@@ -149,6 +152,35 @@ impl MarketDataConnector for BinanceSpotClient {
         let stream = ws::open(self.base_url(), symbol, interval, ws::Limits::BINANCE).await?;
         Ok(Box::new(stream))
     }
+
+    async fn top_of_book(&self, symbol: &Symbol) -> Result<TopOfBook, ExchangeError> {
+        let raw = self
+            .read_public(
+                "api/v3/ticker/bookTicker",
+                vec![("symbol", symbol.as_str().to_string())],
+            )
+            .await?;
+        let ticker: BinanceBookTicker =
+            serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
+                message: format!("failed to decode bookTicker response: {err}"),
+            })?;
+        let book = TopOfBook {
+            symbol: Symbol::new(ticker.symbol)?,
+            bid_price: parse_decimal(&ticker.bid_price, "bidPrice")?,
+            bid_qty: parse_decimal(&ticker.bid_qty, "bidQty")?,
+            ask_price: parse_decimal(&ticker.ask_price, "askPrice")?,
+            ask_qty: parse_decimal(&ticker.ask_qty, "askQty")?,
+        };
+        if book.symbol != *symbol {
+            return Err(ExchangeError::InvalidResponse {
+                message: format!(
+                    "bookTicker for {symbol} answered for {}",
+                    book.symbol.as_str()
+                ),
+            });
+        }
+        Ok(book)
+    }
 }
 
 #[async_trait]
@@ -222,7 +254,65 @@ impl AccountConnector for BinanceSpotClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::ExchangeErrorKind;
+    use serde_json::{Value, json};
     use url::Url;
+
+    /// Answers every bookTicker request with `body`, on a free loopback
+    /// port.
+    async fn book_ticker(body: Value) -> Url {
+        let router = axum::Router::new().route(
+            "/api/v3/ticker/bookTicker",
+            axum::routing::get(move || {
+                let body = body.clone();
+                async move { axum::Json(body) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a listener");
+        let address = listener.local_addr().expect("its address");
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        Url::parse(&format!("http://{address}/")).expect("a url")
+    }
+
+    fn ticker(symbol: &str) -> Value {
+        json!({
+            "symbol": symbol,
+            "bidPrice": "5.03900000",
+            "bidQty": "288.72000000",
+            "askPrice": "5.04000000",
+            "askQty": "1969.72000000"
+        })
+    }
+
+    #[tokio::test]
+    async fn the_best_bid_and_ask_keep_binances_text_exactly() {
+        let client = BinanceSpotClient::new(book_ticker(ticker("INJUSDT")).await);
+        let book = client
+            .top_of_book(&Symbol::new("injusdt").expect("symbol"))
+            .await
+            .expect("the best bid and ask");
+        assert_eq!(book.symbol.as_str(), "INJUSDT");
+        assert_eq!(
+            [book.bid_price, book.bid_qty, book.ask_price, book.ask_qty].map(|d| d.to_string()),
+            ["5.03900000", "288.72000000", "5.04000000", "1969.72000000"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_best_bid_and_ask_answered_for_another_market_is_refused() {
+        let client = BinanceSpotClient::new(book_ticker(ticker("BTCUSDT")).await);
+        let err = client
+            .top_of_book(&Symbol::new("INJUSDT").expect("symbol"))
+            .await
+            .expect_err("a refusal");
+        assert_eq!(err.kind(), ExchangeErrorKind::InvalidResponse);
+        assert_eq!(
+            err.to_string(),
+            "invalid response: bookTicker for INJUSDT answered for BTCUSDT"
+        );
+    }
 
     // A full literal, so a capability added to the descriptor fails to
     // compile here until Binance's value for it is decided.
@@ -246,6 +336,7 @@ mod tests {
                     max_klines_per_request: 1000,
                     symbol_rules: true,
                     server_time: true,
+                    top_of_book: true,
                 },
                 streams: StreamCapabilities {
                     klines: true,

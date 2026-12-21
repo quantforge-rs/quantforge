@@ -17,7 +17,9 @@ use crate::ports::{
     Clock, ExchangeCapabilities, ExchangeConnector, ExchangeError, KlineStream,
     MarketDataConnector, SystemClock,
 };
-use crate::{Candle, ExchangeId, Interval, KlineRequest, Symbol, SymbolRules, TimestampMs};
+use crate::{
+    Candle, ExchangeId, Interval, KlineRequest, Symbol, SymbolRules, TimestampMs, TopOfBook,
+};
 
 /// How long a symbol's rules are kept before they are read again.
 /// Exchanges change a market's rules rarely, and announce it ahead; a live
@@ -192,6 +194,10 @@ impl MarketDataConnector for RulesCache {
         interval: Interval,
     ) -> Result<Box<dyn KlineStream>, ExchangeError> {
         self.inner.stream_klines(symbol, interval).await
+    }
+
+    async fn top_of_book(&self, symbol: &Symbol) -> Result<TopOfBook, ExchangeError> {
+        self.inner.top_of_book(symbol).await
     }
 }
 

@@ -24,6 +24,7 @@ pub mod policies;
 pub mod recovery;
 pub mod restart;
 pub mod segments;
+pub mod transitions;
 
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
@@ -142,7 +143,9 @@ where
         journal::CHECKS,
         journal::check,
         |cases, raw, reopen, store, step| {
-            shared_step(raw, reopen, store, step) || journal::step(cases, store, step)
+            shared_step(raw, reopen, store, step)
+                || journal::step(cases, store, step)
+                || transitions::step(cases, store, step)
         },
     );
 }

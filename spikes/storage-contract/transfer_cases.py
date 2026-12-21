@@ -3,8 +3,9 @@
 of the Rust code under test.
 
 A store's tables as rows of plain values: candles of three product lines on
-two venues, a run journal with every identity source, segments with their
-index and dirty marks, a server's bundles and jobs with their results,
+two venues, a run journal with every identity source, an order journal
+with a fill, a cancel, a refusal and a dry run's simulation, segments with
+their index and dirty marks, a server's bundles and jobs with their results,
 logs and provenance, automation profiles with every revision of their policies, and an
 execution store's signals, operations, intents, orders, fills, cycles,
 reservations, incidents and events, as the reference model of
@@ -35,6 +36,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from execution_cases import transfer_rows  # noqa: E402
 from execution_model import COLUMNS as EXECUTION_COLUMNS  # noqa: E402
+from order_lifecycle_cases import key as transition_key  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "tests" / "fixtures" / "storage_transfer_cases.json"
@@ -82,6 +84,16 @@ TABLES = [
         "closed_trades",
         ["seq", "run_id", "symbol", "entry_time_ms", "exit_time_ms", "entry_price",
          "exit_price", "qty", "gross_quote_pnl", "entry_order_id", "exit_order_id"],
+        "seq",
+        False,
+    ),
+    (
+        "order_transitions",
+        ["seq", "transition_key", "exchange", "environment", "account_kind", "account_id",
+         "run_id", "symbol", "side", "order_type", "client_order_id", "venue_order_id",
+         "from_status", "status", "executed_qty", "cumulative_quote_qty", "average_price",
+         "rejection_kind", "rejection_code", "rejection_reason", "source", "venue_time_ms",
+         "recorded_at_ms"],
         "seq",
         False,
     ),
@@ -455,6 +467,70 @@ CLOSED_TRADES = [
     trade(4, "run-legacy", "BTCUSD", T + 4_000, "1100.0", "1050.0", "0.010", "-0.5", None, None),
 ]
 
+
+# --- The order journal ----------------------------------------------------------
+
+RUN_ACCOUNT = {"kind": "key_fingerprint", "id": "0123456789abcdef"}
+
+
+def order(run_id, account, side, order_type, client, environment="testnet",
+          symbol="BTCUSDT"):
+    """An order as the journal names it."""
+    return {"exchange": "binance_spot", "environment": environment, "account": account,
+            "run_id": run_id, "symbol": symbol, "side": side, "order_type": order_type,
+            "client_order_id": client}
+
+
+def transition(seq, subject, venue_order_id, from_status, status, executed, quote, average,
+               source, venue_time, recorded, rejection=(None, None, None)):
+    """One row of the order journal, its key as the lifecycle oracle derives
+    it, every decimal as the exchange's text with its scale."""
+    kind, code, reason = rejection
+    account = subject["account"]
+    point = {"subject": subject, "venue_order_id": venue_order_id, "to": status,
+             "executed_qty": executed, "recorded_at_ms": recorded}
+    return {"seq": seq, "transition_key": transition_key(point),
+            "exchange": subject["exchange"], "environment": subject["environment"],
+            "account_kind": account["kind"] if account else None,
+            "account_id": account["id"] if account else None, "run_id": subject["run_id"],
+            "symbol": subject["symbol"], "side": subject["side"],
+            "order_type": subject["order_type"], "client_order_id": subject["client_order_id"],
+            "venue_order_id": venue_order_id, "from_status": from_status, "status": status,
+            "executed_qty": executed, "cumulative_quote_qty": quote, "average_price": average,
+            "rejection_kind": kind, "rejection_code": code, "rejection_reason": reason,
+            "source": source, "venue_time_ms": venue_time, "recorded_at_ms": recorded}
+
+
+LIMIT = order("run-a", RUN_ACCOUNT, "BUY", "LIMIT", "qf-entry-run-a-3")
+REFUSED = order(None, RUN_ACCOUNT, "SELL", "MARKET", "qf-place-3k9x0b1c-1")
+# A dry run's, recorded before the store was bound, on a symbol that is not
+# ASCII: no environment, no account and no venue ID.
+SIMULATED = order("run-ü", None, "BUY", "MARKET", "qf-dry-1", environment=None,
+                  symbol=UNICODE[1])
+LIMIT_ID = "1321003749386328001"
+# Each row in the order the store gave it its number; the numbering has a
+# gap, which a copy keeps.
+ORDER_TRANSITIONS = [
+    transition(1, LIMIT, None, None, "PENDING_NEW", "0", None, None, "request", None,
+               T + 200_000),
+    transition(2, LIMIT, LIMIT_ID, "PENDING_NEW", "NEW", "0.00000000", "0.00000000", None,
+               "answer", T + 200_010, T + 200_020),
+    transition(3, LIMIT, LIMIT_ID, "NEW", "PARTIALLY_FILLED", "0.00400000", "120.00172000",
+               "30000.43", "query", T + 200_500, T + 200_600),
+    transition(5, LIMIT, LIMIT_ID, "PARTIALLY_FILLED", "CANCELED", "0.00700000",
+               "210.00517000", "30000.738571428571", "answer", T + 201_000, T + 201_010),
+    transition(6, REFUSED, None, None, "PENDING_NEW", "0", None, None, "request", None,
+               T + 202_000),
+    # The exchange's reason, word for word, quotes and all.
+    transition(7, REFUSED, None, "PENDING_NEW", "REJECTED", "0", None, None, "answer", None,
+               T + 202_010, ("insufficient_balance", -2010,
+                             "Account has insufficient balance for requested action. \"ü\"")),
+    transition(8, SIMULATED, None, None, "PENDING_NEW", "0", None, None, "request", None,
+               T + 6_000),
+    transition(9, SIMULATED, None, "PENDING_NEW", "FILLED", "12.5", "10.0000",
+               "0.8", "simulation", None, T + 6_000),
+]
+
 # Two bundles: their bytes are copied as they are, NUL bytes and all, and
 # their names compare byte by byte.
 BUNDLE_BYTES = [bytes(range(256)) * 3 + b"\x00end", b"quantforge.toml\x00" + bytes(511) + b"x"]
@@ -681,6 +757,7 @@ ROWS = {
     "bot_runs": BOT_RUNS,
     "order_events": ORDER_EVENTS,
     "closed_trades": CLOSED_TRADES,
+    "order_transitions": ORDER_TRANSITIONS,
     "segments": SEGMENTS,
     "segment_index": SEGMENT_INDEX,
     "segment_dirty": SEGMENT_DIRTY,

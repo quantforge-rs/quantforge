@@ -20,6 +20,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use super::transitions::{OrderIdentityText, TransitionText};
+
 pub fn fixture(relative: &str) -> PathBuf {
     relative.split('/').fold(
         Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf(),
@@ -46,6 +48,7 @@ pub struct Cases {
     pub runs: BTreeMap<String, RunText>,
     pub orders: BTreeMap<String, OrderText>,
     pub trades: BTreeMap<String, TradeText>,
+    pub transitions: BTreeMap<String, TransitionText>,
     pub candles: Vec<Scenario>,
     pub journal: Vec<Scenario>,
     pub segments: Vec<Scenario>,
@@ -312,6 +315,17 @@ pub enum Step {
     AppendOrderEvent {
         run_id: String,
         order: String,
+    },
+    AppendTransition {
+        transition: String,
+        expect: bool,
+    },
+    ListTransitions {
+        order: OrderIdentityText,
+        #[serde(default)]
+        expect: Option<Vec<String>>,
+        #[serde(default)]
+        refused: Option<Refusal>,
     },
     ListOrderEvents {
         run_id: String,

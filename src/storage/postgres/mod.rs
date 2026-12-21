@@ -22,7 +22,8 @@
 //!   skipping what another claim holds locked.
 //! - `provenance`: each job's provenance, recorded once in a transaction
 //!   that holds its job and finds every segment it names.
-//! - `journal`: `RunJournalStore`, one statement per call.
+//! - `journal`: `RunJournalStore`, one statement per call, with
+//!   `transitions`, the order journal, each row appended once by its key.
 //! - `policies`: `PolicyStore`, a profile with its first revision in one
 //!   transaction, and each later revision one guarded insert.
 //! - `control`: `StoreControl`, the store's record, its activation and
@@ -61,6 +62,7 @@ mod segments;
 mod tests;
 mod tls;
 mod transfer;
+mod transitions;
 
 use std::fmt;
 use std::time::Duration;

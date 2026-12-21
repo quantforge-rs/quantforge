@@ -287,7 +287,7 @@ fn buy_at(
 }
 
 /// Inconclusive where the account cannot fund the resting buy.
-async fn funded(
+pub(super) async fn funded(
     ctx: &Ctx<'_>,
     rules: &SymbolRules,
     price: Decimal,
@@ -382,7 +382,7 @@ fn expired(ctx: &Ctx<'_>, order: &ExchangeOrder, time_in_force: TimeInForce) -> 
     })
 }
 
-async fn query(
+pub(super) async fn query(
     ctx: &Ctx<'_>,
     signed: SignedConnectors<'_>,
     order_id: Option<&crate::model::VenueOrderId>,
@@ -419,7 +419,7 @@ async fn cancel_by_client_id(
 /// Cancels `placed` where it may still rest, and leaves it be where the
 /// exchange says it does not: a check that failed cleans up after itself,
 /// and its fault is what it reports.
-async fn withdraw(ctx: &Ctx<'_>, signed: SignedConnectors<'_>, placed: &ExchangeOrder) {
+pub(super) async fn withdraw(ctx: &Ctx<'_>, signed: SignedConnectors<'_>, placed: &ExchangeOrder) {
     let Some(order_id) = placed.order_id.clone() else {
         return;
     };

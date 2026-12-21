@@ -1,10 +1,12 @@
 //! Polling live/dry-run trading engine: public surface and the run
 //! lifecycle. The work is split across private sibling modules — `runner`
 //! owns the poll loop, `execution` places orders, `record` writes what a
-//! filled order leaves in the journal until the store takes it, `state`
-//! owns run-state identity and resume checks. Only [`LiveTradeConfig`],
-//! [`LiveTradeEngine`], [`LiveTradeSummary`] and [`FillJournal`], which
-//! `trade close` writes through too, leave this namespace.
+//! filled order leaves in the journal until the store takes it, `orders`
+//! writes each order's lifecycle into the order journal, `state` owns
+//! run-state identity and resume checks. Only [`LiveTradeConfig`],
+//! [`LiveTradeEngine`], [`LiveTradeSummary`], and [`FillJournal`] and
+//! [`OrderJournal`], which `trade close` and the `monitor` commands that
+//! send orders write through too, leave this namespace.
 //!
 //! The engine drives whatever [`Strategy`] its caller hands it
 //! ([`LiveTradeEngine::run_with_strategy`]), such as the one that answers
@@ -19,10 +21,12 @@
 //! `trade run` hands it the Ctrl-C and SIGTERM it hears.
 
 mod execution;
+mod orders;
 mod record;
 mod runner;
 mod state;
 
+pub use orders::OrderJournal;
 pub use record::FillJournal;
 
 use crate::engine::{EngineError, Interrupts};

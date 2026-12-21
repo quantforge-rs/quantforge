@@ -7,7 +7,9 @@
 //! `accepted` fails the command. An unsettled replacement of the same order
 //! is resumed by queries, never sent again, in place of the change asked
 //! for, and fails the command whatever it ends as: the command succeeds only
-//! where its own change took effect.
+//! where its own change took effect. Both orders are then recorded in the
+//! store's order journal as the replacement reports them: the original's
+//! last state, and the new order's first.
 
 use crate::cli::common::{ConfirmArgs, SymbolArgs, order_text, parse_positive_decimal};
 use crate::cli::context::AppContext;
@@ -18,8 +20,10 @@ use clap::Args;
 use quantforge::automation::{ExecutionLedger, Replaced, SpotReplacement};
 use quantforge::model::execution::{ExecutionScope, OrderRef, SpotReplaceState};
 use quantforge::{
-    Asset, InstrumentId, Lookup, SignedConnectors, Symbol, SystemClock, TimeInForce, VenueOrderId,
+    Asset, ExchangeOrder, InstrumentId, Lookup, OrderJournal, SignedConnectors, Symbol,
+    SystemClock, TimeInForce, TransitionSource, VenueOrderId,
 };
+use tracing::warn;
 
 #[derive(Args, Debug)]
 pub(crate) struct MonitorReplaceOrderArgs {
@@ -119,6 +123,7 @@ pub(crate) async fn handle_monitor_replace_order(
         .replace_spot(signed, &ask, Lookup::PROPAGATION)
         .await?;
     print_replaced(&replaced);
+    journal_replaced(ctx, &replaced).await?;
     let state = replaced
         .operation
         .record
@@ -142,6 +147,39 @@ pub(crate) async fn handle_monitor_replace_order(
             }
         }
     }
+}
+
+/// Records both orders of `replaced` in the order journal as it reports
+/// them: what the exchange answered, or what queries found where an earlier
+/// replacement was resumed. The new order was sent by the replacement,
+/// which recorded it first, so its first row has no state before it.
+async fn journal_replaced(ctx: &AppContext, replaced: &Replaced) -> Result<()> {
+    let source = if replaced.resumed {
+        TransitionSource::Query
+    } else {
+        TransitionSource::Answer
+    };
+    let journal = OrderJournal::new(&ctx.store);
+    let orders: [&Option<ExchangeOrder>; 2] = [&replaced.original, &replaced.replacement];
+    for order in orders.into_iter().flatten() {
+        let Some(client_order_id) = order.client_order_id.as_deref() else {
+            warn!(
+                order_id = order.order_id.as_ref().map(VenueOrderId::as_str),
+                "the exchange's report names no client order id for the order, so the order \
+                 journal does not hold it"
+            );
+            continue;
+        };
+        let subject = ctx.order_subject(
+            None,
+            &order.symbol,
+            order.side,
+            &order.order_type,
+            client_order_id,
+        );
+        journal.observe(subject, order, source).await?;
+    }
+    Ok(())
 }
 
 /// A replacement as `monitor replace-order` reports it.

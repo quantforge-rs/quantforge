@@ -132,3 +132,17 @@ INSERT INTO job_provenance VALUES
    '{"format":1,"inputs":{"data":{"segments":[{"hash":"sha256:abab"}]}}}', 'postgres', 11,
    1792454402000);
 "#;
+
+/// An order's row of the order journal, which schema 12 adds: a limit buy
+/// filled in part, with its totals as decimal text.
+pub(super) const SEED_12: &str = r#"
+INSERT INTO order_transitions(transition_key, exchange, environment, account_kind, account_id,
+                              run_id, symbol, side, order_type, client_order_id, venue_order_id,
+                              from_status, status, executed_qty, cumulative_quote_qty,
+                              average_price, rejection_kind, rejection_code, rejection_reason,
+                              source, venue_time_ms, recorded_at_ms)
+VALUES ('bybit_spot|testnet|-|BTCUSDT|order:4242|PARTIALLY_FILLED|0.004', 'bybit_spot',
+        'testnet', NULL, NULL, NULL, 'BTCUSDT', 'BUY', 'LIMIT', 'qf-place-seed-1', '4242', 'NEW',
+        'PARTIALLY_FILLED', '0.00400000', '120.00172000', '30000.43', NULL, NULL, NULL, 'query',
+        NULL, 1792454403000);
+"#;

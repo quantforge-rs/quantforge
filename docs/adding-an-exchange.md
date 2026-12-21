@@ -38,10 +38,13 @@ connector implementations. One type, or several, implements:
 - `ExchangeConnector`: the `ExchangeId`, the capabilities, and whether the
   endpoint trades real funds (`is_production`, which the order checks and
   the live CLI's `(PRODUCTION)` marker rely on);
-- `MarketDataConnector`: klines, symbol rules, and the exchange clock, and,
-  where the exchange pushes candles and declares `streams.klines`, a
-  `KlineStream` of one market's candles as they close (`stream_klines`),
-  which `data sync --transport ws` follows;
+- `MarketDataConnector`: klines, symbol rules, and the exchange clock;
+  where the exchange reports them and declares `top_of_book`, a market's
+  best bid and best ask with what each offers (`top_of_book`), which the
+  partial-fill check prices its buy by; and, where the exchange pushes
+  candles and declares `streams.klines`, a `KlineStream` of one market's
+  candles as they close (`stream_klines`), which `data sync --transport ws`
+  follows;
 - `TradingConnector`: market orders, cancels, lookups, and open orders,
   and, where the exchange has them and declares them, limit orders with
   each time in force it takes (`submit_limit_order`) and a cancel-replace
@@ -109,7 +112,9 @@ outside its module names it either.
 ## 4. Provide fixtures
 
 Add the exchange's profile to `tests/conformance/profiles.rs`: its testnet
-URL, the market the checks trade (liquid on the testnet), the query
+URL, the market the checks trade (liquid on the testnet), the market the
+partial-fill check trades instead (one whose best ask the testnet account
+can buy whole, which a liquid market's seldom is), the query
 parameters that change on every request, the headers that carry credentials
 or must be forwarded, the response headers a recording keeps, such as the
 pause a rate limit asks for, and the response fields that identify the

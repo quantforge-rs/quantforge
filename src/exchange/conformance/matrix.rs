@@ -59,7 +59,7 @@ pub fn render_matrix(reports: &[ExchangeReport]) -> String {
 }
 
 /// The matrix's capability rows, labelled.
-fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, String); 13] {
+fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, String); 14] {
     // Destructured whole: a capability added to the descriptor does not
     // compile here until the matrix has a row for it.
     let ExchangeCapabilities {
@@ -79,6 +79,7 @@ fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, Strin
                 max_klines_per_request,
                 symbol_rules,
                 server_time,
+                top_of_book,
             },
         streams: StreamCapabilities { klines, user_data },
     } = *capabilities;
@@ -109,6 +110,7 @@ fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, Strin
         ),
         ("symbol rules", yes_no(symbol_rules)),
         ("server time", yes_no(server_time)),
+        ("best bid and ask", yes_no(top_of_book)),
         ("candle stream", yes_no(klines)),
         ("account and order stream", yes_no(user_data)),
     ]
@@ -169,7 +171,7 @@ mod tests {
     fn every_capability_and_every_check_gets_a_row_with_a_cell_per_exchange() {
         let matrix = render_matrix(&[report("first", Vec::new()), report("second", Vec::new())]);
         let (capabilities, checks) = matrix.split_once("## Conformance").expect("two sections");
-        for (table, rows, cells) in [(capabilities, 13, 3), (checks, Check::ALL.len(), 4)] {
+        for (table, rows, cells) in [(capabilities, 14, 3), (checks, Check::ALL.len(), 4)] {
             let lines: Vec<&str> = table.lines().filter(|line| line.starts_with('|')).collect();
             // A heading row and a rule row above the rows themselves.
             assert_eq!(lines.len(), rows + 2, "{table}");

@@ -87,7 +87,7 @@ pub(crate) async fn replay_check(
     let replay = Replay::start(interactions, profile);
     let target = Target {
         factory,
-        symbol: profile.symbol(),
+        symbol: profile.symbol(check),
         interval: profile.interval,
         base_url: replay.base_url(),
         credentials: Some(replay_credentials()),

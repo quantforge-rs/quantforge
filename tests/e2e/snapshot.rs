@@ -48,6 +48,11 @@ pub(crate) const COMMANDS: &[(&str, &[&str], &str)] = &[
     ("monitor-status", &["monitor", "status"], "monitor/status"),
     ("monitor-watch", &["monitor", "watch"], "monitor/watch"),
     ("monitor-orders", &["monitor", "orders"], "monitor/orders"),
+    (
+        "monitor-order-history",
+        &["monitor", "order-history"],
+        "monitor/order_history",
+    ),
     ("monitor-trades", &["monitor", "trades"], "monitor/trades"),
     (
         "monitor-place-order",

@@ -1,12 +1,17 @@
 //! `quantforge monitor close-position` — market-sell the free base-asset
-//! balance, behind the `--yes` confirmation gate.
+//! balance, behind the `--yes` confirmation gate. The sell is in the
+//! store's order journal before it is sent, and is not sent where the store
+//! cannot take it; where the store does not take the row of its answer
+//! within 30 s, the command warns and still succeeds, as the sell stands.
 
+use crate::cli::answer::{AnswerWindow, journal_answer};
 use crate::cli::common::{ConfirmArgs, SymbolArgs, print_order, sell_quantity};
+use crate::cli::context::AppContext;
 use anyhow::{Result, bail};
 use clap::Args;
 use quantforge::{
-    Lookup, MarketDataConnector, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, StoreId,
-    Symbol, now_utc_ms, submit_once,
+    Lookup, OrderJournal, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, Symbol,
+    now_utc_ms, submit_once_reported,
 };
 use rust_decimal::Decimal;
 
@@ -19,13 +24,12 @@ pub(crate) struct MonitorClosePositionArgs {
 }
 
 pub(crate) async fn handle_monitor_close_position(
-    store_id: &StoreId,
-    market_data: &dyn MarketDataConnector,
+    ctx: &AppContext,
     signed: SignedConnectors<'_>,
     args: MonitorClosePositionArgs,
 ) -> Result<()> {
     let symbol = Symbol::new(args.symbol.symbol)?;
-    let rules = market_data.fetch_symbol_rules(&symbol).await?;
+    let rules = ctx.exchange.market_data.fetch_symbol_rules(&symbol).await?;
     let balances = signed.account.account_balances().await?;
     let free_base_qty = balances
         .iter()
@@ -48,7 +52,7 @@ pub(crate) async fn handle_monitor_close_position(
     // A lost answer is looked up by the ID, never sent again.
     let id = SpotClientOrderId::new(
         SpotOrderLeg::Close,
-        store_id.as_str(),
+        ctx.identity.store_id.as_str(),
         now_utc_ms().unsigned_abs(),
     );
     let request = quantforge::MarketOrderRequest {
@@ -58,14 +62,29 @@ pub(crate) async fn handle_monitor_close_position(
         quote_order_qty: None,
         new_client_order_id: Some(id.to_string()),
     };
-    let order = submit_once(
+    let orders = OrderJournal::new(&ctx.store);
+    let subject = ctx.order_subject(None, &symbol, Side::Sell, "MARKET", id.as_str());
+    let mut lifecycle = orders.request(subject).await?;
+    let (order, source) = match submit_once_reported(
         signed.trading,
         &symbol,
         id.as_str(),
         Lookup::PROPAGATION.until_final(),
         signed.trading.submit_market_order(&request),
     )
-    .await?;
+    .await
+    {
+        Ok(answered) => answered,
+        Err(error) => return Err(orders.refused(&mut lifecycle, error).await.into()),
+    };
     print_order(&order);
+    let window = AnswerWindow::open(&ctx.store);
+    journal_answer(
+        &window,
+        OrderJournal::new(&window).report(&mut lifecycle, &order, source),
+        &symbol,
+        id.as_str(),
+    )
+    .await;
     Ok(())
 }

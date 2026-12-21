@@ -1,7 +1,8 @@
 //! What the harness needs to know about each exchange that its connector
-//! does not say: where its testnet is, the market to test on, and which
+//! does not say: where its testnet is, the markets to test on, and which
 //! parts of its traffic a recording must strip or a proxy must forward.
 
+use quantforge::exchange::conformance::Check;
 use quantforge::exchange::{self, ConnectorConfig};
 use quantforge::{ExchangeId, Interval, Symbol};
 use url::Url;
@@ -13,6 +14,10 @@ pub(crate) struct Profile {
     pub(crate) testnet_base_url: &'static str,
     /// The market the checks read and trade: liquid on the testnet.
     pub(crate) symbol: &'static str,
+    /// The market the partial-fill check trades on instead: one whose best
+    /// ask the testnet account can buy whole, as the liquid market's is
+    /// worth more than the account holds.
+    pub(crate) partial_fill_symbol: &'static str,
     pub(crate) interval: Interval,
     /// Query parameters that change on every request, such as signing
     /// timestamps and signatures. A recording keeps their place but not
@@ -33,8 +38,13 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    pub(crate) fn symbol(&self) -> Symbol {
-        Symbol::new(self.symbol).expect("profile symbol")
+    /// The market `check` reads and trades.
+    pub(crate) fn symbol(&self, check: Check) -> Symbol {
+        let symbol = match check {
+            Check::PartialFill => self.partial_fill_symbol,
+            _ => self.symbol,
+        };
+        Symbol::new(symbol).expect("profile symbol")
     }
 
     pub(crate) fn testnet(&self) -> Url {
@@ -49,6 +59,7 @@ pub(crate) fn profile(exchange: ExchangeId) -> Profile {
         ExchangeId::BinanceSpot => Profile {
             testnet_base_url: "https://testnet.binance.vision/",
             symbol: "BTCUSDT",
+            partial_fill_symbol: "INJUSDT",
             interval: Interval::M1,
             volatile_params: &["timestamp", "signature"],
             forward_headers: &["x-mbx-apikey", "content-type"],

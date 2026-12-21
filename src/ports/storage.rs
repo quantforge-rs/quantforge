@@ -9,8 +9,9 @@ use thiserror::Error;
 
 use crate::model::{
     BotRunState, Candle, ClosedTrade, ControlEvent, DurabilityReport, Environment, ExchangeOrder,
-    ExecutionMode, LegacyRun, MarketCoverage, MarketId, RunIdentity, SchemaMigration, SegmentHash,
-    SegmentPlan, SegmentRefresh, StoreIdentity, TimestampMs,
+    ExecutionMode, LegacyRun, MarketCoverage, MarketId, OrderIdentity, OrderTransition,
+    RunIdentity, SchemaMigration, SegmentHash, SegmentPlan, SegmentRefresh, StoreIdentity,
+    TimestampMs,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -202,6 +203,11 @@ pub trait SegmentStore: Send + Sync {
 /// is refused. A run a build before schema 5 wrote has a legacy identity
 /// and loads, but is driven again only once an operator adopts it
 /// ([`StoreControl::adopt_run`]).
+///
+/// The order journal beside them holds every order sent, a run's or an
+/// operator's, as its lifecycle's rows ([`OrderTransition`]): each kept
+/// once by its key, so that a row appended again, after an append whose
+/// outcome is unknown or from a report delivered twice, adds nothing.
 pub trait RunJournalStore: Send + Sync {
     fn init(&self) -> Result<(), StorageError>;
     /// Records a new run with its identity. Refuses a `run_id` already
@@ -232,6 +238,17 @@ pub trait RunJournalStore: Send + Sync {
         run_id: &str,
         limit: usize,
     ) -> Result<Vec<ClosedTrade>, StorageError>;
+    /// Appends `transition` to the order journal unless a row with its
+    /// [`OrderTransition::key`] is there: `true` where it was appended,
+    /// `false` where the journal held it already.
+    fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError>;
+    /// Every row of the order journal of the orders `order` names, in the
+    /// order they were appended: one order's, or several where an exchange
+    /// took the client ID again once the order that had it was final.
+    fn list_order_transitions(
+        &self,
+        order: &OrderIdentity,
+    ) -> Result<Vec<OrderTransition>, StorageError>;
 }
 
 /// The store's own record: its identity, the environment it is bound to,
