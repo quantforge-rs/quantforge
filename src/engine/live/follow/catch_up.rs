@@ -44,10 +44,22 @@ impl Follower<'_> {
             sleep_until(*since + LISTED).await;
         }
         let fills = self.read_fills().await?;
+        self.read_balances().await?;
+        Ok(MadeUp { orders, fills })
+    }
+
+    /// Asks what the account holds, and logs it of the run's assets. The
+    /// run goes by none of it, and by no report of the stream until one is
+    /// known to be newer than this answer (`RunAccount::unsure`): one the
+    /// stream brings after it may have been made before it.
+    pub(super) async fn read_balances(&mut self) -> Result<(), Loss> {
         let held = self.venue.account.account_balances().await?;
+        // At once, before the run goes on: an order it sends from here on
+        // fills after this answer.
+        self.account.unsure();
         let balances = self.of_the_run(held);
         self.log_balances(&balances, TransitionSource::Query, None)?;
-        Ok(MadeUp { orders, fills })
+        Ok(())
     }
 
     /// One poll, in the stream's place.

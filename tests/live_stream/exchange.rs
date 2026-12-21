@@ -41,6 +41,8 @@ pub enum Opening {
 pub enum Answer {
     /// With the filled order and its fills.
     Fills,
+    /// The same, after as long as it says.
+    Late(Duration),
     /// Never.
     None,
     /// As lost, after as long as it says.
@@ -80,6 +82,8 @@ struct State {
     pushes_after: Duration,
     /// Whether no lookup of an order is answered.
     loses_lookups: bool,
+    /// How many of the next fills are pushed without their order's report.
+    unreported_fills: usize,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
@@ -152,6 +156,13 @@ impl Exchange {
     /// was due by then.
     pub fn losing_lookups(self) -> Self {
         self.state().loses_lookups = true;
+        self
+    }
+
+    /// The stream loses the report of each of the next `fills` fills, and
+    /// brings the balances they left.
+    pub fn losing_reports_of(self, fills: usize) -> Self {
+        self.state().unreported_fills = fills;
         self
     }
 
@@ -410,7 +421,10 @@ impl State {
             time_ms: now_utc_ms(),
         };
         self.trades.push(trade.clone());
-        self.report(id, Some(trade));
+        match self.unreported_fills.checked_sub(1) {
+            Some(left) => self.unreported_fills = left,
+            None => self.report(id, Some(trade)),
+        }
         let balances = self.balances();
         self.push(UserDataEvent::Balances {
             balances,
@@ -629,11 +643,16 @@ impl TradingConnector for Exchange {
             (state.find(&id).expect("the order").clone(), fills)
         };
         self.shared.changed.notify_waiters();
+        let filled = ExchangeOrder {
+            fills: Some(fills),
+            ..order
+        };
         match answer {
-            Answer::Fills => Ok(ExchangeOrder {
-                fills: Some(fills),
-                ..order
-            }),
+            Answer::Fills => Ok(filled),
+            Answer::Late(after) => {
+                tokio::time::sleep(after).await;
+                Ok(filled)
+            }
             Answer::Lost(after) => {
                 tokio::time::sleep(after).await;
                 Err(ExchangeError::api(

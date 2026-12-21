@@ -27,7 +27,7 @@ use serde_json::Value;
 use tracing::{debug, info};
 
 use super::convert::{average_price, parse_decimal};
-use super::socket::{Limits, Read, Socket, shown};
+use super::socket::{Limits, Read, Socket};
 use super::transport::{Frame, Transport};
 use super::types::{
     BinanceAccountPosition, BinanceExecutionReport, BinanceFundsMoved, BinanceStreamEvent,
@@ -143,7 +143,7 @@ enum Event {
 /// Reads `event`, which came under `subscription`, for the stream whose
 /// subscription is `ours`.
 fn read_event(ours: i64, subscription: Option<i64>, event: Value) -> Result<Event, ExchangeError> {
-    let kind: BinanceStreamEvent = read(&event)?;
+    let kind: BinanceStreamEvent = read(&event, None)?;
     let kind = kind.event_type.as_str();
     // About the connection, which carries every subscription on it.
     if kind == "serverShutdown" {
@@ -158,12 +158,12 @@ fn read_event(ours: i64, subscription: Option<i64>, event: Value) -> Result<Even
     }
     Ok(match kind {
         "executionReport" => {
-            let report: BinanceExecutionReport = read(&event)?;
+            let report: BinanceExecutionReport = read(&event, Some(kind))?;
             let update = order_update(report, event)?;
             Event::Update(UserDataEvent::Order(Box::new(update)))
         }
         "outboundAccountPosition" => {
-            let position: BinanceAccountPosition = read(&event)?;
+            let position: BinanceAccountPosition = read(&event, Some(kind))?;
             let balances = position
                 .balances
                 .into_iter()
@@ -181,7 +181,7 @@ fn read_event(ours: i64, subscription: Option<i64>, event: Value) -> Result<Even
             })
         }
         "balanceUpdate" | "externalLockUpdate" => {
-            let moved: BinanceFundsMoved = read(&event)?;
+            let moved: BinanceFundsMoved = read(&event, Some(kind))?;
             Event::Update(UserDataEvent::Moved {
                 asset: moved.asset,
                 time_ms: moved.time,
@@ -195,14 +195,38 @@ fn read_event(ours: i64, subscription: Option<i64>, event: Value) -> Result<Even
     })
 }
 
-/// `event` as a `T`.
-fn read<T: DeserializeOwned>(event: &Value) -> Result<T, ExchangeError> {
+/// `event` as a `T`; `kind` is the event's, once it is known. The error says
+/// the kind and what of the event's form is not as expected, and nothing
+/// the event holds: it is an account's orders or balances, on any market
+/// and in any asset, and the error is warned of and kept in the account log
+/// of a run that trades two of them.
+fn read<T: DeserializeOwned>(event: &Value, kind: Option<&str>) -> Result<T, ExchangeError> {
     T::deserialize(event).map_err(|err| ExchangeError::InvalidResponse {
-        message: format!(
-            "an event of binance's {WHAT} could not be read: {err}: {}",
-            shown(&event.to_string())
-        ),
+        message: match kind {
+            Some(kind) => format!(
+                "an event of binance's {WHAT} could not be read ({kind}): {}",
+                unexpected(&err)
+            ),
+            None => format!(
+                "an event of binance's {WHAT} could not be read: {}",
+                unexpected(&err)
+            ),
+        },
     })
+}
+
+/// What `err` says is not as expected of an event's form. A field it lacks
+/// is named in serde's words. A value it could not take is not: serde
+/// quotes it, so only what was expected in its place is said.
+fn unexpected(err: &serde_json::Error) -> String {
+    let said = err.to_string();
+    if said.starts_with("missing field ") {
+        return said;
+    }
+    match said.rsplit_once(", expected ") {
+        Some((_, expected)) => format!("a value that is not {expected}"),
+        None => "its form is not the expected one".to_string(),
+    }
 }
 
 /// The order `report` is of, as it stands after it, and the trade that

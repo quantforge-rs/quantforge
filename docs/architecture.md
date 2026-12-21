@@ -488,10 +488,10 @@ src/
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills on an awkward step, and the entry size and the exit quantity held to the rules
-│       ├── submit.rs           a run's order sent once, and settled by its answer, by the stream's report of it, or by a lookup, whichever says first that it can fill no more
+│       ├── submit.rs           a run's order sent once, and settled by its answer, by the stream's report of it, or by a lookup, whichever says first that it can fill no more; its fills by the answer where the reports lack one
 │       ├── orders.rs           OrderJournal: every order a command sends recorded before its request, and moved by each report of it after
 │       ├── record.rs           FillJournal: what a filled order leaves in the journal, written until the store takes it, never by sending the order again
-│       ├── account.rs          RunAccount: what a live run and the follower of its account tell each other, an order on its way and the balances the stream keeps
+│       ├── account.rs          RunAccount: what a live run and the follower of its account tell each other, an order on its way and the balances the stream reported since the run last traded
 │       ├── follow.rs           Follower: a live run's account followed beside the run, by the exchange's stream, or by the run's polls while none is up
 │       ├── follow/             what the follower does with what it is told
 │       │   ├── catch_up.rs     what a stream missed, read back: the orders that moved, the fills the log lacks, the balances

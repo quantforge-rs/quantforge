@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::super::errors;
 use super::super::signing;
-use super::super::socket::{Limits, Read, Socket, Unopened, lost, served_from, shown};
+use super::super::socket::{Limits, Read, Socket, Unopened, lost, served_from};
 use super::super::types::{BinanceWsApiError, BinanceWsApiFrame};
 use super::{Effect, REQUEST_TIMEOUT, Transport, answer};
 use crate::exchange::ApiCredentials;
@@ -191,11 +191,10 @@ impl Transport {
             .as_ref()
             .map(|credentials| credentials.api_key.as_str());
         let text = answer::scrub(text.to_string(), signature, api_key);
+        // Said without the frame: one of an account's stream holds its
+        // orders or balances.
         let unreadable = |why: String| ExchangeError::InvalidResponse {
-            message: format!(
-                "a frame of binance's {what} could not be read: {why}: {}",
-                shown(&text)
-            ),
+            message: format!("a frame of binance's {what} could not be read: {why}"),
         };
         let frame: BinanceWsApiFrame =
             serde_json::from_str(&text).map_err(|err| unreadable(err.to_string()))?;

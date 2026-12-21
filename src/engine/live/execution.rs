@@ -347,9 +347,10 @@ pub(super) fn entry_size(
 /// risen since its entry among them, is dust: written off as the remnant
 /// of an exit is, so that the run does not wedge on it.
 ///
-/// The exchange is asked for the balance, unless the stream keeps one that
-/// covers the whole position, of which nothing more could be sold. One the
-/// stream has below it may lag what the position's own entry left.
+/// The exchange is asked for the balance, unless the stream has reported
+/// one the run may go by ([`RunAccount::free`]) that covers the whole
+/// position, of which nothing more could be sold. One the stream has below
+/// it may lag what the position's own entry left.
 async fn exit_quantity(
     venue: SignedConnectors<'_>,
     account: &RunAccount,

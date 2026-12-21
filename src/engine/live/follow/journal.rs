@@ -10,10 +10,9 @@
 //! again lands once: the journal keeps a row by the point it moved an order
 //! to, and the log a fill by the exchange's IDs for it.
 
-use tokio::time::Instant;
 use tracing::{debug, warn};
 
-use super::{Follower, QUIET};
+use super::Follower;
 use crate::{
     AccountEvent, AccountFeed, AccountRecord, AccountTrade, AssetBalance, ExchangeOrder,
     OrderLifecycle, OrderReport, StorageError, TimestampMs, TransitionSource, now_utc_ms,
@@ -180,36 +179,22 @@ impl Follower<'_> {
         self.journal.append_account_event(&record)
     }
 
-    /// Keeps what the account holds of the run's assets, of `balances`: in
-    /// the log, and for the run once the stream has brought what it had.
-    pub(super) fn keep(
+    /// The stream reported, dated `time_ms`, that the account holds
+    /// `balances`. What they say of the run's assets is logged, over what
+    /// the log has last of the other one, and told to the run, which goes
+    /// by a report newer than the balances last asked for.
+    pub(super) fn reported(
         &mut self,
         balances: Vec<AssetBalance>,
-        source: TransitionSource,
-        venue_time_ms: Option<TimestampMs>,
+        time_ms: TimestampMs,
     ) -> Result<(), StorageError> {
-        let balances = self.of_the_run(balances);
-        self.log_balances(&balances, source, venue_time_ms)?;
-        if self.quiet.is_none() {
-            self.account.holds(balances);
-        }
+        let reported = self.of_the_run(balances);
+        let mut held = self.balances.clone().unwrap_or_default();
+        held.retain(|held| !reported.iter().any(|now| now.asset == held.asset));
+        held.extend(reported.iter().cloned());
+        let held = self.of_the_run(held);
+        self.log_balances(&held, TransitionSource::Stream, Some(time_ms))?;
+        self.account.reported(reported, time_ms);
         Ok(())
-    }
-
-    /// The stream has brought nothing for [`QUIET`]: the run goes by the
-    /// balances the log has last, and by each report from here on.
-    pub(super) fn settle(&mut self) {
-        self.quiet = None;
-        if let Some(balances) = &self.balances {
-            self.account.holds(balances.clone());
-        }
-    }
-
-    /// The balances are asked for, and a report the stream brings after the
-    /// answer may be older than it: the run goes by none until the stream
-    /// has brought nothing for [`QUIET`].
-    pub(super) fn unsettle(&mut self) {
-        self.quiet = Some(Instant::now() + QUIET);
-        self.account.unsure();
     }
 }

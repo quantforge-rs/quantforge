@@ -10,10 +10,18 @@
 //! let go, and nothing is sent again. A report that has come by the time the
 //! last lookup finds nothing still settles the order. A refusal is the
 //! answer's to give, which carries why the exchange refused.
+//!
+//! That an order can fill no more is one thing to know of it, and its fills
+//! are another. The reports carry a fill each, and the answer all of them.
+//! Where the reports that came do not add up to what the order executed, the
+//! answer is waited for a little longer ([`ANSWER`]), and the order taken as
+//! it has it, with its fills; where none comes, as the stream reported it.
 
+use std::future::Future;
 use std::time::Duration;
 
 use rust_decimal::Decimal;
+use tokio::time::timeout;
 use tracing::warn;
 
 use super::account::{OrderWatch, RunAccount};
@@ -34,6 +42,10 @@ const RECENT_TRADES: usize = 1_000;
 /// reads as filled.
 const TRADE_READS: u32 = 3;
 const TRADE_PAUSE: Duration = Duration::from_secs(2);
+
+/// How long the answer of an order is waited for once the stream has
+/// reported that it can fill no more, but not all of its fills.
+const ANSWER: Duration = Duration::from_secs(2);
 
 /// An order that was sent and can fill no more.
 pub(super) struct Sent<'a> {
@@ -103,7 +115,7 @@ async fn settle(
             report = watch.report() => report,
         };
         if let Some(order) = settled(orders, lifecycle, &mut trades, report) {
-            return Ok((order, TransitionSource::Stream));
+            return Ok(with_answer(order, answer).await);
         }
     };
     // No answer will come, but the stream may have brought it by now.
@@ -113,6 +125,25 @@ async fn settle(
         }
     }
     Err(unknown)
+}
+
+/// `reported`, the order as the stream reported it once it could fill no
+/// more, with what reported it; or the order as its request's `answer` has
+/// it, where the reports did not carry all of its fills and the answer
+/// comes within [`ANSWER`] and does. A request that fails by then, or says
+/// otherwise, changes nothing: the report proves the order was taken.
+async fn with_answer(
+    reported: ExchangeOrder,
+    answer: impl Future<Output = Result<(ExchangeOrder, TransitionSource), ExchangeError>>,
+) -> (ExchangeOrder, TransitionSource) {
+    if reported.fills.is_none()
+        && let Ok(Ok((order, source))) = timeout(ANSWER, answer).await
+        && order.status.is_terminal()
+        && order.fills.is_some()
+    {
+        return (order, source);
+    }
+    (reported, TransitionSource::Stream)
 }
 
 /// The order as `report` has it, where it can fill no more, with its fills:

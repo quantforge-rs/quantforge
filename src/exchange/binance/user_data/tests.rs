@@ -417,8 +417,8 @@ async fn a_stream_that_falls_silent_breaks_off_or_cannot_be_read_fails() {
         (
             FAST,
             ExchangeErrorKind::InvalidResponse,
-            "invalid response: an event of binance's user data stream could not be read: \
-             missing field `s`",
+            "invalid response: an event of binance's user data stream could not be read \
+             (executionReport): missing field `s`",
             play(|mut session| async move {
                 session.subscribe(0).await;
                 session.event(0, json!({ "e": "executionReport" })).await;
@@ -429,10 +429,10 @@ async fn a_stream_that_falls_silent_breaks_off_or_cannot_be_read_fails() {
             FAST,
             ExchangeErrorKind::InvalidResponse,
             "invalid response: a frame of binance's user data stream could not be read: it is \
-             neither an answer nor an event: {\"hello\":1}",
+             neither an answer nor an event",
             play(|mut session| async move {
                 session.subscribe(0).await;
-                session.send(&json!({ "hello": 1 })).await;
+                session.send(&json!({ "B": [{ "a": "ETH" }] })).await;
                 session.gone().await;
             }),
         ),
@@ -442,7 +442,12 @@ async fn a_stream_that_falls_silent_breaks_off_or_cannot_be_read_fails() {
         let mut stream = opened(&stand_in, limits).await;
         let failed = next(&mut stream).await.expect_err("a failure");
         assert_eq!(failed.kind(), kind, "{message}");
-        assert!(chain(&failed).starts_with(message), "{}", chain(&failed));
+        // What the connection broke off with follows; nothing follows the
+        // others, of a frame or an event least of all.
+        match message.strip_suffix(": ") {
+            Some(_) => assert!(chain(&failed).starts_with(message), "{}", chain(&failed)),
+            None => assert_eq!(chain(&failed), message),
+        }
         drop(stream);
         stand_in.played().await;
     }

@@ -237,6 +237,44 @@ async fn balances_come_as_they_stand_and_funds_moved_outside_trading_by_their_as
     stand_in.played().await;
 }
 
+// An event is an account's orders or balances, whatever the run trades.
+#[test]
+fn an_event_that_cannot_be_read_is_named_by_its_kind_and_shows_nothing_it_holds() {
+    let balance = |free: Value| json!({ "a": "ETH", "f": free, "l": "0.500000" });
+    let unreadable = [
+        (
+            json!({ "e": "outboundAccountPosition", "E": 1, "B": [balance(json!("10000.5"))] }),
+            " (outboundAccountPosition): missing field `u`",
+        ),
+        (
+            json!({ "e": "outboundAccountPosition", "E": 1, "u": 1, "B": [balance(json!(10000.5))] }),
+            " (outboundAccountPosition): a value that is not a string",
+        ),
+        // Text serde would quote, and which reads like what it says itself.
+        (
+            report(&[("i", json!("order four, expected by nobody"))]),
+            " (executionReport): a value that is not i64",
+        ),
+        (
+            json!({ "e": "balanceUpdate", "E": 1, "a": "ETH", "d": "100.5", "T": "soon" }),
+            " (balanceUpdate): a value that is not i64",
+        ),
+        (
+            json!({ "E": 1, "u": 1, "B": [balance(json!("10000.5"))] }),
+            ": missing field `e`",
+        ),
+    ];
+    for (event, why) in unreadable {
+        let failed = read_event(0, Some(0), event).expect_err("an unreadable event");
+        assert_eq!(
+            failed.to_string(),
+            format!(
+                "invalid response: an event of binance's user data stream could not be read{why}"
+            )
+        );
+    }
+}
+
 #[tokio::test]
 async fn another_subscriptions_events_and_kinds_no_run_follows_are_passed_over() {
     let stand_in = StandIn::start(vec![play(|mut session| async move {
