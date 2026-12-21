@@ -230,11 +230,11 @@ the `m8` and `r8` families, on Spot. Neither the repository nor the
 organization holds a RunsOn configuration that would define it otherwise.
 `tests/workflows.rs` fails a workflow that names another runner, sizes one
 with `cpu=`, `ram=` or `family=`, or takes a warm pool with `pool=`, whose
-instances hold vCPUs while they wait. It fails closed, as the rules above
-do: a runner from an expression, an escape in double quotes, which YAML
-decodes (`"runner\u003d4cpu-linux-x64"`), and a quoted value that goes
-on below its line fail it, and a block scalar's text counts whole, `#`
-and all.
+instances hold vCPUs while they wait. It reads a value in double quotes as
+YAML decodes it, so that `"runner\u003d4cpu-linux-x64"` names the
+four-vCPU runner, and a block scalar's text whole, `#` and all. It fails
+closed, as the rules above do: a runner from an expression, an escape YAML
+does not define and a quoted value that goes on below its line fail it.
 
 **Two pushes fit in the On-Demand quota together.** Once every Linux job
 has moved, a push to a pull request runs at most eight of them at once: the
