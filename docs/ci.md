@@ -126,7 +126,13 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   fails a workflow whose jobs it cannot read: a job, or a key of a job's,
   spelled other than in ASCII letters, digits, `-` and `_`, quoted or not,
   such as one with an escape (`"\u0070ermissions"`), or `jobs` written as
-  a flow mapping or a list.
+  a flow mapping or a list. The test goes by lines and their indents, so it
+  also fails a workflow in which a quoted value or a flow collection goes on
+  in a line at or left of its key. YAML's specification rules that layout
+  out, but parsers read on, where the test would find a key. Only the `]` or
+  `}` that ends the collection may stand there. And it fails one that holds
+  whitespace other than a space, a tab and a newline, or a byte order mark:
+  parsers end a line at a lone carriage return, where the test would not.
 - **A fork's pull request runs on GitHub's runners.** A workflow on `push`,
   `schedule` or `workflow_dispatch` alone runs no fork's code, and may take
   any runner. In any other workflow, every job runs on one of the images
@@ -228,15 +234,19 @@ what they returned are attached to the issue.
 `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
 the `m8` and `r8` families, on Spot. Neither the repository nor the
 organization holds a RunsOn configuration that would define it otherwise.
-`tests/workflows.rs` fails a workflow that names another runner, sizes one
-with `cpu=`, `ram=` or `family=`, or takes a warm pool with `pool=`, whose
-instances hold vCPUs while they wait. It reads each line as YAML does. A
-value in double quotes is decoded, so that `"runner\u003d4cpu-linux-x64"`
-names the four-vCPU runner. Quotes inside an unquoted value, a `#` inside
-quotes and a block scalar's whole text, `#` and all, are text. It fails
-closed, as the rules above do: a runner from an expression, an escape YAML
-does not define, and a quoted value or a flow collection that goes on below
-its line fail it.
+`tests/workflows.rs` fails a job that can take another runner, one sized
+with `cpu=`, `ram=` or `family=`, or one from a warm pool (`pool=`), whose
+instances hold vCPUs while they wait. It reads each label that the job's
+`runs-on` can give, in upper case or lower: written there, alone or in a
+list, or as a literal of its expression, or given by its matrix to a
+variable the expression reads. A number in a label may come from
+`github.run_id` or `strategy.job-index`. The rest of a workflow chooses no
+runner and is not read for one: a step's `cpu=4` is its own. The rule fails
+closed, as those above do. It refuses a label from anywhere else, such as
+`vars`, `inputs`, `needs` or `fromJSON(…)`, a matrix that does not write
+each value out, a label that holds an escape, a space, a tag or an alias, a
+label or a list that goes on below its line, unless it is one whole
+expression, and a job that calls another repository's workflow.
 
 **Two pushes fit in the On-Demand quota together.** Once every Linux job
 has moved, a push to a pull request runs at most eight of them at once: the
