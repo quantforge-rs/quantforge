@@ -22,7 +22,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        # the linux leg runs on a runs-on runner, named beside its os
+        # (docs/ci.md, "Moving a job to RunsOn"): one whose fsync waits for
+        # the disk, since the leg's tests hold a store to its durability
+        include:
+          - os: ubuntu-latest
+            runner: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64/extras=real-fsync
+    # a fork's pull request runs every leg on github's runners (docs/ci.md,
+    # "Runners and untrusted code")
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
     # a leg took at most 10 minutes on linux, 14 on macos and 27 on windows
     # in the 30 days to 2026-12-20: a hung one gives its runner back here,
     # not after github's 6 hours (docs/ci.md, "Capacity")
@@ -38,7 +46,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # an entry names the kind of runner that built it, github-hosted or
+      # self-hosted, so that neither restores what the other built (docs/ci.md,
+      # "Moving a job to RunsOn")
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -46,6 +59,12 @@ jobs:
       # the sqlite-only build, which holds no postgresql code (adr 0001)
       - name: clippy (sqlite only)
         run: cargo clippy --all-targets --no-default-features -- -D warnings
+      # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
+      # a runner that brought any fails here, before a test could sign a
+      # request with them
+      - name: no exchange keys
+        shell: bash
+        run: ./scripts/no-exchange-keys.sh
       # on linux the job workers' sandbox has to hold (docs/ci.md): there a
       # test of a guard the workers do not enforce fails, where on the other
       # platforms, which have no such guard, it skips. empty is as if unset
@@ -59,7 +78,9 @@ jobs:
           QUANTFORGE_TEST_SANDBOX_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
 
   package:
-    runs-on: ubuntu-latest
+    # on a runs-on runner, and a fork's pull request on github's (docs/ci.md,
+    # "Runners and untrusted code")
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64', github.run_id) }}
     # at most 4 minutes in the 30 days to 2026-12-20, on a warm cache
     timeout-minutes: 30
     steps:
@@ -68,7 +89,10 @@ jobs:
       # the default features: adr 0001's msrv check, in a job already required
       - uses: dtolnay/rust-toolchain@1.89
       - uses: dtolnay/rust-toolchain@stable
+      # an entry names the kind of runner that built it, as in checks
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
       - name: msrv
         run: cargo +1.89 check --locked --all-targets
       - name: msrv (sqlite only)
@@ -89,7 +113,10 @@ jobs:
       max-parallel: 2
       matrix:
         version: ["16", "17", "18"]
-    runs-on: ubuntu-latest
+    # each leg on a runs-on runner of its own, whose fsync waits for the disk,
+    # as in checks, and a fork's pull request on github's (docs/ci.md, "Moving
+    # a job to RunsOn")
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64/extras=real-fsync', github.run_id, matrix.version) }}
     timeout-minutes: 30
     services:
       # tls is turned on once it runs, under a ca made for the run
@@ -146,7 +173,13 @@ jobs:
           WEAK: ${{ job.services.weak.id }}
           RESTART: ${{ job.services.restart.id }}
       - uses: dtolnay/rust-toolchain@stable
+      # an entry names the kind of runner that built it, as in checks
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
+      # no job holds an exchange's keys, as in checks
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       - name: test
         run: cargo test --all-features --locked --no-fail-fast
         env:
@@ -172,7 +205,9 @@ jobs:
   storage:
     needs: postgres
     if: always()
-    runs-on: ubuntu-latest
+    # on a runs-on runner, once the postgres legs have given theirs back, and
+    # a fork's pull request on github's
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-storage/runner=2cpu-linux-x64', github.run_id) }}
     timeout-minutes: 5
     steps:
       - name: every postgres leg passed

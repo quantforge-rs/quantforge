@@ -5,7 +5,9 @@
 //! request to GitHub's runners. And to its capacity ("Capacity"): every job
 //! states how long it may run, every RunsOn runner a job can take has two
 //! vCPUs of Linux, and the page's table states each job's `max-parallel`
-//! and `timeout-minutes` as its workflow sets them. And to the checks branch
+//! and `timeout-minutes` as its workflow sets them. And to its move ("Moving
+//! a job to RunsOn"): the page's table states what each job on RunsOn asks
+//! of it, as the job's `runs-on` does. And to the checks branch
 //! protection requires, as the page lists them ("Required checks"): each is
 //! the name of one leg of the job the page names, in a workflow on
 //! `pull_request`, so that moving a job to another runner keeps its name.
@@ -1225,6 +1227,84 @@ fn the_capacity_table_states_each_jobs_cap_and_timeout_as_its_workflow_sets_them
     set.sort();
     listed.sort();
     assert_eq!(listed, set, "docs/ci.md's capacity table and the workflows");
+}
+
+/// What a job asks of RunsOn: each of RunsOn's labels that its `runs-on` can
+/// give ([`runner_labels`]), after the part that names the run and the job
+/// (`runs-on=<run>-<job>/`), such as `runner=2cpu-linux-x64/extras=real-fsync`.
+/// None for a job that takes no runner of RunsOn's. The error is a label of
+/// RunsOn's that the check cannot read so, whose parts stand elsewhere: after
+/// a comma, in a list, or behind a bare `runs-on`.
+fn runs_on_asks(job: &[&str]) -> Result<Vec<String>, String> {
+    let keys = entries(job);
+    let Some((_, line, below)) = keys.iter().find(|(key, _, _)| *key == "runs-on") else {
+        return Ok(Vec::new());
+    };
+    let mut asks = Vec::new();
+    for label in runner_labels(line, below, job)? {
+        let ask = label
+            .strip_prefix("runs-on=")
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(_, ask)| ask.to_string());
+        match ask {
+            Some(ask) => asks.push(ask),
+            None if label.starts_with("runs-on") || runs_on_labels(&label).next().is_some() => {
+                return Err(label);
+            }
+            None => {}
+        }
+    }
+    asks.sort();
+    asks.dedup();
+    Ok(asks)
+}
+
+#[test]
+fn the_runs_on_table_states_what_each_job_asks_of_runs_on_as_its_workflow_sets_it() {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs")
+            .join("ci.md"),
+    )
+    .expect("docs/ci.md");
+    // Each job that can take a runner of RunsOn's, with what it asks of it.
+    let mut set = Vec::new();
+    for (name, text) in &workflows {
+        let (jobs, unreadable) = jobs(text);
+        assert!(unreadable.is_empty(), "{name}: {unreadable:?}");
+        for (job, _, lines) in jobs {
+            match runs_on_asks(&lines) {
+                Ok(asks) if asks.is_empty() => {}
+                Ok(asks) => set.push((name.clone(), job.to_string(), asks)),
+                Err(label) => panic!(
+                    "{name}: job `{job}` takes a RunsOn runner by `{label}`, which the check cannot read"
+                ),
+            }
+        }
+    }
+    let mut listed: Vec<(String, String, Vec<String>)> = page_rows(&page, "runs-on")
+        .into_iter()
+        .map(|row| {
+            let [workflow, job, _, asks] = row.as_slice() else {
+                panic!(
+                    "a row of a workflow, a job, its legs on RunsOn and what they ask, not {row:?}"
+                );
+            };
+            let quoted = |cell: &str| cell.trim_matches('`').to_string();
+            let mut asks: Vec<String> = asks.split(", ").map(quoted).collect();
+            asks.sort();
+            (quoted(workflow), quoted(job), asks)
+        })
+        .collect();
+    set.sort();
+    listed.sort();
+    assert_eq!(
+        listed, set,
+        "docs/ci.md's table of the jobs on RunsOn and the workflows"
+    );
 }
 
 /// The policy `docs/ci.md` prescribes, kept: the five rules find nothing.
@@ -2692,6 +2772,103 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         ),
     ] {
         assert_eq!(runner_sizes(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+}
+
+#[test]
+fn a_job_asks_of_runs_on_what_follows_its_runs_name_and_a_label_in_another_form_is_not_read() {
+    // what each job of a workflow asks, by its id
+    let asked = |workflow: &str| -> Vec<(String, Result<Vec<String>, String>)> {
+        let (jobs, unreadable) = jobs(workflow);
+        assert!(unreadable.is_empty(), "{unreadable:?}");
+        jobs.into_iter()
+            .map(|(job, _, lines)| (job.to_string(), runs_on_asks(&lines)))
+            .collect()
+    };
+    let asks = |asks: &[&str]| Ok(asks.iter().map(|ask| ask.to_string()).collect());
+    // the policy's own workflow: a job, a leg beside its `os` and a folded
+    // expression ask for the runner alone, and a job on GitHub's runners or
+    // one that calls a workflow asks nothing
+    let two_vcpus = ["runner=2cpu-linux-x64"];
+    assert_eq!(
+        asked(KEPT),
+        [
+            ("build".to_string(), asks(&two_vcpus)),
+            ("matrix".to_string(), asks(&two_vcpus)),
+            ("folded".to_string(), asks(&two_vcpus)),
+            ("checks".to_string(), asks(&[])),
+            ("scan".to_string(), asks(&[])),
+            ("reusable".to_string(), asks(&[])),
+        ]
+    );
+    let nightly = |strategy: &str, runs_on: &str| {
+        format!(
+            "name: nightly\n\non:\n  schedule:\n    - cron: \"43 4 * * *\"\n\npermissions:\n  contents: read\n\njobs:\n  nightly:\n    timeout-minutes: 30\n{strategy}    runs-on: {runs_on}\n    steps:\n      - run: cargo test\n"
+        )
+    };
+    let versions = "    strategy:\n      matrix:\n        version: [\"16\", \"17\"]\n";
+    let legs = "    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n        include:\n          - os: ubuntu-latest\n            runner: runs-on=${{ github.run_id }}-a/runner=2cpu-linux-x64/extras=real-fsync\n          - os: macos-latest\n            runner: runs-on=${{ github.run_id }}-b/runner=2cpu-linux-x64\n";
+    for (workflow, expected) in [
+        // what follows the run's name, whole, extras and all
+        (
+            nightly(
+                "",
+                "runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64/extras=real-fsync",
+            ),
+            asks(&["runner=2cpu-linux-x64/extras=real-fsync"]),
+        ),
+        // once, where each leg's label differs by its run's name alone
+        (
+            nightly(
+                versions,
+                "${{ format('runs-on={0}-nightly-{1}/runner=2cpu-linux-x64/extras=real-fsync', github.run_id, matrix.version) }}",
+            ),
+            asks(&["runner=2cpu-linux-x64/extras=real-fsync"]),
+        ),
+        // each, where two legs ask for different things
+        (
+            nightly(legs, "${{ matrix.runner || matrix.os }}"),
+            asks(&[
+                "runner=2cpu-linux-x64",
+                "runner=2cpu-linux-x64/extras=real-fsync",
+            ]),
+        ),
+        // GitHub's runner asks nothing of RunsOn
+        (nightly("", "ubuntu-latest"), asks(&[])),
+        // a label of RunsOn's in another form, whose parts the check would
+        // have to put together: after a comma, in a list, behind a bare
+        // `runs-on`, or with no name for its run
+        (
+            nightly("", "runs-on=${{ github.run_id }},runner=2cpu-linux-x64"),
+            Err("runs-on=0,runner=2cpu-linux-x64".to_string()),
+        ),
+        (
+            nightly("", "[runs-on, runner=2cpu-linux-x64]"),
+            Err("runs-on".to_string()),
+        ),
+        (
+            nightly("", "[extras=real-fsync, runner=2cpu-linux-x64]"),
+            Err("runner=2cpu-linux-x64".to_string()),
+        ),
+        (
+            nightly("", "runs-on/runner=2cpu-linux-x64"),
+            Err("runs-on/runner=2cpu-linux-x64".to_string()),
+        ),
+        (
+            nightly("", "runs-on=${{ github.run_id }}"),
+            Err("runs-on=0".to_string()),
+        ),
+        // a runner the check cannot read at all
+        (
+            nightly("", "${{ vars.LINUX_RUNNER }}"),
+            Err("vars.LINUX_RUNNER".to_string()),
+        ),
+    ] {
+        assert_eq!(
+            asked(&workflow),
+            [("nightly".to_string(), expected)],
+            "{workflow}"
+        );
     }
 }
 
