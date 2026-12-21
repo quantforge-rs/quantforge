@@ -487,6 +487,10 @@ fn waits_are_bounded<S: ExecutionStore + StoreControl + Bounded>(
     let race = cases.race("execution.leases_racing");
     let store = set_up(cases, fixture, race);
     let raw = &*fixture.raw;
+    // The budget is for the calls that must give up. Those that must go
+    // through are the store's own, within its own limits: a disk that
+    // stalls for seconds under a commit outlasts the budget, and once left
+    // the lease call without an answer (QUA-698).
     let bounded = store.within(BUDGET);
     let unit = admission(cases);
     let Step::AcquireLease {
@@ -519,7 +523,7 @@ fn waits_are_bounded<S: ExecutionStore + StoreControl + Bounded>(
     drop(held);
     assert_eq!(count(raw, "signal_inbox"), 0, "no answer, no signal");
     assert_eq!(count(raw, "signal_deliveries"), 0);
-    assert_eq!(bounded.commit(&unit).expect("an answer"), Commit::Applied);
+    assert_eq!(store.commit(&unit).expect("an answer"), Commit::Applied);
 
     let held = raw.hold_writes("position_leases");
     let started = Instant::now();
@@ -530,7 +534,7 @@ fn waits_are_bounded<S: ExecutionStore + StoreControl + Bounded>(
     in_time(started, &refused);
     drop(held);
     assert_eq!(store.lease(&request.key).expect("a read"), None);
-    let answer = bounded.acquire_lease(&request).expect("an answer");
+    let answer = store.acquire_lease(&request).expect("an answer");
     assert!(matches!(answer, LeaseAnswer::Granted(_)), "{answer:?}");
 }
 
