@@ -315,9 +315,9 @@ its workflow sets them.
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
   or while RunsOn runs short of GitHub API tokens. The newer run does not
   wait for the older one's instances to end: until they have, the two count
-  as two pushes, which the On-Demand quota just holds. Beside another pull
-  request's push, their jobs can wait for room, as "When there is no room"
-  says below.
+  as two pushes, which the On-Demand quota just holds. A third push in that
+  time, to the same pull request or another, can leave jobs waiting for
+  room, as "When there is no room" says below.
 - **`conformance` is never cancelled:** one run at a time, so that no run
   stops between its buy and its sell-back, holding one runner for 30
   minutes at most.
