@@ -2781,8 +2781,9 @@ type Leg = Vec<(String, String)>;
 /// read it exactly: in single quotes, `''` being one quote; in double
 /// quotes, with neither a backslash, which starts an escape the reader does
 /// not decode, nor a quote inside; or bare, starting with no character YAML
-/// gives a meaning there, as `*` starts an alias, holding no `: `, and
-/// written as GitHub writes it ([`written_as_read`]). `None` otherwise.
+/// gives a meaning there, as `*` starts an alias, holding no `: ` and no
+/// ` #`, and written as GitHub writes it ([`written_as_read`]). `None`
+/// otherwise.
 fn exact_scalar(scalar: &str) -> Option<String> {
     let scalar = scalar.trim();
     let inside = |quote: char| scalar.strip_prefix(quote)?.strip_suffix(quote);
@@ -2795,16 +2796,20 @@ fn exact_scalar(scalar: &str) -> Option<String> {
             .map(|inner| inner.replace("''", "'")),
         first if "*&!|>[]{}%@`#,?:".contains(first) => None,
         '-' if scalar == "-" || scalar.starts_with("- ") => None,
-        _ if scalar.contains(": ") || scalar.ends_with(':') => None,
+        // a ` #` still there, where YAML starts a comment, is one the reader
+        // took for text inside a quote
+        _ if scalar.contains(": ") || scalar.contains(" #") || scalar.ends_with(':') => None,
         _ => written_as_read(scalar).then(|| scalar.to_string()),
     }
 }
 
 /// Whether GitHub writes a bare scalar as it stands: any text that YAML
 /// reads as no number, boolean or null, and of those `true`, `false` and a
-/// number in its shortest form, as `16` or `1.89` is. GitHub writes `3.10`
-/// as `3.1`, `016` as `16`, `1e3` as `1000`, `True` as `true` and a null as
-/// nothing.
+/// whole number in its shortest form, as `16` is. GitHub reads a bare number
+/// as a double and writes the double: `3.10` comes out as `3.1`,
+/// `16.0000000000000001` as `16` and `016` as `16`. The reader takes no bare
+/// number with a fraction, not even `1.89`, which comes out as it stands:
+/// quoted, it is text. `True` comes out as `true`, and a null as nothing.
 fn written_as_read(bare: &str) -> bool {
     if matches!(bare, "true" | "false") {
         return true;
@@ -2819,27 +2824,18 @@ fn written_as_read(bare: &str) -> bool {
     {
         return false;
     }
-    let digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
-    // what YAML may read as a number, a hexadecimal, an octal or an exponent
-    // among them
+    // what YAML may read as a number, one with a fraction, an exponent or a
+    // hexadecimal or octal one among them
     let numeric = unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.')
         && unsigned.chars().all(|c| {
             c.is_ascii_hexdigit() || matches!(c, '.' | '_' | 'x' | 'X' | 'o' | 'O' | '+' | '-')
         });
-    if !numeric {
-        return true;
-    }
-    let (whole, fraction) = unsigned
-        .split_once('.')
-        .map_or((unsigned, None), |(whole, fraction)| {
-            (whole, Some(fraction))
-        });
-    !bare.starts_with('+')
-        && digits(whole)
-        && whole.len() <= 15
-        && (whole == "0" || !whole.starts_with('0'))
-        && fraction.is_none_or(|fraction| digits(fraction) && !fraction.ends_with('0'))
-        && !(bare.starts_with('-') && whole == "0" && fraction.is_none())
+    !numeric
+        || (unsigned.chars().all(|c| c.is_ascii_digit())
+            && unsigned.len() <= 15
+            && !bare.starts_with('+')
+            && (unsigned == "0" || !unsigned.starts_with('0'))
+            && bare != "-0")
 }
 
 /// The items of a flow list, what stands between its `[` and `]`: its
@@ -3132,19 +3128,31 @@ fn follows(name: &str, parts: &[String]) -> bool {
 /// work out what a job's legs report, the job reports the pattern their
 /// names follow: its `name`'s ([`name_pattern`]), any name at all where it
 /// cannot decode that, or `<job> (…)` for a matrix's job with no `name`,
-/// whose legs GitHub names after their values.
-fn check_names(text: &str) -> Vec<(String, Reported)> {
-    let (jobs, _) = jobs(text);
-    let mut names = Vec::new();
+/// whose legs GitHub names after their values, and its id beside it where
+/// the reader cannot tell whether it has a matrix. A job the reader cannot
+/// read could report any name.
+fn check_names(file: &str, text: &str) -> Vec<(String, Reported)> {
+    let (jobs, unread) = jobs(text);
+    let any = || Reported::Pattern(vec![String::new(), String::new()]);
+    let mut names: Vec<(String, Reported)> = unread
+        .iter()
+        .map(|_| (format!("a job of {file} the check cannot read"), any()))
+        .collect();
     for (job, _, lines) in jobs {
         let keys = entries(&lines);
         let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
-        let strategy = match key("strategy") {
-            None => matrix_legs(&[]),
-            Some((_, line, below)) if value(line).is_empty() => matrix_legs(below),
-            // on its key's line, as a flow mapping is
-            Some(_) => None,
-        };
+        // the reader can tell whether a job has a matrix where it has no
+        // `strategy`, or one in a block whose every key it can read
+        let strategy = key("strategy");
+        let told = strategy.is_none_or(|(_, line, below)| {
+            value(line).is_empty()
+                && entries(below)
+                    .iter()
+                    .all(|(_, line, _)| mapping_key(line).is_some())
+        });
+        let legs = told
+            .then(|| matrix_legs(strategy.map_or(&[][..], |(_, _, below)| below.as_slice())))
+            .flatten();
         // a block's text (`>-`, `|`) stands as it is written, and any other
         // scalar the reader reads exactly; `Some(None)` is one it cannot
         let name = key("name").map(|(_, line, below)| {
@@ -3155,20 +3163,28 @@ fn check_names(text: &str) -> Vec<(String, Reported)> {
                 exact_scalar(&text)
             }
         });
-        let legs: Option<Vec<String>> = match (&name, strategy) {
-            (Some(Some(name)), Some(legs)) => legs.iter().map(|leg| leg_name(name, leg)).collect(),
-            (None, Some(legs)) if legs.iter().all(Vec::is_empty) => Some(vec![job.to_string()]),
-            _ => None,
+        let reported = match (&name, legs) {
+            (Some(Some(name)), legs) => legs
+                .and_then(|legs| legs.iter().map(|leg| leg_name(name, leg)).collect())
+                .map_or_else(
+                    || vec![Reported::Pattern(name_pattern(name))],
+                    |names: Vec<String>| names.into_iter().map(Reported::Name).collect(),
+                ),
+            (Some(None), _) => vec![any()],
+            (None, Some(legs)) if legs.iter().all(Vec::is_empty) => {
+                vec![Reported::Name(job.to_string())]
+            }
+            (None, _) => (!told)
+                .then(|| Reported::Pattern(vec![job.to_string()]))
+                .into_iter()
+                .chain([Reported::Pattern(vec![format!("{job} ("), ")".to_string()])])
+                .collect(),
         };
-        let legs = match legs {
-            Some(legs) => legs.into_iter().map(Reported::Name).collect(),
-            None => vec![Reported::Pattern(match &name {
-                Some(Some(name)) => name_pattern(name),
-                Some(None) => vec![String::new(), String::new()],
-                None => vec![format!("{job} ("), ")".to_string()],
-            })],
-        };
-        names.extend(legs.into_iter().map(|reported| (job.to_string(), reported)));
+        names.extend(
+            reported
+                .into_iter()
+                .map(|reported| (format!("job `{job}` of {file}"), reported)),
+        );
     }
     names
 }
@@ -3225,13 +3241,9 @@ fn misses_main(text: &str) -> Option<String> {
 /// out its legs, or whose workflow a pull request to `main` might not start
 /// ([`misses_main`]), where a merge waits for it.
 fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<String> {
-    let reported: Vec<(Reported, String)> = workflows
+    let reported: Vec<(String, Reported)> = workflows
         .iter()
-        .flat_map(|(file, text)| {
-            check_names(text)
-                .into_iter()
-                .map(move |(job, reported)| (reported, format!("job `{job}` of {file}")))
-        })
+        .flat_map(|(file, text)| check_names(file, text))
         .collect();
     let mut breaches = Vec::new();
     for (check, reporter) in required {
@@ -3242,8 +3254,8 @@ fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<Stri
         let by = |reports: &dyn Fn(&Reported) -> bool| -> Vec<&str> {
             reported
                 .iter()
-                .filter(|(leg, _)| reports(leg))
-                .map(|(_, by)| by.as_str())
+                .filter(|(_, leg)| reports(leg))
+                .map(|(by, _)| by.as_str())
                 .collect()
         };
         let exact = by(&|leg| matches!(leg, Reported::Name(name) if name == check));
@@ -3341,7 +3353,7 @@ jobs:
 fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of_names_the_reader_cannot_work_out()
  {
     let names = |text: &str| -> Vec<String> {
-        check_names(text)
+        check_names("ci.yml", text)
             .into_iter()
             .map(|(_, reported)| match reported {
                 Reported::Name(name) => name,
@@ -3461,7 +3473,7 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
         "        os: [ubuntu-latest, macos-latest]\n",
         "        os: [\"ubuntu-latest, macos-latest\", 'x]\n",
     );
-    assert_eq!(names(&open), Vec::<String>::new());
+    assert_eq!(names(&open), ["…"]);
     // a name YAML decodes from an escape could be any, and one it decodes
     // from quotes alone the reader decodes too
     let escaped = NAMED.replace(
@@ -3469,6 +3481,18 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
         "    name: \"check\\u0073 (${{ matrix.os }})\"\n",
     );
     assert_eq!(names(&escaped)[0], "…");
+    // a job with no name whose strategy the reader cannot read reports its
+    // id, if it has no matrix, or its legs' values after it, and a job
+    // written on one line any name at all
+    let last = names(NAMED).len();
+    let flowed = NAMED.replace(
+        "  storage:\n    strategy:\n      fail-fast: false\n",
+        "  storage:\n    strategy: {fail-fast: false}\n",
+    );
+    assert_ne!(flowed, NAMED);
+    assert_eq!(names(&flowed)[last - 1..], ["storage", "storage (…)"]);
+    let unread = format!("{NAMED}  other: {{name: package, runs-on: ubuntu-latest}}\n");
+    assert_eq!(names(&unread)[0], "…");
     let single = NAMED.replace(
         "    name: postgres ${{ matrix.version }}\n",
         "    name: 'it''s ${{ matrix.version }}'\n",
@@ -3632,7 +3656,7 @@ fn a_required_check_no_leg_reports_two_legs_report_a_leg_the_reader_cannot_work_
         (
             vec![("ci.yml", on("on:\n  pull_request:\n    branches: [**]\n"))],
             vec![
-                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and no leg reports it"
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and no leg reports it, and the check cannot tell whether a job of ci.yml the check cannot read reports it as well"
                     .to_string(),
                 "`checks (ubuntu-latest)`: ci.yml holds `branches: [**]`, which the check cannot read"
                     .to_string(),
@@ -3876,8 +3900,6 @@ fn a_value_is_read_only_where_yaml_and_github_leave_it_as_the_reader_reads_it() 
         "16",
         "-16",
         "0",
-        "1.89",
-        "0.5",
         "true",
         "ubuntu-24.04",
     ] {
@@ -3894,6 +3916,10 @@ fn a_value_is_read_only_where_yaml_and_github_leave_it_as_the_reader_reads_it() 
     }
     for scalar in [
         "",
+        "a #b",
+        "1.89",
+        "0.5",
+        "16.0000000000000001",
         "3.10",
         "16.0",
         "016",
@@ -3965,4 +3991,68 @@ fn a_value_is_read_only_where_yaml_and_github_leave_it_as_the_reader_reads_it() 
     ] {
         assert_eq!(values(line, below), None, "{line} {below:?}");
     }
+}
+
+#[test]
+fn a_job_the_reader_cannot_tell_the_name_of_is_a_breach_of_each_required_check_it_could_report() {
+    let required: [Required; 2] = [
+        (
+            "package".to_string(),
+            Some(("ci.yml".to_string(), "package".to_string())),
+        ),
+        (
+            "postgres 16".to_string(),
+            Some(("ci.yml".to_string(), "postgres".to_string())),
+        ),
+    ];
+    let breaches = |job: &str| {
+        let other = format!(
+            "name: other\n\non: workflow_dispatch\n\npermissions:\n  contents: read\n\njobs:\n{job}"
+        );
+        unreported(
+            &[
+                ("ci.yml".to_string(), NAMED.to_string()),
+                ("other.yml".to_string(), other),
+            ],
+            &required,
+        )
+    };
+    let could = |check: &str, job: &str, by: &str| {
+        format!(
+            "`{check}`: the page names job `{job}` of ci.yml, and job `{job}` of ci.yml reports it, and the check cannot tell whether {by} reports it as well"
+        )
+    };
+    // jobs whose names the reader works out, or that name no required check
+    assert_eq!(
+        breaches("  lint:\n    strategy:\n      fail-fast: false\n    runs-on: ubuntu-latest\n"),
+        Vec::<String>::new()
+    );
+    // a strategy written on its key's line, with a matrix or without one
+    assert_eq!(
+        breaches("  package:\n    strategy: {fail-fast: false}\n    runs-on: ubuntu-latest\n"),
+        [could("package", "package", "job `package` of other.yml")]
+    );
+    // a job written on one line
+    assert_eq!(
+        breaches("  other: {name: package, runs-on: ubuntu-latest}\n"),
+        [
+            could(
+                "package",
+                "package",
+                "a job of other.yml the check cannot read"
+            ),
+            could(
+                "postgres 16",
+                "postgres",
+                "a job of other.yml the check cannot read"
+            ),
+        ]
+    );
+    // a bare number GitHub reads as a double, and writes as `16`
+    assert_eq!(
+        breaches(
+            "  db:\n    name: postgres ${{ matrix.version }}\n    strategy:\n      matrix:\n        version: [16.0000000000000001]\n    runs-on: ubuntu-latest\n"
+        ),
+        [could("postgres 16", "postgres", "job `db` of other.yml")]
+    );
 }

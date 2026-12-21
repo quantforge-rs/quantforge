@@ -86,11 +86,11 @@ check that no job reports, or whose workflow a pull request does not
 start, is waited for forever, and one that two jobs report could pass a
 merge on the other job's result. The test fails where it cannot tell: a
 row that gives neither `None` nor a workflow and a job, each in a code
-span, a filter it cannot read, and a job whose legs' names it cannot work
-out, where its `name` could give a required check's: one whose matrix has
-an `exclude`, say, whose name takes a value that an expression gives, or
-whose matrix holds a value it cannot read exactly, such as a bare `3.10`,
-which GitHub writes as `3.1`.
+span, a filter or a job it cannot read, and a job whose legs' names it
+cannot work out, where its `name` could give a required check's: one whose
+matrix has an `exclude`, say, whose name takes a value that an expression
+gives, or whose matrix holds a value it cannot read exactly, such as a bare
+`3.10`, which GitHub writes as `3.1`.
 
 A maintainer adds a check to them once, by its name:
 
