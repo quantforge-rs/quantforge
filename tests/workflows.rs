@@ -124,40 +124,110 @@ fn workflows() -> Option<Vec<(String, String)>> {
     Some(workflows)
 }
 
-/// A line without its comment: a `#` at the line's start or after a space,
-/// outside quotes, starts one. A quote within a word, as in `it's`, opens
-/// none, and an escape in double quotes, `\"` among them, closes none. `open`
-/// holds the quote and the brackets that the lines before this one leave
-/// open, the innermost last, and then those that it does.
-fn read<'a>(line: &'a str, open: &mut Vec<char>) -> &'a str {
-    let mut before = ' ';
-    let mut chars = line.char_indices();
-    while let Some((at, c)) = chars.next() {
-        match open.last() {
-            Some('"') if c == '\\' => {
-                chars.next();
-            }
-            Some(&quote @ ('"' | '\'')) => {
-                if c == quote {
-                    open.pop();
-                }
-            }
-            _ if c == '#' && matches!(before, ' ' | '\t') => return line[..at].trim_end(),
-            _ if matches!(c, '"' | '\'') && before.is_alphanumeric() => {}
-            _ if matches!(c, '"' | '\'' | '[' | '{') => open.push(c),
-            _ if matches!(c, ']' | '}') => {
-                open.pop();
-            }
-            _ => {}
-        }
-        before = c;
-    }
-    line.trim_end()
+/// What YAML makes of the lines read so far, for the line that follows them.
+#[derive(Default)]
+struct Scan {
+    /// The quote and the brackets still open, the innermost last.
+    open: Vec<char>,
+    /// Whether a plain scalar is in hand, whose quotes and brackets are text.
+    plain: bool,
+    /// The column of the last key or dash outside a flow collection: what
+    /// follows is its value, as far as the lines stand further in.
+    key: usize,
+    /// Whether that value is a block scalar (`>-`, `|`).
+    block: bool,
 }
 
-/// A line without its comment, read on its own ([`read`]).
+impl Scan {
+    /// A line without its comment, if YAML's parsers all read it alike. A quote
+    /// or a bracket opens a quoted scalar or a flow collection only where a
+    /// node starts: at the line's start, or after the `---` of a document, a
+    /// dash, a key's colon, a comma or another bracket, behind an anchor or not.
+    /// In a plain scalar, as in `it's`, it is text, on the lines that the scalar
+    /// goes on in too. A `#` starts a comment outside quotes, but not within a
+    /// plain scalar's word.
+    ///
+    /// `None` where parsers differ: over the end of a tag, or of the name of an
+    /// anchor or an alias that holds more than letters, digits, `-` and `_`,
+    /// and, in a flow collection, over a `?` or a `:` that starts a plain
+    /// scalar, or a `:` between one and a bracket.
+    fn read<'a>(&mut self, line: &'a str) -> Option<&'a str> {
+        self.plain &= indent(line) > self.key;
+        self.block = false;
+        // the column of the node in hand, a key's if a colon follows it
+        let mut node = None;
+        // a node can stand behind the `---` that starts a document
+        let mut next = if line.starts_with("---") { 3 } else { 0 };
+        while let Some(c) = line[next..].chars().next() {
+            let at = next;
+            next += c.len_utf8();
+            let (before, after) = (&line[..at], &line[next..]);
+            let in_flow = !self.open.is_empty();
+            match self.open.last().copied() {
+                Some('"') if c == '\\' => next += after.chars().next().map_or(0, char::len_utf8),
+                Some(quote @ ('"' | '\'')) => {
+                    if c == quote {
+                        self.open.pop();
+                    }
+                }
+                _ if matches!(c, ' ' | '\t') => {}
+                _ if c == '#' && (!self.plain || before.ends_with([' ', '\t'])) => {
+                    return Some(before);
+                }
+                Some(_) if matches!(c, ',' | ']' | '}') => {
+                    self.plain = false;
+                    if c != ',' {
+                        self.open.pop();
+                    }
+                }
+                // a key's, which needs no space after it where the key is quoted
+                _ if c == ':'
+                    && (separates(after) || !self.plain && before.ends_with(['"', '\''])) =>
+                {
+                    self.plain = false;
+                    if !in_flow {
+                        self.key = node.take().unwrap_or(at);
+                    }
+                }
+                _ if in_flow && c == ':' && (!self.plain || after.starts_with(['[', '{'])) => {
+                    return None;
+                }
+                _ if self.plain => {}
+                _ if matches!(c, '-' | '?') && separates(after) => {
+                    if !in_flow {
+                        self.key = at;
+                    }
+                }
+                _ => {
+                    node.get_or_insert(at);
+                    match c {
+                        '"' | '\'' | '[' | '{' => self.open.push(c),
+                        '&' | '*' => {
+                            let end = after.find([' ', '\t', ',', ']', '}']);
+                            let name = &after[..end.unwrap_or(after.len())];
+                            if !plain_key(name) {
+                                return None;
+                            }
+                            next += name.len();
+                        }
+                        '!' => return None,
+                        '?' if in_flow => return None,
+                        _ => {
+                            self.plain = true;
+                            self.block = matches!(c, '>' | '|');
+                        }
+                    }
+                }
+            }
+        }
+        Some(line)
+    }
+}
+
+/// A line without its comment, read on its own ([`Scan::read`]), or the whole
+/// line where that cannot read it.
 fn code(line: &str) -> &str {
-    read(line, &mut Vec::new())
+    Scan::default().read(line).unwrap_or(line)
 }
 
 fn indent(line: &str) -> usize {
@@ -259,26 +329,24 @@ fn read_otherwise(c: char) -> bool {
     (c.is_whitespace() || c == '\u{feff}') && !matches!(c, ' ' | '\t')
 }
 
-/// The workflow's lines without their comments, blank ones left out. Those of
-/// a block scalar (`>-`, `|`) are its text, `#` and all, and what a quoted
-/// scalar or a flow collection leaves open on one line goes on in the next.
+/// The workflow's lines without their comments and the blanks at their ends,
+/// blank ones left out. Those of a block scalar (`>-`, `|`) are its text, `#`
+/// and all, and what a scalar or a flow collection leaves open on one line goes
+/// on in the next ([`Scan`]).
+///
 /// The error says why the reader, which goes by lines and by their indents,
 /// cannot follow the workflow: a character it would read in another way than
-/// YAML ([`read_otherwise`]), or a line in which a quoted scalar or a flow
-/// collection goes on at or left of the column of its key, or of its item's
-/// dash. YAML's specification indents each of its lines further than that, but
-/// parsers read on to the closing quote or bracket wherever a line starts. The
-/// reader would take such a line for a key of its own, and the lines below it,
-/// jobs among them, for that key's. Only the end of a flow collection may
-/// stand there ([`ends_flow`]).
+/// YAML ([`read_otherwise`]), a line that YAML's parsers do not all read alike
+/// ([`Scan::read`]), or one in which a quoted scalar or a flow collection goes
+/// on at or left of the column of its key, or of its item's dash. YAML's
+/// specification indents each of its lines further than that, but parsers read
+/// on to the closing quote or bracket wherever a line starts. The reader would
+/// take such a line for a key of its own, and the lines below it, jobs among
+/// them, for that key's. Only the end of a flow collection may stand there
+/// ([`ends_flow`]).
 fn code_lines(text: &str) -> Result<Vec<&str>, String> {
     let mut lines = Vec::new();
-    // the quote and the brackets that the lines so far leave open, and the
-    // column of the last key or dash, which holds them
-    let mut open = Vec::new();
-    let mut key = 0;
-    // the column of the key that holds a block scalar
-    let mut block = None;
+    let mut scan = Scan::default();
     for line in text.lines() {
         if let Some(c) = line.chars().find(|&c| read_otherwise(c)) {
             let c = c.escape_unicode();
@@ -286,49 +354,28 @@ fn code_lines(text: &str) -> Result<Vec<&str>, String> {
                 "holds the character `{c}`, which the check cannot read"
             ));
         }
-        let in_block = block.is_some_and(|column| indent(line) > column);
-        let goes_on = !open.is_empty();
-        let line = if in_block {
-            line.trim_end()
-        } else if goes_on {
-            read(line, &mut open)
-        } else {
-            code(line)
-        };
         if line.trim().is_empty() {
             continue;
         }
-        lines.push(line);
-        if in_block {
+        if scan.block && indent(line) > scan.key {
+            lines.push(line);
             continue;
         }
-        if goes_on {
-            if indent(line) <= key && !ends_flow(line) {
-                let line = line.trim();
-                return Err(format!(
-                    "goes on with a value at or left of its key, which the check cannot read: `{line}`"
-                ));
-            }
-            continue;
-        }
-        let item = item(line);
-        let column = line.len() - item.len();
-        let value = match key_of(item) {
-            Some((_, value)) if !item.starts_with(['[', '{', '?']) => {
-                key = column;
-                value.trim()
-            }
-            // an item's value, or one on a line below its key
-            _ => {
-                key = line[..column].rfind('-').unwrap_or(key);
-                item
-            }
+        let goes_on = !scan.open.is_empty();
+        let Some(line) = scan.read(line).map(str::trim_end) else {
+            let line = line.trim();
+            return Err(format!("holds `{line}`, which the check cannot read"));
         };
-        block = value.starts_with(['>', '|']).then_some(key);
-        // a quote or a bracket within a plain scalar opens nothing
-        if value.starts_with(['"', '\'', '[', '{', '&', '!', '?']) {
-            read(value, &mut open);
+        if line.is_empty() {
+            continue;
         }
+        if goes_on && indent(line) <= scan.key && !ends_flow(line) {
+            let line = line.trim();
+            return Err(format!(
+                "goes on with a value at or left of its key, which the check cannot read: `{line}`"
+            ));
+        }
+        lines.push(line);
     }
     Ok(lines)
 }
@@ -457,13 +504,15 @@ fn value_labels<'a>(head: &'a str, below: &[&'a str]) -> Option<Vec<&'a str>> {
 }
 
 /// What a value holds as one expression, if it holds one and nothing else:
-/// `${{ <expression> }}`, with no `}}` in it before its end. GitHub joins
-/// what several expressions give, and any text around them, into one label.
+/// `${{ <expression> }}`, with spaces inside the braces or none, and no `}}`
+/// before its end. GitHub joins what several expressions give, and any text
+/// around them, into one label.
 fn expression(value: &str) -> Option<&str> {
     value
-        .strip_prefix("${{ ")?
-        .strip_suffix(" }}")
+        .strip_prefix("${{")?
+        .strip_suffix("}}")
         .filter(|inner| !inner.contains("}}"))
+        .map(str::trim)
 }
 
 /// What a job's `runs-on` holds, as YAML reads it: its scalar ([`scalar`]),
@@ -846,73 +895,120 @@ fn plain_label(text: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || "-_./=,+:".contains(c))
 }
 
-/// Every text an operand of an expression can give, if the check can tell:
-/// one of [`NUMBERS`], as `0`; a variable of the job's matrix, as each value
-/// the matrix gives it ([`matrix_labels`]), and as nothing, for a leg without
-/// one; `format` of a literal, with each argument in its place, unless one of
-/// them holds a call or an operator; a literal; and a comparison, as `true`
-/// and `false`. Anything else, such as `vars.RUNNER` or `fromJSON(…)`, could
-/// give any label.
-fn operand_texts(operand: &str, job: &[&str]) -> Option<Vec<String>> {
-    let closed = operand.ends_with(')');
-    let operand = operand.trim_start_matches('(').trim_end_matches(')');
-    let compared = operand
-        .split_once(" == ")
-        .or_else(|| operand.split_once(" != "));
-    if let Some((left, right)) = compared {
-        let plain = |side: &str| plain_label(quoted(side).unwrap_or(side));
-        return (plain(left) && plain(right)).then(|| vec!["true".into(), "false".into()]);
-    }
-    if NUMBERS.contains(&operand) {
-        return Some(vec!["0".into()]);
-    }
-    if let Some(key) = operand.strip_prefix("matrix.").filter(|key| plain_key(key)) {
-        let labels = matrix_labels(job, key)?;
-        // GitHub gives a matrix's own values no matrix to read
-        let readable = !labels.iter().any(|label| label.contains("matrix."));
-        let texts = labels.into_iter().chain([""]).map(str::to_string);
-        return readable.then(|| texts.collect());
-    }
-    if let Some(call) = operand.strip_prefix("format('") {
-        // an operator among the arguments leaves the call in two operands
-        if !closed || call.contains(['(', ')']) {
-            return None;
+/// An expression's parts, without the spaces around them: it is cut at each
+/// `mark`, an operator or a comma, outside quotes and parentheses. `None`
+/// where a parenthesis closes that none opened, as between two groups.
+fn parts<'a>(expression: &'a str, mark: &str) -> Option<Vec<&'a str>> {
+    let mut parts = Vec::new();
+    let (mut start, mut depth, mut in_quotes) = (0, 0_usize, false);
+    for (at, c) in expression.char_indices() {
+        match c {
+            '\'' => in_quotes = !in_quotes,
+            _ if in_quotes => {}
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            _ if depth == 0 && at >= start && expression[at..].starts_with(mark) => {
+                parts.push(expression[start..at].trim());
+                start = at + mark.len();
+            }
+            _ => {}
         }
-        let (template, arguments) = call.split_once("', ")?;
-        let mut text = template.to_string();
-        for (at, argument) in arguments.split(", ").enumerate() {
-            text = text.replace(&format!("{{{at}}}"), &format!("${{{{ {argument} }}}}"));
-        }
-        return Some(vec![text]);
     }
-    quoted(operand).map(|text| vec![text.to_string()])
+    parts.push(expression[start..].trim());
+    Some(parts)
 }
 
-/// Every text a scalar can give: itself, if it is plain ([`plain_label`]), or
-/// with each `${{ … }}` in it replaced by every text one of its operands can
-/// give ([`operand_texts`]), since `&&` and `||` give one of the two they
-/// stand between. The error is the part the check cannot read.
-fn texts(scalar: &str, job: &[&str]) -> Result<Vec<String>, String> {
-    let Some((before, rest)) = scalar.split_once("${{") else {
-        let text = scalar.to_string();
-        return if plain_label(scalar) {
-            Ok(vec![text])
-        } else {
-            Err(text)
-        };
-    };
-    let (expression, after) = rest.split_once("}}").ok_or(scalar)?;
-    let mut all = Vec::new();
-    for operand in expression
-        .trim()
-        .split(" || ")
-        .flat_map(|operands| operands.split(" && "))
-    {
-        for text in operand_texts(operand, job).ok_or(operand)? {
-            all.extend(texts(&format!("{before}{text}{after}"), job)?);
-        }
+/// Every text an expression can give, if the check can tell. GitHub gives
+/// `X && Y` as `Y`, unless `X` counts as false: then as `X`, which leaves it to
+/// the `||` after it. So the check reads no condition, whatever it asks: where
+/// the last one fails, it gives nothing, `0` or `false`. The error is the part
+/// the check cannot read.
+fn expression_texts(expression: &str, job: &[&str]) -> Result<Vec<String>, String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut conditional = false;
+    for alternative in parts(expression, "||").ok_or(expression)? {
+        let operands = parts(alternative, "&&").ok_or(alternative)?;
+        let (operand, conditions) = operands.split_last().ok_or(alternative)?;
+        conditional = !conditions.is_empty();
+        all.retain(|text| !text.is_empty());
+        all.extend(operand_texts(operand, job)?);
+    }
+    if conditional {
+        all.extend(["", "0", "false"].map(str::to_string));
     }
     Ok(all)
+}
+
+/// Every text an operand of an expression can give, if the check can tell: an
+/// expression in parentheses; one of [`NUMBERS`], as `0`; a variable of the
+/// job's matrix, as each value the matrix gives it ([`matrix_labels`]), and as
+/// nothing, for a leg without one; `format` of a literal, with each text of
+/// each argument in its place; and a literal. Anything else, such as
+/// `vars.RUNNER` or `fromJSON(…)`, could give any label.
+fn operand_texts(operand: &str, job: &[&str]) -> Result<Vec<String>, String> {
+    if let Some(expression) = in_parentheses(operand) {
+        return expression_texts(expression, job);
+    }
+    if NUMBERS.contains(&operand) {
+        return Ok(vec!["0".to_string()]);
+    }
+    if let Some(key) = operand.strip_prefix("matrix.").filter(|key| plain_key(key)) {
+        let mut all = vec![String::new()];
+        for label in matrix_labels(job, key).ok_or(operand)? {
+            // GitHub gives a matrix's own values no matrix to read
+            all.extend(texts(label, &[])?);
+        }
+        return Ok(all);
+    }
+    if let Some(arguments) = operand.strip_prefix("format").and_then(in_parentheses) {
+        let arguments = parts(arguments, ",").ok_or(operand)?;
+        let (template, arguments) = arguments.split_first().ok_or(operand)?;
+        let mut all = vec![quoted(template).ok_or(operand)?.to_string()];
+        for (at, argument) in arguments.iter().enumerate() {
+            let place = format!("{{{at}}}");
+            let given = expression_texts(argument, job)?;
+            all = all
+                .iter()
+                .flat_map(|text| given.iter().map(|given| text.replace(&place, given)))
+                .collect();
+        }
+        return Ok(all);
+    }
+    let literal = quoted(operand).filter(|text| plain_label(text));
+    Ok(vec![literal.ok_or(operand)?.to_string()])
+}
+
+/// What stands in an operand's parentheses, or in a call's, if they are all it
+/// holds.
+fn in_parentheses(operand: &str) -> Option<&str> {
+    operand.trim_start().strip_prefix('(')?.strip_suffix(')')
+}
+
+/// Every text a scalar can give: each `${{ … }}` in it as every text that the
+/// expression can give ([`expression_texts`]), and the rest as it stands. The
+/// error is the part the check cannot read: in the end, a text that is not
+/// plain ([`plain_label`]).
+fn texts(scalar: &str, job: &[&str]) -> Result<Vec<String>, String> {
+    let mut all = vec![String::new()];
+    let mut rest = scalar;
+    while let Some((before, after)) = rest.split_once("${{") {
+        let (expression, after) = after.split_once("}}").ok_or(scalar)?;
+        let given = expression_texts(expression.trim(), job)?;
+        all = all
+            .iter()
+            .flat_map(|text| {
+                given
+                    .iter()
+                    .map(move |given| format!("{text}{before}{given}"))
+            })
+            .collect();
+        rest = after;
+    }
+    let all: Vec<String> = all.into_iter().map(|text| text + rest).collect();
+    match all.iter().find(|text| !plain_label(text)) {
+        Some(text) => Err(text.clone()),
+        None => Ok(all),
+    }
 }
 
 /// Every label a job's `runs-on`, the key's `line` and the lines `below` it,
@@ -1241,6 +1337,14 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
             says(&[
                 "names `pull_request_target`",
                 "names an event the check cannot read: `x\\\" #`",
+            ]),
+        ),
+        (
+            format!("{header}on: [push, !!str pull_request_target] # a tag\n{unguarded}"),
+            privileged_triggers,
+            says(&[
+                "names `pull_request_target`",
+                "has no `on` the check can read",
             ]),
         ),
         // an event the reader cannot read could be one of them: one with an
@@ -1943,7 +2047,8 @@ fn the_rules_find_nothing_in_a_workflow_that_keeps_the_policy_and_each_breach_in
 
 /// Values on several lines, as YAML lets a workflow lay them out: each goes on
 /// right of its key, but for the end of a list.
-const LAID_OUT: &str = r##"name:
+const LAID_OUT: &str = r##"--- # a comment's "quote" and { open nothing
+name:
     "a value on a line of its own
   goes on left of where it starts"
 
@@ -1961,6 +2066,7 @@ permissions:
 jobs:
   build:
     name: the crate's [first job
+      "and its name goes on
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env: {
@@ -1968,14 +2074,28 @@ jobs:
         c # in quotes",
       D: 'it''s [',
       E: it's # text
+      , F: a plain scalar
+      'goes on,
+      "G":"h # in quotes", 'I':'j # in quotes',
+      ? 'k # in quotes' : &k, L: [&l], M: {N: &n}
     }
     steps:
       - run: |
           "a block scalar's quotes and [ are its text
 
-          'and so are these
+          and: 'so are these
       - run: >-
           "and those of a folded one
+      - run: &script |
+          'and those of one behind an anchor
+      - run: echo it goes on
+
+          "after a blank line
+      - name: ?a
+        run: :b:[ "c":'d
+      - env:
+          &key KEY: "a value
+            that goes on right of the anchor"
       - name: 'it''s
           one name \'
         run: "echo \"a \
@@ -1983,22 +2103,26 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env: { MESSAGE: hello 'world }
     steps:
       - run: cargo test
 "##;
 
-/// Holds each rule to fail a workflow whose job `build` holds `keys` among its
-/// own: with `breach` alone, and the rule that reads only the workflow's `on`
-/// with that it has none.
-fn assert_no_rule_follows(keys: &str, breach: &str) {
-    let workflow = format!(
+/// A workflow whose job `build` holds `keys` among its own.
+fn build_holds(keys: &str) -> String {
+    format!(
         "name: astray\n\non: push\n\npermissions:\n  contents: read\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    {keys}\n"
-    );
+    )
+}
+
+/// Holds each rule to fail a workflow: with `breach` alone, and the rule that
+/// reads only the workflow's `on` with that it has none.
+fn assert_no_rule_follows(workflow: &str, breach: &str) {
     let rules: [Rule; 4] = [token_grants, fork_routing, timeouts, runner_sizes];
     for rule in rules {
-        assert_eq!(rule(&workflow), [breach], "{workflow}");
+        assert_eq!(rule(workflow), [breach], "{workflow}");
     }
-    let found = privileged_triggers(&workflow);
+    let found = privileged_triggers(workflow);
     assert_eq!(found, ["has no `on` the check can read"], "{workflow}");
 }
 
@@ -2022,25 +2146,32 @@ fn a_value_that_goes_on_at_or_left_of_its_key_fails_the_rules_and_one_right_of_i
         let read: Vec<&str> = read.into_iter().map(|(job, _, _)| job).collect();
         assert_eq!(read, ["build", "test"]);
     }
+    let goes_on = |line: &str| {
+        format!("goes on with a value at or left of its key, which the check cannot read: `{line}`")
+    };
     // each line reads as a key of the job's, of the workflow's or of `jobs`,
     // though YAML takes it for part of the value above it: in quotes, behind
-    // an anchor or a tag, in a list's item, or one within another, in an
-    // explicit key, under a key with a quote in it, in a flow collection, after
-    // an item whose quote ends behind a `#`, and in a key beside a block
-    // scalar's
+    // an anchor, in a list's item, or one within another, in an explicit key,
+    // or its value, under a key with a quote in it, in a flow collection, after
+    // an item whose quote ends behind a `#`, a comment with a bracket in it, a
+    // quote that is text, a key in quotes or an explicit key's `?`, and in a
+    // key in quotes beside a block scalar's
     for (keys, line) in [
-        ("name: \"a\nenv: #\"", "env: #\""),
-        ("name: &a 'a\n  test: #'", "test: #'"),
+        ("name: \"it's\nenv: #\"", "env: #\""),
+        ("name: &a\t'a\n  test: #'", "test: #'"),
         (
             "name: 'a\n    runs-on: ubuntu-latest #'",
             "runs-on: ubuntu-latest #'",
         ),
-        ("name: !!str \"a\n    strategy: #\"", "strategy: #\""),
         (
             "env:\n      ? \"a: b\n    needs: #\"\n      : c",
             "needs: #\"",
         ),
-        ("needs:\n      - \"a\n      - b #\"", "- b #\""),
+        (
+            "env:\n      ? a\n      : \"b\n    strategy: #\"",
+            "strategy: #\"",
+        ),
+        ("needs:\n      - a\n      - \"b\n      - c #\"", "- c #\""),
         ("needs:\n      - - \"a\n        b #\"", "b #\""),
         ("env:\n      A \"B: \"c\n    if: #\"", "if: #\""),
         (
@@ -2051,22 +2182,31 @@ fn a_value_that_goes_on_at_or_left_of_its_key_fails_the_rules_and_one_right_of_i
             "needs: [\"a\n      b #\"\n      , \"c ]\n    uses: ./d.yml #\"]",
             "uses: ./d.yml #\"]",
         ),
+        ("needs: [a\t# ]\n      ,\n    if: b]", "if: b]"),
+        ("needs: [a,# ]\n    if: b]", "if: b]"),
+        ("env: {A: it's, B: 'c\n    name: #'}", "name: #'}"),
+        ("env: {\"A\":\"b\n    if: #\"}", "if: #\"}"),
+        ("env: {? \"a\n    needs: #\" : b}", "needs: #\" : b}"),
         (
-            "steps:\n      - run: |\n          a\n        env:\n          B: \"c\n    permissions: {} #\"",
+            "steps:\n      - run: |\n          a\n        \"env\":\n          B: \"c\n    permissions: {} #\"",
             "permissions: {} #\"",
         ),
     ] {
-        assert_no_rule_follows(
-            keys,
-            &format!(
-                "goes on with a value at or left of its key, which the check cannot read: `{line}`"
-            ),
-        );
+        assert_no_rule_follows(&build_holds(keys), &goes_on(line));
+    }
+    // and so does one of a list at the workflow's left edge, or the whole
+    // workflow, in a mapping behind its `---`
+    let workflow = build_holds("needs: a #\"}");
+    for (key, value, line) in [
+        ("on: push", "on:\n- \"a\n- push #\"", "- push #\""),
+        ("name: astray", "--- {\"name\":\"astray", "on: push"),
+    ] {
+        assert_no_rule_follows(&workflow.replace(key, value), &goes_on(line));
     }
 }
 
 #[test]
-fn a_character_that_parsers_read_in_a_way_of_their_own_fails_the_rules() {
+fn what_parsers_read_in_ways_of_their_own_fails_the_rules() {
     // a job behind a comment that ends at another break than a newline, one
     // behind a byte order mark, and a name that ends in a no-break space
     for (keys, character) in [
@@ -2078,8 +2218,27 @@ fn a_character_that_parsers_read_in_a_way_of_their_own_fails_the_rules() {
         ("environment: ubuntu-latest\u{a0}", "\\u{a0}"),
     ] {
         assert_no_rule_follows(
-            keys,
+            &build_holds(keys),
             &format!("holds the character `{character}`, which the check cannot read"),
+        );
+    }
+    // a tag, which YAML takes a condition's `!` for too, an anchor or an alias
+    // with a colon in its name, and, in a flow collection, a `?` or a `:` that
+    // nothing separates from a quote or a bracket
+    for node in [
+        "if: !cancelled()",
+        "name: !!str \"a # b\"",
+        "needs: [!<tag:yaml.org,2002:str> \"a, b\"]",
+        "env: {&a:'b' : c}",
+        "env: {A: *a:'b'}",
+        "env: {?'a' : b}",
+        "needs: [:'a']",
+        "env: {A:['b']}",
+        "env: {A:{'b': c}}",
+    ] {
+        assert_no_rule_follows(
+            &build_holds(node),
+            &format!("holds `{node}`, which the check cannot read"),
         );
     }
 }
@@ -2206,6 +2365,28 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             runner_sizes,
             says(&["job `matrix` takes a RunsOn runner from a pool: `pool=small-x64`"]),
         ),
+        // a list at the depth of a key whose line ends in a space
+        (
+            KEPT.replace(
+                "        os: [ubuntu-latest, macos-latest, windows-latest]\n",
+                "        os: \n        - runs-on/cpu=4\n",
+            ),
+            runner_sizes,
+            says(&["job `checks` sizes a RunsOn runner by a label: `cpu=4`"]),
+        ),
+        // the texts an expression gives where its last condition fails
+        (
+            build_takes("runner=2cpu-linux-x64").replacen(
+                "github.run_id) }}\n",
+                "github.run_id) }}${{ vars.FAST && '' }}\n",
+                1,
+            ),
+            runner_sizes,
+            says(&[
+                "job `build` names the RunsOn runner `2cpu-linux-x640`, not `2cpu-linux-x64`",
+                "job `build` names the RunsOn runner `2cpu-linux-x64false`, not `2cpu-linux-x64`",
+            ]),
+        ),
         // a job that holds a list whose end stands at the file's left edge
         (
             KEPT.replace("      matrix\n    ]\n", "      matrix\n]\n").replace(
@@ -2233,12 +2414,12 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
                 "          - {os: runs-on/runner=4cpu-linux-x64}\n          - os: ubuntu-latest\n",
             ),
             runner_sizes,
-            says(&["job `matrix` takes a runner from `(matrix.os`, which the check cannot read"]),
+            says(&["job `matrix` takes a runner from `matrix.os`, which the check cannot read"]),
         ),
         (
             leg_takes("runner=${{ matrix.size }}"),
             runner_sizes,
-            says(&["job `matrix` takes a runner from `matrix.runner`, which the check cannot read"]),
+            says(&["job `matrix` takes a runner from `matrix.size`, which the check cannot read"]),
         ),
         (
             KEPT.replace("  scan:\n    runs-on: ubuntu-latest\n", "  scan:\n"),
@@ -2279,8 +2460,8 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         ))
     };
     // the four-vCPU runner in each form a label takes, or put together by an
-    // expression: from a literal, by `format`, beside a comparison, or on the
-    // leg that has no `size`
+    // expression, however it is spaced: from a literal, by `format`, behind a
+    // condition, where one fails, or on the leg that has no `size`
     for workflow in [
         nightly("runs-on/runner=4cpu-linux-x64"),
         nightly("runs-on/Runner=4CPU-linux-x64"),
@@ -2289,8 +2470,16 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         nightly("\n      - runs-on\n      - runner=4cpu-linux-x64"),
         nightly("runs-on/${{ 'run' }}ner=4cpu-linux-x64"),
         nightly("${{ format('runs-on={0}/{1}ner=4cpu-linux-x64', github.run_id, 'run') }}"),
-        nightly("runs-on=${{ github.event_name == 'push' }}/runner=4cpu-linux-x64"),
+        nightly("${{format('runs-on={0}/{1}ner=4cpu-linux-x64',github.run_id,'run')}}"),
+        nightly("${{ format ( 'runs-on/{0}' , ( 'runner=4cpu-linux-x64' ) ) }}"),
+        nightly(">-\n      ${{format('runs-on={0}/runner=4cpu-linux-x64',\n      github.run_id)}}"),
+        nightly("${{github.ref=='a||b'&&'runs-on/runner=4cpu-linux-x64'||'ubuntu-latest'}}"),
+        nightly("runs-on/${{ vars.FAST && 'x' }}runner=4cpu-linux-x64"),
         legs("runs-on/run${{ matrix.size }}ner=4cpu-linux-x64", "size: x"),
+        legs(
+            "${{ format('runs-on/{0}ner=4cpu-linux-x64', matrix.size || 'run') }}",
+            "size: x",
+        ),
     ] {
         let found = runner_sizes(&workflow);
         let expected =
@@ -2299,8 +2488,7 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
     }
     // each part the reader refuses, since it could be any runner
     for (workflow, part) in [
-        // a label with an escape, alone, in a list, or after a verbatim tag,
-        // whose `,` ends an item of the list
+        // a label with an escape, alone or in a list
         (
             nightly("\"runs-on=1/runner\\u003d4cpu-linux-x64\""),
             "runs-on=1/runner\\u003d4cpu-linux-x64",
@@ -2309,20 +2497,13 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
             nightly("\n      - runs-on\n      - \"r\\u0075nner=4cpu-linux-x64\""),
             "r\\u0075nner=4cpu-linux-x64",
         ),
-        (
-            nightly("[runs-on, !<tag:yaml.org,2002:str> \"runner\\u003d4cpu-linux-x64\"]"),
-            "!<tag:yaml.org",
-        ),
-        // a tag, an anchor, an alias, a list in a list, a space, and a `#`
-        // that starts no comment, in quotes or within a word
-        (nightly("!size"), "!size"),
-        (nightly("!!str cpu=4"), "!!str cpu=4"),
+        // an anchor, an alias, a list in a list, a space, and a `#` that starts
+        // no comment, in quotes or within a word
         (nightly("&size cpu=4"), "&size cpu=4"),
         (nightly("*size"), "*size"),
         (nightly("[[cpu=4]]"), "[cpu=4]"),
         (nightly("'runs-on /cpu=4'"), "runs-on /cpu=4"),
         (nightly("\"runs-on /x=1 #/cpu=4\""), "runs-on /x=1 #/cpu=4"),
-        (nightly("runs-on/x=1#/cpu=4"), "runs-on/x=1#/cpu=4"),
         // a value that goes on below its line, quoted, in a list or in a
         // block scalar, whose `#` is text, an item further in than the first,
         // which YAML joins to it, and a runner group
@@ -2334,9 +2515,9 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
             nightly("[runs-on,\n      runner=4cpu-linux-x64]"),
             "runs-on: [runs-on,",
         ),
-        (nightly(">-\n      runs-on #/cpu=4"), "runs-on: >-"),
+        (nightly("|\n      runs-on #/cpu=4"), "runs-on: |"),
         (
-            nightly(">-\n      # /cpu=4\n      ${{ 'ubuntu-latest' }}"),
+            nightly(">-\n      ${{ 'ubuntu-latest' }}\n\n      # /cpu=4"),
             "runs-on: >-",
         ),
         (nightly("\n      - >-\n        runs-on #/cpu=4"), "runs-on:"),
@@ -2345,10 +2526,11 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
             "runs-on:",
         ),
         (nightly("\n      group: large"), "runs-on:"),
-        // an expression that reads what the check does not, a literal that
-        // holds a comparison, or an operand with no space between it and the
-        // comparison beside it, a `format` short of an argument, and one with
-        // an operator, or a group before one, among its arguments
+        // an expression that reads what the check does not, behind a condition,
+        // before an alternative or in a `format`, a literal that holds more
+        // than a label, a comparison, of two groups too, a `format` of no
+        // literal or short of an argument, an operator, a quote or a parenthesis
+        // too many, and an expression without its end
         (nightly("${{ vars.LINUX_RUNNER }}"), "vars.LINUX_RUNNER"),
         (
             nightly("runs-on=${{ github.run_id }}/runner=${{ inputs.size }}"),
@@ -2358,37 +2540,32 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
             nightly("${{ github.event_name == 'push' && needs.plan.outputs.size || 'cpu=2' }}"),
             "needs.plan.outputs.size",
         ),
+        (nightly("${{ inputs.size||'cpu=2' }}"), "inputs.size"),
+        (
+            nightly("${{ format('runs-on/{0}', fromJSON(vars.SIZE)) }}"),
+            "fromJSON(vars.SIZE)",
+        ),
         (nightly("${{ 'cpu=4 == 4' }}"), "'cpu=4 == 4'"),
         (
-            nightly("${{ github.event_name == 'push'||'cpu=4' }}"),
-            "github.event_name == 'push'||'cpu=4'",
+            nightly("runs-on=${{ github.event_name == 'push' }}/runner=2cpu-linux-x64"),
+            "github.event_name == 'push'",
         ),
         (
-            nightly("${{ inputs.size||github.event_name == 'push' }}"),
-            "inputs.size||github.event_name == 'push'",
+            nightly("${{ (vars.A || 'x') == ('y' && 'cpu=2') }}"),
+            "vars.A || 'x') == ('y' && 'cpu=2'",
         ),
         (
-            nightly("${{ github.event_name == github.ref&&vars.SIZE }}"),
-            "github.event_name == github.ref&&vars.SIZE",
+            nightly("${{ format(vars.LABEL, github.run_id) }}"),
+            "format(vars.LABEL, github.run_id)",
         ),
         (
             nightly("${{ format('runs-on={0}/runner={1}', github.run_id) }}"),
             "runs-on=0/runner={1}",
         ),
-        (
-            legs(
-                "${{ format('runs-on/{0}pu=4', matrix.size || 'c') }}",
-                "size: ''",
-            ),
-            "format('runs-on/{0}pu=4', matrix.size",
-        ),
-        (
-            legs(
-                "${{ format('runs-on/{0}pu=4', (matrix.size) || 'c') }}",
-                "size: ''",
-            ),
-            "format('runs-on/{0}pu=4', (matrix.size)",
-        ),
+        (nightly("${{ 'cpu=2'|||'cpu=2' }}"), "|'cpu=2'"),
+        (nightly("${{ 'cpu=2 }}"), "'cpu=2"),
+        (nightly("${{ 'cpu=2') }}"), "'cpu=2')"),
+        (nightly("runs-on/${{ 'cpu=2'"), "runs-on/${{ 'cpu=2'"),
         // a matrix's variable where the job has no matrix, or below another
         (nightly("${{ matrix.os }}"), "matrix.os"),
         (
@@ -2404,6 +2581,14 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
             "job `nightly` takes a runner from `{part}`, which the check cannot read"
         )];
         assert_eq!(found, expected, "{workflow}");
+    }
+    // a mark that RunsOn's labels do not hold
+    for mark in "#&*!|'\"\\[]{}$ ".chars() {
+        let label = format!("runs-on/x=a{mark}b");
+        let expected = [format!(
+            "job `nightly` takes a runner from `{label}`, which the check cannot read"
+        )];
+        assert_eq!(runner_sizes(&nightly(&label)), expected);
     }
     // a `runs-on` that holds nothing, one a matrix gives nothing, and one
     // under an explicit key
@@ -2423,12 +2608,27 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
     }
     // GitHub's runners and the two-vCPU one keep the rule: as RunsOn's
     // documentation writes its label, with a number for the run and the leg,
-    // and beside a leg's `os`, whose entry may lose it again, with a value
-    // that `runs-on` does not read
+    // from an expression however it is spaced and whatever its conditions ask,
+    // for an alternative that gives nothing or fails leaves it to the next, and
+    // beside a leg's `os`, whose entry may lose it again, with a value that
+    // `runs-on` does not read
     for workflow in [
-        nightly("ubuntu-latest"),
+        nightly("ubuntu-24.04"),
+        nightly("runs-on/runner=2cpu-linux-x64/image=ubuntu24_full"),
         nightly("runs-on=${{github.run_id}}/runner=2cpu-linux-x64/extras=s3-cache+tmpfs"),
         nightly("[runs-on, \"run-id=${{ github.run_id }}\", runner=2cpu-linux-x64]"),
+        nightly("${{ format('runs-on={0}/runner=2cpu-linux-x64',github.run_id) }}"),
+        nightly(
+            ">-\n      ${{format( 'runs-on={0}/runner=2cpu-linux-x64',\n      github.run_id )}}",
+        ),
+        nightly("runs-on/runner=${{ github.ref=='a'&&'2cpu-linux-x64'||'2cpu-linux-x64' }}"),
+        nightly(
+            "${{ contains(fromJSON('[\"a, b\"]'), github.ref) && !vars.FAST && 'ubuntu-latest' || 'runs-on/runner=2cpu-linux-x64' }}",
+        ),
+        legs(
+            "runs-on/runner=${{ matrix.size || '2cpu-linux-x64' }}",
+            "size: 2cpu-linux-x64",
+        ),
         legs(
             "runs-on=${{ github.run_id }}-${{ strategy.job-index }}/runner=2cpu-linux-x64/volume=80gb:gp3",
             "size: cpu=4",

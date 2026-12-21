@@ -131,8 +131,12 @@ keeps these rules, and `tests/workflows.rs` checks the first three:
   in a line at or left of its key. YAML's specification rules that layout
   out, but parsers read on, where the test would find a key. Only the `]` or
   `}` that ends the collection may stand there. And it fails one that holds
-  whitespace other than a space, a tab and a newline, or a byte order mark:
-  parsers end a line at a lone carriage return, where the test would not.
+  what YAML's parsers do not all read alike: a tag, such as `!!str` or the
+  `!` that starts `if: !cancelled()`; an anchor or an alias whose name holds
+  more than letters, digits, `-` and `_`; in a flow collection, a plain value
+  that starts with `?` or `:`, or a `:` against a bracket; a byte order mark;
+  and whitespace other than a space, a tab and a newline, since parsers end
+  a line at a lone carriage return, where the test would not.
 - **A fork's pull request runs on GitHub's runners.** A workflow on `push`,
   `schedule` or `workflow_dispatch` alone runs no fork's code, and may take
   any runner. In any other workflow, every job runs on one of the images
@@ -239,14 +243,17 @@ with `cpu=`, `ram=` or `family=`, or one from a warm pool (`pool=`), whose
 instances hold vCPUs while they wait. It reads each label that the job's
 `runs-on` can give, in upper case or lower: written there, alone or in a
 list, or as a literal of its expression, or given by its matrix to a
-variable the expression reads. A number in a label may come from
-`github.run_id` or `strategy.job-index`. The rest of a workflow chooses no
-runner and is not read for one: a step's `cpu=4` is its own. The rule fails
-closed, as those above do. It refuses a label from anywhere else, such as
-`vars`, `inputs`, `needs` or `fromJSON(…)`, a matrix that does not write
-each value out, a label that holds an escape, a space, a tag or an alias, a
-label or a list that goes on below its line, unless it is one whole
-expression, and a job that calls another repository's workflow.
+variable the expression reads. It follows the expression's `||`, its
+`format(…)` and its parentheses as GitHub does, however they are spaced, and
+lets the condition before a `&&`, which gives no label, ask anything. A
+number in a label may come from `github.run_id` or `strategy.job-index`. The
+rest of a workflow chooses no runner and is not read for one: a step's
+`cpu=4` is its own. The rule fails closed, as those above do. It refuses a
+label from anywhere else, such as `vars`, `inputs`, `needs` or
+`fromJSON(…)`, a matrix that does not write each value out, a label that
+holds an escape, a space, a tag or an alias, a label or a list that goes on
+below its line, unless it is one whole expression, and a job that calls
+another repository's workflow.
 
 **Two pushes fit in the On-Demand quota together.** Once every Linux job
 has moved, a push to a pull request runs at most eight of them at once: the
