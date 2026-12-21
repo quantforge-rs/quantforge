@@ -80,13 +80,15 @@ code scanning and from CodeRabbit.
 **Each check a job reports is that job's alone.** `tests/workflows.rs`
 holds the table to the workflows: a check the table gives a workflow is
 the name of one leg of the job it names, and of no other leg of any
-workflow, and that workflow runs on `pull_request`. A check that no job
-reports is waited for forever, and one that two jobs report could pass a
+workflow, and every pull request to `main` starts that workflow, whose
+`pull_request` takes no filter but `branches`, with `main` among them. A
+check that no job reports, or whose workflow a pull request does not
+start, is waited for forever, and one that two jobs report could pass a
 merge on the other job's result. The test fails where it cannot tell: a
 row that gives neither `None` nor a workflow and a job, each in a code
-span, and a job whose legs' names it cannot work out, where its `name`
-could give a required check's: one whose matrix has an `exclude`, say, or
-whose name takes a value that an expression gives.
+span, a filter it cannot read, and a job whose legs' names it cannot work
+out, where its `name` could give a required check's: one whose matrix has
+an `exclude`, say, or whose name takes a value that an expression gives.
 
 A maintainer adds a check to them once, by its name:
 

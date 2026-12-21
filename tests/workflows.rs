@@ -2745,9 +2745,11 @@ fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
     }
     let separator = |cells: Vec<String>| {
         cells.len() == 3
-            && cells
-                .iter()
-                .all(|cell| cell.contains('-') && cell.chars().all(|c| matches!(c, '-' | ':')))
+            && cells.iter().all(|cell| {
+                let dashes = cell.strip_prefix(':').unwrap_or(cell);
+                let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+                !dashes.is_empty() && dashes.chars().all(|c| c == '-')
+            })
     };
     if !lines.next().map(cells).is_some_and(separator) {
         return Err("the table's header has no line of dashes under it".to_string());
@@ -2775,15 +2777,37 @@ fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
 /// A leg of a job's matrix: the value it gives each of its variables.
 type Leg = Vec<(String, String)>;
 
+/// A scalar on one line as YAML decodes it: without its pair of quotes,
+/// `''` in single quotes being one quote. `None` for one in double quotes
+/// that holds a backslash, as `"pack\\u0061ge"` does, which YAML decodes and
+/// the reader does not.
+fn decoded(scalar: &str) -> Option<String> {
+    let scalar = scalar.trim();
+    if let Some(inner) = scalar
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+    {
+        return (!inner.contains('\\')).then(|| inner.to_string());
+    }
+    Some(
+        scalar
+            .strip_prefix('\'')
+            .and_then(|inner| inner.strip_suffix('\''))
+            .map_or_else(|| scalar.to_string(), |inner| inner.replace("''", "'")),
+    )
+}
+
 /// The pairs an `include` entry gives: those of its first line, after the
-/// `- `, and of the lines below it, each value without its pair of quotes.
-/// `None` where a line holds no key the reader can read.
+/// `- `, and of the lines below it, each value as YAML decodes it
+/// ([`decoded`]). `None` where a line holds no key the reader can read, or a
+/// value it cannot decode.
 fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
     std::iter::once(head)
         .chain(below.iter().copied())
         .map(|line| {
             let (key, value) = key_of(item(line))?;
-            plain_key(key).then(|| (key.to_string(), unquote(value).to_string()))
+            plain_key(key).then_some(())?;
+            Some((key.to_string(), decoded(value)?))
         })
         .collect()
 }
@@ -2822,7 +2846,16 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
                 include.push(include_pairs(head, &rest)?);
             }
         } else if variable.is_none() && key != "exclude" && plain_key(key) {
-            variable = Some((key.to_string(), value_labels(value(line), &below)?));
+            // the reader takes a label's quotes off without decoding it, so
+            // one that YAML would decode is a value it cannot tell
+            let values = value_labels(value(line), &below)?;
+            if values
+                .iter()
+                .any(|value| value.contains('\\') || value.contains("''"))
+            {
+                return None;
+            }
+            variable = Some((key.to_string(), values));
         } else {
             return None;
         }
@@ -2986,28 +3019,41 @@ fn follows(name: &str, parts: &[String]) -> bool {
 /// the job's `name` for each leg of its matrix ([`matrix_legs`],
 /// [`leg_name`]), or its id where it has neither. Where the reader cannot
 /// work out what a job's legs report, the job reports the pattern their
-/// names follow: its `name`'s ([`name_pattern`]), or `<job> (…)` for a
-/// matrix's job with no `name`, whose legs GitHub names after their values.
+/// names follow: its `name`'s ([`name_pattern`]), any name at all where it
+/// cannot decode that, or `<job> (…)` for a matrix's job with no `name`,
+/// whose legs GitHub names after their values.
 fn check_names(text: &str) -> Vec<(String, Reported)> {
     let (jobs, _) = jobs(text);
     let mut names = Vec::new();
     for (job, _, lines) in jobs {
         let keys = entries(&lines);
         let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
-        let strategy = key("strategy").map_or(&[][..], |(_, _, below)| below.as_slice());
-        let template =
-            key("name").map(|(_, line, below)| unquote(&scalar(line, below)).to_string());
-        let legs: Option<Vec<String>> = match (&template, matrix_legs(strategy)) {
-            (Some(template), Some(legs)) => {
-                legs.iter().map(|leg| leg_name(template, leg)).collect()
+        let strategy = match key("strategy") {
+            None => matrix_legs(&[]),
+            Some((_, line, below)) if value(line).is_empty() => matrix_legs(below),
+            // on its key's line, as a flow mapping is
+            Some(_) => None,
+        };
+        // a block's text (`>-`, `|`) stands as it is written, and any other
+        // scalar decodes; `Some(None)` is a name the reader cannot decode
+        let name = key("name").map(|(_, line, below)| {
+            let text = scalar(line, below);
+            if value(line).starts_with(['>', '|']) {
+                Some(text)
+            } else {
+                decoded(&text)
             }
+        });
+        let legs: Option<Vec<String>> = match (&name, strategy) {
+            (Some(Some(name)), Some(legs)) => legs.iter().map(|leg| leg_name(name, leg)).collect(),
             (None, Some(legs)) if legs.iter().all(Vec::is_empty) => Some(vec![job.to_string()]),
             _ => None,
         };
         let legs = match legs {
             Some(legs) => legs.into_iter().map(Reported::Name).collect(),
-            None => vec![Reported::Pattern(match &template {
-                Some(template) => name_pattern(template),
+            None => vec![Reported::Pattern(match &name {
+                Some(Some(name)) => name_pattern(name),
+                Some(None) => vec![String::new(), String::new()],
                 None => vec![format!("{job} ("), ")".to_string()],
             })],
         };
@@ -3016,11 +3062,54 @@ fn check_names(text: &str) -> Vec<(String, Reported)> {
     names
 }
 
+/// Why a pull request to `main` might start no run of a workflow, where a
+/// merge would wait forever for the checks it reports: its `on` names no
+/// `pull_request`, or gives it a filter other than a `branches` that names
+/// `main`, or one the check cannot read. `None` where every pull request to
+/// `main` starts one.
+fn misses_main(text: &str) -> Option<String> {
+    let top = match top_level(text) {
+        Ok(top) => top,
+        Err(why) => return Some(why),
+    };
+    let Some((_, line, below)) = top.iter().find(|(name, _, _)| *name == "on") else {
+        return Some("has no `on` the check can read".to_string());
+    };
+    if labels(value(line)).contains(&"pull_request") {
+        return None;
+    }
+    let events = entries(below);
+    let Some((_, line, filters)) = events
+        .iter()
+        .find(|(name, _, _)| name.trim_matches(['"', '\'']) == "pull_request")
+    else {
+        return Some("does not run on `pull_request`".to_string());
+    };
+    if !value(line).is_empty() {
+        return Some("filters `pull_request` in a form the check cannot read".to_string());
+    }
+    entries(filters).iter().find_map(|(filter, line, below)| {
+        if *filter != "branches" {
+            return Some(format!(
+                "filters `pull_request` by `{filter}`, which could start no run"
+            ));
+        }
+        let names_main = value_labels(value(line), below).is_some_and(|branches| {
+            branches.iter().all(|branch| !branch.starts_with('!'))
+                && branches
+                    .iter()
+                    .any(|branch| matches!(*branch, "main" | "*" | "**"))
+        });
+        (!names_main)
+            .then(|| "filters `pull_request` by `branches` that do not name `main`".to_string())
+    })
+}
+
 /// The breaches of the required checks the page lists, for the workflows by
 /// file name: a check that no leg of the job the page names reports, that
 /// another leg reports as well or could report where the reader cannot work
-/// out its legs, or whose workflow does not run on `pull_request`, where a
-/// merge waits for it.
+/// out its legs, or whose workflow a pull request to `main` might not start
+/// ([`misses_main`]), where a merge waits for it.
 fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<String> {
     let reported: Vec<(Reported, String)> = workflows
         .iter()
@@ -3059,15 +3148,12 @@ fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<Stri
         if exact != [named.as_str()] || !could.is_empty() {
             breaches.push(format!("`{check}`: the page names {named}, and {said}"));
         }
-        let text = workflows
-            .iter()
-            .find(|(name, _)| name == file)
-            .map(|(_, text)| text);
-        if !text
-            .and_then(|text| events(text))
-            .is_some_and(|events| events.contains(&"pull_request"))
-        {
-            breaches.push(format!("`{check}`: {file} does not run on `pull_request`"));
+        let misses = workflows.iter().find(|(name, _)| name == file).map_or_else(
+            || Some("does not run on `pull_request`".to_string()),
+            |(_, text)| misses_main(text),
+        );
+        if let Some(why) = misses {
+            breaches.push(format!("`{check}`: {file} {why}"));
         }
     }
     breaches
@@ -3207,6 +3293,15 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
             "    name: checks (${{ matrix.os }})\n",
             "    name: checks (${{ matrix.os }}${{ github.run_id }})\n".to_string(),
         ),
+        // the matrix's value, and an entry's, in an escape YAML decodes
+        (
+            "        os: [ubuntu-latest, macos-latest]\n",
+            "        os: [\"ubuntu\\u002dlatest\", macos-latest]\n".to_string(),
+        ),
+        (
+            "          - os: windows-latest\n",
+            "          - os: \"windows\\u002dlatest\"\n".to_string(),
+        ),
     ] {
         let mut workflow = NAMED.replacen(from, &to, 1);
         if from.starts_with("      matrix:") {
@@ -3230,6 +3325,28 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
         "    name: ${{ '}}' && 'package' }}\n",
     );
     assert_eq!(names(&quoted)[3..5], ["…", "fmt (baseline, )"]);
+    // a strategy written on its key's line, a flow mapping
+    let strategy = format!(
+        "    strategy:\n      fail-fast: false\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n{include}"
+    );
+    let inline = NAMED.replace(
+        &strategy,
+        "    strategy: {matrix: {os: [ubuntu-latest, macos-latest]}}\n",
+    );
+    assert_ne!(inline, NAMED);
+    assert_eq!(names(&inline)[0], "checks (…)");
+    // a name YAML decodes from an escape could be any, and one it decodes
+    // from quotes alone the reader decodes too
+    let escaped = NAMED.replace(
+        "    name: checks (${{ matrix.os }})\n",
+        "    name: \"check\\u0073 (${{ matrix.os }})\"\n",
+    );
+    assert_eq!(names(&escaped)[0], "…");
+    let single = NAMED.replace(
+        "    name: postgres ${{ matrix.version }}\n",
+        "    name: 'it''s ${{ matrix.version }}'\n",
+    );
+    assert_eq!(names(&single)[3..5], ["it's 16", "it's 18"]);
 }
 
 #[test]
@@ -3256,6 +3373,8 @@ fn a_required_check_no_leg_reports_two_legs_report_a_leg_the_reader_cannot_work_
         "        os: [ubuntu-latest, macos-latest]\n",
         "        os: [ubuntu-latest, macos-latest]\n        exclude:\n          - os: macos-latest\n",
     );
+    // NAMED with another `on`
+    let on = |on: &str| NAMED.replacen("on:\n  pull_request:\n", on, 1);
     // a matrix's job with no name, whose legs GitHub names `testnet (…)`
     let unnamed = "name: conformance\n\non: workflow_dispatch\n\npermissions:\n  contents: read\n\njobs:\n  testnet:\n    strategy:\n      matrix:\n        include:\n          - exchange: binance\n    runs-on: ubuntu-latest\n";
     let cases = vec![
@@ -3310,6 +3429,83 @@ fn a_required_check_no_leg_reports_two_legs_report_a_leg_the_reader_cannot_work_
             ],
             vec![
                 "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml reports it, and the check cannot tell whether job `fmt` of other.yml reports it as well"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![
+                ("ci.yml", NAMED.to_string()),
+                (
+                    "other.yml",
+                    pilot.replace(
+                        "    name: checks (ubuntu-latest)\n",
+                        "    name: checks (${{ matrix.os }})\n    strategy: {matrix: {os: [ubuntu-latest]}}\n",
+                    ),
+                ),
+            ],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml reports it, and the check cannot tell whether job `fmt` of other.yml reports it as well"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![
+                ("ci.yml", NAMED.to_string()),
+                (
+                    "other.yml",
+                    pilot.replace(
+                        "    name: checks (ubuntu-latest)\n",
+                        "    name: \"checks (ubuntu\\u002dlatest)\"\n",
+                    ),
+                ),
+            ],
+            vec![
+                "`checks (ubuntu-latest)`: the page names job `checks` of ci.yml, and job `checks` of ci.yml reports it, and the check cannot tell whether job `fmt` of other.yml reports it as well"
+                    .to_string(),
+            ],
+        ),
+        // the event's filters: a pull request to main has to start a run
+        (vec![("ci.yml", on("on: [push, pull_request]\n"))], vec![]),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches: [main, develop]\n"))],
+            vec![],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches:\n      - '**'\n"))],
+            vec![],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches: [develop]\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `branches` that do not name `main`"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches: ['**', '!main']\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `branches` that do not name `main`"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    paths: ['src/**']\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `paths`, which could start no run"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request:\n    branches-ignore: [main]\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` by `branches-ignore`, which could start no run"
+                    .to_string(),
+            ],
+        ),
+        (
+            vec![("ci.yml", on("on:\n  pull_request: {branches: [main]}\n"))],
+            vec![
+                "`checks (ubuntu-latest)`: ci.yml filters `pull_request` in a form the check cannot read"
                     .to_string(),
             ],
         ),
@@ -3452,6 +3648,25 @@ fn a_row_of_the_required_checks_the_reader_cannot_read_fails_the_read_rather_tha
         required_checks_in(unruled),
         Err("the table's header has no line of dashes under it".to_string())
     );
+    // the dashes take a colon at either edge, and none between
+    let ruled = |rule: &str| {
+        required_checks_in(&format!(
+            "<!-- begin: required checks -->\n| Check | Workflow | Job |\n{rule}\n| `package` | `ci.yml` | `package` |\n<!-- end: required checks -->\n"
+        ))
+        .map(|rows| rows.len())
+    };
+    assert_eq!(ruled("| :--- | ---: | :---: |"), Ok(1));
+    for rule in [
+        "| ---:--- | --- | --- |",
+        "| :: | --- | --- |",
+        "| --- | | --- |",
+    ] {
+        assert_eq!(
+            ruled(rule),
+            Err("the table's header has no line of dashes under it".to_string()),
+            "{rule}"
+        );
+    }
 }
 
 #[test]
