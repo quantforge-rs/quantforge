@@ -5,7 +5,11 @@
 //! request to GitHub's runners. And to its capacity ("Capacity"): every job
 //! states how long it may run, every RunsOn runner a job can take has two
 //! vCPUs of Linux, and the page's table states each job's `max-parallel`
-//! and `timeout-minutes` as its workflow sets them. And to the checks branch
+//! and `timeout-minutes` as its workflow sets them. And to its move ("Moving
+//! a job to RunsOn"): the page's table states what each job on RunsOn asks
+//! of it, as the job's `runs-on` does, and a job that checks the repository
+//! out there fails first where its runner holds an exchange's keys ("The
+//! workers' sandbox"). And to the checks branch
 //! protection requires, as the page lists them ("Required checks"): each is
 //! the name of one leg of the job the page names, in a workflow on
 //! `pull_request`, so that moving a job to another runner keeps its name.
@@ -1225,6 +1229,214 @@ fn the_capacity_table_states_each_jobs_cap_and_timeout_as_its_workflow_sets_them
     set.sort();
     listed.sort();
     assert_eq!(listed, set, "docs/ci.md's capacity table and the workflows");
+}
+
+/// What a job asks of RunsOn: each of RunsOn's labels that its `runs-on` can
+/// give ([`runner_labels`]), after the part that names the run and the job
+/// (`runs-on=<run>-<job>/`), such as `runner=2cpu-linux-x64/extras=real-fsync`.
+/// None for a job that takes no runner of RunsOn's. The error is a label of
+/// RunsOn's that the check cannot read so, whose parts stand elsewhere: after
+/// a comma, in a list, or behind a bare `runs-on`. Any other label that holds
+/// a `=` is such a part, an `extras=real-fsync` beside the label in a list
+/// among them: GitHub's own labels hold none.
+fn runs_on_asks(job: &[&str]) -> Result<Vec<String>, String> {
+    let keys = entries(job);
+    let Some((_, line, below)) = keys.iter().find(|(key, _, _)| *key == "runs-on") else {
+        return Ok(Vec::new());
+    };
+    let mut asks = Vec::new();
+    for label in runner_labels(line, below, job)? {
+        let ask = label
+            .strip_prefix("runs-on=")
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(_, ask)| ask.to_string());
+        match ask {
+            Some(ask) => asks.push(ask),
+            None if label.starts_with("runs-on") || label.contains('=') => return Err(label),
+            None => {}
+        }
+    }
+    asks.sort();
+    asks.dedup();
+    Ok(asks)
+}
+
+#[test]
+fn the_runs_on_table_states_what_each_job_asks_of_runs_on_as_its_workflow_sets_it() {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs")
+            .join("ci.md"),
+    )
+    .expect("docs/ci.md");
+    // Each job that can take a runner of RunsOn's, with what it asks of it.
+    let mut set = Vec::new();
+    for (name, text) in &workflows {
+        let (jobs, unreadable) = jobs(text);
+        assert!(unreadable.is_empty(), "{name}: {unreadable:?}");
+        for (job, _, lines) in jobs {
+            match runs_on_asks(&lines) {
+                Ok(asks) if asks.is_empty() => {}
+                Ok(asks) => set.push((name.clone(), job.to_string(), asks)),
+                Err(label) => panic!(
+                    "{name}: job `{job}` takes a RunsOn runner by `{label}`, which the check cannot read"
+                ),
+            }
+        }
+    }
+    let mut listed: Vec<(String, String, Vec<String>)> = page_rows(&page, "runs-on")
+        .into_iter()
+        .map(|row| {
+            let [workflow, job, _, asks] = row.as_slice() else {
+                panic!(
+                    "a row of a workflow, a job, its legs on RunsOn and what they ask, not {row:?}"
+                );
+            };
+            let quoted = |cell: &str| cell.trim_matches('`').to_string();
+            let mut asks: Vec<String> = asks.split(", ").map(quoted).collect();
+            asks.sort();
+            (quoted(workflow), quoted(job), asks)
+        })
+        .collect();
+    set.sort();
+    listed.sort();
+    assert_eq!(
+        listed, set,
+        "docs/ci.md's table of the jobs on RunsOn and the workflows"
+    );
+}
+
+/// The script that fails a runner holding an exchange's keys, as a step runs
+/// it (`docs/ci.md`, "The workers' sandbox").
+const KEY_CHECK: &str = "./scripts/no-exchange-keys.sh";
+
+/// A step's own lines: the line of its `-`, and each line below it at the
+/// depth of that line's key. Deeper lines are a value's, a `run` block's or a
+/// `with`'s.
+fn step_lines<'a>((_, line, below): &Entry<'a>) -> Vec<&'a str> {
+    let depth = line.len() - item(line).len();
+    std::iter::once(*line)
+        .chain(below.iter().copied().filter(|line| indent(line) == depth))
+        .collect()
+}
+
+/// Whether the check can read a line of a step's ([`step_lines`]): it holds
+/// a key spelled in ASCII letters, digits, `-` and `_`, quoted or not, and
+/// under `uses` an action written out on that line, in the characters of
+/// `actions/checkout@v4`, `./.github/actions/setup` and `docker://alpine:3`.
+/// A step written as a flow mapping (`- { uses: … }`), an alias (`- *step`)
+/// or a merge (`<<: *step`) is not read: it could hold any key. Neither is
+/// an action in a block scalar, behind an alias or with an escape.
+fn step_line_read(line: &str) -> bool {
+    key_of(item(line)).is_some_and(|(key, value)| {
+        let action = unquote(value);
+        let written_out = !action.is_empty()
+            && action
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./@:".contains(c));
+        plain_key(key) && (key != "uses" || written_out)
+    })
+}
+
+/// What a step holds under `key`, without its quotes: on the line of its `-`
+/// or below it.
+fn step_value<'a>(step: &Entry<'a>, key: &str) -> Option<&'a str> {
+    step_lines(step)
+        .into_iter()
+        .find(|line| key_of(item(line)).is_some_and(|(name, _)| name == key))
+        .map(|line| unquote(value(line)))
+}
+
+/// Whether a block's `defaults`, a job's or a workflow's, leave a step's
+/// `run` as the step writes it: there are none, or `run: shell: bash` alone.
+/// A `working-directory` there would run [`KEY_CHECK`] from another
+/// directory, and another shell might not run it at all.
+fn defaults_kept(block: &[Entry<'_>]) -> bool {
+    let Some((_, line, below)) = block.iter().find(|(key, _, _)| *key == "defaults") else {
+        return true;
+    };
+    let pair = |line: &str, key: &str, value: &str| {
+        key_of(line.trim()).is_some_and(|(name, held)| name == key && unquote(held) == value)
+    };
+    let [run, shell] = below.as_slice() else {
+        return false;
+    };
+    value(line).is_empty() && pair(run, "run", "") && pair(shell, "shell", "bash")
+}
+
+/// How a job leaves a runner of RunsOn's unchecked for an exchange's keys, if
+/// it does: its `runs-on` can give a label of RunsOn's, or one the check
+/// cannot read ([`runs_on_asks`]), it checks the repository out, and the step
+/// after its checkout is not [`KEY_CHECK`] alone, in the runner's own shell
+/// or `bash`: a step that an `if` could skip, that `continue-on-error` lets
+/// fail, or that gives the script an `env` or a directory of its own, is not
+/// that. So nothing of the repository's runs there before the check has
+/// passed on what the job was given. A job that checks nothing out runs none of
+/// the repository's files, the script among them. A step's line the check
+/// cannot read ([`step_line_read`]), or steps that are not a list below
+/// `steps`, could hold a checkout, so they are a breach too, and so are
+/// `defaults`, the job's or the workflow's (`workflow_defaults_kept`), that
+/// could run the step otherwise than it says ([`defaults_kept`]).
+fn key_check_breach(job: &[&str], workflow_defaults_kept: bool) -> Option<String> {
+    if runs_on_asks(job).is_ok_and(|asks| asks.is_empty()) {
+        return None;
+    }
+    let keys = entries(job);
+    let (_, line, steps) = keys.iter().find(|(key, _, _)| *key == "steps")?;
+    let steps = entries(steps);
+    let unread = (!value(line).is_empty()).then_some(*line).or_else(|| {
+        steps
+            .iter()
+            .flat_map(step_lines)
+            .find(|line| !step_line_read(line))
+    });
+    if let Some(line) = unread {
+        return Some(format!(
+            "can take a RunsOn runner, and the check cannot read its steps for a checkout: `{}`",
+            line.trim()
+        ));
+    }
+    let checkout = steps.iter().position(|step| {
+        step_value(step, "uses")
+            .is_some_and(|action| action.to_ascii_lowercase().starts_with("actions/checkout@"))
+    })?;
+    if !(workflow_defaults_kept && defaults_kept(&keys)) {
+        let breach = "can take a RunsOn runner, and `defaults` could run the step after its checkout in another directory or shell";
+        return Some(breach.to_string());
+    }
+    let checked = steps.get(checkout + 1).is_some_and(|step| {
+        let alone = step_lines(step).into_iter().all(|line| {
+            key_of(item(line)).is_some_and(|(key, _)| ["name", "id", "run", "shell"].contains(&key))
+        });
+        let shell = step_value(step, "shell");
+        alone
+            && step_value(step, "run") == Some(KEY_CHECK)
+            && shell.is_none_or(|shell| shell == "bash")
+    });
+    (!checked).then(|| {
+        format!("can take a RunsOn runner, and the step after its checkout is not `{KEY_CHECK}`")
+    })
+}
+
+/// The workflow's jobs that leave a runner of RunsOn's unchecked for an
+/// exchange's keys ([`key_check_breach`]), and jobs the reader cannot read.
+fn key_checks(text: &str) -> Vec<String> {
+    let (jobs, mut breaches) = jobs(text);
+    let workflow_defaults_kept = top_level(text).is_ok_and(|top| defaults_kept(&top));
+    breaches.extend(jobs.into_iter().filter_map(|(job, _, lines)| {
+        key_check_breach(&lines, workflow_defaults_kept)
+            .map(|breach| format!("job `{job}` {breach}"))
+    }));
+    breaches
+}
+
+#[test]
+fn every_job_that_checks_out_on_a_runs_on_runner_checks_it_for_exchange_keys_first() {
+    let breaches = breaches(key_checks);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
 /// The policy `docs/ci.md` prescribes, kept: the five rules find nothing.
@@ -2692,6 +2904,330 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         ),
     ] {
         assert_eq!(runner_sizes(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+}
+
+#[test]
+fn a_job_asks_of_runs_on_what_follows_its_runs_name_and_a_label_in_another_form_is_not_read() {
+    // what each job of a workflow asks, by its id
+    let asked = |workflow: &str| -> Vec<(String, Result<Vec<String>, String>)> {
+        let (jobs, unreadable) = jobs(workflow);
+        assert!(unreadable.is_empty(), "{unreadable:?}");
+        jobs.into_iter()
+            .map(|(job, _, lines)| (job.to_string(), runs_on_asks(&lines)))
+            .collect()
+    };
+    let asks = |asks: &[&str]| Ok(asks.iter().map(|ask| ask.to_string()).collect());
+    // the policy's own workflow: a job, a leg beside its `os` and a folded
+    // expression ask for the runner alone, and a job on GitHub's runners or
+    // one that calls a workflow asks nothing
+    let two_vcpus = ["runner=2cpu-linux-x64"];
+    assert_eq!(
+        asked(KEPT),
+        [
+            ("build".to_string(), asks(&two_vcpus)),
+            ("matrix".to_string(), asks(&two_vcpus)),
+            ("folded".to_string(), asks(&two_vcpus)),
+            ("checks".to_string(), asks(&[])),
+            ("scan".to_string(), asks(&[])),
+            ("reusable".to_string(), asks(&[])),
+        ]
+    );
+    let nightly = |strategy: &str, runs_on: &str| {
+        format!(
+            "name: nightly\n\non:\n  schedule:\n    - cron: \"43 4 * * *\"\n\npermissions:\n  contents: read\n\njobs:\n  nightly:\n    timeout-minutes: 30\n{strategy}    runs-on: {runs_on}\n    steps:\n      - run: cargo test\n"
+        )
+    };
+    let versions = "    strategy:\n      matrix:\n        version: [\"16\", \"17\"]\n";
+    let legs = "    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n        include:\n          - os: ubuntu-latest\n            runner: runs-on=${{ github.run_id }}-a/runner=2cpu-linux-x64/extras=real-fsync\n          - os: macos-latest\n            runner: runs-on=${{ github.run_id }}-b/runner=2cpu-linux-x64\n";
+    for (workflow, expected) in [
+        // what follows the run's name, whole, extras and all
+        (
+            nightly(
+                "",
+                "runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64/extras=real-fsync",
+            ),
+            asks(&["runner=2cpu-linux-x64/extras=real-fsync"]),
+        ),
+        // once, where each leg's label differs by its run's name alone
+        (
+            nightly(
+                versions,
+                "${{ format('runs-on={0}-nightly-{1}/runner=2cpu-linux-x64/extras=real-fsync', github.run_id, matrix.version) }}",
+            ),
+            asks(&["runner=2cpu-linux-x64/extras=real-fsync"]),
+        ),
+        // each, where two legs ask for different things
+        (
+            nightly(legs, "${{ matrix.runner || matrix.os }}"),
+            asks(&[
+                "runner=2cpu-linux-x64",
+                "runner=2cpu-linux-x64/extras=real-fsync",
+            ]),
+        ),
+        // GitHub's runner asks nothing of RunsOn
+        (nightly("", "ubuntu-latest"), asks(&[])),
+        // a label of RunsOn's in another form, whose parts the check would
+        // have to put together: after a comma, in a list, behind a bare
+        // `runs-on`, or with no name for its run
+        (
+            nightly("", "runs-on=${{ github.run_id }},runner=2cpu-linux-x64"),
+            Err("runs-on=0,runner=2cpu-linux-x64".to_string()),
+        ),
+        (
+            nightly("", "[runs-on, runner=2cpu-linux-x64]"),
+            Err("runs-on".to_string()),
+        ),
+        (
+            nightly("", "[extras=real-fsync, runner=2cpu-linux-x64]"),
+            Err("extras=real-fsync".to_string()),
+        ),
+        // and a part beside a label that the check reads, which would
+        // otherwise go unread: the runner alone, where the job asks for more
+        (
+            nightly(
+                "",
+                "[runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64, extras=real-fsync]",
+            ),
+            Err("extras=real-fsync".to_string()),
+        ),
+        (
+            nightly(
+                "",
+                "[volume=80gb, runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64]",
+            ),
+            Err("volume=80gb".to_string()),
+        ),
+        // a list that holds the label whole, alone or beside labels that
+        // are not RunsOn's, asks what the label asks
+        (
+            nightly(
+                "",
+                "[runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64/extras=real-fsync]",
+            ),
+            asks(&["runner=2cpu-linux-x64/extras=real-fsync"]),
+        ),
+        (
+            nightly(
+                "",
+                "[self-hosted, runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64]",
+            ),
+            asks(&["runner=2cpu-linux-x64"]),
+        ),
+        (nightly("", "[self-hosted, linux]"), asks(&[])),
+        (
+            nightly("", "runs-on/runner=2cpu-linux-x64"),
+            Err("runs-on/runner=2cpu-linux-x64".to_string()),
+        ),
+        (
+            nightly("", "runs-on=${{ github.run_id }}"),
+            Err("runs-on=0".to_string()),
+        ),
+        // a runner the check cannot read at all
+        (
+            nightly("", "${{ vars.LINUX_RUNNER }}"),
+            Err("vars.LINUX_RUNNER".to_string()),
+        ),
+    ] {
+        assert_eq!(
+            asked(&workflow),
+            [("nightly".to_string(), expected)],
+            "{workflow}"
+        );
+    }
+}
+
+#[test]
+fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is_the_key_check() {
+    // the policy's own workflow: its jobs on RunsOn check nothing out, and
+    // the one that does runs on GitHub's runners
+    assert_eq!(key_checks(KEPT), Vec::<String>::new());
+    let job = |runs_on: &str, steps: &str| {
+        format!(
+            "name: nightly\n\non:\n  schedule:\n    - cron: \"43 4 * * *\"\n\npermissions:\n  contents: read\n\njobs:\n  nightly:\n    timeout-minutes: 30\n    runs-on: {runs_on}\n    steps:\n{steps}"
+        )
+    };
+    let runs_on = "runs-on=${{ github.run_id }}-nightly/runner=2cpu-linux-x64";
+    let checkout = "      - uses: actions/checkout@v4\n";
+    let check = "      - name: no exchange keys\n        run: ./scripts/no-exchange-keys.sh\n";
+    let test = "      - run: cargo test\n";
+    let kept: [(&str, String); 7] = [
+        // the check right after the checkout, by name or not, in a shell
+        // of the step's own, and after a step that came before the checkout
+        (runs_on, format!("{checkout}{check}{test}")),
+        (
+            runs_on,
+            format!(
+                "{checkout}      - run: \"./scripts/no-exchange-keys.sh\"\n        shell: bash\n{test}"
+            ),
+        ),
+        (
+            runs_on,
+            format!(
+                "      - run: nproc\n      - name: checkout\n        uses: \"actions/checkout@v4\"\n{check}"
+            ),
+        ),
+        // a job that checks nothing out, which holds no script to run, and
+        // one whose step holds a block and keys below it
+        (runs_on, test.to_string()),
+        (
+            runs_on,
+            format!(
+                "      - run: |\n          mkdir -p report\n          echo uses: actions/checkout@v4\n        env:\n          LEG: nightly\n{test}"
+            ),
+        ),
+        // a job that takes no runner of RunsOn's, by one label or a list
+        ("ubuntu-latest", format!("{checkout}{test}")),
+        ("[self-hosted, linux]", format!("{checkout}{test}")),
+    ];
+    for (runs_on, steps) in kept {
+        let workflow = job(runs_on, &steps);
+        assert_eq!(key_checks(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+    let broken: [(&str, String); 11] = [
+        // no check, or a checkout that ends the job
+        (runs_on, format!("{checkout}{test}")),
+        (runs_on, checkout.to_string()),
+        // the check after another step of the repository's, or before the
+        // checkout that brings its script
+        (runs_on, format!("{checkout}{test}{check}")),
+        (runs_on, format!("{check}{checkout}{test}")),
+        // a check that may not run, or whose failure the job goes on from
+        (
+            runs_on,
+            format!("{checkout}{check}        if: runner.os == 'Linux'\n{test}"),
+        ),
+        (
+            runs_on,
+            format!("{checkout}{check}        continue-on-error: true\n{test}"),
+        ),
+        // a check that reads an environment or a directory of its own, or
+        // that a shell of the step's does not run
+        (
+            runs_on,
+            format!("{checkout}{check}        env:\n          QF_API_KEY: \"\"\n{test}"),
+        ),
+        (
+            runs_on,
+            format!("{checkout}{check}        working-directory: spikes\n{test}"),
+        ),
+        (
+            runs_on,
+            format!("{checkout}{check}        shell: echo {{0}}\n{test}"),
+        ),
+        // the script among other commands, which could hide its failure
+        (
+            runs_on,
+            format!("{checkout}      - run: ./scripts/no-exchange-keys.sh || true\n{test}"),
+        ),
+        // a runner the check cannot read could be RunsOn's
+        ("${{ vars.LINUX_RUNNER }}", format!("{checkout}{test}")),
+    ];
+    for (runs_on, steps) in broken {
+        let workflow = job(runs_on, &steps);
+        assert_eq!(
+            key_checks(&workflow),
+            [format!(
+                "job `nightly` can take a RunsOn runner, and the step after its checkout is not `{KEY_CHECK}`"
+            )],
+            "{workflow}"
+        );
+    }
+    // steps the check cannot read could hold a checkout: one written as a
+    // flow mapping, on one line or more, an alias, a merge, a key with an
+    // escape, an action that is not written out on its key's line, and
+    // steps that are no list below their key
+    let unread: [(String, &str); 8] = [
+        (
+            format!("      - uses: >-\n          actions/checkout@v4\n{test}"),
+            "- uses: >-",
+        ),
+        (
+            format!("      - name: checkout\n        uses: \"actions/ch\\u0065ckout@v4\"\n{test}"),
+            "uses: \"actions/ch\\u0065ckout@v4\"",
+        ),
+        (
+            format!("      - {{ uses: actions/checkout@v4 }}\n{test}"),
+            "- { uses: actions/checkout@v4 }",
+        ),
+        (
+            format!("      - {{\n          uses: actions/checkout@v4\n        }}\n{test}"),
+            "- {",
+        ),
+        (format!("      - *checkout\n{test}"), "- *checkout"),
+        (
+            format!("      - name: checkout\n        <<: *checkout\n{test}"),
+            "<<: *checkout",
+        ),
+        (
+            format!("      - \"\\u0075ses\": actions/checkout@v4\n{test}"),
+            "- \"\\u0075ses\": actions/checkout@v4",
+        ),
+        (
+            "[{uses: actions/checkout@v4}, {run: cargo test}]".to_string(),
+            "steps: [{uses: actions/checkout@v4}, {run: cargo test}]",
+        ),
+    ];
+    for (steps, line) in unread {
+        let workflow = if steps.starts_with('[') {
+            job(runs_on, "").replace("    steps:\n", &format!("    steps: {steps}\n"))
+        } else {
+            job(runs_on, &steps)
+        };
+        assert_eq!(
+            key_checks(&workflow),
+            [format!(
+                "job `nightly` can take a RunsOn runner, and the check cannot read its steps for a checkout: `{line}`"
+            )],
+            "{workflow}"
+        );
+        // on GitHub's runners the same steps are nobody's to check
+        let hosted = workflow.replace(runs_on, "ubuntu-latest");
+        assert_eq!(key_checks(&hosted), Vec::<String>::new(), "{hosted}");
+    }
+    // `defaults` that could run the check from another directory, or in a
+    // shell that does not run it, at the job or at the workflow: only
+    // `run: shell: bash` leaves the step as it is written
+    let steps = format!("{checkout}{check}{test}");
+    let at_job = |defaults: &str| {
+        job(
+            &format!("{runs_on}\n    defaults:\n      run:\n{defaults}"),
+            &steps,
+        )
+    };
+    let at_workflow = |defaults: &str| {
+        job(runs_on, &steps).replace(
+            "permissions:",
+            &format!("defaults:\n  run:\n{defaults}\npermissions:"),
+        )
+    };
+    for workflow in [
+        at_job("        shell: bash"),
+        at_job("        shell: \"bash\""),
+        at_workflow("    shell: bash\n"),
+    ] {
+        assert_eq!(key_checks(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+    for workflow in [
+        at_job("        working-directory: spikes"),
+        at_job("        shell: bash\n        working-directory: spikes"),
+        at_job("        shell: echo {0}"),
+        at_workflow("    working-directory: spikes\n"),
+        job(
+            &format!("{runs_on}\n    defaults: {{ run: {{ working-directory: spikes }} }}"),
+            &steps,
+        ),
+    ] {
+        assert_eq!(
+            key_checks(&workflow),
+            [
+                "job `nightly` can take a RunsOn runner, and `defaults` could run the step after its checkout in another directory or shell"
+            ],
+            "{workflow}"
+        );
+        // a job that checks nothing out has no check to run elsewhere
+        let bare = workflow.replace(&steps, test);
+        assert_eq!(key_checks(&bare), Vec::<String>::new(), "{bare}");
     }
 }
 

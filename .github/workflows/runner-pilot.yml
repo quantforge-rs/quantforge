@@ -95,6 +95,8 @@ jobs:
       # the steps of `checks (ubuntu-latest)` up to its fmt step, as ci.yml
       # has them
       - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       - name: file-size
         run: ./scripts/file-size-check.sh
       - uses: dtolnay/rust-toolchain@stable
