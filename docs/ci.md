@@ -268,8 +268,8 @@ else of the project's, and RunsOn's setup pages are off.
 
 RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
-read them, and what else draws on them, on 2026-12-20; the commands and
-what they returned are attached to the issue.
+read them, and what else draws on them, on 2026-12-20, and QUA-680 again on
+2026-12-22; the commands and what they returned are attached to each issue.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
@@ -285,6 +285,11 @@ what they returned are attached to the issue.
 - **No increase has been asked for.** Neither quota has a request in its
   history, and no request for any quota is open in the region. Asking for
   one is a change of its own, made only once the maintainer authorizes it.
+- **The reading of 2026-12-22 found the same,** as QUA-680 moved its
+  jobs: both quotas as in the table, no request in the history of either,
+  and no instance and no Spot request in the region but RunsOn's runners of
+  that pull request's own runs. By the Spot quota's usage metric those runs
+  held 10 vCPUs at most, and the On-Demand quota's recorded nothing.
 
 **Every job starts on two vCPUs.** A job that moves to RunsOn takes
 `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
@@ -335,12 +340,17 @@ run that passed would have ended more than a minute and a half later.
 instance for each job queued for it. So a push holds a runner more than
 the count above: five at once with the jobs moved so far, 10 vCPUs, the
 third leg's among them, waiting for its leg
-([Moving a job to RunsOn](#moving-a-job-to-runson) has the run that showed
-it). Once every Linux job has moved that is nine runners and 18 vCPUs for
-a push, and 36 for two: four more than the On-Demand quota holds. So the
-budget above, of two pushes within that quota, does not hold with the cap
-as it is: two pushes then fit only while Spot, whose quota holds as many
-again, has room for two of their runners.
+([Moving a job to RunsOn](#moving-a-job-to-runson) has the runs that
+showed it). A runner that no job has taken ends itself after ten minutes,
+and RunsOn launches the next for that job some five minutes later. So
+where the first two legs take longer than ten minutes, as in three of the
+first four runs, the third starts a quarter of an hour into its run, some
+five minutes after a leg before it has ended. Once every Linux job has
+moved that is nine runners and 18 vCPUs for a push, and 36 for two: four
+more than the On-Demand quota holds. So the budget above, of two pushes
+within that quota, does not hold with the cap as it is: two pushes then
+fit only while Spot, whose quota holds as many again, has room for two of
+their runners.
 
 **Two pushes leave no room beside them.** `analyze` and `scan` also run
 after a merge to `main` and on their schedules, `testnet` on its schedule,
@@ -649,7 +659,8 @@ bare `runs-on`. A part beside a label it can read fails it too, such as an
 would otherwise leave out.
 
 **What the move found** on 2026-12-21 and 2026-12-22, for QUA-680, in the
-first two runs of the moved jobs and one job of the second run again:
+first four runs of the moved jobs. The times are those of the first two,
+and of one job of the second run again:
 
 - **Each job ran on an EC2 Spot instance of its own,** an `m8i.large`, an
   `m8id.large` or an `r8in.large`, in each of eu-central-1's three zones,
@@ -693,15 +704,25 @@ first two runs of the moved jobs and one job of the second run again:
   left it.
   On the other types a job builds on its root volume, which is where
   `checks` ran out of room.
-- **RunsOn started the third `postgres` leg's runner as the run began,** in
-  the second run: it launched the instance two seconds after the run
-  started, and the runner waited ten minutes for its leg, which GitHub held
-  back behind `max-parallel: 2`, so RunsOn counted 20 minutes for a job of
-  9.6. In the first run, whose first two legs took 11 and 13 minutes, the
-  leg started four and a half minutes after the first of them had ended, on
-  a runner that RunsOn scheduled only then. Its log does not say whether an
-  earlier one had waited and given up. [Capacity](#capacity) counts that
-  runner.
+- **RunsOn started the third `postgres` leg's runner as the run began,**
+  while GitHub held the leg back behind `max-parallel: 2`. AWS lists five
+  instances launched within two seconds of each other for the third run
+  and for the fourth, and the Spot quota's usage metric read 10 vCPUs in
+  the first. A runner that no job has taken ends itself after ten minutes,
+  and RunsOn launched another for the leg 15 to 16 minutes after the
+  first. In the second run the leg came just in time, to a runner that had
+  waited ten minutes, so RunsOn counted 20 minutes for a job of 9.6. In
+  the other three, whose first two legs took 10 to 13 minutes, the first
+  runner went unused, and the leg started four and a half to five minutes
+  after the first of them had ended, on the second.
+  [Capacity](#capacity) counts that runner.
+- **`storage` takes a runner of its own for a few seconds' work.** It
+  waited 19 to 21 seconds for an instance and ran for 6 or 7. A cancelled
+  run still runs it, as `if: always()` has it: the push that superseded
+  the third run launched an instance for it, and the next run's jobs began
+  once it had ended, 48 seconds after the push. Were RunsOn unable to
+  launch that runner, the check would read queued, though the legs' result
+  is known by then.
 - **No runner held an exchange's keys:** the step said so each time it
   ran, on RunsOn's runners and on GitHub's.
 - **RunsOn estimates 9 to 11 cents for a push's six jobs,** about half of
