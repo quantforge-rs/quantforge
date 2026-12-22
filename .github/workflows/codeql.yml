@@ -24,8 +24,12 @@ jobs:
   # branch protection requires this check by name (docs/ci.md): it is named
   # after the job, whichever runner the job runs on
   analyze:
-    runs-on: ubuntu-latest
-    # at most 10 minutes in the 30 days to 2026-12-20 (docs/ci.md, "Capacity")
+    # on a runs-on runner, and a fork's pull request on github's (docs/ci.md,
+    # "Runners and untrusted code"). a push to main and the schedule run no
+    # fork's code, and take the runs-on runner
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-analyze/runner=2cpu-linux-x64', github.run_id) }}
+    # at most 10 minutes in the 30 days to 2026-12-20, on github's four vcpus
+    # (docs/ci.md, "Capacity")
     timeout-minutes: 30
     permissions:
       # upload code scanning results
@@ -37,6 +41,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
+      # a runner that brought any fails here, before the analysis starts
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       - uses: github/codeql-action/init@v4
         with:
           languages: rust

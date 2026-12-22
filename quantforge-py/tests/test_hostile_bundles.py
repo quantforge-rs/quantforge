@@ -859,9 +859,20 @@ def test_ci_says_that_the_sandbox_has_to_hold_wherever_it_tests_on_linux(reposit
         assert said in env_of(workflow, job, step), (job, step)
     # And nowhere else: a setting moved to another step is one of these lost.
     assert workflow.count(SANDBOX_REQUIRED) == len(steps)
+    # The release check of `publish` runs the tests `checks` runs, on Linux
+    # alone, and says so in the same way.
+    release = (repository / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    assert always in env_of(release, "publish", "release check")
+    assert release.count(SANDBOX_REQUIRED) == 1
     # Every job that runs tests is in the page's table, and no other.
     listed = [job for job, _ in page("docs/ci.md").rows("sandbox required")]
-    assert listed == ["`checks`", "`postgres 16`, `postgres 17`, `postgres 18`", "`python`", "`wheel`"]
+    assert listed == [
+        "`checks`",
+        "`postgres 16`, `postgres 17`, `postgres 18`",
+        "`python`",
+        "`wheel`",
+        "`publish`",
+    ]
 
 
 def test_the_page_lists_the_suite_and_what_holds_each_bundle(page, quoted):

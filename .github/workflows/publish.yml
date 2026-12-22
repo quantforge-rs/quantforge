@@ -1,7 +1,15 @@
 name: publish
 
+# only a maintainer's dispatch runs it (RELEASE.md), and a dry run unless the
+# dispatch says otherwise: the release check, which ends in `cargo publish
+# --dry-run`, and no step that is handed the registry token
 on:
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Stop after the release check and its cargo publish --dry-run, and publish nothing
+        type: boolean
+        default: true
 
 # the registry token is all that publishing needs: the workflow's own token
 # only reads (docs/ci.md, "Runners and untrusted code")
@@ -10,19 +18,43 @@ permissions:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    # on a runs-on runner as checks (ubuntu-latest) has it: the release check
+    # runs its tests, which hold a store to its durability, and builds those
+    # of both feature sets (docs/ci.md, "Moving a job to RunsOn"). a dispatch
+    # runs no fork's code
+    runs-on: runs-on=${{ github.run_id }}-publish/runner=2cpu-linux-x64/extras=real-fsync/volume=80gb
+    # every run waits here for the environment's reviewers, a dry run too
+    # (docs/ci.md, "Runners and untrusted code")
     environment: crates-io
     # release-check.sh runs what checks (ubuntu-latest) and package run, at
-    # most 10 and 4 minutes in the 30 days to 2026-12-20; the rest is room
-    # for a cold cache (docs/ci.md, "Capacity")
+    # most 10 and 4 minutes in the 30 days to 2026-12-20 on github's four
+    # vcpus, and 11.2 and 3.8 with no cache entry on runs-on's two; the rest
+    # is room for a cold cache (docs/ci.md, "Capacity")
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
+      # a runner that brought any fails here, before the release check
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the oldest rust the crate declares, for the release check's msrv
+      # lines, as in ci.yml's package job
+      - uses: dtolnay/rust-toolchain@1.89
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # an entry names the kind of runner that built it (docs/ci.md, "Moving
+      # a job to RunsOn")
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
       - name: release check
         run: ./scripts/release-check.sh
+        env:
+          # the job workers' sandbox has to hold, as in checks on linux
+          QUANTFORGE_TEST_SANDBOX_REQUIRED: "1"
       - name: publish
+        if: ${{ !inputs.dry-run }}
         run: cargo publish --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

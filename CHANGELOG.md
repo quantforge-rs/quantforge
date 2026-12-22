@@ -494,6 +494,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- a dispatch of the `publish` workflow is a dry run unless it sets `dry-run` to `false`: it runs the release check, which ends in `cargo publish --dry-run`, and skips the step that is handed the registry token; every run waits for the reviewers of the `crates-io` environment, so create that environment, with a required reviewer, before the first dispatch (`RELEASE.md`)
 - `trade run` and `trade close` fail on an order the exchange refused with `the exchange refused order <client order id>, which placed nothing: <kind> (code <code>): <reason>`, the exchange's reason word for word, where they failed with the exchange's error alone
 - `monitor place-order`, `monitor cancel-order`, `monitor close-position` and `monitor order-history` refuse, before any request, a store that cannot keep its commits, as `trade close` and `monitor replace-order` do, since each records orders in the order journal: run them on a store whose `store status` prints `durability: met`
 - a dry run's order that the market's step leaves nothing of is recorded `EXPIRED`, as a market order that fills nothing is, where it was recorded `FILLED` with nothing executed
@@ -638,6 +639,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- the `publish` workflow installs Rust 1.89, which its release check's MSRV lines build with, where the check would have failed before reaching `cargo publish`
 - a Binance cancel's answer, as `monitor cancel-order` prints it and `TradingConnector::cancel_order` returns it, carries the cancelled order's own client order ID, where it carried the one Binance gives the cancel request
 
 - an error of a request to Binance that failed before it was answered no longer holds the request's URL, whose query carried its signature, and an answer that echoes the signature or the API key has them replaced by `[signature]` and `[api key]` before its text reaches an error, a run's recorded `last_error` among them; a request is logged by its method and path alone

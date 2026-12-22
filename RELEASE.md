@@ -27,6 +27,23 @@ Either authenticate locally with `cargo login`, or set `CARGO_REGISTRY_TOKEN`.
 cargo publish --locked
 ```
 
+Or from CI: `publish.yml` runs `./scripts/release-check.sh`, which ends in
+`cargo publish --dry-run`, then `cargo publish --locked` with the
+`CARGO_REGISTRY_TOKEN` secret, on a maintainer's dispatch alone. A dispatch
+is a dry run unless it sets `dry-run` to `false`: it then publishes nothing,
+and no step is handed the token. Every run waits for the reviewers of the
+`crates-io` environment, so create that environment, with a required
+reviewer, before the first dispatch, and keep the token among its secrets,
+where only a run they approved can read it
+([docs/ci.md](docs/ci.md#runners-and-untrusted-code)).
+
+```bash
+# the release check and its dry run: nothing is published
+gh workflow run publish.yml
+# the release check, then the crate published
+gh workflow run publish.yml -f dry-run=false
+```
+
 This publishes the `quantforge` crate alone. `quantforge-py`, the Python
 package's crate, is a workspace member that cargo refuses to publish; its
 wheels go to PyPI, which this guide does not cover yet
