@@ -1350,6 +1350,23 @@ fn step_value<'a>(step: &Entry<'a>, key: &str) -> Option<&'a str> {
         .map(|line| unquote(value(line)))
 }
 
+/// Whether a block's `defaults`, a job's or a workflow's, leave a step's
+/// `run` as the step writes it: there are none, or `run: shell: bash` alone.
+/// A `working-directory` there would run [`KEY_CHECK`] from another
+/// directory, and another shell might not run it at all.
+fn defaults_kept(block: &[Entry<'_>]) -> bool {
+    let Some((_, line, below)) = block.iter().find(|(key, _, _)| *key == "defaults") else {
+        return true;
+    };
+    let pair = |line: &str, key: &str, value: &str| {
+        key_of(line.trim()).is_some_and(|(name, held)| name == key && unquote(held) == value)
+    };
+    let [run, shell] = below.as_slice() else {
+        return false;
+    };
+    value(line).is_empty() && pair(run, "run", "") && pair(shell, "shell", "bash")
+}
+
 /// How a job leaves a runner of RunsOn's unchecked for an exchange's keys, if
 /// it does: its `runs-on` can give a label of RunsOn's, or one the check
 /// cannot read ([`runs_on_asks`]), it checks the repository out, and the step
@@ -1360,8 +1377,10 @@ fn step_value<'a>(step: &Entry<'a>, key: &str) -> Option<&'a str> {
 /// passed on what the job was given. A job that checks nothing out runs none of
 /// the repository's files, the script among them. A step's line the check
 /// cannot read ([`step_line_read`]), or steps that are not a list below
-/// `steps`, could hold a checkout, so they are a breach too.
-fn key_check_breach(job: &[&str]) -> Option<String> {
+/// `steps`, could hold a checkout, so they are a breach too, and so are
+/// `defaults`, the job's or the workflow's (`workflow_defaults_kept`), that
+/// could run the step otherwise than it says ([`defaults_kept`]).
+fn key_check_breach(job: &[&str], workflow_defaults_kept: bool) -> Option<String> {
     if runs_on_asks(job).is_ok_and(|asks| asks.is_empty()) {
         return None;
     }
@@ -1384,6 +1403,10 @@ fn key_check_breach(job: &[&str]) -> Option<String> {
         step_value(step, "uses")
             .is_some_and(|action| action.to_ascii_lowercase().starts_with("actions/checkout@"))
     })?;
+    if !(workflow_defaults_kept && defaults_kept(&keys)) {
+        let breach = "can take a RunsOn runner, and `defaults` could run the step after its checkout in another directory or shell";
+        return Some(breach.to_string());
+    }
     let checked = steps.get(checkout + 1).is_some_and(|step| {
         let alone = step_lines(step).into_iter().all(|line| {
             key_of(item(line)).is_some_and(|(key, _)| ["name", "id", "run", "shell"].contains(&key))
@@ -1402,8 +1425,10 @@ fn key_check_breach(job: &[&str]) -> Option<String> {
 /// exchange's keys ([`key_check_breach`]), and jobs the reader cannot read.
 fn key_checks(text: &str) -> Vec<String> {
     let (jobs, mut breaches) = jobs(text);
+    let workflow_defaults_kept = top_level(text).is_ok_and(|top| defaults_kept(&top));
     breaches.extend(jobs.into_iter().filter_map(|(job, _, lines)| {
-        key_check_breach(&lines).map(|breach| format!("job `{job}` {breach}"))
+        key_check_breach(&lines, workflow_defaults_kept)
+            .map(|breach| format!("job `{job}` {breach}"))
     }));
     breaches
 }
@@ -3159,6 +3184,50 @@ fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is
         // on GitHub's runners the same steps are nobody's to check
         let hosted = workflow.replace(runs_on, "ubuntu-latest");
         assert_eq!(key_checks(&hosted), Vec::<String>::new(), "{hosted}");
+    }
+    // `defaults` that could run the check from another directory, or in a
+    // shell that does not run it, at the job or at the workflow: only
+    // `run: shell: bash` leaves the step as it is written
+    let steps = format!("{checkout}{check}{test}");
+    let at_job = |defaults: &str| {
+        job(
+            &format!("{runs_on}\n    defaults:\n      run:\n{defaults}"),
+            &steps,
+        )
+    };
+    let at_workflow = |defaults: &str| {
+        job(runs_on, &steps).replace(
+            "permissions:",
+            &format!("defaults:\n  run:\n{defaults}\npermissions:"),
+        )
+    };
+    for workflow in [
+        at_job("        shell: bash"),
+        at_job("        shell: \"bash\""),
+        at_workflow("    shell: bash\n"),
+    ] {
+        assert_eq!(key_checks(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+    for workflow in [
+        at_job("        working-directory: spikes"),
+        at_job("        shell: bash\n        working-directory: spikes"),
+        at_job("        shell: echo {0}"),
+        at_workflow("    working-directory: spikes\n"),
+        job(
+            &format!("{runs_on}\n    defaults: {{ run: {{ working-directory: spikes }} }}"),
+            &steps,
+        ),
+    ] {
+        assert_eq!(
+            key_checks(&workflow),
+            [
+                "job `nightly` can take a RunsOn runner, and `defaults` could run the step after its checkout in another directory or shell"
+            ],
+            "{workflow}"
+        );
+        // a job that checks nothing out has no check to run elsewhere
+        let bare = workflow.replace(&steps, test);
+        assert_eq!(key_checks(&bare), Vec::<String>::new(), "{bare}");
     }
 }
 

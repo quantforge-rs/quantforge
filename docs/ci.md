@@ -856,7 +856,9 @@ runner's own shell or `bash`: a step that an `if` could skip, that
 directory of its own, is not that. It fails closed, as the runner rules do:
 steps it cannot read for a checkout, such as one written as a flow mapping
 (`- { uses: actions/checkout@v4 }`) or taken from an alias, fail the job
-too. The step reads what its job was given, and is no boundary of its own.
+too, and so do `defaults`, the job's or the workflow's, that set more than
+`run: shell: bash`, such as a `working-directory` that the script would run
+from. The step reads what its job was given, and is no boundary of its own.
 What keeps keys from a runner is that no workflow on a pull request names a
 secret, and that the runner's role reads none of the stack's secrets or
 parameters ([Runners and untrusted code](#runners-and-untrusted-code)).
