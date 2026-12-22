@@ -37,7 +37,7 @@ jobs:
     # on a runs-on runner, and a fork's pull request on github's (docs/ci.md,
     # "Runners and untrusted code"). a push to main, the schedule and a
     # dispatch run no fork's code, and take the runs-on runner
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-scan/runner=2cpu-linux-x64', github.run_id) }}
+    runs-on: ubuntu-latest
     # at most 3 minutes in the 30 days to 2026-12-20 (docs/ci.md, "Capacity")
     timeout-minutes: 15
     permissions:

@@ -749,15 +749,6 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 <!-- begin: runs-on -->
 | Workflow | Job | On RunsOn | What its label asks for |
 | --- | --- | --- | --- |
-| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
-| `ci.yml` | `package` | The job | `runner=2cpu-linux-x64` |
-| `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
-| `ci.yml` | `storage` | The job | `runner=2cpu-linux-x64` |
-| `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/volume=80gb` |
-| `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/volume=80gb` |
-| `ci.yml` | `wheels` | The job | `runner=2cpu-linux-x64` |
-| `codeql.yml` | `analyze` | The job | `runner=2cpu-linux-x64` |
-| `gitleaks.yml` | `scan` | The job | `runner=2cpu-linux-x64` |
 | `conformance.yml` | `testnet` | Each leg | `runner=2cpu-linux-x64/spot=false` |
 | `publish.yml` | `publish` | The job | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
 | `runner-pilot.yml` | `fmt` | The `pilot` leg | `runner=2cpu-linux-x64` |
@@ -1006,6 +997,17 @@ word, and reads what follows it as it reads any other.
 | `ci.yml` | `wheel` | `wheel (macos-latest)` | `macos-latest` | QUA-703 |
 | `ci.yml` | `wheel` | `wheel (windows-latest)` | `windows-latest` | QUA-702 |
 | `runner-pilot.yml` | `fmt` | `fmt (baseline)` | `ubuntu-latest` | QUA-685: the pilot's baseline, on a maintainer's dispatch alone ([The runner pilot](#the-runner-pilot)) |
+| `ci.yml` | `checks` | `checks (ubuntu-latest)` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `package` | `package` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `postgres` | `postgres 16` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `postgres` | `postgres 17` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `postgres` | `postgres 18` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `storage` | `storage` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `python` | `python` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `wheel` | `wheel (ubuntu-latest)` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `ci.yml` | `wheels` | `wheels` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `codeql.yml` | `analyze` | `analyze` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
+| `gitleaks.yml` | `scan` | `scan` | `ubuntu-latest` | QUA-684's drill of a rollback, closed unmerged |
 <!-- end: off-runs-on -->
 
 **A runner the test does not know waits for a review.** A label that is
