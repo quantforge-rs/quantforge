@@ -228,11 +228,16 @@ jobs:
   # on each python named, the sqlite-only wheel and the in-place install.
   # scripts/python-package-check.sh is the whole of it, here and locally
   python:
-    runs-on: ubuntu-latest
-    # seven runs of the package's suite take 23 to 29 minutes on a warm
-    # cache; one with no cache, as after a lock or toolchain change, takes
-    # about 32
-    timeout-minutes: 45
+    # on a runs-on runner whose root volume has room for the binary, the
+    # extension's builds and the virtualenvs, as checks has for its tests,
+    # and a fork's pull request on github's (docs/ci.md, "Moving a job to
+    # RunsOn")
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-python/runner=2cpu-linux-x64/volume=80gb', github.run_id) }}
+    # seven runs of the package's suite took 23 to 34 minutes on github's
+    # four vcpus in the 30 days to 2026-12-20, on a warm cache or none; on
+    # runs-on's two a job has taken up to 1.8 times as long (docs/ci.md,
+    # "Capacity")
+    timeout-minutes: 90
     services:
       # the candle reader's tests write a store here with the command line,
       # beside the sqlite one, and read both from python; the parity contract
@@ -255,6 +260,9 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in checks
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       # the oldest python the package supports and the newest released: one
       # wheel has to load on both. raise the newest as a new one is released
       - uses: actions/setup-python@v7
@@ -267,7 +275,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # an entry names the kind of runner that built it, as in checks
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
       - name: check
         run: ./scripts/python-package-check.sh python3.11 python3.15
         env:
@@ -296,11 +307,17 @@ jobs:
         # image is empty, which starts none. the oldest major adr 0001
         # supports, where the python job has the newest: between them the
         # package's suite runs on both majors the parity matrix takes its
-        # evidence on (docs/ci.md)
+        # evidence on (docs/ci.md). the linux leg runs on a runs-on runner,
+        # named beside its os (docs/ci.md, "Moving a job to RunsOn"), whose
+        # root volume has room for the wheel's build and the binary's beside
+        # it; macos and windows stay on github's runners
         include:
           - os: ubuntu-latest
             postgres: postgres:16
-    runs-on: ${{ matrix.os }}
+            runner: runs-on=${{ github.run_id }}-wheel/runner=2cpu-linux-x64/volume=80gb
+    # a fork's pull request runs every leg on github's runners (docs/ci.md,
+    # "Runners and untrusted code")
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
     timeout-minutes: 60
     # git bash on windows: one script on every leg
     defaults:
@@ -324,6 +341,9 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in checks
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       # the oldest python the package supports and the newest released, as
       # in the python job, each named to the check by its path: windows has
       # no python3.11 to name
@@ -336,7 +356,10 @@ jobs:
         with:
           python-version: "3.15"
       - uses: dtolnay/rust-toolchain@stable
+      # an entry names the kind of runner that built it, as in checks
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
       # on linux the build runs in a container, as root, and the action gives
       # the runner back only the directory it builds in and dist: a target
       # the container made would stay root's, and the command line's build
@@ -384,7 +407,9 @@ jobs:
   wheels:
     needs: wheel
     if: always()
-    runs-on: ubuntu-latest
+    # on a runs-on runner, once the wheel legs have ended, as storage, and a
+    # fork's pull request on github's
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-wheels/runner=2cpu-linux-x64', github.run_id) }}
     timeout-minutes: 5
     steps:
       - name: every wheel leg passed

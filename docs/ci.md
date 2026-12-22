@@ -16,6 +16,7 @@ tries a RunsOn runner with the runner pilot
 - [Capacity](#capacity)
 - [The runner pilot](#the-runner-pilot)
 - [Moving a job to RunsOn](#moving-a-job-to-runson)
+- [Windows and macOS](#windows-and-macos)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
@@ -44,15 +45,17 @@ legs, which compare the server's catalog to the DDL in
 
 A fork's pull request runs every check on GitHub's standard runners. A
 pull request from a branch of this repository runs `checks (ubuntu-latest)`,
-`package`, the `postgres` legs and `storage` on RunsOn's runners in AWS,
-and the others on GitHub's
-([Moving a job to RunsOn](#moving-a-job-to-runson)). A copy of the
-repository has no RunsOn runner: there, a pull request between two of its
-own branches leaves those jobs waiting for one, until its `ci.yml` takes
-them back to `ubuntu-latest`, as a rollback does. No check's name depends
-on its runner: the `checks` legs are named after their platform
-(`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job in
-`.github/workflows/codeql.yml`, after the job.
+`package`, the `postgres` legs, `storage`, `python`,
+`wheel (ubuntu-latest)` and `wheels` on RunsOn's runners in AWS, and the
+others on GitHub's ([Moving a job to RunsOn](#moving-a-job-to-runson)):
+the macOS and Windows legs of `checks` and `wheel`
+([Windows and macOS](#windows-and-macos)), `analyze` and `scan`. A copy of
+the repository has no RunsOn runner: there, a pull request between two of
+its own branches leaves those jobs waiting for one, until its `ci.yml`
+takes them back to `ubuntu-latest`, as a rollback does. No check's name
+depends on its runner: the `checks` and `wheel` legs are named after their
+platform (`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job
+in `.github/workflows/codeql.yml`, after the job.
 
 ## Required checks
 
@@ -139,9 +142,9 @@ Branch protection names the three legs beside it, so a platform dropped
 from the matrix is taken out of branch protection in the same change.
 
 A renamed job is waited for the same way: every merge waits until its new
-name replaces the old one in branch protection. That is why a `checks`
-leg that is to run elsewhere is given a runner beside its `os` in the
-matrix, for `runs-on` to read, never another `os`, which its check is
+name replaces the old one in branch protection. That is why a `checks` or
+`wheel` leg that is to run elsewhere is given a runner beside its `os` in
+the matrix, for `runs-on` to read, never another `os`, which its check is
 named after ([Moving a job to RunsOn](#moving-a-job-to-runson)).
 
 ## Runners and untrusted code
@@ -149,10 +152,13 @@ named after ([Moving a job to RunsOn](#moving-a-job-to-runson)).
 The Linux jobs are moving to [RunsOn](https://runs-on.com), under its free
 license for open-source projects: it runs each job on an EC2 instance of
 its own in QuantForge's AWS account, and terminates the instance when the
-job ends. `checks (ubuntu-latest)`, `package`, the `postgres` legs and
-`storage` have moved, and the runner pilot's `fmt (pilot)` leg runs there
-too ([Moving a job to RunsOn](#moving-a-job-to-runson)). Every other job
-runs on GitHub's runners today, and the macOS jobs stay there. A fork's
+job ends. `checks (ubuntu-latest)`, `package`, the `postgres` legs,
+`storage`, `python`, `wheel (ubuntu-latest)` and `wheels` have moved, and
+the runner pilot's `fmt (pilot)` leg runs there too
+([Moving a job to RunsOn](#moving-a-job-to-runson)). Every other job runs
+on GitHub's runners today: the Windows legs until a later change moves
+them, and the macOS legs for as long as RunsOn has no macOS runner
+([Windows and macOS](#windows-and-macos)). A fork's
 pull request brings code that no maintainer has reviewed, so it never runs
 in that account. Every workflow keeps these rules, and `tests/workflows.rs`
 checks the first three:
@@ -268,8 +274,9 @@ else of the project's, and RunsOn's setup pages are off.
 
 RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
-read them, and what else draws on them, on 2026-12-20, and QUA-680 again on
-2026-12-22; the commands and what they returned are attached to each issue.
+read them, and what else draws on them, on 2026-12-20, and QUA-680 and
+QUA-681 again on 2026-12-22; the commands and what they returned are
+attached to each issue.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
@@ -290,6 +297,10 @@ read them, and what else draws on them, on 2026-12-20, and QUA-680 again on
   and no instance and no Spot request in the region but RunsOn's runners of
   that pull request's own runs. By the Spot quota's usage metric those runs
   held 10 vCPUs at most, and the On-Demand quota's recorded nothing.
+- **And so did the reading at 01:50 UTC that day,** before QUA-681 moved
+  `python`, the Linux leg of `wheel` and `wheels`: both quotas as in the
+  table, no request in the history of either, and no instance and no Spot
+  request in the region.
 
 **Every job starts on two vCPUs.** A job that moves to RunsOn takes
 `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
@@ -327,8 +338,8 @@ On-Demand quota, which RunsOn falls back to when Spot has no room. Spot's
 quota holds as many again, so with Spot 32 runners run at once. In the 30
 days to 2026-12-20, nine Linux jobs at once was the most, all of one push,
 and no two pull requests' Linux jobs ran at the same time. Of the eight,
-four have moved: the Linux leg of `checks`, `package` and two `postgres`
-legs.
+six have moved: the Linux legs of `checks` and `wheel`, `package`, two
+`postgres` legs and `python`. `analyze` and `scan` have not.
 
 **`postgres` runs two legs at a time** (`max-parallel: 2`), which makes
 that eight, not nine. While `python` takes longer than two legs in a row,
@@ -338,8 +349,9 @@ run that passed would have ended more than a minute and a half later.
 **The cap holds back the leg, not its runner.** GitHub lists the third
 `postgres` leg as queued from the start of its run, and RunsOn starts an
 instance for each job queued for it. So a push holds a runner more than
-the count above: five at once with the jobs moved so far, 10 vCPUs, the
-third leg's among them, waiting for its leg
+the count above: seven at once with the jobs moved so far, 14 vCPUs, the
+third leg's among them, waiting for its leg, and two pushes 28, within the
+On-Demand quota
 ([Moving a job to RunsOn](#moving-a-job-to-runson) has the runs that
 showed it). A runner that no job has taken ends itself after ten minutes,
 and RunsOn launches the next for that job some five minutes later. So
@@ -368,7 +380,7 @@ runner to end, and so does a pull request's job that asks after it, as
 | `ci.yml` | `package` | 1 | none | 4 min | 30 |
 | `ci.yml` | `postgres` | 2 of the 3 legs, and on RunsOn the third's runner, waiting for its leg | 2 | 9 min | 30 |
 | `ci.yml` | `storage` | 1, once the `postgres` legs have ended | none | under a minute | 5 |
-| `ci.yml` | `python` | 1 | none | 34 min | 45 |
+| `ci.yml` | `python` | 1 | none | 34 min | 90 |
 | `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min on Linux, 18 on macOS, 21 on Windows | 60 |
 | `ci.yml` | `wheels` | 1, once the `wheel` legs have ended | none | under a minute | 5 |
 | `codeql.yml` | `analyze` | 1 | none | 10 min | 30 |
@@ -411,8 +423,11 @@ them.
   for 11.4 hours before it ended as cancelled. Where a job had no timeout,
   the one it now states is at least twice its longest run, which leaves
   room for a cold cache and for a runner with half the vCPUs of GitHub's;
-  `postgres`, `python`, `wheel` and `conformance` keep the timeouts they
-  had. `tests/workflows.rs` fails a job that states no timeout, or one of
+  `postgres`, `wheel` and `conformance` keep the timeouts they had.
+  `python`'s went from 45 minutes to 90 as it moved to RunsOn's two vCPUs,
+  on which a job has taken up to 1.8 times as long as on GitHub's four, so
+  that its longest run there, 34 minutes, could pass 45.
+  `tests/workflows.rs` fails a job that states no timeout, or one of
   more than 120 minutes. A job that calls another workflow fails if it
   states one, since GitHub takes none there: the called workflow's jobs
   state theirs.
@@ -580,8 +595,9 @@ would block every merge.
   and its `include` entry gets a `runner` beside it, such as
   `runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64`, which
   `runs-on` reads behind the same condition, as `matrix.runner ||
-  matrix.os`. The Linux leg of `checks` is written so, and the pilot's
-  legs.
+  matrix.os`. The Linux legs of `checks` and `wheel` are written so, and
+  the pilot's legs. A leg with no `runner`, such as the macOS and Windows
+  legs of both, runs on its `os`, GitHub's runner.
 - **A leg named after another value,** as each `postgres` leg is after its
   `version`, keeps that value, and its job's `runs-on` takes the form of a
   job named after itself, with the leg's value after the job's id:
@@ -591,8 +607,12 @@ would block every merge.
   leg do. Without it, a RunsOn runner makes `fsync` return at once, as
   [the pilot](#the-runner-pilot) found, and no commit there waits for the
   disk: the durability tests, and the waits they bound, would pass on a
-  disk that kept nothing. `package` and `storage` open no store, and take
-  the runner as RunsOn gives it.
+  disk that kept nothing. `package`, `storage` and `wheels` open no store,
+  and take the runner as RunsOn gives it. So do `python` and the Linux leg
+  of `wheel`: their tests open stores, but none holds one to its
+  durability. A server they kill is a process that ends, whose writes the
+  system keeps whether or not they reached the disk, and no test of the
+  package's suite waits on a commit's `fsync`.
 - **A leg that builds the test suite asks for a root volume of 80 GB**
   (`volume=80gb`), as the Linux leg of `checks` and each `postgres` leg do.
   RunsOn's image fills 16.3 GiB of the 28 GiB that a runner's root volume
@@ -604,7 +624,11 @@ would block every merge.
   servers, passed with the volume 95% full, as RunsOn's report of each job
   says. `package` filled 69% of it, and takes the volume as it comes. On
   the larger volume, which leaves a job 60 GiB, `checks` filled 12 GiB of
-  its own and a `postgres` leg 10.5.
+  its own and a `postgres` leg 10.5. `python` and the Linux leg of `wheel`
+  ask for it too: `python` builds the binary, the extension three times and
+  the virtualenvs of seven runs of the package's suite, and the `wheel` leg
+  builds the extension for release in maturin's container, whose image it
+  pulls, beside the binary's build on the runner.
 - **It boots RunsOn's own image,** Ubuntu 24.04 (`ubuntu24-full-x64`), the
   one `2cpu-linux-x64` takes where its label names no `image`, as the
   pilot's did. `ubuntu-latest`, which a fork's pull request and every job
@@ -645,6 +669,9 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `ci.yml` | `package` | The job | `runner=2cpu-linux-x64` |
 | `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
 | `ci.yml` | `storage` | The job | `runner=2cpu-linux-x64` |
+| `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/volume=80gb` |
+| `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/volume=80gb` |
+| `ci.yml` | `wheels` | The job | `runner=2cpu-linux-x64` |
 | `runner-pilot.yml` | `fmt` | The `pilot` leg | `runner=2cpu-linux-x64` |
 <!-- end: runs-on -->
 
@@ -730,6 +757,59 @@ and of one job of the second run again:
   volume in an 11.9-minute `checks`, and 1.9 and 1.9 in the `postgres` leg
   whose runner waited.
 
+**What the second move found** on 2026-12-22, for QUA-681, in the first
+run of `python`, the Linux leg of `wheel` and `wheels` on RunsOn, beside
+the last run on GitHub's runners of the same sources, that of #120's last
+commit:
+
+- **Each job ran on an EC2 Spot instance of its own,** `python` on an
+  `r8in.large` and the two others on an `m8i.large`, on RunsOn's Ubuntu
+  24.04 image, and waited 20 to 46 seconds for it. `actions/setup-python`
+  installed Python 3.11.18 and 3.15.3, which the image does not hold.
+- **It ran the tests that GitHub's runner ran, with the same results.**
+  Each of `python`'s seven runs of the package's suite passed and skipped
+  as many tests as there, and so did the `wheel` leg's two: 2,085 passed
+  and 5 skipped on Python 3.11, 2,086 and 4 on 3.15. The tests of the
+  workers' sandbox are among them, required there, so the sandbox holds
+  the package's hostile bundles on that image too.
+- **It took a little longer, with no cache entry,** on two vCPUs where
+  GitHub's runner has four: `python` 27.9 minutes, against 22.7 for that
+  run and a 30-day median of 23.1, and the `wheel` leg 13.2, against 12.6
+  and 10.1. Both ended in under half their timeouts.
+- **Each saved a cache entry,** 549 MB for `python` and 437 MB for the
+  `wheel` leg, under keys that start `v0-rust-self-hosted-`. The macOS and
+  Windows legs of `wheel`, whose key now starts `v0-rust-github-hosted-`,
+  found no entry once, and took 19.6 and 20.5 minutes, against 10.7 and
+  12.2.
+- **Both keep the larger volume.** Each started with 60.2 GiB free.
+  `python` filled 9.8 GiB of its own at most, more than four fifths of the
+  11.75 GiB that RunsOn's default volume leaves a job, and the `wheel` leg
+  6.3, more than half.
+- **`wheels` took a runner of its own for two seconds,** 20 seconds after
+  the last `wheel` leg ended, as `storage` does. Were RunsOn unable to
+  launch it, the check would read queued, though the legs' result is known
+  by then.
+- **A push held seven runners at once.** The Spot quota's usage metric read
+  14 vCPUs at most during the run, as [Capacity](#capacity) counts, and the
+  On-Demand quota's nothing. Every instance ended with its job.
+- **No runner held an exchange's keys:** the step said so in each job, on
+  RunsOn's runners and on GitHub's.
+- **RunsOn estimates 5.4 cents for `python`, 2.7 for the `wheel` leg and
+  0.2 for `wheels`,** about half of each of the first two for its root
+  volume.
+- **The wheels are the same.** Each platform's wheel has the name, the tags
+  and the files of the one that run built. The native libraries of the
+  Linux and the macOS wheels are the same byte for byte, the Linux one
+  built on RunsOn's runner and the other on GitHub's. The Windows one
+  differs only in the link time that MSVC writes into it, each wheel's
+  SBOM only in the time and the serial number that maturin writes, and
+  each `RECORD` only in those files' hashes. Installed alone in a fresh
+  virtualenv, the macOS wheel loaded and named both stores on Python 3.13
+  and 3.14, and the Linux one in the `python:3.11-slim` and
+  `python:3.15-slim` images for x86-64. The Windows one was installed in a
+  fresh virtualenv of each Python in its leg, which ran the package's
+  suite on it.
+
 **A rollback sends a job back to GitHub's runners by the same lines,** in
 one pull request: a leg's `runner` line comes out, or a job's `runs-on`
 goes back to `ubuntu-latest`. Its check keeps its name, so branch
@@ -750,6 +830,54 @@ waits for: with its `runner` line taken out, `fmt (pilot)` ran on GitHub's
 `runner`, actionlint reports `matrix.runner` as undefined, and GitHub
 reads it as empty. A rollback during an outage, with required jobs on
 RunsOn, has not been tested.
+
+## Windows and macOS
+
+The macOS and Windows legs of `checks` and `wheel` run on GitHub's
+runners, and every one of them is still a required check: the wheel of
+each platform is a release artifact, and no target is dropped. QUA-681
+read what AWS and RunsOn offer for them on 2026-12-22, read-only.
+
+**Windows can move, in a change of its own (QUA-702).** The decision of
+2026-12-19 kept both Windows legs on GitHub's runner until the Linux jobs
+ran on RunsOn.
+
+- **The image is there.** RunsOn's `windows25-full-x64`, Windows Server
+  2025 with Visual Studio and MSVC, is public in eu-central-1, built on
+  2026-12-14, on x86-64 with a 100 GB root volume. RunsOn publishes no
+  Windows image for arm64. A full Windows image boots in about two to three
+  minutes, by RunsOn's documentation.
+- **The stack runs it.** Windows needs RunsOn 2.4.0 or later, and the stack
+  runs 3.8.0.
+- **So is the hardware.** `m8i.large`, `m8i.xlarge` and `m8i.2xlarge`,
+  and the `m8i-flex` and `m7i` types of four and eight vCPUs, are offered
+  in each of the region's three zones.
+- **It costs more than Linux.** An hour of `m8i.xlarge`, four vCPUs, with
+  Windows' license cost $0.22 on Spot over the week before and costs $0.44
+  On-Demand, where Linux costs $0.25 On-Demand. At the two legs' medians on
+  GitHub's runner, 14.1 and 18.1 minutes, and a boot of two and a half,
+  the 212 Windows jobs of the 30 days to 2026-12-19 come to about $15 a
+  month on Spot and $30 On-Demand, before the volume.
+- **It needs another runner than the Linux jobs'.** A Windows runner is
+  chosen by `image=windows25-full-x64` and a `family=`, which
+  `tests/workflows.rs` refuses today: every RunsOn runner is
+  `2cpu-linux-x64` ([Capacity](#capacity)). Moving the legs changes that
+  rule.
+- **It counts against the same quotas.** Windows instances draw on the two
+  quotas in [Capacity](#capacity). A push holds 14 vCPUs of RunsOn's now,
+  and two pushes 28. Two Windows legs of four vCPUs each would bring two
+  pushes to 44, and of two vCPUs to 36, beyond the On-Demand quota either
+  way.
+
+**macOS has no RunsOn runner (QUA-703).** RunsOn runs Linux and Windows
+alone, and publishes no macOS image. EC2 has Mac hosts in eu-central-1,
+`mac1.metal`, `mac2-m2.metal` and `mac-m4.metal` in two of its zones, but
+each is a dedicated host, billed for 24 hours at least from its allocation,
+at $1.05 an hour for `mac2-m2` and $1.48 for `mac-m4`, and the account's
+quota of each is 0. So `checks (macos-latest)` and `wheel (macos-latest)`
+stay on GitHub's runner, which costs a public repository nothing, until the
+maintainer chooses otherwise. Until then, CI cannot reach zero
+GitHub-hosted jobs.
 
 ## PostgreSQL
 
@@ -862,8 +990,8 @@ live test trades at an exchange of the test's own.
 
 **Every job that checks the repository out on a RunsOn runner holds its
 runner to that** in the step after its checkout, before a build script, a
-server's setup or a test runs: `checks`, on each of its legs, `package`,
-each `postgres` leg and the pilot's `fmt`. `scripts/no-exchange-keys.sh`
+server's setup or a test runs: `checks` and `wheel`, on each of their
+legs, `package`, each `postgres` leg, `python` and the pilot's `fmt`. `scripts/no-exchange-keys.sh`
 fails the job where the runner's environment holds a value in `QF_API_KEY`
 or `QF_API_SECRET`, a blank one counting as none, and names the variable,
 never its value. `ci.yml` names no secret, so GitHub hands its jobs none;
@@ -1009,6 +1137,9 @@ test the wheels a release carries.
 | `wheel (macos-latest)` | On the runner | macOS on Apple silicon |
 | `wheel (windows-latest)` | On the runner | Windows on x86-64 |
 <!-- end: wheels -->
+
+The Linux leg runs on a RunsOn runner, and the macOS and Windows legs on
+GitHub's ([Windows and macOS](#windows-and-macos)).
 
 Each leg runs, in order:
 
