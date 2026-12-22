@@ -16,6 +16,8 @@ tries a RunsOn runner with the runner pilot
 - [Capacity](#capacity)
 - [The runner pilot](#the-runner-pilot)
 - [Moving a job to RunsOn](#moving-a-job-to-runson)
+- [GitHub's runners](#githubs-runners)
+- [Rolling back to GitHub's runners](#rolling-back-to-githubs-runners)
 - [Windows and macOS](#windows-and-macos)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
@@ -53,7 +55,8 @@ in AWS, and the macOS and Windows legs of `checks` and `wheel` on GitHub's
 the repository has no RunsOn runner: there, a pull request between two of
 its own branches leaves those jobs waiting for one, until its `ci.yml`,
 `codeql.yml` and `gitleaks.yml` take them back to `ubuntu-latest`, as a
-rollback does. No check's name
+rollback does ([Rolling back to GitHub's runners](#rolling-back-to-githubs-runners)).
+No check's name
 depends on its runner: the `checks` and `wheel` legs are named after their
 platform (`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job
 in `.github/workflows/codeql.yml`, after the job.
@@ -161,7 +164,9 @@ the `postgres` legs, `storage`, `python`, `wheel (ubuntu-latest)` and
 `fmt (baseline)` leg stays on `ubuntu-latest`, the runner it compares
 RunsOn's with. The other jobs run on GitHub's runners: the Windows legs
 until a later change moves them, and the macOS legs for as long as RunsOn
-has no macOS runner ([Windows and macOS](#windows-and-macos)). A fork's
+has no macOS runner ([Windows and macOS](#windows-and-macos)). No other job
+joins them: `tests/workflows.rs` fails a leg on a runner GitHub hosts that
+the table of [GitHub's runners](#githubs-runners) does not list. A fork's
 pull request brings code that no maintainer has reviewed, so it never runs
 in that account. Every workflow keeps these rules, and `tests/workflows.rs`
 checks the first three:
@@ -960,31 +965,174 @@ label now asks, On-Demand:
   maintainer dismisses them.
 
 **A rollback sends a job back to GitHub's runners by the same lines,** in
-one pull request: a leg's `runner` line comes out, or a job's `runs-on`
-goes back to `ubuntu-latest`. Its check keeps its name, so branch
-protection needs no change. The pull request's own checks already run on
-GitHub's runners, since a pull request's run takes the workflows of its
-merge commit, so they pass even while RunsOn is down. **While RunsOn is
-down, that pull request takes back every required job on RunsOn at
-once:** a required check it leaves there waits for a runner that never
-comes, and blocks its merge as it blocks any other. Every other open pull
-request then needs a new push, or its branch updated from `main`: a re-run
-takes the workflows its first run took. A job left queued for a RunsOn
-runner that never comes is cancelled with `gh run cancel`, or GitHub fails
-it once it has waited 24 hours.
+one pull request that lists the job in the table of
+[GitHub's runners](#githubs-runners): a leg's `runner` line comes out, or a
+job's `runs-on` goes back to `ubuntu-latest`. Its check keeps its name, so
+branch protection needs no change.
+[Rolling back to GitHub's runners](#rolling-back-to-githubs-runners) has the
+steps for an outage of RunsOn's queue, which QUA-684 rehearsed.
 
 **The pilot tested the rollback** on 2026-12-20, of one leg that no merge
 waits for: with its `runner` line taken out, `fmt (pilot)` ran on GitHub's
 `ubuntu-latest` under its own name, and passed. Once no leg gives a
 `runner`, actionlint reports `matrix.runner` as undefined, and GitHub
-reads it as empty. A rollback during an outage, with required jobs on
-RunsOn, has not been tested.
+reads it as empty.
+
+## GitHub's runners
+
+**No job takes a runner GitHub hosts, but a fork's and the legs below.**
+`tests/workflows.rs` reads what each leg of each job runs on, on every run
+that is no fork's pull request, and fails where a leg takes a runner other
+than RunsOn's that the table below does not list: one of GitHub's images,
+such as `ubuntu-latest`, one of the organization's larger runners,
+`ubuntu-latest-m`, `ubuntu-latest-l` and `windows-latest-l`, or a runner
+the test does not know. The three `checks` legs run it, each a required
+check, and `checks (ubuntu-latest)` runs it on RunsOn. So a job added on
+`ubuntu-latest`, a leg that loses its `runner` and a job sent back to
+GitHub's runner each fail a required check, until the job takes a RunsOn
+runner ([Moving a job to RunsOn](#moving-a-job-to-runson)) or gets a row
+here with the issue that ends it. A row that no leg takes fails the test
+too, so a leg that moves to RunsOn takes its row out in the same change.
+What a fork's pull request runs on is the fork check's
+([Runners and untrusted code](#runners-and-untrusted-code)): the test spares
+only the runner that a `runs-on` gives a fork behind that check, word for
+word, and reads what follows it as it reads any other.
+
+<!-- begin: off-runs-on -->
+| Workflow | Job | Check | Runner | Until |
+| --- | --- | --- | --- | --- |
+| `ci.yml` | `checks` | `checks (macos-latest)` | `macos-latest` | QUA-703: RunsOn has no macOS runner ([Windows and macOS](#windows-and-macos)) |
+| `ci.yml` | `checks` | `checks (windows-latest)` | `windows-latest` | QUA-702 moves it to RunsOn |
+| `ci.yml` | `wheel` | `wheel (macos-latest)` | `macos-latest` | QUA-703 |
+| `ci.yml` | `wheel` | `wheel (windows-latest)` | `windows-latest` | QUA-702 |
+| `runner-pilot.yml` | `fmt` | `fmt (baseline)` | `ubuntu-latest` | QUA-685: the pilot's baseline, on a maintainer's dispatch alone ([The runner pilot](#the-runner-pilot)) |
+<!-- end: off-runs-on -->
+
+**A runner the test does not know waits for a review.** A label that is
+neither RunsOn's nor GitHub's, such as `self-hosted`, has no row until a
+maintainer has decided where its job runs: the test fails it with a
+message that asks for that review, and the row comes with the decision.
+What the test cannot read, which could be any runner, fails it for the same
+review, and gets no row, since the job is written again so that the test
+can read it: a label from `vars`, `inputs`, `needs` or `fromJSON(…)`, a
+runner group, a call of a workflow of another repository or of one it does
+not find, and a matrix whose legs it cannot work out, where any label they
+could take is off RunsOn.
+
+**How it reads a leg's runner.** It works out the legs of a job's matrix as
+GitHub does, from a variable's values with each `include` entry added to
+the legs it fits, as it does for the names of
+[required checks](#required-checks), and reads the job's `runs-on` on each
+leg. A variable of the matrix gives the leg's own value, or nothing where
+the leg has none or one GitHub takes for false: a bare `false` or `0`,
+which in quotes is text. `X || Y` gives `Y` where `X` gives nothing, so
+`matrix.runner || matrix.os` gives a leg without a `runner` its `os`, the
+default it falls back to. `X && Y` gives `Y`, or leaves it to the `||`
+after it: the test reads no condition, so both count. `format(…)` gives its
+template with each argument in its place. A label counts in lowercase, as
+GitHub matches it, and a list as one runner that holds each of its labels,
+which is RunsOn's where one of them is. A job that calls a workflow of this
+repository runs that workflow's jobs, which the test reads where it reads
+that file. A leg's check in the table is its name as GitHub writes it: the
+job's `name` with the leg's values in it, or the job's id.
+
+**Dependabot is held too.** It runs each update on GitHub's runners unless
+the repository sends its jobs to its own, and its version updates start
+from `.github/dependabot.yml`, which `tests/workflows.rs` fails. So
+Dependabot's version updates (QUA-538) come with a decision of where they
+run, and with a change of that test.
+
+**Some jobs start from a setting,** where no file names a runner, and no
+test reads them:
+
+- **CodeQL's default setup** runs on GitHub's standard runners unless it is
+  given a label, and stays off while `analyze` runs
+  ([Runners and untrusted code](#runners-and-untrusted-code)):
+  `gh api repos/quantforge-rs/quantforge/code-scanning/default-setup` read
+  `"state": "not-configured"` on 2026-12-22.
+- **Dependabot's security updates** are off, as QUA-683 found.
+- **Copilot's coding agent**, where it is turned on, runs on GitHub's
+  `ubuntu-latest` unless `.github/workflows/copilot-setup-steps.yml` names
+  another runner. That file is a workflow, which the test reads as it reads
+  any other.
+- **The organization's larger runners** stand in `Default Larger Runners`,
+  a runner group open to every repository of the organization, public ones
+  too, and have been idle since 2026-12-13. The test fails their labels in
+  this repository. The organization's two other repositories, `website` and
+  `.github`, had no workflow on 2026-12-22. Taking the group from public
+  repositories, or the runners away, is the maintainer's.
+
+## Rolling back to GitHub's runners
+
+While RunsOn's queue is down, a job that asks for a RunsOn runner waits for
+one that never comes: each required check on RunsOn reads queued, on every
+pull request, and no merge passes. GitHub fails such a job once it has
+waited 24 hours. These steps send the required jobs back to GitHub's
+runners until RunsOn runs again, and take no check out of branch
+protection. QUA-684 rehearsed them, as the end of this section tells.
+
+1. **Tell an outage from a wait.** A job can wait five minutes for its
+   runner where its webhook was lost, until RunsOn's sweep finds it, and as
+   long as it takes for room where the On-Demand quota is full
+   ([Capacity](#capacity)). RunsOn's alerts of a failed launch go to the
+   stack's SNS topic. It is an outage once a job of the same run on
+   GitHub's runners has started and the RunsOn jobs still read queued ten
+   minutes on:
+
+   ```bash
+   gh run list --branch <branch> --limit 3
+   gh run view <run> --json jobs --jq '.jobs[] | select(.status == "queued") | .name'
+   ```
+
+2. **Open the rollback pull request** from a branch of this repository. Its
+   one commit sends back each required job on RunsOn:
+   - in `ci.yml`, the `runner` line of the Linux leg of `checks` and of
+     `wheel` comes out of its `include` entry, and the `runs-on` of
+     `package`, `postgres`, `storage`, `python` and `wheels` becomes
+     `ubuntu-latest`;
+   - in `codeql.yml` and `gitleaks.yml`, the `runs-on` of `analyze` and of
+     `scan` becomes `ubuntu-latest`;
+   - in this page, each of those legs gets a row in the table of
+     [GitHub's runners](#githubs-runners), with the outage's issue in its
+     last cell, and each of those jobs leaves the table of the jobs on
+     RunsOn ([Moving a job to RunsOn](#moving-a-job-to-runson)).
+
+   The jobs that no pull request runs, `testnet`, `publish` and the pilot's
+   leg, stay as they are: none blocks a merge. Each check keeps its name,
+   so branch protection needs no change: take no check out of it.
+3. **Its own checks run on GitHub's runners alone,** since a pull request's
+   run takes the workflows of its merge commit, so they pass while RunsOn
+   is down. It is reviewed and merged as any pull request is.
+4. **Every other open pull request** then needs a new push, or its branch
+   updated from `main`: a re-run takes the workflows its first run took. A
+   run left queued is cancelled with `gh run cancel <run>`.
+5. **Back to RunsOn,** once it runs again: a pull request that reverts the
+   rollback's commit, `git revert <commit>`, which takes its rows out of the
+   table again, and whose checks run on RunsOn, as the move's did.
+
+**What the rehearsal found.** On 2026-12-22, while RunsOn ran, QUA-684
+opened a pull request whose one commit took step 2 as written above
+(#123), and closed it unmerged once its checks had run. `tests/workflows.rs`
+passed with the eleven rows the commit added. Each of the 18 required
+checks reported under its name, and passed. Every job ran on GitHub's
+runners, in the runner group `GitHub Actions`, and started 3 to 8 s after
+its run was created, but for `postgres 18`, which waited 403 s for its turn
+under `max-parallel`. `python` took 33 minutes, the longest, against 24 to
+28 on RunsOn the same day. `wheel (macos-latest)` failed once on a test
+that walks a scratch directory as the command removes it (QUA-704), a leg
+that runs on GitHub's runners either way, and passed on its re-run. The
+pull request then read mergeable, blocked by its review alone. With the
+`runner` lines gone, actionlint reads `matrix.runner` in the `runs-on` of
+`checks` and `wheel` as a property no leg defines: a lint, not a failure,
+which the revert takes away.
 
 ## Windows and macOS
 
 The macOS and Windows legs of `checks` and `wheel` run on GitHub's
 runners, and every one of them is still a required check: the wheel of
-each platform is a release artifact, and no target is dropped. QUA-681
+each platform is a release artifact, and no target is dropped. Each has a
+row in the table of [GitHub's runners](#githubs-runners), with the issue
+that answers for it. QUA-681
 read what AWS and RunsOn offer for them on 2026-12-22, read-only.
 
 **Windows can move, in a change of its own (QUA-702).** The decision of

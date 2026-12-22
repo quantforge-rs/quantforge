@@ -159,6 +159,9 @@ ones a merge requires, and how to reproduce each.
 - Every job states `timeout-minutes`, and a RunsOn runner is
   `runner=2cpu-linux-x64` alone: more vCPUs at once wait for a new reading
   of the quotas (`docs/ci.md`, "Capacity").
+- A new job runs on RunsOn, a fork's pull request on GitHub's runners: a leg
+  on a runner GitHub hosts, or one the test does not know, fails `checks`
+  unless `docs/ci.md` ("GitHub's runners") lists it with its issue.
 - rustfmt and clippy run on their defaults, on the stable toolchain CI
   installs, so a new release can fail code nobody touched.
 - `README.md` is the crate's rustdoc: its Rust fences run under

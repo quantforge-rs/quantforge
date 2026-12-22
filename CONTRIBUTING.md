@@ -42,6 +42,15 @@ scripts/postgres-test-servers.sh stop
 [docs/ci.md](docs/ci.md) lists every check CI runs and which ones a merge
 requires.
 
+A job added to a workflow runs on a RunsOn runner, as
+[Moving a job to RunsOn](docs/ci.md#moving-a-job-to-runson) writes one, and
+a fork's pull request runs it on GitHub's runners. `tests/workflows.rs`
+fails a job that would run on GitHub's runners otherwise, or on a runner it
+does not know, unless the table of
+[GitHub's runners](docs/ci.md#githubs-runners) lists it with the issue that
+answers for it. A maintainer decides where such a job runs before it gets
+a row.
+
 ## The Python package
 
 `quantforge-py/` is the Python package: a crate that builds a Python

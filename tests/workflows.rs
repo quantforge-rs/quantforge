@@ -13,6 +13,10 @@
 //! protection requires, as the page lists them ("Required checks"): each is
 //! the name of one leg of the job the page names, in a workflow on
 //! `pull_request`, so that moving a job to another runner keeps its name.
+//! And to its guard on GitHub's runners ("GitHub's runners"): on a run that
+//! is no fork's pull request, no leg of a job takes a runner GitHub hosts,
+//! or one the check does not know, but the legs the page's table lists, and
+//! no Dependabot configuration starts updates on GitHub's runners.
 //!
 //! The workflows are read line by line, not parsed as YAML: the rules need
 //! only the top-level keys, the events `on` names and each job's block. The
@@ -978,21 +982,34 @@ fn operand_texts(operand: &str, job: &[&str]) -> Result<Vec<String>, String> {
         return Ok(all);
     }
     if let Some(arguments) = operand.strip_prefix("format").and_then(in_parentheses) {
-        let arguments = parts(arguments, ",").ok_or(operand)?;
-        let (template, arguments) = arguments.split_first().ok_or(operand)?;
-        let mut all = vec![quoted(template).ok_or(operand)?.to_string()];
-        for (at, argument) in arguments.iter().enumerate() {
-            let place = format!("{{{at}}}");
-            let given = expression_texts(argument, job)?;
-            all = all
-                .iter()
-                .flat_map(|text| given.iter().map(|given| text.replace(&place, given)))
-                .collect();
-        }
-        return Ok(all);
+        return format_texts(operand, arguments, &|argument| {
+            expression_texts(argument, job)
+        });
     }
     let literal = quoted(operand).filter(|text| plain_label(text));
     Ok(vec![literal.ok_or(operand)?.to_string()])
+}
+
+/// How the check reads an expression's texts: every text that any leg of
+/// its job's matrix could give ([`expression_texts`]), or one leg's own
+/// ([`leg_expression_texts`]). The error is the part it cannot read.
+type Reads<'a> = &'a dyn Fn(&str) -> Result<Vec<String>, String>;
+
+/// Every text the `operand` `format(<arguments>)` gives: its template, a
+/// literal, with each text that `reads` gives each argument in its place.
+fn format_texts(operand: &str, arguments: &str, reads: Reads<'_>) -> Result<Vec<String>, String> {
+    let arguments = parts(arguments, ",").ok_or(operand)?;
+    let (template, arguments) = arguments.split_first().ok_or(operand)?;
+    let mut all = vec![quoted(template).ok_or(operand)?.to_string()];
+    for (at, argument) in arguments.iter().enumerate() {
+        let place = format!("{{{at}}}");
+        let given = reads(argument)?;
+        all = all
+            .iter()
+            .flat_map(|text| given.iter().map(|given| text.replace(&place, given)))
+            .collect();
+    }
+    Ok(all)
 }
 
 /// What stands in an operand's parentheses, or in a call's, if they are all it
@@ -1006,11 +1023,17 @@ fn in_parentheses(operand: &str) -> Option<&str> {
 /// error is the part the check cannot read: in the end, a text that is not
 /// plain ([`plain_label`]).
 fn texts(scalar: &str, job: &[&str]) -> Result<Vec<String>, String> {
+    texts_read(scalar, &|expression| expression_texts(expression, job))
+}
+
+/// Every text a scalar can give, as [`texts`] has it, each expression in it
+/// read by `reads`.
+fn texts_read(scalar: &str, reads: Reads<'_>) -> Result<Vec<String>, String> {
     let mut all = vec![String::new()];
     let mut rest = scalar;
     while let Some((before, after)) = rest.split_once("${{") {
         let (expression, after) = after.split_once("}}").ok_or(scalar)?;
-        let given = expression_texts(expression.trim(), job)?;
+        let given = reads(expression.trim())?;
         all = all
             .iter()
             .flat_map(|text| {
@@ -3381,7 +3404,27 @@ fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
 }
 
 /// A leg of a job's matrix: the value it gives each of its variables.
-type Leg = Vec<(String, String)>;
+type Leg = Vec<(String, LegValue)>;
+
+/// A value a leg gives one of its variables: its `text`, as YAML decodes it
+/// and GitHub writes it ([`exact_scalar`]), and whether GitHub's `||` and
+/// `&&` take it for false. The empty text is false, and so are a bare
+/// `false` and a bare `0`, which YAML reads as a boolean and a number, as
+/// GitHub's expressions do; in quotes, each is text, and true.
+#[derive(Clone, Debug)]
+struct LegValue {
+    text: String,
+    falsy: bool,
+}
+
+/// The value a scalar gives a leg ([`LegValue`]), where the reader can read
+/// it exactly ([`exact_scalar`]).
+fn leg_value(scalar: &str) -> Option<LegValue> {
+    let text = exact_scalar(scalar)?;
+    let bare = !scalar.trim_start().starts_with(['"', '\'']);
+    let falsy = text.is_empty() || bare && matches!(text.as_str(), "false" | "0");
+    Some(LegValue { text, falsy })
+}
 
 /// A scalar as YAML decodes it and GitHub writes it, where the reader can
 /// read it exactly: in single quotes, `''` being one quote; in double
@@ -3506,6 +3549,12 @@ fn flow_items(inner: &str) -> Option<Vec<String>> {
 /// `None` otherwise, as for a list that goes on below its line, an item in
 /// quotes with a comma in it where it is cut, or a list inside the list.
 fn exact_values(line: &str, below: &[&str]) -> Option<Vec<String>> {
+    values_read(line, below, exact_scalar)
+}
+
+/// The values a key gives, as [`exact_values`] reads them, each item read
+/// by `read`.
+fn values_read<T>(line: &str, below: &[&str], read: fn(&str) -> Option<T>) -> Option<Vec<T>> {
     let head = value(line);
     if head.is_empty() {
         return below
@@ -3515,7 +3564,7 @@ fn exact_values(line: &str, below: &[&str]) -> Option<Vec<String>> {
                     .trim()
                     .strip_prefix('-')
                     .filter(|rest| separates(rest))?;
-                exact_scalar(rest)
+                read(rest)
             })
             .collect();
     }
@@ -3525,25 +3574,27 @@ fn exact_values(line: &str, below: &[&str]) -> Option<Vec<String>> {
     match head.strip_prefix('[') {
         Some(inner) => flow_items(inner.strip_suffix(']')?)?
             .iter()
-            .map(|item| exact_scalar(item))
+            .map(|item| read(item))
             .collect(),
-        None => Some(vec![exact_scalar(head)?]),
+        None => Some(vec![read(head)?]),
     }
 }
 
 /// The values of a key that takes a list, as a matrix's variable does, each
-/// read exactly ([`exact_values`]). `None` where the key gives a scalar or
-/// nothing at all, which GitHub refuses there, and where the reader cannot
-/// read the list.
-fn exact_list(line: &str, below: &[&str]) -> Option<Vec<String>> {
+/// read exactly ([`exact_values`]), as values of legs ([`leg_value`]).
+/// `None` where the key gives a scalar or nothing at all, which GitHub
+/// refuses there, and where the reader cannot read the list.
+fn exact_list(line: &str, below: &[&str]) -> Option<Vec<LegValue>> {
     let head = value(line);
     let listed = head.starts_with('[') || head.is_empty() && !below.is_empty();
-    listed.then(|| exact_values(line, below)).flatten()
+    listed
+        .then(|| values_read(line, below, leg_value))
+        .flatten()
 }
 
 /// The pairs an `include` entry gives: those of its first line, after the
-/// `- `, and of the lines below it, each value read exactly
-/// ([`exact_scalar`]). `None` where a line holds no key the reader can read,
+/// `- `, and of the lines below it, each value read exactly, as a leg's
+/// ([`leg_value`]). `None` where a line holds no key the reader can read,
 /// or a value it cannot.
 fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
     std::iter::once(head)
@@ -3551,7 +3602,7 @@ fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
         .map(|line| {
             let (key, value) = key_of(item(line))?;
             plain_key(key).then_some(())?;
-            Some((key.to_string(), exact_scalar(value)?))
+            Some((key.to_string(), leg_value(value)?))
         })
         .collect()
 }
@@ -3576,7 +3627,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
     if !value(line).is_empty() {
         return None;
     }
-    let mut variable: Option<(String, Vec<String>)> = None;
+    let mut variable: Option<(String, Vec<LegValue>)> = None;
     let mut include = Vec::new();
     for (key, line, below) in entries(&matrix) {
         if key == "include" {
@@ -3611,13 +3662,13 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
             Some((key, _)) => entry
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(key))
-                .map(|(_, value)| value.clone()),
+                .map(|(_, value)| value.text.clone()),
             None => None,
         };
         let fits = |leg: &Leg| {
             given
                 .as_ref()
-                .is_none_or(|given| leg.first().is_some_and(|(_, value)| value == given))
+                .is_none_or(|given| leg.first().is_some_and(|(_, value)| value.text == *given))
         };
         if !legs[..written].iter().any(fits) {
             legs.push(entry);
@@ -3639,7 +3690,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
         variable
             .as_ref()
             .is_some_and(|(key, _)| name.eq_ignore_ascii_case(key))
-            && value.contains("${{")
+            && value.text.contains("${{")
     });
     (!from_expressions && !legs.is_empty()).then_some(legs)
 }
@@ -3662,10 +3713,10 @@ fn leg_name(name: &str, leg: &Leg) -> Option<String> {
         if let Some((_, value)) = leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
             // GitHub evaluates a matrix's expressions before it names a leg:
             // a value that is one could give any name
-            if value.contains("${{") {
+            if value.text.contains("${{") {
                 return None;
             }
-            named.push_str(value);
+            named.push_str(&value.text);
         }
         rest = &expression[end..];
     }
@@ -4846,5 +4897,766 @@ fn a_required_checks_job_that_calls_a_workflow_or_that_a_pull_request_could_skip
     assert_eq!(
         breaches(&called),
         ["`package`: the page names job `package` of ci.yml, and no leg reports it"]
+    );
+}
+
+/// The organization's larger runners, which GitHub hosts and bills by the
+/// minute, by the labels that `gh api orgs/quantforge-rs/actions/hosted-runners`
+/// gave on 2026-12-22. Their runner group is open to every repository of the
+/// organization, public ones too, so a job takes one by its label alone. A
+/// larger runner the organization adds joins this list.
+const LARGER_RUNNERS: [&str; 3] = ["ubuntu-latest-m", "ubuntu-latest-l", "windows-latest-l"];
+
+/// Whether a label, in lowercase, is one of RunsOn's, in any of its forms:
+/// `runs-on=…`, `runs-on/…`, `runs-on,…` or a bare `runs-on` in a list. The
+/// fifth rule, and the page's table of the jobs on RunsOn, hold what it asks.
+fn runs_on_label(label: &str) -> bool {
+    label == "runs-on"
+        || ["runs-on=", "runs-on/", "runs-on,"]
+            .iter()
+            .any(|form| label.starts_with(form))
+}
+
+/// Whether a label, in lowercase, names a runner that GitHub hosts: one of
+/// its images ([`GITHUB_IMAGES`]) or one of the organization's larger runners
+/// ([`LARGER_RUNNERS`]).
+fn github_hosted(label: &str) -> bool {
+    github_image(label) || LARGER_RUNNERS.contains(&label)
+}
+
+/// What a job's `runs-on` gives every run but a fork's pull request, where it
+/// sends a fork's pull request to GitHub's runners as
+/// [`sends_forks_to_github`] reads it: the expression after
+/// `FROM_A_FORK && <a fork's runner> ||`. `None` where it does not, and every
+/// run takes what the whole of it gives.
+fn others_runner<'a>(runs_on: &'a str, job: &[&str]) -> Option<&'a str> {
+    if !sends_forks_to_github(runs_on, job) {
+        return None;
+    }
+    let fork_runner = expression(runs_on)?
+        .strip_prefix(FROM_A_FORK)?
+        .strip_prefix(" && ")?;
+    match fork_runner.strip_prefix("(matrix.") {
+        Some(rest) => rest.split_once(") || ").map(|(_, others)| others),
+        None => fork_runner.split_once(" || ").map(|(_, others)| others),
+    }
+}
+
+/// Every text an expression can give on one leg of its job's matrix, if the
+/// check can tell, as GitHub reads its operators: `X && Y` gives `Y` where
+/// `X` holds and leaves it to the `||` after it where `X` does not, and
+/// `X || Y` gives `X` unless `X` is empty. The check reads no condition, so an
+/// alternative behind one gives its text and leaves it to the next as well,
+/// and where the last can leave it, the expression gives nothing. An operand
+/// reads as [`operand_texts`] reads it, but for a variable of the matrix,
+/// which gives the leg's own value ([`leg_operand_texts`]). The error is the
+/// part the check cannot read.
+fn leg_expression_texts(expression: &str, leg: &Leg) -> Result<Vec<String>, String> {
+    let mut given = Vec::new();
+    for alternative in parts(expression, "||").ok_or(expression)? {
+        let operands = parts(alternative, "&&").ok_or(alternative)?;
+        let (operand, conditions) = operands.split_last().ok_or(alternative)?;
+        let mut leaves_it = !conditions.is_empty();
+        for text in leg_operand_texts(operand, leg)? {
+            if text.is_empty() {
+                leaves_it = true;
+            } else {
+                given.push(text);
+            }
+        }
+        if !leaves_it {
+            return Ok(given);
+        }
+    }
+    given.push(String::new());
+    Ok(given)
+}
+
+/// Every text an operand gives on one leg ([`leg_expression_texts`]), as
+/// [`operand_texts`] reads it, but for a variable of the matrix: the leg's
+/// value, a scalar whose own expressions read no matrix ([`texts`]), or
+/// nothing where the leg gives it none or one GitHub takes for false
+/// ([`LegValue`]), which leaves it to the next alternative as nothing does.
+fn leg_operand_texts(operand: &str, leg: &Leg) -> Result<Vec<String>, String> {
+    if let Some(expression) = in_parentheses(operand) {
+        return leg_expression_texts(expression, leg);
+    }
+    if let Some(key) = operand.strip_prefix("matrix.").filter(|key| plain_key(key)) {
+        return match leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
+            Some((_, value)) if value.falsy => Ok(vec![String::new()]),
+            // GitHub gives a matrix's own values no matrix to read
+            Some((_, value)) => texts(&value.text, &[]),
+            None => Ok(vec![String::new()]),
+        };
+    }
+    if let Some(arguments) = operand.strip_prefix("format").and_then(in_parentheses) {
+        return format_texts(operand, arguments, &|argument| {
+            leg_expression_texts(argument, leg)
+        });
+    }
+    operand_texts(operand, &[])
+}
+
+/// What a job's `runs-on`, the key's `line` and the lines `below` it, gives a
+/// run that is no fork's pull request, outcome by outcome: the labels a
+/// runner has to hold, in lowercase, as GitHub matches them. That is what
+/// follows a fork's runner where the `runs-on` sends a fork's pull request to
+/// GitHub's runners ([`others_runner`]), and the whole of it otherwise: one
+/// expression, on one line or folded, which gives a label for each text it
+/// can give, or a label or a list of them ([`value_labels`]), each text of
+/// each beside each of the others'. `reads` reads each expression
+/// ([`Reads`]). The error is the part the check cannot read.
+fn others_runners(
+    line: &str,
+    below: &[&str],
+    job: &[&str],
+    reads: Reads<'_>,
+) -> Result<Vec<Vec<String>>, String> {
+    let runs_on = runs_on_scalar(line, below);
+    let written = match others_runner(&runs_on, job) {
+        Some(others) => vec![format!("${{{{ {others} }}}}")],
+        None if expression(&runs_on).is_some() => vec![runs_on.clone()],
+        None => value_labels(value(line), below)
+            .ok_or(line.trim())?
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+    };
+    let mut outcomes = vec![Vec::new()];
+    for label in &written {
+        let given = texts_read(label, reads)?;
+        outcomes = outcomes
+            .iter()
+            .flat_map(|outcome: &Vec<String>| {
+                given.iter().map(move |text| {
+                    let mut outcome = outcome.clone();
+                    outcome.push(text.to_ascii_lowercase());
+                    outcome
+                })
+            })
+            .collect();
+    }
+    Ok(outcomes)
+}
+
+/// The runner an outcome of a `runs-on` names off RunsOn ([`others_runners`]),
+/// if it does: its labels joined by `, `, where it holds one at least and
+/// none of RunsOn's ([`runs_on_label`]). An outcome that holds no label is
+/// the falsy end of an expression, which names no runner.
+fn off_runner(outcome: &[String]) -> Option<String> {
+    let labels: Vec<&str> = outcome
+        .iter()
+        .map(String::as_str)
+        .filter(|label| !label.is_empty())
+        .collect();
+    let off = !labels.is_empty() && !labels.iter().any(|label| runs_on_label(label));
+    off.then(|| labels.join(", "))
+}
+
+/// A leg that takes a runner other than RunsOn's on a run that is no fork's
+/// pull request: its job, the check it reports, and the labels its runner
+/// holds, joined by `, `, as the page's table of runners off RunsOn lists it.
+type OffLeg = (String, String, String);
+
+/// The check a leg of a job reports, as GitHub names it: the job's `name`
+/// with the leg's values in it ([`leg_name`]), or as it is written where the
+/// check cannot work that out; the job's id for a job of one leg with no
+/// `name`; and for a matrix's leg with no `name`, the id with the leg's
+/// values after it, as in `build (ubuntu-latest, 16)`.
+fn leg_check(job: &str, name: Option<&str>, leg: &Leg) -> String {
+    match name {
+        Some(name) => leg_name(name, leg).unwrap_or_else(|| name.to_string()),
+        None if leg.is_empty() => job.to_string(),
+        None => {
+            let values: Vec<&str> = leg.iter().map(|(_, value)| value.text.as_str()).collect();
+            format!("{job} ({})", values.join(", "))
+        }
+    }
+}
+
+/// How one job stands to the sixth rule: the legs it runs off RunsOn
+/// ([`OffLeg`]), and why the check cannot tell of others. Each leg of its
+/// matrix ([`matrix_legs`]) takes what its `runs-on` gives that leg
+/// ([`others_runners`], [`leg_expression_texts`]), and runs off RunsOn where
+/// one outcome does ([`off_runner`]). Where the check cannot work out the
+/// legs, it reads every label any leg could take ([`expression_texts`]), and
+/// one off RunsOn among them is a breach, for which the page could name no
+/// leg. A job that calls a workflow of this repository, one of `workflows`,
+/// runs that one's jobs, which the check reads as that workflow's, and a job
+/// that calls any other is a breach: a workflow the check does not find, or
+/// another repository's, whose runners it cannot see.
+fn job_off_runs_on(job: &str, lines: &[&str], workflows: &[&str]) -> (Vec<OffLeg>, Vec<String>) {
+    let keys = entries(lines);
+    let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
+    let Some((_, line, below)) = key("runs-on") else {
+        let breach = match key("uses").map(|(_, line, _)| unquote(value(line))) {
+            Some(called)
+                if called
+                    .strip_prefix("./.github/workflows/")
+                    .is_some_and(|file| workflows.contains(&file)) =>
+            {
+                return (Vec::new(), Vec::new());
+            }
+            Some(called) => format!(
+                "job `{job}` calls `{called}`, whose runners the check cannot see: a maintainer reviews it"
+            ),
+            None => format!("job `{job}` names no runner the check can read"),
+        };
+        return (Vec::new(), vec![breach]);
+    };
+    // the reader can tell whether a job has a matrix where it has no
+    // `strategy`, or one in a block whose every key it can read
+    let strategy = key("strategy");
+    let told = strategy.is_none_or(|(_, line, below)| {
+        value(line).is_empty()
+            && entries(below)
+                .iter()
+                .all(|(_, line, _)| mapping_key(line).is_some())
+    });
+    let legs = told
+        .then(|| matrix_legs(strategy.map_or(&[][..], |(_, _, below)| below.as_slice())))
+        .flatten();
+    let unread = |part: String| {
+        format!(
+            "takes a runner from `{part}`, which the check cannot read: a maintainer reviews it"
+        )
+    };
+    let job_text = format!("job `{job}`");
+    let Some(legs) = legs else {
+        let breaches = match others_runners(line, below, lines, &|expression| {
+            expression_texts(expression, lines)
+        }) {
+            Err(part) => vec![format!("{job_text} {}", unread(part))],
+            Ok(outcomes) => {
+                let mut runners: Vec<String> = outcomes
+                    .iter()
+                    .filter_map(|outcome| off_runner(outcome))
+                    .collect();
+                runners.sort();
+                runners.dedup();
+                runners
+                    .into_iter()
+                    .map(|runner| {
+                        format!("{job_text} can take `{runner}` off RunsOn on a leg of its matrix that the check cannot work out, and the page could name no leg for it")
+                    })
+                    .collect()
+            }
+        };
+        return (Vec::new(), breaches);
+    };
+    let name = key("name").and_then(|(_, line, below)| scalar_text(line, below));
+    let mut off = Vec::new();
+    let mut breaches = Vec::new();
+    for leg in &legs {
+        let check = leg_check(job, name.as_deref(), leg);
+        match others_runners(line, below, lines, &|expression| {
+            leg_expression_texts(expression, leg)
+        }) {
+            Err(part) => breaches.push(format!("{job_text}, as `{check}`, {}", unread(part))),
+            Ok(outcomes) if outcomes.iter().flatten().all(String::is_empty) => {
+                breaches.push(format!("{job_text}, as `{check}`, names no runner"));
+            }
+            Ok(outcomes) => off.extend(
+                outcomes
+                    .iter()
+                    .filter_map(|outcome| off_runner(outcome))
+                    .map(|runner| (job.to_string(), check.clone(), runner)),
+            ),
+        }
+    }
+    off.sort();
+    off.dedup();
+    (off, breaches)
+}
+
+/// A workflow as the sixth rule reads it, among the `workflows` by file name:
+/// each leg of its jobs that runs off RunsOn on a run that is no fork's pull
+/// request ([`job_off_runs_on`]), and why the check cannot tell of others,
+/// jobs the reader cannot read among them.
+fn off_runs_on(text: &str, workflows: &[&str]) -> (Vec<OffLeg>, Vec<String>) {
+    let (jobs, mut breaches) = jobs(text);
+    let mut off = Vec::new();
+    for (job, _, lines) in jobs {
+        let (legs, unread) = job_off_runs_on(job, &lines, workflows);
+        off.extend(legs);
+        breaches.extend(unread);
+    }
+    (off, breaches)
+}
+
+/// A leg the page's table of runners off RunsOn lists: its workflow, its
+/// job, its check and its runner ([`OffLeg`]).
+type Listed = (String, String, String, String);
+
+/// The rows of the table between the page's `off-runs-on` markers
+/// ([`page_rows`]): a workflow, a job, a check and a runner, each in a code
+/// span, then the issue that ends the exception, which the check does not
+/// read. A row it cannot read so fails the test, rather than sparing a leg.
+fn listed_off_runs_on(page: &str) -> Vec<Listed> {
+    page_rows(page, "off-runs-on")
+        .into_iter()
+        .map(|row| {
+            let [workflow, job, check, runner, _] = row.as_slice() else {
+                panic!("a row of a workflow, a job, a check, a runner and its issue, not {row:?}");
+            };
+            let span = |cell: &str| {
+                cell.strip_prefix('`')
+                    .and_then(|cell| cell.strip_suffix('`'))
+                    .filter(|inner| !inner.is_empty() && !inner.contains('`'))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| panic!("`{cell}` of {row:?} is not a code span"))
+            };
+            (span(workflow), span(job), span(check), span(runner))
+        })
+        .collect()
+}
+
+/// The breaches of the sixth rule, for the workflows by file name and the
+/// legs the page lists: a leg off RunsOn the page does not list, on a runner
+/// GitHub hosts ([`github_hosted`]) or on one the check does not know, which
+/// a maintainer reviews first; a row of the page that no leg takes, which
+/// would spare the next leg to take it; and what the check cannot tell
+/// ([`off_runs_on`]).
+fn hosted_breaches(workflows: &[(String, String)], listed: &[Listed]) -> Vec<String> {
+    let files: Vec<&str> = workflows.iter().map(|(file, _)| file.as_str()).collect();
+    let mut found: Vec<Listed> = Vec::new();
+    let mut breaches = Vec::new();
+    for (file, text) in workflows {
+        let (legs, unread) = off_runs_on(text, &files);
+        breaches.extend(unread.into_iter().map(|breach| format!("{file}: {breach}")));
+        found.extend(
+            legs.into_iter()
+                .map(|(job, check, runner)| (file.clone(), job, check, runner)),
+        );
+    }
+    for leg @ (file, job, check, runner) in &found {
+        if listed.contains(leg) {
+            continue;
+        }
+        let breach = if runner.split(", ").any(github_hosted) {
+            format!(
+                "{file}: `{check}` of job `{job}` runs on `{runner}`, which GitHub hosts: give it a RunsOn runner, or list it in docs/ci.md's table of runners off RunsOn with the issue that moves it"
+            )
+        } else {
+            format!(
+                "{file}: `{check}` of job `{job}` runs on `{runner}`, which the check does not know: a maintainer reviews it before docs/ci.md's table of runners off RunsOn lists it"
+            )
+        };
+        breaches.push(breach);
+    }
+    for row @ (file, job, check, runner) in listed {
+        if !found.contains(row) {
+            breaches.push(format!(
+                "docs/ci.md lists `{check}` of job `{job}` in {file} on `{runner}`, which no leg takes: its row comes out"
+            ));
+        }
+    }
+    breaches
+}
+
+#[test]
+fn no_job_takes_a_runner_github_hosts_or_one_the_check_does_not_know_but_a_forks_and_the_legs_the_page_lists()
+ {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs")
+            .join("ci.md"),
+    )
+    .expect("docs/ci.md");
+    let breaches = hosted_breaches(&workflows, &listed_off_runs_on(&page));
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn no_dependabot_configuration_starts_updates_on_runners_github_hosts() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !root.join(".github").exists() {
+        eprintln!("skipping: the packaged crate has no .github/");
+        return;
+    }
+    for name in ["dependabot.yml", "dependabot.yaml"] {
+        assert!(
+            !root.join(".github").join(name).exists(),
+            ".github/{name}: Dependabot runs each update it starts on GitHub's runners unless the repository sends them to its own, so a maintainer decides where they run before it goes in, and this test and docs/ci.md (\"GitHub's runners\") change with it"
+        );
+    }
+}
+
+/// A workflow whose jobs take their runners in each of the ways the
+/// repository's own do: a leg beside its `os` and a job sent to RunsOn
+/// behind the fork check, a folded `runs-on` that names each leg's value, a
+/// pilot whose baseline leg keeps GitHub's runner, a leg's value in a label,
+/// a list of RunsOn's, and a call of a workflow of the repository's.
+const OFF: &str = r##"name: off
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            runner: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - run: cargo test
+  package:
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64', github.run_id) }}
+    timeout-minutes: 30
+    steps:
+      - run: cargo package
+  postgres:
+    name: postgres ${{ matrix.version }}
+    strategy:
+      matrix:
+        version: ["16", "17"]
+    runs-on: >-
+      ${{ github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name != github.repository
+      && 'ubuntu-latest'
+      || format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version) }}
+    timeout-minutes: 30
+    steps:
+      - run: cargo test
+  fmt:
+    name: fmt (${{ matrix.leg }})
+    strategy:
+      matrix:
+        include:
+          - leg: baseline
+            os: ubuntu-latest
+          - leg: pilot
+            os: ubuntu-latest
+            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
+    runs-on: ${{ matrix.runner || matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - run: cargo fmt --check
+  testnet:
+    strategy:
+      matrix:
+        include:
+          - exchange: binance
+    runs-on: runs-on=${{ github.run_id }}-testnet-${{ matrix.exchange }}/runner=2cpu-linux-x64/spot=false
+    timeout-minutes: 30
+    steps:
+      - run: cargo test
+  listed:
+    runs-on: [runs-on, runner=2cpu-linux-x64]
+    timeout-minutes: 5
+    steps:
+      - run: cargo check
+  reusable:
+    uses: ./.github/workflows/reusable.yml
+"##;
+
+/// The workflow that [`OFF`] calls, on RunsOn.
+const REUSABLE: &str = r##"name: reusable
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: runs-on=${{ github.run_id }}-build/runner=2cpu-linux-x64
+    timeout-minutes: 30
+    steps:
+      - run: cargo build
+"##;
+
+#[test]
+fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_cannot_read() {
+    let files = ["off.yml", "reusable.yml"];
+    let leg = |job: &str, check: &str, runner: &str| -> OffLeg {
+        (job.to_string(), check.to_string(), runner.to_string())
+    };
+    // the repository's shapes: each leg that keeps GitHub's runner on a run
+    // that is no fork's pull request, and nothing for a fork's runner
+    assert_eq!(
+        off_runs_on(OFF, &files),
+        (
+            vec![
+                leg("checks", "checks (macos-latest)", "macos-latest"),
+                leg("checks", "checks (windows-latest)", "windows-latest"),
+                leg("fmt", "fmt (baseline)", "ubuntu-latest"),
+            ],
+            Vec::new()
+        )
+    );
+    assert_eq!(off_runs_on(REUSABLE, &files), (Vec::new(), Vec::new()));
+    // a rollback, of a leg and of a job, puts each back on GitHub's runner
+    let leg_back = OFF.replace(
+        "            runner: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64\n",
+        "",
+    );
+    assert_ne!(leg_back, OFF);
+    let job_back = OFF.replace(
+        "    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64', github.run_id) }}\n",
+        "    runs-on: ubuntu-latest\n",
+    );
+    assert_ne!(job_back, OFF);
+    assert!(off_runs_on(&leg_back, &files).0.contains(&leg(
+        "checks",
+        "checks (ubuntu-latest)",
+        "ubuntu-latest"
+    )));
+    assert!(
+        off_runs_on(&job_back, &files)
+            .0
+            .contains(&leg("package", "package", "ubuntu-latest"))
+    );
+
+    // one job on a schedule, which runs no fork's code
+    let nightly = |strategy: &str, runs_on: &str| {
+        format!(
+            "name: nightly\n\non:\n  schedule:\n    - cron: \"43 4 * * *\"\n\npermissions:\n  contents: read\n\njobs:\n  nightly:\n    timeout-minutes: 30\n{strategy}    runs-on: {runs_on}\n    steps:\n      - run: cargo test\n"
+        )
+    };
+    let one = |runs_on: &str| nightly("", runs_on);
+    let two_legs = "    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n        include:\n          - os: ubuntu-latest\n            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64\n";
+    let runner_given = |value: &str| {
+        format!("    strategy:\n      matrix:\n        include:\n          - runner: {value}\n")
+    };
+    let or_else = |default: &str| format!("${{{{ matrix.runner || '{default}' }}}}");
+    let fork = FROM_A_FORK;
+    // a runner GitHub hosts, in each form a label takes, in any case, and
+    // one of the organization's larger runners; a runner the check does not
+    // know; and the default a leg without its own runner takes
+    for (workflow, check, runner) in [
+        (one("ubuntu-latest"), "nightly", "ubuntu-latest"),
+        (one("Ubuntu-Latest"), "nightly", "ubuntu-latest"),
+        (one("[ubuntu-latest]"), "nightly", "ubuntu-latest"),
+        (one("\n      - windows-2025"), "nightly", "windows-2025"),
+        (one("'ubuntu-24.04-arm'"), "nightly", "ubuntu-24.04-arm"),
+        (one("${{ 'macos-15' }}"), "nightly", "macos-15"),
+        (one("ubuntu-latest-l"), "nightly", "ubuntu-latest-l"),
+        (one("windows-latest-l"), "nightly", "windows-latest-l"),
+        // a condition other than the fork check's sends a run off RunsOn
+        (
+            one(
+                "${{ github.event_name == 'push' && 'ubuntu-latest' || format('runs-on={0}/runner=2cpu-linux-x64', github.run_id) }}",
+            ),
+            "nightly",
+            "ubuntu-latest",
+        ),
+        (
+            nightly(
+                two_legs,
+                &format!(
+                    "${{{{ {fork} && (matrix.os || 'ubuntu-latest') || matrix.runner || 'ubuntu-24.04' }}}}"
+                ),
+            ),
+            "nightly (macos-latest)",
+            "ubuntu-24.04",
+        ),
+        (
+            nightly(two_legs, "${{ matrix.runner || matrix.os }}"),
+            "nightly (macos-latest)",
+            "macos-latest",
+        ),
+        // a bare `false` of a matrix is false to GitHub's `||`, which then
+        // gives what follows; in quotes it is text, and the label
+        (
+            nightly(&runner_given("false"), &or_else("ubuntu-latest")),
+            "nightly (false)",
+            "ubuntu-latest",
+        ),
+        (
+            nightly(
+                &runner_given("'false'"),
+                &or_else("runs-on/runner=2cpu-linux-x64"),
+            ),
+            "nightly (false)",
+            "false",
+        ),
+        (one("self-hosted"), "nightly", "self-hosted"),
+        (
+            one("[self-hosted, linux, x64]"),
+            "nightly",
+            "self-hosted, linux, x64",
+        ),
+        (one("ubuntu-custom"), "nightly", "ubuntu-custom"),
+    ] {
+        assert_eq!(
+            off_runs_on(&workflow, &files),
+            (vec![leg("nightly", check, runner)], Vec::new()),
+            "{workflow}"
+        );
+    }
+    // RunsOn's labels in each form, and a fork's runner where the fork check
+    // sends the others to RunsOn
+    for workflow in [
+        one("runs-on=${{ github.run_id }}/runner=2cpu-linux-x64"),
+        one("RUNS-ON/runner=2cpu-linux-x64"),
+        one("[runs-on, runner=2cpu-linux-x64]"),
+        one(&format!(
+            "${{{{ {fork} && 'ubuntu-latest' || format('runs-on={{0}}/runner=2cpu-linux-x64', github.run_id) }}}}"
+        )),
+        nightly(
+            two_legs,
+            &format!(
+                "${{{{ {fork} && (matrix.os || 'ubuntu-latest') || matrix.runner || 'runs-on/runner=2cpu-linux-x64' }}}}"
+            ),
+        ),
+        // a bare `false` or `0`, in an entry or in a variable's list, leaves
+        // it to RunsOn's label after it
+        nightly(
+            &runner_given("false"),
+            &or_else("runs-on/runner=2cpu-linux-x64"),
+        ),
+        nightly(
+            &runner_given("0"),
+            &or_else("runs-on/runner=2cpu-linux-x64"),
+        ),
+        nightly(
+            "    strategy:\n      matrix:\n        runner: [false]\n",
+            &or_else("runs-on/runner=2cpu-linux-x64"),
+        ),
+    ] {
+        assert_eq!(
+            off_runs_on(&workflow, &files),
+            (Vec::new(), Vec::new()),
+            "{workflow}"
+        );
+    }
+    // what the check cannot read, a leg it cannot tell, a leg with no
+    // runner, and a call of a workflow it cannot see
+    let unread = |part: &str| {
+        format!(
+            "job `nightly`, as `nightly`, takes a runner from `{part}`, which the check cannot read: a maintainer reviews it"
+        )
+    };
+    let two_variables =
+        "    strategy:\n      matrix:\n        os: [ubuntu-latest]\n        version: [\"16\"]\n";
+    let called = |uses: &str| {
+        nightly("", "x").replace(
+            "    runs-on: x\n    steps:\n      - run: cargo test\n",
+            &format!("    uses: {uses}\n"),
+        )
+    };
+    for (workflow, breach) in [
+        (one("${{ vars.RUNNER }}"), unread("vars.RUNNER")),
+        (one("${{ inputs.runner }}"), unread("inputs.runner")),
+        (one("\n      group: larger"), unread("runs-on:")),
+        (
+            nightly(two_variables, "${{ matrix.os }}"),
+            "job `nightly` can take `ubuntu-latest` off RunsOn on a leg of its matrix that the check cannot work out, and the page could name no leg for it".to_string(),
+        ),
+        (
+            nightly(
+                "    strategy:\n      matrix:\n        os: [macos-latest]\n",
+                "${{ matrix.runner }}",
+            ),
+            "job `nightly`, as `nightly (macos-latest)`, names no runner".to_string(),
+        ),
+        (
+            called("octo/ci/.github/workflows/build.yml@v1"),
+            "job `nightly` calls `octo/ci/.github/workflows/build.yml@v1`, whose runners the check cannot see: a maintainer reviews it".to_string(),
+        ),
+        (
+            called("./.github/workflows/gone.yml"),
+            "job `nightly` calls `./.github/workflows/gone.yml`, whose runners the check cannot see: a maintainer reviews it".to_string(),
+        ),
+    ] {
+        assert_eq!(
+            off_runs_on(&workflow, &files),
+            (Vec::new(), vec![breach]),
+            "{workflow}"
+        );
+    }
+    // a matrix the check cannot work out passes where each label is RunsOn's
+    assert_eq!(
+        off_runs_on(
+            &nightly(
+                two_variables,
+                "runs-on=${{ github.run_id }}-${{ matrix.version }}/runner=2cpu-linux-x64"
+            ),
+            &files
+        ),
+        (Vec::new(), Vec::new())
+    );
+    assert_eq!(
+        off_runs_on(&called("./.github/workflows/reusable.yml"), &files),
+        (Vec::new(), Vec::new())
+    );
+}
+
+#[test]
+fn a_leg_off_runs_on_passes_only_with_its_row_and_a_row_no_leg_takes_is_a_breach() {
+    let workflows = [
+        ("off.yml".to_string(), OFF.to_string()),
+        ("reusable.yml".to_string(), REUSABLE.to_string()),
+    ];
+    let row = |job: &str, check: &str, runner: &str| -> Listed {
+        (
+            "off.yml".to_string(),
+            job.to_string(),
+            check.to_string(),
+            runner.to_string(),
+        )
+    };
+    let listed = vec![
+        row("checks", "checks (macos-latest)", "macos-latest"),
+        row("checks", "checks (windows-latest)", "windows-latest"),
+        row("fmt", "fmt (baseline)", "ubuntu-latest"),
+    ];
+    assert_eq!(hosted_breaches(&workflows, &listed), Vec::<String>::new());
+    // a leg the page does not list, on GitHub's runner or on one the check
+    // does not know, and a row that no leg takes, as after a move to RunsOn
+    let hosted = "off.yml: `fmt (baseline)` of job `fmt` runs on `ubuntu-latest`, which GitHub hosts: give it a RunsOn runner, or list it in docs/ci.md's table of runners off RunsOn with the issue that moves it";
+    assert_eq!(hosted_breaches(&workflows, &listed[..2]), [hosted]);
+    let unknown = OFF.replace(
+        "            os: ubuntu-latest\n          - leg: pilot",
+        "            os: self-hosted\n          - leg: pilot",
+    );
+    assert_ne!(unknown, OFF);
+    assert_eq!(
+        hosted_breaches(
+            &[("off.yml".to_string(), unknown), workflows[1].clone()],
+            &listed[..2]
+        ),
+        [
+            "off.yml: `fmt (baseline)` of job `fmt` runs on `self-hosted`, which the check does not know: a maintainer reviews it before docs/ci.md's table of runners off RunsOn lists it"
+        ]
+    );
+    let moved = OFF.replace(
+        "          - leg: baseline\n            os: ubuntu-latest\n",
+        "",
+    );
+    assert_ne!(moved, OFF);
+    assert_eq!(
+        hosted_breaches(
+            &[("off.yml".to_string(), moved), workflows[1].clone()],
+            &listed
+        ),
+        [
+            "docs/ci.md lists `fmt (baseline)` of job `fmt` in off.yml on `ubuntu-latest`, which no leg takes: its row comes out"
+        ]
+    );
+    // a row whose runner is not the leg's spares nothing
+    let mut wrong = listed.clone();
+    wrong[0].3 = "macos-15".to_string();
+    assert_eq!(
+        hosted_breaches(&workflows, &wrong),
+        [
+            "off.yml: `checks (macos-latest)` of job `checks` runs on `macos-latest`, which GitHub hosts: give it a RunsOn runner, or list it in docs/ci.md's table of runners off RunsOn with the issue that moves it",
+            "docs/ci.md lists `checks (macos-latest)` of job `checks` in off.yml on `macos-15`, which no leg takes: its row comes out",
+        ]
     );
 }
