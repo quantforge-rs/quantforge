@@ -342,6 +342,25 @@ returned are attached to each issue.
   in the region. In the 72 hours before, the Spot quota's usage metric read
   14 vCPUs at most, QUA-681's run, and the On-Demand quota's nothing.
 
+**A third quota drops some of RunsOn's webhooks.** RunsOn hears of a job
+queued for it from GitHub's `workflow_job` webhook, which a Lambda function
+of its stack takes in. The account runs at most 10 Lambda executions at
+once in the region (`L-B99A9384`, adjustable, where AWS's default is 1,000),
+shared by RunsOn's six functions, and a push sends more webhooks at once
+than that: in the push QUA-683 measured on 2026-12-22, ten ran at once and
+six were throttled, four of them a job's `queued`. GitHub does not send a
+webhook again that it could not deliver. The function, which takes every
+job's webhook, GitHub's runners' too, was throttled 140 times in the 72
+hours to that day, from 2026-12-20 on, and no increase of the quota has
+been asked for. RunsOn found
+`postgres 16`, whose webhook was lost, 25 seconds into that run, but
+`analyze`, the one job of its run, only at its sweep of the repositories
+active of late, which comes at most five minutes apart: 4 minutes 12
+seconds after GitHub queued it. So a run of one job, as `analyze`, `scan`
+and `testnet` are, can wait five minutes more for its runner, and a
+required check with it. Asking AWS for its default would let a push's
+webhooks through; as for the On-Demand quota, the maintainer asks.
+
 **Every job starts on two vCPUs.** A job that moves to RunsOn takes
 `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
 the `m8` and `r8` families, on Spot, but for `testnet`, which asks for
@@ -872,6 +891,72 @@ commit:
   `python:3.15-slim` images for x86-64. The Windows one was installed in a
   fresh virtualenv of each Python in its leg, which ran the package's
   suite on it.
+
+**What the third move found** on 2026-12-22, for QUA-683, in the first two
+runs of `analyze` and `scan` on RunsOn, a pull request's, beside their runs
+on GitHub's runners in the 30 days to that day, and in two dispatches of
+the conformance suite, whose `testnet` leg ran on Spot and then, as its
+label now asks, On-Demand:
+
+- **Each job ran on an EC2 instance of its own,** on RunsOn's Ubuntu 24.04
+  image: `analyze` on an `m8id.large` and then an `m8i.large`, `scan` on
+  an `m8i.large` each time, all three on Spot, and `testnet` on an
+  `m8i.large` Spot and then an `m8i-flex.large` On-Demand. Each waited 23
+  to 34 seconds for it, but `analyze` the first time.
+- **That `analyze` waited four and a half minutes,** for the webhook that
+  [Capacity](#capacity) says a third quota dropped: RunsOn launched its
+  runner when its sweep found the job, 4 minutes 12 seconds after GitHub
+  queued it. The same push's `postgres 16` lost its webhook too, and waited
+  44 seconds. The second `analyze` waited 24 seconds.
+- **The same push's `postgres 18` waited 16 minutes,** as the first move
+  found that it can: GitHub held it behind `max-parallel: 2` while the
+  runner RunsOn had launched for it at once went unused for ten minutes and
+  ended itself, and RunsOn launched another four minutes after
+  `postgres 17` had ended.
+- **It found what GitHub's runners found.** Each `analyze` ran CodeQL
+  2.27.7, as GitHub's runner last did, with the 27 Rust queries that it ran,
+  and reported no result, as all but one of the pull requests' analyses
+  there did in the 30 days, where each of `main`'s reports two; the
+  `CodeQL` check read "No new alerts in code changed by this pull
+  request". `scan` found no leak in 130 commits and then 131, `main`'s 128
+  and the pull request's own with the merge commit that GitHub makes of
+  them, as `main`'s last scan, on GitHub's runner, found none in its 128.
+- **It took longer, on two vCPUs where GitHub's runner has four:**
+  `analyze` 10.7 minutes and then 11.1, against a median of 7.2 and at
+  most 9.8 in the 146 pull-request runs on GitHub's runners in the 30 days,
+  in a timeout of 30; `scan` 19 and 21 seconds, against a median of 16 in
+  148.
+- **Each checked its runner with the base revision's script,** in the
+  second run: the first checkout took the commit of `main` that the pull
+  request is based on, the key check ran from it, and the second took the
+  merge commit to analyze or scan, `scan`'s with its whole history, in 1.7
+  seconds.
+- **`testnet` ran the suite as far as its keys,** on Spot and On-Demand
+  alike: the key check passed, the suite built in under two minutes with no
+  cache entry, and failed with "the live modes need QF_API_KEY and
+  QF_API_SECRET, binance's testnet keys", as every scheduled run on
+  GitHub's runner has since 2026-10-21. A failed job saves no cache entry,
+  so the leg builds from nothing until its keys are in place. The first
+  filled 1.4 GiB of the 11.75 that RunsOn's default volume leaves a job,
+  and a third of its memory at most.
+- **The first push held nine runners at once,** 18 vCPUs by the Spot
+  quota's usage metric, the unused `postgres 18` runner among them, as
+  [Capacity](#capacity) counts.
+- **Every required check came under its name,** on each commit: the 18
+  that branch protection requires, from the apps that it names. `package`
+  packed 755 files, 11.4 MiB and 2.3 MiB compressed, as
+  `cargo publish --dry-run` packs from the same sources on a maintainer's
+  machine.
+- **No runner held an exchange's keys:** the step said so in each job.
+- **RunsOn estimates 1.8 cents for `analyze`, 0.17 for `scan`, and for
+  `testnet` 0.39 on Spot and 0.69 On-Demand,** where an On-Demand
+  `m8i-flex.large` costs $0.12045 an hour and that Spot `m8i.large` $0.0594.
+- **Three alerts of CodeQL's default setup stay open,** #1 to #3,
+  `actions/missing-workflow-permissions` on `ci.yml` and `publish.yml`,
+  from its one run, which analyzed the workflows with CodeQL 2.26.2 on
+  2026-08-06. Every workflow has stated `permissions: contents: read` since
+  2026-12-20, but no analysis of the workflows runs to close them: the
+  maintainer dismisses them.
 
 **A rollback sends a job back to GitHub's runners by the same lines,** in
 one pull request: a leg's `runner` line comes out, or a job's `runs-on`
