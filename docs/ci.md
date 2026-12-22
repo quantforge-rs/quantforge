@@ -51,8 +51,9 @@ in AWS, and the macOS and Windows legs of `checks` and `wheel` on GitHub's
 ([Moving a job to RunsOn](#moving-a-job-to-runson),
 [Windows and macOS](#windows-and-macos)). A copy of
 the repository has no RunsOn runner: there, a pull request between two of
-its own branches leaves those jobs waiting for one, until its `ci.yml`
-takes them back to `ubuntu-latest`, as a rollback does. No check's name
+its own branches leaves those jobs waiting for one, until its `ci.yml`,
+`codeql.yml` and `gitleaks.yml` take them back to `ubuntu-latest`, as a
+rollback does. No check's name
 depends on its runner: the `checks` and `wheel` legs are named after their
 platform (`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job
 in `.github/workflows/codeql.yml`, after the job.

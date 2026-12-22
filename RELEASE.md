@@ -44,6 +44,13 @@ gh workflow run publish.yml
 gh workflow run publish.yml -f dry-run=false
 ```
 
+A run that fails once its publish step has started may still have
+published, and crates.io refuses a version it already holds. So a second
+dispatch cannot mend the first, and where AWS takes the run's Spot runner
+back after the upload, the attempt that RunsOn starts in its place fails
+the same way. Before dispatching again, look the version up on crates.io:
+if it is there, the release is out.
+
 This publishes the `quantforge` crate alone. `quantforge-py`, the Python
 package's crate, is a workspace member that cargo refuses to publish; its
 wheels go to PyPI, which this guide does not cover yet
