@@ -398,7 +398,9 @@ its requests by are what it subscribes by. A dry run follows no account.
   trading meanwhile, and warns that its stream is down, and why. A
   connection that has not brought the fills of an order 10 seconds after
   it executed, as none brings a fill made before it was up, is given up as
-  lost, so that the trades are read for them.
+  lost, so that the trades are read for them. What it has ready by then is
+  taken first, since the fills may be among it, and at 20 seconds it is
+  given up whatever it has ready.
 - **The next connection makes up for the gap.** It is opened at once where
   the last one ended in the ordinary way, as each does before the
   exchange's limit of 24 hours, and otherwise after the waits of a

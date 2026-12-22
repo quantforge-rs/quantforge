@@ -8,16 +8,17 @@
 //! in between. A fill the stream brought is kept instead, as one kept for
 //! an order on its way stays kept with the ones after it, and is tried
 //! again by the next connection or poll: the account's trades may not list
-//! it yet. A row made again lands once: the journal keeps a row by the
-//! point it moved an order to, and the log a fill by the exchange's IDs for
-//! it.
+//! it yet. So is the fill of a report whose order the store did not move.
+//! A row made again lands once: the journal keeps a row by the point it
+//! moved an order to, and the log a fill by the exchange's IDs for it.
 
 use tracing::{debug, warn};
 
 use super::Follower;
 use crate::{
     AccountEvent, AccountFeed, AccountRecord, AccountTrade, AssetBalance, ExchangeOrder,
-    OrderLifecycle, OrderReport, StorageError, TimestampMs, TransitionSource, now_utc_ms,
+    OrderLifecycle, OrderReport, OrderStatus, StorageError, TimestampMs, TransitionSource,
+    now_utc_ms,
 };
 
 impl Follower<'_> {
@@ -122,6 +123,32 @@ impl Follower<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Takes what the stream reported of an order the run has not on its
+    /// way: how `order` moved, and then `trade`, the fill the report
+    /// carries. Where the store does not take the move, the fill is kept
+    /// as one it did not take is.
+    pub(super) fn pushed(
+        &mut self,
+        order: &ExchangeOrder,
+        trade: Option<AccountTrade>,
+    ) -> Result<(), StorageError> {
+        let moved = match order.status {
+            // The request's answer carries why the exchange refused an
+            // order, which its report does not.
+            OrderStatus::Rejected => Ok(false),
+            _ => self.moved(order, TransitionSource::Stream),
+        };
+        match (moved, trade) {
+            (Ok(_), Some(trade)) => self.log_pushed(trade),
+            (Ok(_), None) => Ok(()),
+            (Err(error), trade) => {
+                let unlogged = trade.map(|trade| (TransitionSource::Stream, trade));
+                self.account.keep_held(unlogged.into_iter().collect());
+                Err(error)
+            }
+        }
     }
 
     /// Logs `trade`, which the stream brought of an order the run has not

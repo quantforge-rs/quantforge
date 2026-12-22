@@ -35,6 +35,8 @@ use quantforge::{Strategy, StrategyContext, StrategyError, TargetPosition};
 const RUN: &str = "run-live";
 const HOUR: Duration = Duration::from_secs(3_600);
 const SECOND: Duration = Duration::from_secs(1);
+/// Far longer than any scenario takes, the longest of which is an hour.
+const DAY: Duration = Duration::from_secs(86_400);
 
 fn seconds(count: u64) -> Duration {
     Duration::from_secs(count)
@@ -116,7 +118,16 @@ async fn run_on(
         account: exchange,
     };
     let engine = LiveTradeEngine::new(exchange, store, journal, Some(signed));
-    movable(engine.run_with_strategy(cfg, &mut strategy)).await
+    bounded(movable(engine.run_with_strategy(cfg, &mut strategy))).await
+}
+
+/// `run`, which fails its test where it has not ended within a day of the
+/// paused clock: one that waits for what never comes would hang it.
+async fn bounded<T>(run: impl Future<Output = T>) -> T {
+    match timeout(DAY, run).await {
+        Ok(ended) => ended,
+        Err(_) => panic!("the run had not ended after a day"),
+    }
 }
 
 /// `run`, which a caller may move to another thread as it waits.
@@ -937,6 +948,51 @@ async fn a_stream_that_brings_no_fill_of_an_order_that_executed_is_given_up_for_
     );
 }
 
+// The entry's fills never come, and from its request on the stream has an
+// event ready whenever it is asked for one: ten reports of funds moved, each
+// of which has the balances read, which takes 3 s. The seventh is done 21 s
+// after the entry, and the other three are left.
+#[tokio::test(start_paused = true)]
+async fn a_stream_that_never_runs_dry_is_given_up_as_well_for_the_fills_it_does_not_bring() {
+    let (_tempdir, store, anchor) = sqlite();
+    let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]);
+    exchange.mute(true);
+    let lost = "polling, None None: it brought no fills of order 100 within 10 s of its execution";
+    let script = async {
+        exchange.asked_times("order", 1).await;
+        exchange.mute(false);
+        exchange.answers_balances_after(seconds(3));
+        for _ in 0..10 {
+            exchange.push(moved("BTC"));
+        }
+        sleep(seconds(20)).await;
+        assert_eq!(feeds(&store).len(), 1, "given up too soon");
+        sleep(seconds(2)).await;
+        assert_eq!(feeds(&store).last().map(String::as_str), Some(lost));
+    };
+    let cfg = config(seconds(60), 2);
+    let (ran, ()) = tokio::join!(run(&store, &exchange, &cfg, enters()), script);
+    ran.expect("the run");
+    // As each connection opened, and after seven of the ten reports.
+    assert_eq!(exchange.times_asked("balances"), 9);
+    assert_eq!(
+        fills(&store),
+        [
+            "query BUY 0.004 at 10000 of 100",
+            "query BUY 0.006 at 10001 of 100",
+        ]
+    );
+    assert_eq!(
+        feeds(&store),
+        [
+            "live 1 as 0, orders 0, fills 0, complete",
+            lost,
+            "live 2 as 1, orders 0, fills 0, complete",
+            "ended",
+        ]
+    );
+}
+
 /// A run that enters on one bar and exits on the next, which closes 30 s
 /// later, with `meanwhile` done to the exchange from 20 s on: how often the
 /// run asked for the balances after its stream opened, and what its exit
@@ -1000,14 +1056,19 @@ async fn an_exit_sells_what_the_exchange_has_free_where_the_stream_last_reported
     assert_eq!(an_exit(locked).await, (1, decimal("0.004")));
 }
 
+/// The stream's report, made now, that `asset` was moved in or out of the
+/// account.
+fn moved(asset: &str) -> UserDataEvent {
+    UserDataEvent::Moved {
+        asset: asset.to_string(),
+        time_ms: now_utc_ms(),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn funds_moved_outside_trading_are_read_again_where_they_are_the_runs() {
     let (_tempdir, store, _) = sqlite();
     let exchange = Exchange::new(Vec::new());
-    let moved = |asset: &str| UserDataEvent::Moved {
-        asset: asset.to_string(),
-        time_ms: now_utc_ms(),
-    };
     let script = async {
         sleep(SECOND).await;
         exchange.push(moved("ETH"));
@@ -1051,6 +1112,47 @@ async fn a_pushed_fill_the_store_does_not_take_is_kept_for_the_next_connection_t
             "polling, None None: the store did not take what it brought: storage unavailable: \
              the store is away",
             "live 2 as 1, orders 0, fills 0, complete",
+            "ended",
+        ]
+    );
+}
+
+// The fill is of an operator's order again, and what the store refuses is the
+// order's move, which is written before the fill: the fill is kept all the
+// same. The exchange lists a trade 2 s after it was made, so the next
+// connection logs the fill before the account's trades have it, and moves the
+// order by asking for it.
+#[tokio::test(start_paused = true)]
+async fn a_pushed_fill_is_kept_where_the_store_does_not_take_the_move_of_its_order() {
+    let (_tempdir, store, _) = sqlite();
+    // The order's request and its answer are taken.
+    let journal = Faulty::refusing_a_move(&store, 2);
+    let exchange = Exchange::new(Vec::new()).listing_trades_after(seconds(2));
+    let id = exchange.rests("operators", "1.0");
+    placed(&journal, "operators", &exchange.order(&id)).await;
+    let script = async {
+        sleep(SECOND).await;
+        exchange.fills(&id, "1.0", "9000");
+        // The next connection opens within a second of the loss.
+        sleep(Duration::from_millis(1_500)).await;
+        assert_eq!(fills(&store), ["stream BUY 1.0 at 9000 of 100"]);
+        assert_eq!(exchange.times_asked("trades"), 1, "but as the first opened");
+    };
+    let cfg = config(seconds(60), 2);
+    let (ran, ()) = tokio::join!(run_on(&store, &journal, &exchange, &cfg, holds()), script);
+    ran.expect("the run");
+    assert_eq!(fills(&store), ["stream BUY 1.0 at 9000 of 100"]);
+    assert_eq!(
+        moves(&store, "operators"),
+        ["PENDING_NEW 0 request", "NEW 0 answer", "FILLED 1 query"]
+    );
+    assert_eq!(
+        feeds(&store),
+        [
+            "live 1 as 0, orders 0, fills 0, complete",
+            "polling, None None: the store did not take what it brought: storage unavailable: \
+             the store is away",
+            "live 2 as 1, orders 1, fills 0, complete",
             "ended",
         ]
     );
@@ -1463,10 +1565,17 @@ async fn a_run_asked_to_stop_as_its_stream_opens_stops_at_once() {
         interrupts.interrupt();
     };
     let started = Instant::now();
-    let (ran, ()) = tokio::join!(engine.run_with_strategy(&cfg, &mut strategy), stopping);
+    let running = bounded(engine.run_with_strategy(&cfg, &mut strategy));
+    let (ran, ()) = tokio::join!(running, stopping);
     assert_eq!(ran.expect("the run").submitted_orders, 0);
     assert_eq!(started.elapsed(), SECOND);
     assert_eq!(state(&store).status, RunStatus::Stopped);
+}
+
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "the run had not ended after a day")]
+async fn a_run_that_never_ends_fails_its_test_and_does_not_hang_it() {
+    bounded(std::future::pending::<()>()).await;
 }
 
 #[tokio::test(start_paused = true)]

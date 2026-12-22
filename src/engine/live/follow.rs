@@ -42,9 +42,9 @@ use super::{LiveTradeConfig, LiveTradeEngine};
 use crate::engine::Interrupts;
 use crate::engine::backoff::{Backoff, STEADY, passes, random};
 use crate::{
-    AccountEvent, AccountFeed, AssetBalance, BotRunState, ExecutionMode, OrderScope, OrderStatus,
-    OrderUpdate, RunJournalStore, SignedConnectors, StreamEnd, SymbolRules, TimestampMs,
-    TransitionSource, UserDataEvent, UserDataStream, UserDataUpdate, VenueOrderId,
+    AccountEvent, AccountFeed, AssetBalance, BotRunState, ExecutionMode, OrderScope, OrderUpdate,
+    RunJournalStore, SignedConnectors, StreamEnd, SymbolRules, TimestampMs, UserDataEvent,
+    UserDataStream, UserDataUpdate, VenueOrderId,
 };
 
 /// How long a run waits for its stream before it starts without one: it
@@ -57,8 +57,13 @@ const FIRST_TRY: Duration = Duration::from_secs(15);
 const LISTED: Duration = Duration::from_secs(2);
 
 /// How long the stream may take to bring the fills of an order that
-/// executed before it is given up for lost.
+/// executed before it is given up for lost, once it has nothing ready.
 const OVERDUE: Duration = Duration::from_secs(10);
+
+/// How long it may take where it has another event ready whenever it is
+/// asked for one: what is ready once the fills are overdue is taken first,
+/// since they may be among it.
+const SWAMPED: Duration = Duration::from_secs(20);
 
 /// How long a run that ended waits for the fills of its last order.
 const LAST_FILLS: Duration = Duration::from_secs(5);
@@ -300,6 +305,12 @@ impl Follower<'_> {
         loop {
             self.log_held()?;
             let owed = self.account.owed();
+            // A stream that never runs dry never comes to the last branch.
+            if let Some((order_id, since)) = owed.first()
+                && since.elapsed() >= SWAMPED
+            {
+                return Err(Loss::Silent(order_id.clone()));
+            }
             let update = tokio::select! {
                 biased;
                 update = stream.next_update() => update?,
@@ -319,16 +330,8 @@ impl Follower<'_> {
     async fn take(&mut self, event: UserDataEvent) -> Result<(), Loss> {
         match event {
             UserDataEvent::Order(update) if update.order.symbol == self.scope.symbol => {
-                let Some(OrderUpdate { order, trade }) = self.account.hand_over(*update) else {
-                    return Ok(());
-                };
-                // The request's answer carries why the exchange refused an
-                // order, which its report does not.
-                if order.status != OrderStatus::Rejected {
-                    self.moved(&order, TransitionSource::Stream)?;
-                }
-                if let Some(trade) = trade {
-                    self.log_pushed(trade)?;
+                if let Some(OrderUpdate { order, trade }) = self.account.hand_over(*update) {
+                    self.pushed(&order, trade)?;
                 }
             }
             UserDataEvent::Order(_) => {}

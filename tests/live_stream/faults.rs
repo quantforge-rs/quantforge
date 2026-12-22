@@ -1,6 +1,7 @@
 //! A journal that is the store behind it but for its account log, which
 //! refuses a row when a test says so, or is kept in memory, for a test that
-//! writes more rows than it would wait for a disk to take.
+//! writes more rows than it would wait for a disk to take; and for a row of
+//! its order journal, where a test has it refuse one.
 
 use quantforge::{
     AccountEventKind, AccountRecord, BotRunState, ClosedTrade, ExchangeOrder, MarketId,
@@ -12,6 +13,8 @@ pub struct Faulty<'a, S> {
     inner: &'a S,
     /// The kind of the row it refuses, and how many of them it takes first.
     refuses: Mutex<Option<(AccountEventKind, usize)>>,
+    /// How many rows of the order journal it takes before it refuses one.
+    refuses_a_move: Mutex<Option<usize>>,
     /// The account log, oldest first, where it is kept here.
     kept: Option<Mutex<Vec<AccountRecord>>>,
 }
@@ -23,6 +26,18 @@ impl<'a, S> Faulty<'a, S> {
         Self {
             inner,
             refuses: Mutex::new(Some((kind, first))),
+            refuses_a_move: Mutex::default(),
+            kept: None,
+        }
+    }
+
+    /// Takes the `first` rows of the order journal, refuses the one after
+    /// them, and takes every other row.
+    pub fn refusing_a_move(inner: &'a S, first: usize) -> Self {
+        Self {
+            inner,
+            refuses: Mutex::default(),
+            refuses_a_move: Mutex::new(Some(first)),
             kept: None,
         }
     }
@@ -32,6 +47,7 @@ impl<'a, S> Faulty<'a, S> {
         Self {
             inner,
             refuses: Mutex::default(),
+            refuses_a_move: Mutex::default(),
             kept: Some(Mutex::default()),
         }
     }
@@ -130,6 +146,16 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     }
 
     fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
+        let mut refuses = self.refuses_a_move.lock().expect("the move to refuse");
+        match &mut *refuses {
+            Some(0) => {
+                *refuses = None;
+                return Err(StorageError::Unavailable("the store is away".to_string()));
+            }
+            Some(first) => *first -= 1,
+            None => {}
+        }
+        drop(refuses);
         self.inner.append_order_transition(transition)
     }
 

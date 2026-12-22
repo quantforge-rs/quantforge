@@ -90,6 +90,8 @@ struct State {
     /// When each of `trades` was made, and how long after that it is listed.
     traded: Vec<Instant>,
     lists_after: Duration,
+    /// How long a request for the balances takes.
+    balances_after: Duration,
     base: Balance,
     quote: Balance,
     asked: Vec<Asked>,
@@ -178,6 +180,11 @@ impl Exchange {
     /// Pushes no change from here on, or pushes them again.
     pub fn mute(&self, mute: bool) {
         self.state().mute = mute;
+    }
+
+    /// A request for the balances is answered `after` it came, from here on.
+    pub fn answers_balances_after(&self, after: Duration) {
+        self.state().balances_after = after;
     }
 
     /// The account holds `free` BTC from here on, and is told of nothing.
@@ -566,6 +573,10 @@ impl MarketDataConnector for Exchange {
 impl AccountConnector for Exchange {
     async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
         self.note("balances");
+        let after = self.state().balances_after;
+        if !after.is_zero() {
+            tokio::time::sleep(after).await;
+        }
         Ok(self.state().balances())
     }
 
