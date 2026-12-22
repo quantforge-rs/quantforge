@@ -40,11 +40,19 @@ jobs:
       actions: read
       contents: read
     steps:
+      # the base revision first, for the runner check alone: the revision
+      # under analysis runs nothing before its analysis, so a pull request's
+      # own copy of the script cannot touch the result that judges it
+      # (docs/ci.md, "Runners and untrusted code")
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
       # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
       # a runner that brought any fails here, before the analysis starts
       - name: no exchange keys
         run: ./scripts/no-exchange-keys.sh
+      # the revision to analyze, in the base revision's place
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
         with:
           languages: rust

@@ -1439,6 +1439,76 @@ fn every_job_that_checks_out_on_a_runs_on_runner_checks_it_for_exchange_keys_fir
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
+/// The revision a scan takes its runner check from: a pull request's base,
+/// or the commit of any other run (`docs/ci.md`, "Runners and untrusted
+/// code").
+const BASE_REVISION: &str = "${{ github.event.pull_request.base.sha || github.sha }}";
+
+/// What a step's `with` gives `input`, without its quotes, if it gives it.
+fn step_input<'a>((_, _, below): &Entry<'a>, input: &str) -> Option<&'a str> {
+    let keys = entries(below);
+    let (_, _, with) = keys.iter().find(|(key, _, _)| *key == "with")?;
+    entries(with)
+        .into_iter()
+        .find(|(key, _, _)| *key == input)
+        .map(|(_, line, _)| unquote(value(line)))
+}
+
+#[test]
+fn each_scan_checks_its_runner_with_the_base_revisions_script_before_it_checks_out_the_revision_it_scans()
+ {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    for (workflow, scan) in [("codeql.yml", "analyze"), ("gitleaks.yml", "scan")] {
+        let (_, text) = workflows
+            .iter()
+            .find(|(name, _)| name == workflow)
+            .expect("the scan's workflow");
+        let (jobs, unreadable) = jobs(text);
+        assert!(unreadable.is_empty(), "{workflow}: {unreadable:?}");
+        let (_, _, lines) = jobs
+            .iter()
+            .find(|(job, _, _)| *job == scan)
+            .expect("the scan's job");
+        let keys = entries(lines);
+        let (_, _, steps) = keys
+            .iter()
+            .find(|(key, _, _)| *key == "steps")
+            .expect("the job's steps");
+        let steps = entries(steps);
+        let checkouts: Vec<usize> = (0..steps.len())
+            .filter(|at| {
+                step_value(&steps[*at], "uses")
+                    .is_some_and(|action| action.starts_with("actions/checkout@"))
+            })
+            .collect();
+        // The base revision, the check its script makes, then the revision
+        // to scan, before any other step: nothing of that revision runs
+        // before the scan that judges it.
+        assert_eq!(
+            checkouts,
+            [0, 2],
+            "{workflow}: `{scan}` checks out first and third"
+        );
+        assert_eq!(
+            step_input(&steps[0], "ref"),
+            Some(BASE_REVISION),
+            "{workflow}: `{scan}` checks out the base revision first"
+        );
+        assert_eq!(
+            step_value(&steps[1], "run"),
+            Some(KEY_CHECK),
+            "{workflow}: `{scan}` checks its runner from the base revision"
+        );
+        assert_eq!(
+            step_input(&steps[2], "ref"),
+            None,
+            "{workflow}: `{scan}` scans the revision its run is for"
+        );
+    }
+}
+
 /// The policy `docs/ci.md` prescribes, kept: the five rules find nothing.
 const KEPT: &str = r##"name: kept
 

@@ -45,15 +45,24 @@ jobs:
       # upload the sarif report to the Security tab
       security-events: write
     steps:
+      # the base revision first, for the runner check alone: the revision
+      # under scan runs nothing before its scan, so a pull request's own copy
+      # of the script cannot touch the result that judges it (docs/ci.md,
+      # "Runners and untrusted code")
       - uses: actions/checkout@v7
         with:
-          # full history so every commit is scanned, not just the checked-out tree
-          fetch-depth: 0
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
 
       # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
       # a runner that brought any fails here, before the scan starts
       - name: no exchange keys
         run: ./scripts/no-exchange-keys.sh
+
+      # the revision to scan, in the base revision's place
+      - uses: actions/checkout@v7
+        with:
+          # full history so every commit is scanned, not just the checked-out tree
+          fetch-depth: 0
 
       - name: install gitleaks
         run: |

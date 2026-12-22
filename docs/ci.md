@@ -244,7 +244,11 @@ checks the first three:
   rewrite a workflow in its own pull request, the check above included.
   The repository requires approval for every external contributor's run,
   and that approval is all that stands between such a rewrite and a RunsOn
-  runner.
+  runner. Outside `.github/`, nothing of a pull request's runs before
+  `analyze` and `scan`: each checks its runner with the base revision's
+  `scripts/no-exchange-keys.sh`, checked out first, and only then checks
+  out the revision it scans, so a fork's own copy of the script cannot
+  touch the result that judges it.
 - **No job caches with the runner's own role.** `actions/cache`, and
   `Swatinem/rust-cache` on top of it, keep GitHub's scopes on a RunsOn
   runner: a job writes its own branch's entries, and reads those of its
@@ -340,7 +344,8 @@ returned are attached to each issue.
 
 **Every job starts on two vCPUs.** A job that moves to RunsOn takes
 `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
-the `m8` and `r8` families, on Spot. Neither the repository nor the
+the `m8` and `r8` families, on Spot, but for `testnet`, which asks for
+On-Demand (`spot=false`). Neither the repository nor the
 organization holds a RunsOn configuration that would define it otherwise.
 `tests/workflows.rs` fails a job that can take another runner, one sized
 with `cpu=`, `ram=` or `family=`, or one from a warm pool (`pool=`), whose
@@ -473,7 +478,8 @@ them.
 - **GitHub holds back a leg** that `max-parallel` does not let start, and
   starts it once another leg of its matrix has ended.
 - **Spot first.** RunsOn asks for each runner on Spot,
-  price-capacity-optimized. When Spot's quota is full
+  price-capacity-optimized, but for `testnet`'s, which it launches
+  On-Demand. When Spot's quota is full
   (`MaxSpotInstanceCountExceeded`), it alerts, holds off Spot for a while
   and launches the runner On-Demand. Two Spot interruptions within 15
   minutes send new launches On-Demand for 30 (`SpotCircuitBreaker` is
@@ -640,11 +646,18 @@ would block every merge.
   `format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version)`.
 - **A job that no pull request runs** takes its label outright, with no
   condition before it: `testnet` on its schedule or a dispatch, as
-  `runs-on=${{ github.run_id }}-testnet-${{ matrix.exchange }}/runner=2cpu-linux-x64`,
+  `runs-on=${{ github.run_id }}-testnet-${{ matrix.exchange }}/runner=2cpu-linux-x64/spot=false`,
   and `publish` on a dispatch. No fork's code reaches either
   ([Runners and untrusted code](#runners-and-untrusted-code)). A leg of such
   a job still names its value after the job's id, as each `testnet` leg its
   exchange.
+- **A job that trades runs On-Demand** (`spot=false`), as `testnet` does.
+  AWS can take a Spot runner back between the suite's buy and its
+  sell-back, and RunsOn then runs the job again, twice at most: a new
+  attempt starts the suite afresh, with new orders, and can pass while the
+  position of the one before stays open on the testnet. An On-Demand
+  runner is not taken back. It draws on the On-Demand quota, one runner of
+  two vCPUs for a few minutes a day ([Capacity](#capacity)).
 - **A leg whose tests hold a store to its durability asks for
   `extras=real-fsync`,** as the Linux leg of `checks` and each `postgres`
   leg do, and `publish`, whose release check runs the tests `checks` runs.
@@ -720,7 +733,7 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `ci.yml` | `wheels` | The job | `runner=2cpu-linux-x64` |
 | `codeql.yml` | `analyze` | The job | `runner=2cpu-linux-x64` |
 | `gitleaks.yml` | `scan` | The job | `runner=2cpu-linux-x64` |
-| `conformance.yml` | `testnet` | Each leg | `runner=2cpu-linux-x64` |
+| `conformance.yml` | `testnet` | Each leg | `runner=2cpu-linux-x64/spot=false` |
 | `publish.yml` | `publish` | The job | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
 | `runner-pilot.yml` | `fmt` | The `pilot` leg | `runner=2cpu-linux-x64` |
 <!-- end: runs-on -->
@@ -1048,7 +1061,10 @@ step of it, and no other job, is.
 runner to that** in the step after its checkout, before a build script, a
 server's setup, an analysis or a test runs: `checks` and `wheel`, on each
 of their legs, `package`, each `postgres` leg, `python`, `analyze`, `scan`,
-each `testnet` leg, `publish` and the pilot's `fmt`. `scripts/no-exchange-keys.sh`
+each `testnet` leg, `publish` and the pilot's `fmt`. `analyze` and `scan`
+run the base revision's copy of the script, checked out first, and check
+out the revision they scan after it
+([Runners and untrusted code](#runners-and-untrusted-code)). `scripts/no-exchange-keys.sh`
 fails the job where the runner's environment holds a value in `QF_API_KEY`
 or `QF_API_SECRET`, a blank one counting as none, and names the variable,
 never its value. `ci.yml` names no secret, so GitHub hands its jobs none;
