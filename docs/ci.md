@@ -757,6 +757,59 @@ and of one job of the second run again:
   volume in an 11.9-minute `checks`, and 1.9 and 1.9 in the `postgres` leg
   whose runner waited.
 
+**What the second move found** on 2026-12-22, for QUA-681, in the first
+run of `python`, the Linux leg of `wheel` and `wheels` on RunsOn, beside
+the last run on GitHub's runners of the same sources, that of #120's last
+commit:
+
+- **Each job ran on an EC2 Spot instance of its own,** `python` on an
+  `r8in.large` and the two others on an `m8i.large`, on RunsOn's Ubuntu
+  24.04 image, and waited 20 to 46 seconds for it. `actions/setup-python`
+  installed Python 3.11.18 and 3.15.3, which the image does not hold.
+- **It ran the tests that GitHub's runner ran, with the same results.**
+  Each of `python`'s seven runs of the package's suite passed and skipped
+  as many tests as there, and so did the `wheel` leg's two: 2,085 passed
+  and 5 skipped on Python 3.11, 2,086 and 4 on 3.15. The tests of the
+  workers' sandbox are among them, required there, so the sandbox holds
+  the package's hostile bundles on that image too.
+- **It took a little longer, with no cache entry,** on two vCPUs where
+  GitHub's runner has four: `python` 27.9 minutes, against 22.7 for that
+  run and a 30-day median of 23.1, and the `wheel` leg 13.2, against 12.6
+  and 10.1. Both ended in under half their timeouts.
+- **Each saved a cache entry,** 549 MB for `python` and 437 MB for the
+  `wheel` leg, under keys that start `v0-rust-self-hosted-`. The macOS and
+  Windows legs of `wheel`, whose key now starts `v0-rust-github-hosted-`,
+  found no entry once, and took 19.6 and 20.5 minutes, against 10.7 and
+  12.2.
+- **Both keep the larger volume.** Each started with 60.2 GiB free.
+  `python` filled 9.8 GiB of its own at most, more than four fifths of the
+  11.75 GiB that RunsOn's default volume leaves a job, and the `wheel` leg
+  6.3, more than half.
+- **`wheels` took a runner of its own for two seconds,** 20 seconds after
+  the last `wheel` leg ended, as `storage` does. Were RunsOn unable to
+  launch it, the check would read queued, though the legs' result is known
+  by then.
+- **A push held seven runners at once.** The Spot quota's usage metric read
+  14 vCPUs at most during the run, as [Capacity](#capacity) counts, and the
+  On-Demand quota's nothing. Every instance ended with its job.
+- **No runner held an exchange's keys:** the step said so in each job, on
+  RunsOn's runners and on GitHub's.
+- **RunsOn estimates 5.4 cents for `python`, 2.7 for the `wheel` leg and
+  0.2 for `wheels`,** about half of each of the first two for its root
+  volume.
+- **The wheels are the same.** Each platform's wheel has the name, the tags
+  and the files of the one that run built. The native libraries of the
+  Linux and the macOS wheels are the same byte for byte, the Linux one
+  built on RunsOn's runner and the other on GitHub's. The Windows one
+  differs only in the link time that MSVC writes into it, each wheel's
+  SBOM only in the time and the serial number that maturin writes, and
+  each `RECORD` only in those files' hashes. Installed alone in a fresh
+  virtualenv, the macOS wheel loaded and named both stores on Python 3.13
+  and 3.14, and the Linux one in the `python:3.11-slim` and
+  `python:3.15-slim` images for x86-64. The Windows one was installed in a
+  fresh virtualenv of each Python in its leg, which ran the package's
+  suite on it.
+
 **A rollback sends a job back to GitHub's runners by the same lines,** in
 one pull request: a leg's `runner` line comes out, or a job's `runs-on`
 goes back to `ubuntu-latest`. Its check keeps its name, so branch
