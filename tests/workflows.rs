@@ -1313,42 +1313,85 @@ fn the_runs_on_table_states_what_each_job_asks_of_runs_on_as_its_workflow_sets_i
 /// it (`docs/ci.md`, "The workers' sandbox").
 const KEY_CHECK: &str = "./scripts/no-exchange-keys.sh";
 
+/// A step's own lines: the line of its `-`, and each line below it at the
+/// depth of that line's key. Deeper lines are a value's, a `run` block's or a
+/// `with`'s.
+fn step_lines<'a>((_, line, below): &Entry<'a>) -> Vec<&'a str> {
+    let depth = line.len() - item(line).len();
+    std::iter::once(*line)
+        .chain(below.iter().copied().filter(|line| indent(line) == depth))
+        .collect()
+}
+
+/// Whether the check can read a line of a step's ([`step_lines`]): it holds
+/// a key spelled in ASCII letters, digits, `-` and `_`, quoted or not, and
+/// under `uses` an action written out on that line, in the characters of
+/// `actions/checkout@v4`, `./.github/actions/setup` and `docker://alpine:3`.
+/// A step written as a flow mapping (`- { uses: … }`), an alias (`- *step`)
+/// or a merge (`<<: *step`) is not read: it could hold any key. Neither is
+/// an action in a block scalar, behind an alias or with an escape.
+fn step_line_read(line: &str) -> bool {
+    key_of(item(line)).is_some_and(|(key, value)| {
+        let action = unquote(value);
+        let written_out = !action.is_empty()
+            && action
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./@:".contains(c));
+        plain_key(key) && (key != "uses" || written_out)
+    })
+}
+
 /// What a step holds under `key`, without its quotes: on the line of its `-`
 /// or below it.
 fn step_value<'a>(step: &Entry<'a>, key: &str) -> Option<&'a str> {
-    let (first, line, below) = step;
-    if *first == key {
-        return Some(unquote(value(line)));
-    }
-    entries(below)
+    step_lines(step)
         .into_iter()
-        .find(|(name, _, _)| *name == key)
-        .map(|(_, line, _)| unquote(value(line)))
+        .find(|line| key_of(item(line)).is_some_and(|(name, _)| name == key))
+        .map(|line| unquote(value(line)))
 }
 
 /// How a job leaves a runner of RunsOn's unchecked for an exchange's keys, if
 /// it does: its `runs-on` can give a label of RunsOn's, or one the check
 /// cannot read ([`runs_on_asks`]), it checks the repository out, and the step
-/// after its checkout is not [`KEY_CHECK`], run whatever came before it and
-/// failing the job where it fails. So nothing of the repository's runs there
-/// before the check has passed. A job that checks nothing out runs none of
-/// the repository's files, the script among them.
+/// after its checkout is not [`KEY_CHECK`] alone, in the runner's own shell
+/// or `bash`: a step that an `if` could skip, that `continue-on-error` lets
+/// fail, or that gives the script an `env` or a directory of its own, is not
+/// that. So nothing of the repository's runs there before the check has
+/// passed on what the job was given. A job that checks nothing out runs none of
+/// the repository's files, the script among them. A step's line the check
+/// cannot read ([`step_line_read`]), or steps that are not a list below
+/// `steps`, could hold a checkout, so they are a breach too.
 fn key_check_breach(job: &[&str]) -> Option<String> {
     if runs_on_asks(job).is_ok_and(|asks| asks.is_empty()) {
         return None;
     }
     let keys = entries(job);
-    let (_, _, steps) = keys.iter().find(|(key, _, _)| *key == "steps")?;
+    let (_, line, steps) = keys.iter().find(|(key, _, _)| *key == "steps")?;
     let steps = entries(steps);
+    let unread = (!value(line).is_empty()).then_some(*line).or_else(|| {
+        steps
+            .iter()
+            .flat_map(step_lines)
+            .find(|line| !step_line_read(line))
+    });
+    if let Some(line) = unread {
+        return Some(format!(
+            "can take a RunsOn runner, and the check cannot read its steps for a checkout: `{}`",
+            line.trim()
+        ));
+    }
     let checkout = steps.iter().position(|step| {
         step_value(step, "uses")
             .is_some_and(|action| action.to_ascii_lowercase().starts_with("actions/checkout@"))
     })?;
     let checked = steps.get(checkout + 1).is_some_and(|step| {
-        step_value(step, "run") == Some(KEY_CHECK)
-            && ["if", "continue-on-error"]
-                .iter()
-                .all(|key| step_value(step, key).is_none())
+        let alone = step_lines(step).into_iter().all(|line| {
+            key_of(item(line)).is_some_and(|(key, _)| ["name", "id", "run", "shell"].contains(&key))
+        });
+        let shell = step_value(step, "shell");
+        alone
+            && step_value(step, "run") == Some(KEY_CHECK)
+            && shell.is_none_or(|shell| shell == "bash")
     });
     (!checked).then(|| {
         format!("can take a RunsOn runner, and the step after its checkout is not `{KEY_CHECK}`")
@@ -2983,7 +3026,7 @@ fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is
     let checkout = "      - uses: actions/checkout@v4\n";
     let check = "      - name: no exchange keys\n        run: ./scripts/no-exchange-keys.sh\n";
     let test = "      - run: cargo test\n";
-    let kept: [(&str, String); 6] = [
+    let kept: [(&str, String); 7] = [
         // the check right after the checkout, by name or not, in a shell
         // of the step's own, and after a step that came before the checkout
         (runs_on, format!("{checkout}{check}{test}")),
@@ -2999,8 +3042,15 @@ fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is
                 "      - run: nproc\n      - name: checkout\n        uses: \"actions/checkout@v4\"\n{check}"
             ),
         ),
-        // a job that checks nothing out, which holds no script to run
+        // a job that checks nothing out, which holds no script to run, and
+        // one whose step holds a block and keys below it
         (runs_on, test.to_string()),
+        (
+            runs_on,
+            format!(
+                "      - run: |\n          mkdir -p report\n          echo uses: actions/checkout@v4\n        env:\n          LEG: nightly\n{test}"
+            ),
+        ),
         // a job that takes no runner of RunsOn's, by one label or a list
         ("ubuntu-latest", format!("{checkout}{test}")),
         ("[self-hosted, linux]", format!("{checkout}{test}")),
@@ -3009,7 +3059,7 @@ fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is
         let workflow = job(runs_on, &steps);
         assert_eq!(key_checks(&workflow), Vec::<String>::new(), "{workflow}");
     }
-    let broken: [(&str, String); 8] = [
+    let broken: [(&str, String); 11] = [
         // no check, or a checkout that ends the job
         (runs_on, format!("{checkout}{test}")),
         (runs_on, checkout.to_string()),
@@ -3025,6 +3075,20 @@ fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is
         (
             runs_on,
             format!("{checkout}{check}        continue-on-error: true\n{test}"),
+        ),
+        // a check that reads an environment or a directory of its own, or
+        // that a shell of the step's does not run
+        (
+            runs_on,
+            format!("{checkout}{check}        env:\n          QF_API_KEY: \"\"\n{test}"),
+        ),
+        (
+            runs_on,
+            format!("{checkout}{check}        working-directory: spikes\n{test}"),
+        ),
+        (
+            runs_on,
+            format!("{checkout}{check}        shell: echo {{0}}\n{test}"),
         ),
         // the script among other commands, which could hide its failure
         (
@@ -3043,6 +3107,58 @@ fn a_job_that_checks_out_on_a_runs_on_runner_is_a_breach_unless_its_next_step_is
             )],
             "{workflow}"
         );
+    }
+    // steps the check cannot read could hold a checkout: one written as a
+    // flow mapping, on one line or more, an alias, a merge, a key with an
+    // escape, an action that is not written out on its key's line, and
+    // steps that are no list below their key
+    let unread: [(String, &str); 8] = [
+        (
+            format!("      - uses: >-\n          actions/checkout@v4\n{test}"),
+            "- uses: >-",
+        ),
+        (
+            format!("      - name: checkout\n        uses: \"actions/ch\\u0065ckout@v4\"\n{test}"),
+            "uses: \"actions/ch\\u0065ckout@v4\"",
+        ),
+        (
+            format!("      - {{ uses: actions/checkout@v4 }}\n{test}"),
+            "- { uses: actions/checkout@v4 }",
+        ),
+        (
+            format!("      - {{\n          uses: actions/checkout@v4\n        }}\n{test}"),
+            "- {",
+        ),
+        (format!("      - *checkout\n{test}"), "- *checkout"),
+        (
+            format!("      - name: checkout\n        <<: *checkout\n{test}"),
+            "<<: *checkout",
+        ),
+        (
+            format!("      - \"\\u0075ses\": actions/checkout@v4\n{test}"),
+            "- \"\\u0075ses\": actions/checkout@v4",
+        ),
+        (
+            "[{uses: actions/checkout@v4}, {run: cargo test}]".to_string(),
+            "steps: [{uses: actions/checkout@v4}, {run: cargo test}]",
+        ),
+    ];
+    for (steps, line) in unread {
+        let workflow = if steps.starts_with('[') {
+            job(runs_on, "").replace("    steps:\n", &format!("    steps: {steps}\n"))
+        } else {
+            job(runs_on, &steps)
+        };
+        assert_eq!(
+            key_checks(&workflow),
+            [format!(
+                "job `nightly` can take a RunsOn runner, and the check cannot read its steps for a checkout: `{line}`"
+            )],
+            "{workflow}"
+        );
+        // on GitHub's runners the same steps are nobody's to check
+        let hosted = workflow.replace(runs_on, "ubuntu-latest");
+        assert_eq!(key_checks(&hosted), Vec::<String>::new(), "{hosted}");
     }
 }
 

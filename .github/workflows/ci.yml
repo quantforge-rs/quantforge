@@ -114,8 +114,9 @@ jobs:
     strategy:
       fail-fast: false
       # two legs at a time: then a push runs at most eight linux jobs at
-      # once, and two pushes fit in the on-demand vcpu quota together
-      # (docs/ci.md, "Capacity"). the third leg ends before python does
+      # once (docs/ci.md, "Capacity"). the third leg ends before python
+      # does. runs-on starts the third leg's runner with the run all the
+      # same, so the cap holds back the leg and not its vcpus
       max-parallel: 2
       matrix:
         version: ["16", "17", "18"]
