@@ -29,13 +29,27 @@ jobs:
           # only the secrets of the exchange it tests
           - exchange: binance
             environment: testnet-binance
-    runs-on: ubuntu-latest
+    # each leg on a runs-on runner of its own, its exchange in the label: a
+    # schedule and a maintainer's dispatch run no fork's code (docs/ci.md,
+    # "Runners and untrusted code"). on-demand, not spot: aws never takes
+    # the runner back between a buy and its sell-back, for a retry to pass
+    # with the position still open
+    runs-on: runs-on=${{ github.run_id }}-testnet-${{ matrix.exchange }}/runner=2cpu-linux-x64/spot=false
     environment: ${{ matrix.environment }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # the runner brings no exchange's keys of its own (docs/ci.md, "The
+      # workers' sandbox"): only the conformance step below is handed its
+      # environment's testnet keys
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
       - uses: dtolnay/rust-toolchain@stable
+      # an entry names the kind of runner that built it (docs/ci.md, "Moving
+      # a job to RunsOn")
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
       # only the conformance binary: exported keys would also switch on the
       # e2e testnet tier
       - name: conformance (testnet)

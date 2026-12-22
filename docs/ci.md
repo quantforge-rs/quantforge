@@ -46,13 +46,14 @@ legs, which compare the server's catalog to the DDL in
 A fork's pull request runs every check on GitHub's standard runners. A
 pull request from a branch of this repository runs `checks (ubuntu-latest)`,
 `package`, the `postgres` legs, `storage`, `python`,
-`wheel (ubuntu-latest)` and `wheels` on RunsOn's runners in AWS, and the
-others on GitHub's ([Moving a job to RunsOn](#moving-a-job-to-runson)):
-the macOS and Windows legs of `checks` and `wheel`
-([Windows and macOS](#windows-and-macos)), `analyze` and `scan`. A copy of
+`wheel (ubuntu-latest)`, `wheels`, `analyze` and `scan` on RunsOn's runners
+in AWS, and the macOS and Windows legs of `checks` and `wheel` on GitHub's
+([Moving a job to RunsOn](#moving-a-job-to-runson),
+[Windows and macOS](#windows-and-macos)). A copy of
 the repository has no RunsOn runner: there, a pull request between two of
-its own branches leaves those jobs waiting for one, until its `ci.yml`
-takes them back to `ubuntu-latest`, as a rollback does. No check's name
+its own branches leaves those jobs waiting for one, until its `ci.yml`,
+`codeql.yml` and `gitleaks.yml` take them back to `ubuntu-latest`, as a
+rollback does. No check's name
 depends on its runner: the `checks` and `wheel` legs are named after their
 platform (`name: checks (${{ matrix.os }})`), and `analyze`, CodeQL's job
 in `.github/workflows/codeql.yml`, after the job.
@@ -152,13 +153,15 @@ named after ([Moving a job to RunsOn](#moving-a-job-to-runson)).
 The Linux jobs are moving to [RunsOn](https://runs-on.com), under its free
 license for open-source projects: it runs each job on an EC2 instance of
 its own in QuantForge's AWS account, and terminates the instance when the
-job ends. `checks (ubuntu-latest)`, `package`, the `postgres` legs,
-`storage`, `python`, `wheel (ubuntu-latest)` and `wheels` have moved, and
-the runner pilot's `fmt (pilot)` leg runs there too
-([Moving a job to RunsOn](#moving-a-job-to-runson)). Every other job runs
-on GitHub's runners today: the Windows legs until a later change moves
-them, and the macOS legs for as long as RunsOn has no macOS runner
-([Windows and macOS](#windows-and-macos)). A fork's
+job ends. Every Linux job has moved: `checks (ubuntu-latest)`, `package`,
+the `postgres` legs, `storage`, `python`, `wheel (ubuntu-latest)` and
+`wheels` in `ci.yml`, `analyze` and `scan`, the conformance suite's
+`testnet` and `publish`, and the runner pilot's `fmt (pilot)` leg
+([Moving a job to RunsOn](#moving-a-job-to-runson)). The pilot's
+`fmt (baseline)` leg stays on `ubuntu-latest`, the runner it compares
+RunsOn's with. The other jobs run on GitHub's runners: the Windows legs
+until a later change moves them, and the macOS legs for as long as RunsOn
+has no macOS runner ([Windows and macOS](#windows-and-macos)). A fork's
 pull request brings code that no maintainer has reviewed, so it never runs
 in that account. Every workflow keeps these rules, and `tests/workflows.rs`
 checks the first three:
@@ -242,7 +245,11 @@ checks the first three:
   rewrite a workflow in its own pull request, the check above included.
   The repository requires approval for every external contributor's run,
   and that approval is all that stands between such a rewrite and a RunsOn
-  runner.
+  runner. Outside `.github/`, nothing of a pull request's runs before
+  `analyze` and `scan`: each checks its runner with the base revision's
+  `scripts/no-exchange-keys.sh`, checked out first, and only then checks
+  out the revision it scans, so a fork's own copy of the script cannot
+  touch the result that judges it.
 - **No job caches with the runner's own role.** `actions/cache`, and
   `Swatinem/rust-cache` on top of it, keep GitHub's scopes on a RunsOn
   runner: a job writes its own branch's entries, and reads those of its
@@ -257,8 +264,16 @@ checks the first three:
   resolved ([The runner pilot](#the-runner-pilot)).
 - **Secrets stay with trusted events.** The conformance suite takes its
   testnet keys from its environment, on a schedule or a maintainer's
-  dispatch. `publish.yml` takes the registry token, and only a maintainer
-  dispatches it. No workflow that runs on a pull request names a secret.
+  dispatch, and hands them to its one step that runs the suite, on a RunsOn
+  runner that ends with the job. `publish.yml` takes the registry token, and
+  only a maintainer dispatches it. Its job names the `crates-io`
+  environment, so every run, a dry run too, waits for that environment's
+  reviewers once it has some. A dispatch is a dry run unless it sets
+  `dry-run` to `false`: the release check, which ends in `cargo publish
+  --dry-run`, then runs alone, and the step that is handed the token is
+  skipped ([RELEASE.md](../RELEASE.md)). No workflow that runs on a pull
+  request names a secret, and no workflow asks for an OIDC token
+  (`id-token: write`).
 
 QUA-677 checked what holds in AWS. RunsOn's GitHub App is private and
 installed on this repository alone, and the organization lets no other
@@ -270,13 +285,34 @@ parameters, starts or ends no instance and passes no role. The runners
 have a network of their own, with no inbound rule and no route to anything
 else of the project's, and RunsOn's setup pages are off.
 
+**No scan runs outside the workflows.** QUA-683 read the repository's
+settings on 2026-12-22 for a scan that GitHub runs without a workflow file,
+and for runs of one:
+
+- **CodeQL's default setup is off** (`not-configured`). `analyze` is the
+  advanced setup that replaced it, and the repository's one dynamic run,
+  on 2026-08-06, was default setup's last. Turned on, default setup runs on
+  GitHub's standard runners, or on a runner whose label it is given, and on
+  a fork's pull requests too: a RunsOn label there would take a fork's code
+  to AWS, so it stays off while `analyze` runs.
+- **Dependabot runs no job.** Its alerts and its security updates are off,
+  and the repository has no `dependabot.yml`. No code security
+  configuration of the organization's is attached to the repository, and
+  none is a default for it.
+- **GitHub's secret scanning and its push protection were off** for the
+  repository, though [SECURITY.md](../SECURITY.md) lists them; `scan` is
+  the secret scan that ran. Turned on, they run on GitHub's servers, on no
+  runner of the repository's. The same holds for CodeRabbit's check.
+- **No workflow runs on a tag.** Tags are made by hand, and `publish.yml`
+  runs on a maintainer's dispatch alone ([RELEASE.md](../RELEASE.md)).
+
 ## Capacity
 
 RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
-read them, and what else draws on them, on 2026-12-20, and QUA-680 and
-QUA-681 again on 2026-12-22; the commands and what they returned are
-attached to each issue.
+read them, and what else draws on them, on 2026-12-20, and QUA-680,
+QUA-681 and QUA-683 again on 2026-12-22; the commands and what they
+returned are attached to each issue.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
@@ -301,10 +337,35 @@ attached to each issue.
   `python`, the Linux leg of `wheel` and `wheels`: both quotas as in the
   table, no request in the history of either, and no instance and no Spot
   request in the region.
+- **And so did the reading at 13:04 UTC that day,** before QUA-683 moved
+  `analyze`, `scan`, `testnet` and `publish`: both quotas as in the table,
+  no request in the history of either, and no instance and no Spot request
+  in the region. In the 72 hours before, the Spot quota's usage metric read
+  14 vCPUs at most, QUA-681's run, and the On-Demand quota's nothing.
+
+**A third quota drops some of RunsOn's webhooks.** RunsOn hears of a job
+queued for it from GitHub's `workflow_job` webhook, which a Lambda function
+of its stack takes in. The account runs at most 10 Lambda executions at
+once in the region (`L-B99A9384`, adjustable, where AWS's default is 1,000),
+shared by RunsOn's six functions, and a push sends more webhooks at once
+than that: in the push QUA-683 measured on 2026-12-22, ten ran at once and
+six were throttled, four of them a job's `queued`. GitHub does not send a
+webhook again that it could not deliver. The function, which takes every
+job's webhook, GitHub's runners' too, was throttled 140 times in the 72
+hours to that day, from 2026-12-20 on, and no increase of the quota has
+been asked for. RunsOn found
+`postgres 16`, whose webhook was lost, 25 seconds into that run, but
+`analyze`, the one job of its run, only at its sweep of the repositories
+active of late, which comes at most five minutes apart: 4 minutes 12
+seconds after GitHub queued it. So a run of one job, as `analyze`, `scan`
+and `testnet` are, can wait five minutes more for its runner, and a
+required check with it. Asking AWS for its default would let a push's
+webhooks through; as for the On-Demand quota, the maintainer asks.
 
 **Every job starts on two vCPUs.** A job that moves to RunsOn takes
 `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64, of
-the `m8` and `r8` families, on Spot. Neither the repository nor the
+the `m8` and `r8` families, on Spot, but for `testnet`, which asks for
+On-Demand (`spot=false`). Neither the repository nor the
 organization holds a RunsOn configuration that would define it otherwise.
 `tests/workflows.rs` fails a job that can take another runner, one sized
 with `cpu=`, `ram=` or `family=`, or one from a warm pool (`pool=`), whose
@@ -328,18 +389,16 @@ above. A label put together from parts, such as
 `runs-on/runner=${{ matrix.size }}`, fails where any of their values would
 make another runner, though no leg has them together.
 
-**Two pushes fit in the On-Demand quota together.** Once every Linux job
-has moved, a push to a pull request runs at most eight of them at once: the
-Linux legs of `checks` and `wheel`, `package`, two `postgres` legs,
-`python`, `analyze` and `scan`. `storage` and `wheels` start only once the
-legs they stand for have ended, so each takes a runner that one of those
-gave back. Eight runners hold 16 vCPUs, and two pushes 32: the whole
-On-Demand quota, which RunsOn falls back to when Spot has no room. Spot's
-quota holds as many again, so with Spot 32 runners run at once. In the 30
-days to 2026-12-20, nine Linux jobs at once was the most, all of one push,
-and no two pull requests' Linux jobs ran at the same time. Of the eight,
-six have moved: the Linux legs of `checks` and `wheel`, `package`, two
-`postgres` legs and `python`. `analyze` and `scan` have not.
+**A push runs eight Linux jobs at once.** Every Linux job has moved, and a
+push to a pull request runs at most eight of them at once: the Linux legs
+of `checks` and `wheel`, `package`, two `postgres` legs, `python`,
+`analyze` and `scan`. `storage` and `wheels` start only once the legs they
+stand for have ended, so each takes a runner that one of those gave back.
+Eight runners hold 16 vCPUs, and two pushes 32: the whole On-Demand quota,
+which RunsOn falls back to when Spot has no room. Spot's quota holds as
+many again, so with Spot 32 runners run at once. In the 30 days to
+2026-12-20, nine Linux jobs at once was the most, all of one push, and no
+two pull requests' Linux jobs ran at the same time.
 
 **`postgres` runs two legs at a time** (`max-parallel: 2`), which makes
 that eight, not nine. While `python` takes longer than two legs in a row,
@@ -349,29 +408,31 @@ run that passed would have ended more than a minute and a half later.
 **The cap holds back the leg, not its runner.** GitHub lists the third
 `postgres` leg as queued from the start of its run, and RunsOn starts an
 instance for each job queued for it. So a push holds a runner more than
-the count above: seven at once with the jobs moved so far, 14 vCPUs, the
-third leg's among them, waiting for its leg, and two pushes 28, within the
-On-Demand quota
+the count above: nine at once, 18 vCPUs, the third leg's among them,
+waiting for its leg
 ([Moving a job to RunsOn](#moving-a-job-to-runson) has the runs that
 showed it). A runner that no job has taken ends itself after ten minutes,
 and RunsOn launches the next for that job some five minutes later. So
 where the first two legs take longer than ten minutes, as in three of the
 first four runs, the third starts a quarter of an hour into its run, some
-five minutes after a leg before it has ended. Once every Linux job has
-moved that is nine runners and 18 vCPUs for a push, and 36 for two: four
-more than the On-Demand quota holds. So the budget above, of two pushes
-within that quota, does not hold with the cap as it is: two pushes then
-fit only while Spot, whose quota holds as many again, has room for two of
-their runners.
+five minutes after a leg before it has ended.
 
-**Two pushes leave no room beside them.** `analyze` and `scan` also run
-after a merge to `main` and on their schedules, `testnet` on its schedule,
-and `scan`, `testnet`, `publish` and the [runner pilot](#the-runner-pilot)
-on a dispatch, one runner each, and no push to a pull request cancels them.
-The budget above keeps no On-Demand headroom for them: while two pushes
-hold the whole quota and Spot has no room either, such a job waits for a
-runner to end, and so does a pull request's job that asks after it, as
-"When there is no room" says below.
+**Two pushes need more than the On-Demand quota.** They hold 36 vCPUs at
+once, four more than it has. They fit only while Spot, whose quota holds as
+many again, has room for two of their runners; while it has none, the job
+that asks last waits for a runner to end, as "When there is no room" says
+below. Decided on 2026-12-22, as QUA-683 moved `analyze` and `scan`: both
+move, and the maintainer asks AWS for a higher On-Demand quota, such as 48
+vCPUs, which would hold two pushes and the jobs below beside them. Until
+AWS applies one, the quota is the table's.
+
+**Nothing is left beside two pushes.** `analyze` and `scan` also run after
+a merge to `main` and on their schedules, `testnet` on its schedule, and
+`scan`, `testnet`, `publish` and the [runner pilot](#the-runner-pilot) on a
+dispatch, one runner each, and no push to a pull request cancels them.
+While two pushes hold the whole On-Demand quota and Spot has no room
+either, such a job waits for a runner to end, and so does a pull request's
+job that asks after it.
 
 <!-- begin: capacity -->
 | Workflow | Job | Linux runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
@@ -407,9 +468,9 @@ them.
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
   or while RunsOn runs short of GitHub API tokens. The newer run does not
   wait for the older one's instances to end: until they have, the two count
-  as two pushes, which the On-Demand quota just holds. A third push in that
-  time, to the same pull request or another, can leave jobs waiting for
-  room, as "When there is no room" says below.
+  as two pushes, which need Spot's room beside the On-Demand quota, as
+  above. A third push in that time, to the same pull request or another,
+  can leave jobs waiting for room, as "When there is no room" says below.
 - **`conformance` is never cancelled:** one run at a time, so that no run
   stops between its buy and its sell-back, holding one runner for 30
   minutes at most.
@@ -437,7 +498,8 @@ them.
 - **GitHub holds back a leg** that `max-parallel` does not let start, and
   starts it once another leg of its matrix has ended.
 - **Spot first.** RunsOn asks for each runner on Spot,
-  price-capacity-optimized. When Spot's quota is full
+  price-capacity-optimized, but for `testnet`'s, which it launches
+  On-Demand. When Spot's quota is full
   (`MaxSpotInstanceCountExceeded`), it alerts, holds off Spot for a while
   and launches the runner On-Demand. Two Spot interruptions within 15
   minutes send new launches On-Demand for 30 (`SpotCircuitBreaker` is
@@ -602,19 +664,36 @@ would block every merge.
   `version`, keeps that value, and its job's `runs-on` takes the form of a
   job named after itself, with the leg's value after the job's id:
   `format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version)`.
+- **A job that no pull request runs** takes its label outright, with no
+  condition before it: `testnet` on its schedule or a dispatch, as
+  `runs-on=${{ github.run_id }}-testnet-${{ matrix.exchange }}/runner=2cpu-linux-x64/spot=false`,
+  and `publish` on a dispatch. No fork's code reaches either
+  ([Runners and untrusted code](#runners-and-untrusted-code)). A leg of such
+  a job still names its value after the job's id, as each `testnet` leg its
+  exchange.
+- **A job that trades runs On-Demand** (`spot=false`), as `testnet` does.
+  AWS can take a Spot runner back between the suite's buy and its
+  sell-back, and RunsOn then runs the job again, twice at most: a new
+  attempt starts the suite afresh, with new orders, and can pass while the
+  position of the one before stays open on the testnet. An On-Demand
+  runner is not taken back. It draws on the On-Demand quota, one runner of
+  two vCPUs for a few minutes a day ([Capacity](#capacity)).
 - **A leg whose tests hold a store to its durability asks for
   `extras=real-fsync`,** as the Linux leg of `checks` and each `postgres`
-  leg do. Without it, a RunsOn runner makes `fsync` return at once, as
+  leg do, and `publish`, whose release check runs the tests `checks` runs.
+  Without it, a RunsOn runner makes `fsync` return at once, as
   [the pilot](#the-runner-pilot) found, and no commit there waits for the
   disk: the durability tests, and the waits they bound, would pass on a
-  disk that kept nothing. `package`, `storage` and `wheels` open no store,
-  and take the runner as RunsOn gives it. So do `python` and the Linux leg
-  of `wheel`: their tests open stores, but none holds one to its
+  disk that kept nothing. `package`, `storage`, `wheels`, `analyze` and
+  `scan` open no store, nor does the conformance suite that `testnet` runs,
+  and each takes the runner as RunsOn gives it. So do `python` and the Linux
+  leg of `wheel`: their tests open stores, but none holds one to its
   durability. A server they kill is a process that ends, whose writes the
   system keeps whether or not they reached the disk, and no test of the
   package's suite waits on a commit's `fsync`.
 - **A leg that builds the test suite asks for a root volume of 80 GB**
-  (`volume=80gb`), as the Linux leg of `checks` and each `postgres` leg do.
+  (`volume=80gb`), as the Linux leg of `checks`, each `postgres` leg and
+  `publish` do.
   RunsOn's image fills 16.3 GiB of the 28 GiB that a runner's root volume
   holds where its label names no size, and leaves a job 11.75 GiB. In the
   first run of the moved jobs, on 2026-12-21, `checks` built and ran the
@@ -672,6 +751,10 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/volume=80gb` |
 | `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/volume=80gb` |
 | `ci.yml` | `wheels` | The job | `runner=2cpu-linux-x64` |
+| `codeql.yml` | `analyze` | The job | `runner=2cpu-linux-x64` |
+| `gitleaks.yml` | `scan` | The job | `runner=2cpu-linux-x64` |
+| `conformance.yml` | `testnet` | Each leg | `runner=2cpu-linux-x64/spot=false` |
+| `publish.yml` | `publish` | The job | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
 | `runner-pilot.yml` | `fmt` | The `pilot` leg | `runner=2cpu-linux-x64` |
 <!-- end: runs-on -->
 
@@ -810,6 +893,72 @@ commit:
   fresh virtualenv of each Python in its leg, which ran the package's
   suite on it.
 
+**What the third move found** on 2026-12-22, for QUA-683, in the first two
+runs of `analyze` and `scan` on RunsOn, a pull request's, beside their runs
+on GitHub's runners in the 30 days to that day, and in two dispatches of
+the conformance suite, whose `testnet` leg ran on Spot and then, as its
+label now asks, On-Demand:
+
+- **Each job ran on an EC2 instance of its own,** on RunsOn's Ubuntu 24.04
+  image: `analyze` on an `m8id.large` and then an `m8i.large`, `scan` on
+  an `m8i.large` each time, all three on Spot, and `testnet` on an
+  `m8i.large` Spot and then an `m8i-flex.large` On-Demand. Each waited 23
+  to 34 seconds for it, but `analyze` the first time.
+- **That `analyze` waited four and a half minutes,** for the webhook that
+  [Capacity](#capacity) says a third quota dropped: RunsOn launched its
+  runner when its sweep found the job, 4 minutes 12 seconds after GitHub
+  queued it. The same push's `postgres 16` lost its webhook too, and waited
+  44 seconds. The second `analyze` waited 24 seconds.
+- **The same push's `postgres 18` waited 16 minutes,** as the first move
+  found that it can: GitHub held it behind `max-parallel: 2` while the
+  runner RunsOn had launched for it at once went unused for ten minutes and
+  ended itself, and RunsOn launched another four minutes after
+  `postgres 17` had ended.
+- **It found what GitHub's runners found.** Each `analyze` ran CodeQL
+  2.27.7, as GitHub's runner last did, with the 27 Rust queries that it ran,
+  and reported no result, as all but one of the pull requests' analyses
+  there did in the 30 days, where each of `main`'s reports two; the
+  `CodeQL` check read "No new alerts in code changed by this pull
+  request". `scan` found no leak in 130 commits and then 131, `main`'s 128
+  and the pull request's own with the merge commit that GitHub makes of
+  them, as `main`'s last scan, on GitHub's runner, found none in its 128.
+- **It took longer, on two vCPUs where GitHub's runner has four:**
+  `analyze` 10.7 minutes and then 11.1, against a median of 7.2 and at
+  most 9.8 in the 146 pull-request runs on GitHub's runners in the 30 days,
+  in a timeout of 30; `scan` 19 and 21 seconds, against a median of 16 in
+  148.
+- **Each checked its runner with the base revision's script,** in the
+  second run: the first checkout took the commit of `main` that the pull
+  request is based on, the key check ran from it, and the second took the
+  merge commit to analyze or scan, `scan`'s with its whole history, in 1.7
+  seconds.
+- **`testnet` ran the suite as far as its keys,** on Spot and On-Demand
+  alike: the key check passed, the suite built in under two minutes with no
+  cache entry, and failed with "the live modes need QF_API_KEY and
+  QF_API_SECRET, binance's testnet keys", as every scheduled run on
+  GitHub's runner has since 2026-10-21. A failed job saves no cache entry,
+  so the leg builds from nothing until its keys are in place. The first
+  filled 1.4 GiB of the 11.75 that RunsOn's default volume leaves a job,
+  and a third of its memory at most.
+- **The first push held nine runners at once,** 18 vCPUs by the Spot
+  quota's usage metric, the unused `postgres 18` runner among them, as
+  [Capacity](#capacity) counts.
+- **Every required check came under its name,** on each commit: the 18
+  that branch protection requires, from the apps that it names. `package`
+  packed 755 files, 11.4 MiB and 2.3 MiB compressed, as
+  `cargo publish --dry-run` packs from the same sources on a maintainer's
+  machine.
+- **No runner held an exchange's keys:** the step said so in each job.
+- **RunsOn estimates 1.8 cents for `analyze`, 0.17 for `scan`, and for
+  `testnet` 0.39 on Spot and 0.69 On-Demand,** where an On-Demand
+  `m8i-flex.large` costs $0.12045 an hour and that Spot `m8i.large` $0.0594.
+- **Three alerts of CodeQL's default setup stay open,** #1 to #3,
+  `actions/missing-workflow-permissions` on `ci.yml` and `publish.yml`,
+  from its one run, which analyzed the workflows with CodeQL 2.26.2 on
+  2026-08-06. Every workflow has stated `permissions: contents: read` since
+  2026-12-20, but no analysis of the workflows runs to close them: the
+  maintainer dismisses them.
+
 **A rollback sends a job back to GitHub's runners by the same lines,** in
 one pull request: a leg's `runner` line comes out, or a job's `runs-on`
 goes back to `ubuntu-latest`. Its check keeps its name, so branch
@@ -864,9 +1013,9 @@ ran on RunsOn.
   `2cpu-linux-x64` ([Capacity](#capacity)). Moving the legs changes that
   rule.
 - **It counts against the same quotas.** Windows instances draw on the two
-  quotas in [Capacity](#capacity). A push holds 14 vCPUs of RunsOn's now,
-  and two pushes 28. Two Windows legs of four vCPUs each would bring two
-  pushes to 44, and of two vCPUs to 36, beyond the On-Demand quota either
+  quotas in [Capacity](#capacity). A push holds 18 vCPUs of RunsOn's now,
+  and two pushes 36. Two Windows legs of four vCPUs each would bring two
+  pushes to 52, and of two vCPUs to 44, beyond the On-Demand quota either
   way.
 
 **macOS has no RunsOn runner (QUA-703).** RunsOn runs Linux and Windows
@@ -969,6 +1118,7 @@ enforce fails. Every job that runs tests on Linux sets it:
 | `postgres 16`, `postgres 17`, `postgres 18` | `1` |
 | `python` | `1` |
 | `wheel` | `1` on the Linux leg, empty on macOS and Windows |
+| `publish` | `1`, for its release check |
 <!-- end: sandbox required -->
 
 An empty value is as if unset. With it set, a Linux runner whose kernel
@@ -977,7 +1127,7 @@ the tests of that guard in `tests/workers/` in the crate's suite and in
 `test_hostile_bundles.py` in the package's, where each would otherwise
 skip, or hold a bundle to getting through, without having tested the guard.
 
-**No job places an order.** The package's suite holds a live session of a
+**No pull request's job places an order.** The package's suite holds a live session of a
 Python strategy on the Binance Spot testnet, and the `trade close` of a
 position one left (`test_cli_trade.py`); the crate's e2e tier holds a
 limit order placed, replaced and cancelled there (`tests/e2e/testnet.rs`).
@@ -986,12 +1136,21 @@ They trade only where
 `QF_API_KEY` and `QF_API_SECRET`; no job sets it or holds such keys, so
 these tests skip in every job, and are run by hand
 ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). Every other
-live test trades at an exchange of the test's own.
+live test trades at an exchange of the test's own. Only the conformance
+suite's `testnet` job trades: on its schedule or a maintainer's dispatch,
+its step that runs the suite is handed its environment's testnet keys, and
+places orders on that testnet
+([CONTRIBUTING.md](../CONTRIBUTING.md#the-conformance-suite)); no other
+step of it, and no other job, is.
 
 **Every job that checks the repository out on a RunsOn runner holds its
 runner to that** in the step after its checkout, before a build script, a
-server's setup or a test runs: `checks` and `wheel`, on each of their
-legs, `package`, each `postgres` leg, `python` and the pilot's `fmt`. `scripts/no-exchange-keys.sh`
+server's setup, an analysis or a test runs: `checks` and `wheel`, on each
+of their legs, `package`, each `postgres` leg, `python`, `analyze`, `scan`,
+each `testnet` leg, `publish` and the pilot's `fmt`. `analyze` and `scan`
+run the base revision's copy of the script, checked out first, and check
+out the revision they scan after it
+([Runners and untrusted code](#runners-and-untrusted-code)). `scripts/no-exchange-keys.sh`
 fails the job where the runner's environment holds a value in `QF_API_KEY`
 or `QF_API_SECRET`, a blank one counting as none, and names the variable,
 never its value. `ci.yml` names no secret, so GitHub hands its jobs none;
