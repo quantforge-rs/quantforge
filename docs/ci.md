@@ -1211,25 +1211,33 @@ job but a fork's may take one of GitHub's runners in the seven days from
 2026-12-23 to 2026-12-29, UTC, as decided on 2026-12-23. The last that did
 ran on 2026-12-22, in the rehearsal of the
 [rollback](#rolling-back-to-githubs-runners). This lists each job of the
-organization that ran on another runner than RunsOn's since a time, but for
-a fork's:
+organization that ran on another runner than RunsOn's between two times, but
+for a fork's:
 
 ```bash
-since=2026-12-23T00:00:00Z  # jobs that started since then
-from=2026-11-23             # in runs created since then: a run can be run again for 30 days
-gh repo list quantforge-rs --limit 100 --json nameWithOwner --jq '.[].nameWithOwner' | while read -r repo; do
-  gh api --paginate "repos/$repo/actions/runs?created=%3E%3D$from&per_page=100" \
-    --jq ".workflow_runs[] | select(.updated_at >= \"$since\" and .head_repository.full_name == .repository.full_name) | .jobs_url" |
-    xargs -P 8 -I{} gh api --paginate "{}?filter=all&per_page=100" \
-      --jq ".jobs[] | select(.runner_id > 0 and .started_at >= \"$since\" and (any(.labels[]; startswith(\"runs-on\")) | not)) | [.name, .started_at, .run_id] | @tsv"
-done | sort -u
+(
+  set -euo pipefail
+  since=2026-12-23T00:00:00Z until=2026-12-30T00:00:00Z  # jobs that started from since on, and before until
+  from=2026-11-23  # in runs created from then on: a run can be run again for 30 days
+  gh repo list quantforge-rs --limit 100 --json nameWithOwner --jq '.[].nameWithOwner' | while read -r repo; do
+    gh api --paginate "repos/$repo/actions/runs?created=%3E%3D$from&per_page=100" \
+      --jq "if .total_count > 1000 then error(\"more than 1,000 runs\") else .workflow_runs[] end | select(.updated_at >= \"$since\" and .head_repository.full_name == .repository.full_name) | .jobs_url" |
+      xargs -P 8 -I{} gh api --paginate "{}?filter=all&per_page=100" \
+        --jq ".jobs[] | select(.runner_id > 0 and .started_at >= \"$since\" and .started_at < \"$until\" and (any(.labels[]; startswith(\"runs-on\")) | not)) | [.name, .started_at, .run_id] | @tsv"
+  done | sort -u
+  echo "complete: every repository, run and attempt was read"
+)
 ```
+
+**Only a list that ends in `complete` counts as a reading.** A request that
+fails, for a repository, a run or an attempt, ends the command with an error
+and without that line, and what it printed before is partial. So does a
+repository with more than 1,000 runs since `from`, of which GitHub would
+list only the first 1,000.
 
 `filter=all` lists every attempt of a run, so a re-run counts. An attempt
 that runs only the failed jobs again lists the others once more, under new
-ids but with their first times, and `sort -u` drops those copies. GitHub
-lists at most 1,000 runs for one `created`, so a busier month is read in
-parts.
+ids but with their first times, and `sort -u` drops those copies.
 
 **RunsOn's runners are slower, and start later.** Each cell gives the median
 and the 95th percentile, on GitHub's runners in the 30 days to 2026-12-19
