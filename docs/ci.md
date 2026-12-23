@@ -1057,6 +1057,7 @@ runner ([Moving a job to RunsOn](#moving-a-job-to-runson)) or gets a row
 here with the issue that ends it. A row that no leg takes fails the test
 too, so a leg that moves to RunsOn takes its row out in the same change,
 and so does a row whose last cell names no issue, `QUA-` and its number.
+The macOS rows name the issue that decided they stay, and have no end set.
 What a fork's pull request runs on is the fork check's
 ([Runners and untrusted code](#runners-and-untrusted-code)): the test spares
 only the runner that a `runs-on` gives a fork behind that check, word for
@@ -1314,15 +1315,38 @@ runner. No job had a cache entry on either side. The times are in minutes:
   either, and saved one, which took 41 and 34 seconds and which the trial had
   left out.
 
-**macOS has no RunsOn runner (QUA-703).** RunsOn runs Linux and Windows
-alone, and publishes no macOS image. EC2 has Mac hosts in eu-central-1,
-`mac1.metal`, `mac2-m2.metal` and `mac-m4.metal` in two of its zones, but
-each is a dedicated host, billed for 24 hours at least from its allocation,
-at $1.05 an hour for `mac2-m2` and $1.48 for `mac-m4`, and the account's
-quota of each is 0. So `checks (macos-latest)` and `wheel (macos-latest)`
-stay on GitHub's runner, which costs a public repository nothing, until the
-maintainer chooses otherwise. Until then, CI cannot reach zero
-GitHub-hosted jobs.
+**macOS stays on GitHub's runner (QUA-703).** The maintainer decided so on
+2026-12-23, for `checks (macos-latest)` and `wheel (macos-latest)` alike. Of
+the places that could run them, GitHub's is the one that costs nothing:
+
+- **GitHub's runner** is free, without a limit on minutes, for a public
+  repository. From 2026-11-23 to 2026-12-23 the two legs ran 328 jobs on it,
+  3,470 minutes in all. A `checks` leg that passed took 9.5 minutes at the
+  median and a `wheel` leg 12.0, and a job waited 4 seconds. The
+  organization's plan runs five macOS jobs at once, which the legs reached:
+  two pushes hold four.
+- **RunsOn has none.** It runs Linux and Windows, publishes no macOS image,
+  and [says of its runners](https://runs-on.com/runners/) that "macOS is not
+  yet supported", as read on 2026-12-23.
+- **An EC2 Mac host costs about $770 or $1,080 a month.** `mac2-m2.metal`
+  and `mac-m4.metal`, on Apple silicon, and the Intel `mac1.metal` are
+  offered in two of eu-central-1's zones, each as a dedicated host, billed
+  for 24 hours at least from its allocation. `mac2-m2` costs $1.05 an hour
+  and `mac-m4` $1.48. The account's quota of each was 0 on 2026-12-22, and
+  the runner on the host would be the project's to build, update and clean
+  after each job.
+- **Another provider's runner costs $210 to $280 a month** at those minutes,
+  less where a leg runs faster there. On 2026-12-23
+  [Namespace](https://namespace.so/pricing) listed $0.06 a minute, prepaid,
+  and [WarpBuild](https://www.warpbuild.com/pricing) $0.08, each for six
+  vCPUs on Apple silicon. It would also need an account there, and access to the
+  repository.
+
+**Two things open the decision again:** RunsOn offering a macOS runner, or
+GitHub charging a public repository for its own. A move then keeps the rules
+of this page: both checks keep their names, with a `runner` beside the leg's
+`os`, a fork's pull request stays on GitHub's runners, and each job keeps its
+check for exchange keys after the checkout and its timeout.
 
 ## After the move
 
