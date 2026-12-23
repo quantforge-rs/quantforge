@@ -1219,13 +1219,16 @@ for a fork's:
   set -euo pipefail
   since=2026-12-23T00:00:00Z until=2026-12-30T00:00:00Z  # jobs that started from since on, and before until
   from=2026-11-23  # in runs created from then on: a run can be run again for 30 days
-  gh repo list quantforge-rs --limit 100 --json nameWithOwner --jq '.[].nameWithOwner' | while read -r repo; do
+  repos=$(gh repo list quantforge-rs --limit 1000 --json nameWithOwner --jq '.[].nameWithOwner')
+  total=$(gh api orgs/quantforge-rs --jq '.public_repos + (.total_private_repos // error("only an owner sees every repository"))')
+  [ "$(grep -c . <<<"$repos")" -eq "$total" ] || { echo "the list is not all $total repositories" >&2; exit 1; }
+  printf '%s\n' "$repos" | while read -r repo; do
     gh api --paginate "repos/$repo/actions/runs?created=%3E%3D$from&per_page=100" \
       --jq "if .total_count > 1000 then error(\"more than 1,000 runs\") else .workflow_runs[] end | select(.updated_at >= \"$since\" and .head_repository.full_name == .repository.full_name) | .jobs_url" |
       xargs -P 8 -I{} gh api --paginate "{}?filter=all&per_page=100" \
-        --jq ".jobs[] | select(.runner_id > 0 and .started_at >= \"$since\" and .started_at < \"$until\" and (any(.labels[]; startswith(\"runs-on\")) | not)) | [.name, .started_at, .run_id] | @tsv"
+        --jq ".jobs[] | select(.runner_id > 0 and .started_at >= \"$since\" and .started_at < \"$until\" and (any(.labels[]; startswith(\"runs-on\")) | not)) | [.name, .started_at, .run_id, .runner_name] | @tsv"
   done | sort -u
-  echo "complete: every repository, run and attempt was read"
+  echo "complete at $(date -u +%Y-%m-%dT%H:%M:%SZ): every repository, run and attempt was read"
 )
 ```
 
@@ -1233,11 +1236,15 @@ for a fork's:
 fails, for a repository, a run or an attempt, ends the command with an error
 and without that line, and what it printed before is partial. So does a
 repository with more than 1,000 runs since `from`, of which GitHub would
-list only the first 1,000.
+list only the first 1,000, and an account that does not see every repository
+of the organization: an owner runs it. The line gives the time of the
+reading, which for a whole window is after `until`.
 
 `filter=all` lists every attempt of a run, so a re-run counts. An attempt
 that runs only the failed jobs again lists the others once more, under new
-ids but with their first times, and `sort -u` drops those copies.
+ids but with their first times and runners, and `sort -u` drops those
+copies. Two jobs of one name that start in the same second stay two, since
+each has a runner of its own.
 
 **RunsOn's runners are slower, and start later.** Each cell gives the median
 and the 95th percentile, on GitHub's runners in the 30 days to 2026-12-19
