@@ -5835,6 +5835,36 @@ fn a_leg_off_runs_on_passes_only_with_its_row_and_a_row_no_leg_takes_is_a_breach
             "docs/ci.md lists `fmt (baseline)` of job `fmt` in off.yml on `ubuntu-latest`, which no leg takes: its row comes out"
         ]
     );
+    // a job of a called workflow is listed under that workflow, with its own
+    // check, and its row stands for every call of it
+    let called_back = [
+        workflows[0].clone(),
+        (
+            "reusable.yml".to_string(),
+            REUSABLE.replace(
+                "    runs-on: runs-on=${{ github.run_id }}-build/runner=2cpu-linux-x64\n",
+                "    runs-on: ubuntu-latest\n",
+            ),
+        ),
+    ];
+    assert_ne!(called_back[1].1, REUSABLE);
+    assert_eq!(
+        hosted_breaches(&called_back, &listed),
+        [
+            "reusable.yml: `build` of job `build` runs on `ubuntu-latest`, which GitHub hosts: give it a RunsOn runner, or list it in docs/ci.md's table of runners off RunsOn with the issue that moves it"
+        ]
+    );
+    let mut with_callee = listed.clone();
+    with_callee.push((
+        "reusable.yml".to_string(),
+        "build".to_string(),
+        "build".to_string(),
+        "ubuntu-latest".to_string(),
+    ));
+    assert_eq!(
+        hosted_breaches(&called_back, &with_callee),
+        Vec::<String>::new()
+    );
     // a row whose runner is not the leg's spares nothing
     let mut wrong = listed.clone();
     wrong[0].3 = "macos-15".to_string();

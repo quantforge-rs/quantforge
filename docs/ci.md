@@ -1040,7 +1040,9 @@ template with each argument's text in its place, `false` for a bare
 GitHub matches it, and a list as one runner that holds each of its labels,
 which is RunsOn's where one of them is. A job that calls a workflow of this
 repository runs that workflow's jobs, which the test reads where it reads
-that file. A leg's check in the table is its name as GitHub writes it: the
+that file: a row names such a job by that workflow's file and its own
+check, and stands for every call of it, whose check GitHub reports as
+`<caller> / <check>`. A leg's check in the table is its name as GitHub writes it: the
 job's `name` with the leg's values in it, or the job's id, which for a leg
 of a matrix has each of the leg's values after it, those an `include` entry
 adds among them, as in `build (ubuntu-latest, 16)`. A leg off RunsOn whose
