@@ -1023,13 +1023,19 @@ could take is off RunsOn.
 GitHub does, from a variable's values with each `include` entry added to
 the legs it fits, as it does for the names of
 [required checks](#required-checks), and reads the job's `runs-on` on each
-leg. A variable of the matrix gives the leg's own value, or nothing where
-the leg has none or one GitHub takes for false: a bare `false` or `0`,
-which in quotes is text. `X || Y` gives `Y` where `X` gives nothing, so
+leg. An entry whose value has the text of one of the variable's, in quotes
+where that one is bare or bare where it is quoted, as `'true'` beside
+`true`, makes a matrix it cannot work out: GitHub does not say whether it
+fits. A variable of the matrix gives the leg's own value, or nothing where
+the leg has none. `X || Y` gives `Y` where `X` counts as false: nothing, or
+a bare `false` or `0`, which in quotes is text. So
 `matrix.runner || matrix.os` gives a leg without a `runner` its `os`, the
 default it falls back to. `X && Y` gives `Y`, or leaves it to the `||`
-after it: the test reads no condition, so both count. `format(…)` gives its
-template with each argument in its place. A label counts in lowercase, as
+after it: the test reads no condition, so both count, and a condition that
+fails gives nothing, `0` or `false`. Where no alternative is left, the
+expression gives what counts as false, as its text. `format(…)` gives its
+template with each argument's text in its place, `false` for a bare
+`false`. A label counts in lowercase, as
 GitHub matches it, and a list as one runner that holds each of its labels,
 which is RunsOn's where one of them is. A job that calls a workflow of this
 repository runs that workflow's jobs, which the test reads where it reads

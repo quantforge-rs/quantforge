@@ -3407,14 +3407,22 @@ fn required_checks_in(page: &str) -> Result<Vec<Required>, String> {
 type Leg = Vec<(String, LegValue)>;
 
 /// A value a leg gives one of its variables: its `text`, as YAML decodes it
-/// and GitHub writes it ([`exact_scalar`]), and whether GitHub's `||` and
-/// `&&` take it for false. The empty text is false, and so are a bare
-/// `false` and a bare `0`, which YAML reads as a boolean and a number, as
-/// GitHub's expressions do; in quotes, each is text, and true.
+/// and GitHub writes it ([`exact_scalar`]), and whether YAML reads it as
+/// other than text: a bare `true`, `false` or whole number, as `16` is. In
+/// quotes, each is text.
 #[derive(Clone, Debug)]
 struct LegValue {
     text: String,
-    falsy: bool,
+    typed: bool,
+}
+
+impl LegValue {
+    /// Whether GitHub's `||` and `&&` take the value for false: the empty
+    /// text, and a bare `false` or `0`, which GitHub reads as a boolean and a
+    /// number. In quotes, each is text, and true.
+    fn falsy(&self) -> bool {
+        self.text.is_empty() || self.typed && matches!(self.text.as_str(), "false" | "0")
+    }
 }
 
 /// The value a scalar gives a leg ([`LegValue`]), where the reader can read
@@ -3422,8 +3430,10 @@ struct LegValue {
 fn leg_value(scalar: &str) -> Option<LegValue> {
     let text = exact_scalar(scalar)?;
     let bare = !scalar.trim_start().starts_with(['"', '\'']);
-    let falsy = text.is_empty() || bare && matches!(text.as_str(), "false" | "0");
-    Some(LegValue { text, falsy })
+    let digits = text.strip_prefix('-').unwrap_or(&text);
+    let number = !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit());
+    let typed = bare && (matches!(text.as_str(), "true" | "false") || number);
+    Some(LegValue { text, typed })
 }
 
 /// A scalar as YAML decodes it and GitHub writes it, where the reader can
@@ -3616,7 +3626,10 @@ fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
 /// makes a leg of each entry. `None` for any other matrix: one written as an
 /// expression or on its key's line, with two variables or more, with an
 /// `exclude`, giving its variable no list or a value from an expression,
-/// which could make any number of legs, or making no leg at all.
+/// which could make any number of legs, or making no leg at all; and one
+/// whose entry gives the variable a value of the text of one it writes out,
+/// but in quotes where that one is bare or bare where it is quoted, which
+/// GitHub does not say it fits ([`LegValue`]).
 fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
     let Some((_, line, matrix)) = entries(strategy)
         .into_iter()
@@ -3662,13 +3675,26 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
             Some((key, _)) => entry
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(key))
-                .map(|(_, value)| value.text.clone()),
+                .map(|(_, value)| value.clone()),
             None => None,
         };
+        // GitHub does not say whether a value in quotes fits a bare one of
+        // the same text, as `'true'` fits `true`: the reader does not guess
+        let across_types = given.as_ref().is_some_and(|given| {
+            legs[..written].iter().any(|leg| {
+                leg.first().is_some_and(|(_, value)| {
+                    value.text == given.text && value.typed != given.typed
+                })
+            })
+        });
+        if across_types {
+            return None;
+        }
         let fits = |leg: &Leg| {
-            given
-                .as_ref()
-                .is_none_or(|given| leg.first().is_some_and(|(_, value)| value.text == *given))
+            given.as_ref().is_none_or(|given| {
+                leg.first()
+                    .is_some_and(|(_, value)| value.text == given.text)
+            })
         };
         if !legs[..written].iter().any(fits) {
             legs.push(entry);
@@ -4943,58 +4969,74 @@ fn others_runner<'a>(runs_on: &'a str, job: &[&str]) -> Option<&'a str> {
 }
 
 /// Every text an expression can give on one leg of its job's matrix, if the
-/// check can tell, as GitHub reads its operators: `X && Y` gives `Y` where
-/// `X` holds and leaves it to the `||` after it where `X` does not, and
-/// `X || Y` gives `X` unless `X` is empty. The check reads no condition, so an
-/// alternative behind one gives its text and leaves it to the next as well,
-/// and where the last can leave it, the expression gives nothing. An operand
-/// reads as [`operand_texts`] reads it, but for a variable of the matrix,
-/// which gives the leg's own value ([`leg_operand_texts`]). The error is the
-/// part the check cannot read.
+/// check can tell ([`leg_expression_values`]).
 fn leg_expression_texts(expression: &str, leg: &Leg) -> Result<Vec<String>, String> {
+    let values = leg_expression_values(expression, leg)?;
+    Ok(values.into_iter().map(|(text, _)| text).collect())
+}
+
+/// Every text an expression can give on one leg of its job's matrix, if the
+/// check can tell, each with whether GitHub takes it for false, as GitHub
+/// reads its operators: `X || Y` gives `X` unless `X` counts as false, and
+/// `Y` then; `X && Y` gives `Y` unless `X` counts as false, and `X` then,
+/// which leaves it to the `||` after it. The check reads no condition, so an
+/// alternative behind one gives its text, and leaves it to the next as a
+/// failed condition does, as nothing, `0` or `false` ([`expression_texts`]).
+/// Where the last alternative leaves it, the expression gives what counts as
+/// false there, as its text: a bare `false` of the matrix, which `format(…)`
+/// writes as `false`. An operand reads as [`operand_texts`] reads it, but for
+/// a variable of the matrix, which gives the leg's own value
+/// ([`leg_operand_values`]). The error is the part the check cannot read.
+fn leg_expression_values(expression: &str, leg: &Leg) -> Result<Vec<(String, bool)>, String> {
+    let alternatives = parts(expression, "||").ok_or(expression)?;
     let mut given = Vec::new();
-    for alternative in parts(expression, "||").ok_or(expression)? {
-        let operands = parts(alternative, "&&").ok_or(alternative)?;
-        let (operand, conditions) = operands.split_last().ok_or(alternative)?;
-        let mut leaves_it = !conditions.is_empty();
-        for text in leg_operand_texts(operand, leg)? {
-            if text.is_empty() {
-                leaves_it = true;
-            } else {
-                given.push(text);
-            }
+    for (at, alternative) in alternatives.iter().enumerate() {
+        let operands = parts(alternative, "&&").ok_or(*alternative)?;
+        let (operand, conditions) = operands.split_last().ok_or(*alternative)?;
+        let mut values = leg_operand_values(operand, leg)?;
+        if !conditions.is_empty() {
+            values.extend(["", "0", "false"].map(|text| (text.to_string(), true)));
         }
+        let leaves_it = values.iter().any(|(_, falsy)| *falsy);
+        let last = at + 1 == alternatives.len();
+        given.extend(values.into_iter().filter(|(_, falsy)| last || !falsy));
         if !leaves_it {
-            return Ok(given);
+            break;
         }
     }
-    given.push(String::new());
     Ok(given)
 }
 
-/// Every text an operand gives on one leg ([`leg_expression_texts`]), as
-/// [`operand_texts`] reads it, but for a variable of the matrix: the leg's
-/// value, a scalar whose own expressions read no matrix ([`texts`]), or
-/// nothing where the leg gives it none or one GitHub takes for false
-/// ([`LegValue`]), which leaves it to the next alternative as nothing does.
-fn leg_operand_texts(operand: &str, leg: &Leg) -> Result<Vec<String>, String> {
+/// Every text an operand gives on one leg, and whether GitHub takes it for
+/// false ([`leg_expression_values`]), as [`operand_texts`] reads it, but for
+/// a variable of the matrix: the leg's value ([`LegValue`]), a scalar whose
+/// own expressions read no matrix ([`texts`]), or nothing where the leg
+/// gives it none. Nothing counts as false.
+fn leg_operand_values(operand: &str, leg: &Leg) -> Result<Vec<(String, bool)>, String> {
     if let Some(expression) = in_parentheses(operand) {
-        return leg_expression_texts(expression, leg);
+        return leg_expression_values(expression, leg);
     }
-    if let Some(key) = operand.strip_prefix("matrix.").filter(|key| plain_key(key)) {
-        return match leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
-            Some((_, value)) if value.falsy => Ok(vec![String::new()]),
+    let texts = if let Some(key) = operand.strip_prefix("matrix.").filter(|key| plain_key(key)) {
+        match leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
+            Some((_, value)) if value.falsy() => return Ok(vec![(value.text.clone(), true)]),
             // GitHub gives a matrix's own values no matrix to read
-            Some((_, value)) => texts(&value.text, &[]),
-            None => Ok(vec![String::new()]),
-        };
-    }
-    if let Some(arguments) = operand.strip_prefix("format").and_then(in_parentheses) {
-        return format_texts(operand, arguments, &|argument| {
+            Some((_, value)) => texts(&value.text, &[])?,
+            None => vec![String::new()],
+        }
+    } else if let Some(arguments) = operand.strip_prefix("format").and_then(in_parentheses) {
+        format_texts(operand, arguments, &|argument| {
             leg_expression_texts(argument, leg)
-        });
-    }
-    operand_texts(operand, &[])
+        })?
+    } else {
+        operand_texts(operand, &[])?
+    };
+    Ok(texts
+        .into_iter()
+        .map(|text| {
+            let falsy = text.is_empty();
+            (text, falsy)
+        })
+        .collect())
 }
 
 /// What a job's `runs-on`, the key's `line` and the lines `below` it, gives a
@@ -5485,6 +5527,24 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
             "nightly (false)",
             "false",
         ),
+        // `format(…)` writes a bare `false` as `false`, and the last
+        // alternative gives it where it is false
+        (
+            nightly(
+                &runner_given("false"),
+                "${{ format('{0}runs-on/runner=2cpu-linux-x64', matrix.runner) }}",
+            ),
+            "nightly (false)",
+            "falseruns-on/runner=2cpu-linux-x64",
+        ),
+        (
+            nightly(
+                &runner_given("false"),
+                "${{ format('{0}runs-on/runner=2cpu-linux-x64', matrix.none || matrix.runner) }}",
+            ),
+            "nightly (false)",
+            "falseruns-on/runner=2cpu-linux-x64",
+        ),
         (one("self-hosted"), "nightly", "self-hosted"),
         (
             one("[self-hosted, linux, x64]"),
@@ -5544,6 +5604,11 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
     };
     let two_variables =
         "    strategy:\n      matrix:\n        os: [ubuntu-latest]\n        version: [\"16\"]\n";
+    let across = |flag: &str| {
+        format!(
+            "    strategy:\n      matrix:\n        flag: [true]\n        include:\n          - flag: {flag}\n            runner: runs-on/runner=2cpu-linux-x64\n"
+        )
+    };
     let called = |uses: &str| {
         nightly("", "x").replace(
             "    runs-on: x\n    steps:\n      - run: cargo test\n",
@@ -5556,6 +5621,11 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
         (one("\n      group: larger"), unread("runs-on:")),
         (
             nightly(two_variables, "${{ matrix.os }}"),
+            "job `nightly` can take `ubuntu-latest` off RunsOn on a leg of its matrix that the check cannot work out, and the page could name no leg for it".to_string(),
+        ),
+        // GitHub does not say whether `'true'` fits the leg of a bare `true`
+        (
+            nightly(&across("'true'"), &or_else("ubuntu-latest")),
             "job `nightly` can take `ubuntu-latest` off RunsOn on a leg of its matrix that the check cannot work out, and the page could name no leg for it".to_string(),
         ),
         (
@@ -5580,6 +5650,11 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
             "{workflow}"
         );
     }
+    // an entry bare as the value it fits gives that leg its runner
+    assert_eq!(
+        off_runs_on(&nightly(&across("true"), &or_else("ubuntu-latest")), &files),
+        (Vec::new(), Vec::new())
+    );
     // a matrix the check cannot work out passes where each label is RunsOn's
     assert_eq!(
         off_runs_on(
