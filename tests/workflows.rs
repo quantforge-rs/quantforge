@@ -1514,68 +1514,63 @@ fn every_job_that_checks_out_on_a_runs_on_runner_checks_it_for_exchange_keys_fir
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
-/// What a key holds, whole: its value without quotes, and the lines below it,
-/// such as a block scalar's (`|`, `>-`), without their indentation.
-fn held_text(line: &str, below: &[&str]) -> String {
-    std::iter::once(unquote(value(line)))
-        .chain(below.iter().map(|line| line.trim()))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// What a key holds, without its quotes, where all of it stands on the key's
+/// line. A block scalar (`|`, `>-`), or a value that goes on below its line, is
+/// not read: what YAML makes of its indentation and its blank lines is no
+/// matter for a comparison of lines.
+fn one_line<'a>(line: &'a str, below: &[&str]) -> Result<&'a str, String> {
+    if below.is_empty() && !value(line).starts_with(['|', '>']) {
+        return Ok(unquote(value(line)));
+    }
+    let line = line.trim();
+    Err(format!(
+        "`{line}` goes on below its line, which the check cannot compare"
+    ))
 }
 
-/// What a step holds under `key`, whole ([`held_text`]), where [`step_value`]
-/// reads the key's own line alone.
-fn step_text((_, line, below): &Entry<'_>, key: &str) -> Option<String> {
-    let depth = line.len() - item(line).len();
-    let mut lines = std::iter::once(*line).chain(below.iter().copied());
-    let head = lines.find(|own| {
-        (own == line || indent(own) == depth)
-            && key_of(item(own)).is_some_and(|(name, _)| name == key)
-    })?;
-    let held: Vec<&str> = lines.take_while(|line| indent(line) > depth).collect();
-    Some(held_text(head, &held))
-}
-
-/// A step as `windows.yml` has to repeat it, in one text: its name, the action
-/// or the command it runs, and each input it gives the action, whole, with the
+/// A step as `windows.yml` has to repeat it, in one line: its name, the action
+/// or the command it runs, and each input it gives the action, with the
 /// matrix's `os` written out for Windows. Its `env` and its shell are left
 /// out, which differ where a platform has no server or sandbox, and so is
-/// `manylinux`, which names a container for Linux.
-fn step_on_windows(step: &Entry<'_>) -> String {
-    let (_, _, below) = step;
-    let mut parts: Vec<String> = ["name", "id", "uses", "run", "if", "continue-on-error"]
-        .into_iter()
-        .filter_map(|key| step_text(step, key).map(|text| format!("{key}: {text}")))
+/// `manylinux`, which names a container for Linux. The error names a value
+/// that is not on one line ([`one_line`]).
+fn step_on_windows((_, line, below): &Entry<'_>) -> Result<String, String> {
+    // The step's keys as a mapping's, the one on the line of its `-` too.
+    let depth = line.len() - item(line).len();
+    let first = format!("{}{}", " ".repeat(depth), item(line));
+    let lines: Vec<&str> = std::iter::once(first.as_str())
+        .chain(below.iter().copied())
         .collect();
-    if let Some((_, _, with)) = entries(below)
-        .into_iter()
-        .find(|(key, _, _)| *key == "with")
-    {
-        parts.extend(
-            entries(&with)
-                .into_iter()
-                .filter(|(input, _, _)| *input != "manylinux")
-                .map(|(input, line, below)| format!("{input}: {}", held_text(line, &below))),
-        );
+    let mut parts = Vec::new();
+    for (key, line, below) in entries(&lines) {
+        if ["name", "id", "uses", "run", "if", "continue-on-error"].contains(&key) {
+            parts.push(format!("{key}: {}", one_line(line, &below)?));
+        } else if key == "with" {
+            for (input, line, below) in entries(&below) {
+                if input != "manylinux" {
+                    parts.push(format!("{input}: {}", one_line(line, &below)?));
+                }
+            }
+        }
     }
-    parts
+    Ok(parts
         .join("; ")
-        .replace("${{ matrix.os }}", "windows-latest")
+        .replace("${{ matrix.os }}", "windows-latest"))
 }
 
 /// The steps of a workflow's job as Windows has to run them
 /// ([`step_on_windows`]), in order: those that run on Linux alone left out.
-fn steps_on_windows(text: &str, job: &str) -> Vec<String> {
+fn steps_on_windows(text: &str, job: &str) -> Result<Vec<String>, String> {
     let (jobs, _) = jobs(text);
     let (_, _, lines) = jobs
         .iter()
         .find(|(name, _, _)| *name == job)
-        .unwrap_or_else(|| panic!("no job `{job}`"));
+        .ok_or_else(|| format!("no job `{job}`"))?;
     let keys = entries(lines);
     let (_, _, steps) = keys
         .iter()
         .find(|(key, _, _)| *key == "steps")
-        .unwrap_or_else(|| panic!("no steps in job `{job}`"));
+        .ok_or_else(|| format!("no steps in job `{job}`"))?;
     entries(steps)
         .iter()
         .filter(|step| step_value(step, "if") != Some("runner.os == 'Linux'"))
@@ -1598,11 +1593,11 @@ fn windows_runs_the_steps_the_other_platforms_run_but_for_those_of_linux_alone()
             .unwrap_or_else(|| panic!("no {name}"))
     };
     for job in ["checks", "wheel"] {
-        let steps = steps_on_windows(text("windows.yml"), job);
+        let steps = steps_on_windows(text("windows.yml"), job).expect("the steps on windows");
         assert!(steps.len() > 5, "too few steps read in `{job}`: {steps:?}");
         assert_eq!(
             steps,
-            steps_on_windows(text("ci.yml"), job),
+            steps_on_windows(text("ci.yml"), job).expect("the steps of ci.yml"),
             "job `{job}`: windows.yml is to run the steps of ci.yml's"
         );
     }
@@ -1616,11 +1611,12 @@ fn a_step_windows_would_run_otherwise_is_seen_and_what_linux_alone_has_is_not() 
         let workflow = format!("name: steps\non: push\njobs:\n  wheel:\n    steps:\n{steps}");
         steps_on_windows(&workflow, "wheel")
     };
+    let read = |text: &str| steps(text).expect("steps on one line each");
     let linux = "      - name: size\n        if: runner.os == 'Linux'\n        run: ./size.sh\n      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n          manylinux: \"2_28\"\n      - run: ./test.sh\n        env:\n          SERVER: \"1\"\n      - uses: a/keep@v1\n        with:\n          name: wheel-${{ matrix.os }}\n";
     let windows = "      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n      - run: ./test.sh\n      - uses: a/keep@v1\n        with:\n          name: wheel-windows-latest\n";
-    assert_eq!(steps(windows), steps(linux));
+    assert_eq!(read(windows), read(linux));
     assert_eq!(
-        steps(windows),
+        read(windows),
         [
             "name: build; uses: a/build@v1; args: --release",
             "run: ./test.sh",
@@ -1635,33 +1631,37 @@ fn a_step_windows_would_run_otherwise_is_seen_and_what_linux_alone_has_is_not() 
         ("wheel-windows-latest", "wheel"),
     ] {
         assert_ne!(
-            steps(&windows.replace(written, changed)),
-            steps(linux),
+            read(&windows.replace(written, changed)),
+            read(linux),
             "`{changed}` for `{written}`"
         );
     }
 
-    // A block's body counts, not its `|` alone: a command's, on the line of
-    // the step's `-` or below it, and an input's.
-    let blocks = "      - run: |\n          ./test.sh\n          ./more.sh\n      - name: build\n        run: >-\n          ./build.sh\n          --release\n        shell: bash\n      - uses: a/keep@v1\n        with:\n          path: |\n            dist/*.whl\n            dist/*.txt\n          name: wheel\n";
-    assert_eq!(
-        steps(blocks),
-        [
-            "run: |\n./test.sh\n./more.sh",
-            "name: build; run: >-\n./build.sh\n--release",
-            "uses: a/keep@v1; path: |\ndist/*.whl\ndist/*.txt; name: wheel",
-        ]
-    );
-    for (written, changed) in [
-        ("./test.sh", "./test.sh --quick"),
-        ("          ./more.sh\n", ""),
-        ("--release", "--debug"),
-        ("dist/*.txt", "dist/*.zip"),
+    // A value of more than one line fails, in either file, rather than being
+    // read as other text than YAML's: its indentation and its blank lines
+    // could make another command of the same words.
+    for (written, on_more_lines, named) in [
+        (
+            "run: ./test.sh",
+            "run: |\n          ./test.sh\n          ./more.sh",
+            "run: |",
+        ),
+        (
+            "run: ./test.sh",
+            "run: ./test.sh\n          --quick",
+            "run: ./test.sh",
+        ),
+        (
+            "args: --release",
+            "args: >-\n            --release\n\n            --locked",
+            "args: >-",
+        ),
     ] {
-        assert_ne!(
-            steps(&blocks.replace(written, changed)),
-            steps(blocks),
-            "`{changed}` for `{written}`"
+        assert_eq!(
+            steps(&windows.replace(written, on_more_lines)),
+            Err(format!(
+                "`{named}` goes on below its line, which the check cannot compare"
+            ))
         );
     }
 }

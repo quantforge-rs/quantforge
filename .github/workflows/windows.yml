@@ -25,7 +25,7 @@ jobs:
     # vcpus, as github's has. its fsync waits for the disk with no part that
     # asks for it, and its image's volume has room for the test builds
     runs-on: runs-on=${{ github.run_id }}-checks/image=windows25-full-x64/cpu=4/family=m8i
-    # 12 minutes in the trial of 2026-12-23, on no cache
+    # 12 and 15 minutes in the trials of 2026-12-23, on no cache
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
     name: wheel (windows-latest)
     if: github.repository == 'quantforge-rs/quantforge'
     runs-on: runs-on=${{ github.run_id }}-wheel/image=windows25-full-x64/cpu=4/family=m8i
-    # 15 minutes in the trial of 2026-12-23, on no cache
+    # 15 and 18 minutes in the trials of 2026-12-23, on no cache
     timeout-minutes: 60
     # git bash: the scripts are the ones the other platforms run
     defaults:

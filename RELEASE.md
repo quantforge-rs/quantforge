@@ -12,7 +12,10 @@
 - ensure CI is green
 - run the Windows checks, which no pull request starts, on the commit to
   release, and see both pass: `gh workflow run windows.yml`
-  ([docs/ci.md](docs/ci.md#windows-and-macos))
+  ([docs/ci.md](docs/ci.md#windows-and-macos)). `publish.yml` takes `main` as
+  it is when it is dispatched, so where `main` has moved since, run them
+  again: `gh run list --workflow windows.yml --commit <sha>` lists the runs
+  of a commit
 
 ## Local release check
 

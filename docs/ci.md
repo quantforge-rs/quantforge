@@ -1303,10 +1303,16 @@ runner. No job had a cache entry on either side. The times are in minutes:
   The SBOM lists the same 362 components.
 - **All six instances were Spot,** `m8i`, `m8i-flex` and `m8id` among them,
   and each ended with its job. None held an exchange's keys.
-- **A run of both costs about 14 cents** on Spot: 6.4 for `checks` and 8.0
-  for `wheel`, a fifth of it for the root volume. On-Demand costs about twice
-  as much. On every push it would be about $22 a month, at the pace of the 30
-  days to 2026-12-23.
+- **A run of both costs about 14 to 17 cents** on Spot: 6.4 for `checks` and
+  8.0 for `wheel` in the trial, a fifth of it for the root volume. On-Demand
+  costs about twice as much. On every push it would be about $22 to $27 a
+  month, at the pace of the 30 days to 2026-12-23.
+- **The steps of `windows.yml` as they are took a little longer,** in a third
+  dispatch of such a branch that day, on this change's sources: 15.0 minutes
+  for `checks` and 17.6 for `wheel`, after 100 seconds of waiting, for 8.0
+  and 9.2 cents. Both passed, on an `m8i` each. They had no cache entry
+  either, and saved one, which took 41 and 34 seconds and which the trial had
+  left out.
 
 **macOS has no RunsOn runner (QUA-703).** RunsOn runs Linux and Windows
 alone, and publishes no macOS image. EC2 has Mac hosts in eu-central-1,
@@ -1415,7 +1421,7 @@ instance of its own, 183 in all, and RunsOn's bucket holds the metrics of
 151 of them: all but `storage`'s and `wheels`', which run for seconds.
 
 **It costs about $33 a month,** at the pace of the 30 days to 2026-12-19,
-beside the runs on Windows, about 14 cents each
+beside the runs on Windows, about 14 to 17 cents each
 ([Windows and macOS](#windows-and-macos)):
 
 - **The jobs, about $19.** By RunsOn's estimates a push's nine jobs of
