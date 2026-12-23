@@ -1,9 +1,11 @@
 //! What a live run and the follower of its account tell each other
 //! ([`RunAccount`]). The run says which order it has on its way, and what
 //! became of it. The follower ([`super::follow`]) says what the exchange's
-//! stream reports of that order. What the stream reports the account to
-//! hold is the account log's alone: the run asks the exchange what it has
-//! free at every exit, since a report may lag a lock or a withdrawal.
+//! stream reports of that order, and when the run is to be compared with
+//! what the exchange holds before it acts on its position again
+//! ([`super::reconcile`]). What the stream reports the account to hold is
+//! the account log's alone: the run asks the exchange what it has free at
+//! every exit, since a report may lag a lock or a withdrawal.
 //!
 //! An order on its way ([`OrderWatch`]) is the run's alone: its reports go
 //! to the run, which settles the order by them, and the fills they carry
@@ -18,14 +20,16 @@
 //! Both sides run in one task, and the lock is let go before anything is
 //! waited for.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rust_decimal::Decimal;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-use crate::{AccountTrade, ExchangeOrder, OrderUpdate, TransitionSource, VenueOrderId};
+use crate::{
+    AccountTrade, ExchangeOrder, OrderUpdate, ReconciliationTrigger, TransitionSource, VenueOrderId,
+};
 
 /// A live run's account, as the follower keeps it for the run. Where
 /// nothing follows it, no report comes: the run goes by its own requests.
@@ -42,6 +46,13 @@ struct State {
     followed: bool,
     /// Whether the stream's first connection is up, or has failed.
     tried: bool,
+    /// Whether the run has begun, after it waited for that connection.
+    begun: bool,
+    /// What the run is to be compared with its exchange for, before it acts
+    /// on its position again.
+    due: Option<ReconciliationTrigger>,
+    /// The client IDs of the orders the run has sent since it started.
+    sent: HashSet<String>,
     /// The order on its way.
     watched: Option<Watched>,
     /// The fills met while an order was on its way, each with what brought
@@ -89,6 +100,7 @@ impl RunAccount {
     /// the order left.
     pub(super) fn watch(&self, client_order_id: &str) -> OrderWatch<'_> {
         let mut state = self.state();
+        state.sent.insert(client_order_id.to_string());
         state.watched = Some(Watched {
             client_order_id: client_order_id.to_string(),
             reports: VecDeque::new(),
@@ -103,6 +115,16 @@ impl RunAccount {
     /// Returns once the stream's first connection is up, or has failed.
     pub(super) async fn tried(&self) {
         self.until(|state| state.tried).await;
+    }
+
+    /// The run goes on from here, whether its stream is up or not.
+    pub(super) fn begin(&self) {
+        self.state().begun = true;
+    }
+
+    /// What the run is to be compared with its exchange for, once.
+    pub(super) fn take_due(&self) -> Option<ReconciliationTrigger> {
+        self.state().due.take()
     }
 
     /// Returns once the account log owes nothing.
@@ -124,6 +146,26 @@ impl RunAccount {
     pub(super) fn tried_once(&self) {
         self.state().tried = true;
         self.changed.notify_waiters();
+    }
+
+    /// The stream is up, and what it missed made up for: a run that went on
+    /// without it is compared with its exchange. One that has not begun was,
+    /// just before.
+    pub(super) fn reconnected(&self) {
+        let mut state = self.state();
+        if state.begun {
+            state.due = Some(ReconciliationTrigger::Reconnect);
+        }
+    }
+
+    /// An order of the run's, sent as `client_order_id`, has executed. The
+    /// run is compared with its exchange where it has not sent the order
+    /// itself since it started, and so does not know of it.
+    pub(super) fn executed(&self, client_order_id: &str) {
+        let mut state = self.state();
+        if !state.sent.contains(client_order_id) && state.due.is_none() {
+            state.due = Some(ReconciliationTrigger::Execution);
+        }
     }
 
     /// Whether the order sent as `client_order_id` is on its way.

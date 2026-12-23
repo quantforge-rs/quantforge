@@ -1,11 +1,13 @@
 //! A journal that is the store behind it but for its account log, which
 //! refuses a row when a test says so, or is kept in memory, for a test that
-//! writes more rows than it would wait for a disk to take; and for a row of
-//! its order journal, where a test has it refuse one.
+//! writes more rows than it would wait for a disk to take; for a row of its
+//! order journal, where a test has it refuse one; and for the answers of
+//! its writes, where a test has it lose the first of each.
 
 use quantforge::{
     AccountEventKind, AccountRecord, BotRunState, ClosedTrade, ExchangeOrder, MarketId,
     OrderIdentity, OrderScope, OrderTransition, RunIdentity, RunJournalStore, StorageError,
+    TimestampMs,
 };
 use std::sync::Mutex;
 
@@ -17,6 +19,17 @@ pub struct Faulty<'a, S> {
     refuses_a_move: Mutex<Option<usize>>,
     /// The account log, oldest first, where it is kept here.
     kept: Option<Mutex<Vec<AccountRecord>>>,
+    /// The writes whose next answer it loses, once they have landed.
+    loses: Mutex<Vec<Write>>,
+}
+
+/// A write of what an order left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Write {
+    State,
+    Event,
+    Trade,
+    Move,
 }
 
 impl<'a, S> Faulty<'a, S> {
@@ -28,6 +41,7 @@ impl<'a, S> Faulty<'a, S> {
             refuses: Mutex::new(Some((kind, first))),
             refuses_a_move: Mutex::default(),
             kept: None,
+            loses: Mutex::default(),
         }
     }
 
@@ -39,6 +53,7 @@ impl<'a, S> Faulty<'a, S> {
             refuses: Mutex::default(),
             refuses_a_move: Mutex::new(Some(first)),
             kept: None,
+            loses: Mutex::default(),
         }
     }
 
@@ -49,6 +64,39 @@ impl<'a, S> Faulty<'a, S> {
             refuses: Mutex::default(),
             refuses_a_move: Mutex::default(),
             kept: Some(Mutex::default()),
+            loses: Mutex::default(),
+        }
+    }
+
+    /// Takes everything, and loses the first answer of each write of what an
+    /// order left: the caller is not told that it landed.
+    pub fn losing_answers(inner: &'a S) -> Self {
+        let writes = vec![Write::State, Write::Event, Write::Trade, Write::Move];
+        Self {
+            inner,
+            refuses: Mutex::default(),
+            refuses_a_move: Mutex::default(),
+            kept: None,
+            loses: Mutex::new(writes),
+        }
+    }
+
+    /// The answers it was to lose and has not lost.
+    pub fn answers_to_lose(&self) -> usize {
+        self.loses.lock().expect("the answers to lose").len()
+    }
+
+    /// `answer`, of a `write` that landed, unless it is to be lost.
+    fn answer<T>(&self, write: Write, answer: T) -> Result<T, StorageError> {
+        let mut loses = self.loses.lock().expect("the answers to lose");
+        match loses.iter().position(|lost| *lost == write) {
+            Some(at) => {
+                loses.remove(at);
+                Err(StorageError::OutcomeUnknown(
+                    "the connection broke off".to_string(),
+                ))
+            }
+            None => Ok(answer),
         }
     }
 
@@ -108,7 +156,8 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     }
 
     fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
-        self.inner.save_run_state(state)
+        self.inner.save_run_state(state)?;
+        self.answer(Write::State, ())
     }
 
     fn load_run_state(&self, run_id: &str) -> Result<Option<BotRunState>, StorageError> {
@@ -128,11 +177,13 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     }
 
     fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
-        self.inner.append_order_event(run_id, order)
+        self.inner.append_order_event(run_id, order)?;
+        self.answer(Write::Event, ())
     }
 
     fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
-        self.inner.append_closed_trade(run_id, trade)
+        self.inner.append_closed_trade(run_id, trade)?;
+        self.answer(Write::Trade, ())
     }
 
     fn list_order_events(
@@ -162,7 +213,8 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
             None => {}
         }
         drop(refuses);
-        self.inner.append_order_transition(transition)
+        let appended = self.inner.append_order_transition(transition)?;
+        self.answer(Write::Move, appended)
     }
 
     fn list_order_transitions(
@@ -174,5 +226,13 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.unsettled_orders(scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
     }
 }

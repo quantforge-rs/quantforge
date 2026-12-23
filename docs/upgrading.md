@@ -157,6 +157,21 @@ examples/crossover.py --entry crossover.py:Crossover --params
 fast=20,slow=50`, in a Python that `--python` names
 ([README](../README.md#-quickstart)).
 
+**Settle what a live run's account and its journal differ in.** A live run
+now compares the two as it starts, before it trades: an order open on its
+market that this store's order journal does not hold ends the run with exit
+status 1 and names what settles it. No store of an earlier release has an
+order journal, so an order that rests there from before the upgrade is one
+of these. Cancel it, or have the journal hold it
+([reconciliation.md](reconciliation.md#when-a-run-halts)):
+
+```bash
+quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
+  monitor orders --symbol BTCUSDT
+quantforge --db data/market.sqlite --base-url https://testnet.binance.vision/ \
+  monitor order-history --symbol BTCUSDT --order-id 123456789
+```
+
 **From 0.2.0, re-sync every period that holds a forming candle.** 0.2.0
 stored the candle still forming at the end of each sync pass and resumed
 after it, so it never fetched that candle again. Two kinds of period are

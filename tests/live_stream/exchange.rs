@@ -82,6 +82,8 @@ struct State {
     pushes_after: Duration,
     /// Whether no lookup of an order is answered.
     loses_lookups: bool,
+    /// How many of the next requests for the open orders fail.
+    loses_open_orders: usize,
     /// How often the report of each of the next fills is pushed; once, of
     /// any after them.
     reported: VecDeque<usize>,
@@ -168,6 +170,12 @@ impl Exchange {
         self
     }
 
+    /// The next `times` requests for the open orders fail.
+    pub fn losing_open_orders(self, times: usize) -> Self {
+        self.state().loses_open_orders = times;
+        self
+    }
+
     /// A trade is listed among the account's `after` it was made.
     pub fn listing_trades_after(self, after: Duration) -> Self {
         self.state().lists_after = after;
@@ -206,6 +214,12 @@ impl Exchange {
     /// The account holds `free` BTC from here on, and is told of nothing.
     pub fn holds_base(&self, free: &str) {
         self.state().base.free = decimal(free);
+    }
+
+    /// `locked` BTC of the account's is locked from here on, and it is told
+    /// of nothing.
+    pub fn locks_base(&self, locked: &str) {
+        self.state().base.locked = decimal(locked);
     }
 
     /// Every request so far.
@@ -281,6 +295,26 @@ impl Exchange {
         self.shared.changed.notify_waiters();
     }
 
+    /// Cancels the order `id`, as whoever sent it does.
+    pub fn cancels(&self, id: &VenueOrderId) {
+        let mut state = self.state();
+        let mut orders = state.orders.iter_mut();
+        let order = orders.find(|order| order.order_id.as_ref() == Some(id));
+        order.expect("an order placed").status = OrderStatus::Canceled;
+        state.report(id, None);
+        drop(state);
+        self.shared.changed.notify_waiters();
+    }
+
+    /// Has the exchange say from now on that the order `id` is `status`,
+    /// whatever has executed of it.
+    pub fn says(&self, id: &VenueOrderId, status: OrderStatus) {
+        let mut state = self.state();
+        let mut orders = state.orders.iter_mut();
+        let order = orders.find(|order| order.order_id.as_ref() == Some(id));
+        order.expect("an order placed").status = status;
+    }
+
     /// The order `id`, as it stands.
     pub fn order(&self, id: &VenueOrderId) -> ExchangeOrder {
         let state = self.state();
@@ -293,6 +327,18 @@ impl Exchange {
     pub fn takes(&self, client_id: &str, side: Side, quote: &str) -> VenueOrderId {
         let mut state = self.state();
         let id = state.place(client_id, side, "MARKET", None, Some(decimal(quote)));
+        state.fill_whole(&id);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        id
+    }
+
+    /// Sells `qty` BTC at once as `client_id`, which somebody sent, and
+    /// returns its ID.
+    pub fn sells(&self, client_id: &str, qty: &str) -> VenueOrderId {
+        let mut state = self.state();
+        let qty = Some(decimal(qty));
+        let id = state.place(client_id, Side::Sell, "MARKET", qty, None);
         state.fill_whole(&id);
         drop(state);
         self.shared.changed.notify_waiters();
@@ -647,7 +693,13 @@ impl TradingConnector for Exchange {
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
         assert_eq!(symbol.map(Symbol::as_str), Some("BTCUSDT"));
         self.note("open orders");
-        let state = self.state();
+        let mut state = self.state();
+        if let Some(left) = state.loses_open_orders.checked_sub(1) {
+            state.loses_open_orders = left;
+            return Err(ExchangeError::transport(std::io::Error::other(
+                "the connection broke off",
+            )));
+        }
         let orders = state.orders.iter();
         Ok(orders
             .filter(|order| !order.status.is_terminal())

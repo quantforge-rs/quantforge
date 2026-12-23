@@ -25,7 +25,8 @@ impl Follower<'_> {
     /// Moves the order `order` reports in the order journal, where the
     /// journal holds the order, and says whether it moved it: not where the
     /// report says nothing new, nor where another run sent the order, which
-    /// has a follower of its own.
+    /// has a follower of its own. The run is told of an order of its own
+    /// that executed, also where whoever sent it has recorded it by now.
     pub(super) fn moved(
         &self,
         order: &ExchangeOrder,
@@ -44,6 +45,13 @@ impl Follower<'_> {
         let run = lifecycle.subject().run_id.clone();
         if run.as_ref().is_some_and(|run| *run != self.run_id) {
             return Ok(false);
+        }
+        if run.is_some()
+            && order
+                .executed_qty
+                .is_some_and(|executed| !executed.is_zero())
+        {
+            self.account.executed(client_order_id);
         }
         let held = lifecycle.executed_qty();
         let row = match lifecycle.apply(&OrderReport::of(order), source, now_utc_ms()) {
@@ -81,11 +89,8 @@ impl Follower<'_> {
                     client_order_id,
                     side = %row.subject.side,
                     executed_qty = %row.executed_qty,
-                    "an order of this run executed while the run was not waiting for it, so the \
-                     position the run records may not hold it: compare the two with `monitor \
-                     status --symbol {} --run-id {}`",
-                    self.scope.symbol,
-                    self.run_id
+                    "an order of this run executed while the run was not waiting for it: the run \
+                     compares its position with the exchange before it acts on it again"
                 );
             }
         }

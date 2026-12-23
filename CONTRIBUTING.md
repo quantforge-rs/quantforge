@@ -111,12 +111,16 @@ builds it; before one target alone, build it yourself:
 cargo build --example stand-in-worker
 ```
 
-Those tests only read, but two of the e2e tier's (`tests/e2e/testnet.rs`):
-a limit order, a buy of about 20 USDT of BTCUSDT resting well below the
-market, placed, looked up, replaced and cancelled through `monitor`; and a
-live `trade run` that buys 20 USDT of BTCUSDT, whose fills the account's
-stream brings before the run polls again, and `trade close` sells. The
-Python package's suite has a testnet session that trades too: a Python
+Those tests only read, but three of the e2e tier's (`tests/e2e/testnet.rs`),
+which take turns, since a live run halts over an order that its store does
+not hold: a limit order, a buy of about 20 USDT of BTCUSDT resting well
+below the market, placed, looked up, replaced and cancelled through
+`monitor`; a live `trade run` that buys 20 USDT of BTCUSDT, whose fills the
+account's stream brings before the run polls again, and `trade close` sells;
+and a live run killed as it holds such a buy, which is started again after
+orders were filled, cancelled and left to rest by hand, and settles or halts
+over each ([docs/reconciliation.md](docs/reconciliation.md)). The Python
+package's suite has a testnet session that trades too: a Python
 strategy's live `trade run` that buys and sells about 20 USDT of BTCUSDT,
 and one whose position `trade close` sells
 (`quantforge-py/tests/test_cli_trade.py`). Exported keys alone never place

@@ -140,6 +140,12 @@ cases of [segment-spec.md](segment-spec.md#the-shared-cases).
 - `journal.transition_wire_forms`: the order journal's columns hold the wire
   forms, every total as its text with its scale, and a refusal's code as a
   number
+- `journal.transitions_since`: the rows of a market's orders recorded at a
+  moment or later are answered in the order they were appended, whichever
+  order they are of and whenever it began
+- `journal.transitions_since_apart`: a row of another symbol, exchange,
+  environment or account is never answered among a market's own, whenever it
+  was recorded
 - `journal.unsettled_orders`: each order whose end the journal does not hold
   is answered as its last row, and none once a row ends it
 - `journal.unsettled_out_of_order`: an order with an end anywhere among its
@@ -148,9 +154,9 @@ cases of [segment-spec.md](segment-spec.md#the-shared-cases).
   ID, each is answered for itself, and a request until a row follows it
 - `journal.unsettled_apart`: an order of another symbol, exchange,
   environment or account is never answered among a market's own
-- `journal.account_log`: what a run was told of its fills and balances, and
-  what fed it, reads back a kind at a time, the newest first, every amount
-  as its text
+- `journal.account_log`: a run's fills, balances, feeds and comparisons with
+  its exchange read back a kind at a time, the newest first, every amount as
+  its text
 - `journal.account_event_once`: a fill pushed twice, or read back after it
   was pushed, is held once in its run, as it first came, and the append says
   so
@@ -652,7 +658,7 @@ A step is one operation and its answer: a result, or a refusal of a kind
 | `coverage` | the markets the candle store holds, by their stored keys, each with its first and last open time, in any order |
 | `create_run`, `save_run`, `load_run`, `run_identity`, `latest_run`, `identity_matches` | runs and their identities, every state compared as its JSON |
 | `append_order_event`, `list_order_events`, `append_closed_trade`, `list_closed_trades` | the two journals |
-| `append_transition`, `list_transitions`, `unsettled_orders` | the order journal: whether an append added the row, and rows compared as their text and their keys, an order's read by its identity, or the last of every order of a market and account whose end no row holds |
+| `append_transition`, `list_transitions`, `transitions_since`, `unsettled_orders` | the order journal: whether an append added the row, and rows compared as their text and their keys, an order's read by its identity, every one of a market and account recorded since a moment, or the last of each of its orders whose end no row holds |
 | `append_account_event`, `list_account_events` | the account log: whether an append added the row, and the last rows of a kind in a run's log, each event compared as its stored JSON |
 | `refresh`, `resolve`, `load_segment` | the segment store; every listed segment must also load, open under its name, and be as long as listed |
 | `store_bundle`, `load_bundle`, `submit_job`, `job`, `jobs`, `claim_job`, `finish_job`, `cancel_job`, `fail_running_jobs` | the job store, every record compared as text, its JSON byte for byte |

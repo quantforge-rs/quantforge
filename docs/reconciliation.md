@@ -1,0 +1,211 @@
+# Reconciliation
+
+A live run trades on what its journal says it holds. The exchange has what
+the account holds. The two part where a run is killed between an order and
+its record, where somebody places, cancels or fills an order by hand, and
+where a connection was down while any of it happened. So `trade run --mode
+live` compares the two before its strategy is asked anything: what can mean
+one thing only it mends, and anything else halts it, with what an operator
+can do.
+
+**A comparison never sends an order and never cancels one.** It changes the
+run's own record, or nothing.
+
+The reconciler (`src/engine/live/reconcile.rs`) knows the exchange and the
+store by their ports alone, so an exchange added later is reconciled as
+Binance is, and the same journal beside the same exchange comes to the same
+on SQLite and on PostgreSQL. `tests/live_stream/drift.rs` holds that, and
+[the table below](#what-comes-of-a-difference), to the code.
+
+## When a run is compared
+
+- **As it starts** (`start`), new or resumed, once its market's rules are
+  read and before its strategy is handed a bar.
+- **Once its stream is back** (`reconnect`), where the run went on
+  [without it](configuration.md#following-a-live-runs-account): at its next
+  poll, or before the next bar or order, whichever comes first. A stream
+  that ended in the ordinary way counts, as each does within 24 hours.
+- **Once an order of the run has executed that this process did not send**
+  (`execution`), such as a `trade close` beside a run that goes on.
+
+A dry run is not compared, since no exchange has its orders, and neither is
+a run that was asked to stop. Where the exchange does not answer, or the
+store does not, the run fails as it does on any request or write of its own,
+with nothing sent.
+
+## What is compared
+
+1. **The orders.** Each order whose end the
+   [order journal](storage-schema.md#the-order-journal) does not hold, the
+   run's own and an operator's, is asked for at the exchange; and each order
+   open at the exchange on the run's market is looked for in the journal.
+   Another run's orders are that run's to settle.
+2. **The position.** It is to be what the run's orders left: what its entry
+   bought, less a fee paid in that, less what was sold of it since. A `trade
+   close` of the run is one of its orders.
+3. **The holdings**, where the run holds a position. The account is to have
+   that much of the base asset, free or locked, but for less than the market
+   sells. It may have more, so that alone does not say that nobody sold what
+   the run holds: each sell since the run's entry, among the account's
+   latest 1,000 trades on the market, is to be of an order the journal
+   holds, or of one that QuantForge sent for somebody else, such as a run of
+   another store, which its client ID tells.
+
+## What comes of a difference
+
+`adopt`: the run's position takes what the order executed. `record`: the
+order journal takes what became of the order. `note`: nothing is changed.
+`halt`: the run ends. Every difference is told in these words, `<order>`
+being its side and its IDs, as `BUY order qf-entry-… (venue order 1001)`:
+
+<!-- begin: drifts -->
+| Class | Action | What differs |
+| --- | --- | --- |
+| `order_missing` | `adopt` | `<order> executed <qty>, which the run's position lacked` |
+| `order_missing` | `adopt` | `<order> executed <qty>, which the run's position still held` |
+| `order_missing` | `record` | `<order> is <status> at the exchange with <qty> executed, and the order journal had it <status>` |
+| `order_missing` | `record` | `<order> is <status> at the exchange with <qty> executed, as the run's position has it, and the order journal had it <status>` |
+| `order_missing` | `note` | `the exchange knows no <order>, requested at <time>: it was never placed` |
+| `order_unsettled` | `halt` | `<order> is still <status> at the exchange, long after it was sent` |
+| `order_unsettled` | `halt` | `order <order> cannot take the exchange's report: <reason>` |
+| `order_unsettled` | `note` | `order <order> cannot take the exchange's report: <reason>` |
+| `order_unknown` | `halt` | `<order> is open at the exchange, and the order journal does not hold it` |
+| `order_unknown` | `halt` | `<count> more orders are open at the exchange that the order journal does not hold` |
+| `order_unknown` | `halt` | `<order> sold <qty> at <time>, since the run's entry, and the order journal does not hold it: what it sold may be the run's` |
+| `order_unknown` | `note` | `<count> more orders sold <asset> since the run's entry that the order journal does not hold, and were not looked up` |
+| `order_unknown` | `note` | `the account's latest 1000 trades on <symbol> do not reach back to the run's entry at <time>, so a sell between them that the order journal does not hold is not known` |
+| `order_unknown` | `halt` | ``this process did not send <order>: a `trade close`, or another process that drives the run, sent it while the run went on`` |
+| `position_mismatch` | `adopt` | `<order> executed <qty>, which the run's position lacked` |
+| `position_mismatch` | `adopt` | `<order> executed <qty>, which the run's position still held` |
+| `position_mismatch` | `adopt` | `the run's position held all that <order> executed, though a fee of <qty> came off it` |
+| `position_mismatch` | `halt` | `<order> executed <qty>, which the run's position does not hold` |
+| `position_mismatch` | `halt` | `<order> executed <qty>, and the run's journal does not hold its entry, by which to tell whether its position still has that` |
+| `position_mismatch` | `halt` | `the run's position is <qty>, but its orders left <qty>` |
+| `position_mismatch` | `halt` | `the run's position is <qty>, but the account holds <qty> free and <qty> locked` |
+<!-- end: drifts -->
+
+- **One order is adopted, never two.** The position takes an order of the
+  run's own where that order's execution alone explains the difference. It
+  is `order_missing` where the journal had the order as open, and
+  `position_mismatch` where it had its end and only the position lacked it.
+  Two that a position lacks, or a buy beside a position, can mean more than
+  one thing, and halt the run.
+- **An operator's order never moves a position.** What became of one that
+  `monitor place-order` left resting is recorded, and the run goes on.
+- **A run that goes on is halted by an order it did not send**, though its
+  position takes what that left. Somebody else acts on the run, and it
+  would enter again against them. Start it again once nothing else does.
+- **Ten orders are named** of those that the journal does not hold, of each
+  kind, and the rest are counted.
+
+### An order still on its way
+
+An exchange lists an order up to 30 seconds after its request, so a lookup
+that finds nothing before then proves nothing. A run asks every 2 seconds
+for an order of its own that has not ended, until it has, or 30 seconds have
+passed since its request was recorded. One that the exchange does not know
+by then was never placed: the run says so, and may send it again, under the
+same ID, where it decides on that bar again. One that is still open by then
+halts the run.
+
+What the account holds may lag an order too. A position that differs in an
+amount is compared once more, 2 seconds later, before the run halts for it;
+and an order sent less than 5 seconds ago is left to whoever sent it to
+record, a `trade close` above all, before the run takes it.
+
+### What an adoption writes
+
+The run books the order as it books one it has just sent: the position
+first, then its order event, for a sell the closed trade, and last the
+order journal's row, each until the store takes it
+([storage-durability.md](storage-durability.md#retrying)). Whatever of it
+the record holds already is not written again. A closed trade adopted counts
+in the run's `closed_trades:`; the order does not count in
+`submitted_orders:`, since this process did not send it.
+
+A fee paid in the base asset comes off the position by the order's fills,
+which are read from the account's trades. Where they cannot be read, the
+position takes all the order executed and the run stops, as it does for an
+order of its own; the next start takes the fee off.
+
+## When a run halts
+
+It fails before its strategy is asked anything more, with nothing sent, and
+exits with status 1. The error names the first three differences it halted
+for, each with what settles it:
+
+```text
+Error: the run's journal and its exchange differ, and the run sends nothing over that: BUY order web_1 (venue order 42) is open at the exchange, and the order journal does not hold it: cancel it with `monitor cancel-order --symbol BTCUSDT --order-id 42 --yes`, or have the journal hold it, as one to leave alone, with `monitor order-history --symbol BTCUSDT --order-id 42`
+```
+
+What the run found and could record is recorded all the same. What it holds
+stays held, and a warning beside the error says so. It names neither a close
+nor a restart, since a restart would halt again and a close may sell what is
+not the run's: ``the run halted with a position open, and sends no further
+order: settle first what its journal and the exchange differ in, which
+`monitor status --symbol <symbol> --run-id <run id>` lists as it stands``.
+Settle what differs, and start the same `trade run --run-id` again:
+
+- **An order open that the journal does not hold**: cancel it, or have the
+  journal hold it. `monitor order-history` records an order it is asked
+  for, and `monitor place-order` places one that the journal holds from the
+  start.
+- **A sell that the journal does not hold**: if it was not the run's to
+  begin with, have the journal hold it, with `monitor order-history`. If it
+  was, the run's position is gone: no command writes it off, so start a new
+  run, under another `--run-id`.
+- **An order of the run's that has not ended**: wait for it, or cancel it.
+- **A position that its orders or the account do not cover**: `monitor
+  trades` shows what moved it. `trade close --run-id` sells what is left of
+  it, after which the run goes on, or a new run starts with nothing held.
+
+## Where it is told
+
+`monitor status` and `monitor watch` compare the live run they report as a
+start of it now would, but wait for nothing and change nothing:
+
+```text
+reconciliation: drifts=1 halts=1
+  order_unknown halt: BUY order web_1 (venue order 42) is open at the exchange, and the order journal does not hold it
+    remedy: cancel it with `monitor cancel-order --symbol BTCUSDT --order-id 42 --yes`, or have the journal hold it, as one to leave alone, with `monitor order-history --symbol BTCUSDT --order-id 42`
+last_reconciliation: start at=2026-12-23T18:04:11.204Z drifts=1 halts=1
+  order_unknown halt: BUY order web_1 (venue order 42) is open at the exchange, and the order journal does not hold it
+```
+
+- **`reconciliation:`** is how the two stand now: `in_step`, the
+  differences, `none` for a dry run, or `unknown` with a `reason=`, where
+  the report's store or API key is not the run's, or the exchange did not
+  answer for an order.
+- **`last_reconciliation:`** is what the run itself last came to, and
+  whether it was as it started, after a reconnect or for an execution:
+  `none` where it never was compared. What it mended is in the journal
+  since, and what it halted for may have been settled.
+
+Each comparison is a row of the run's
+[account log](storage-schema.md#the-account-log), and a line of its log:
+what is adopted or halts the run is a warning.
+
+## What it does not do
+
+- **One process drives a run.** The store does not keep a second one out. A
+  comparison finds what the two did to one another's position by their
+  orders, after the fact.
+- **An account traded by hand halts its runs.** An order that rests on a
+  run's market, placed at the exchange's website, or a sell made there while
+  the run holds a position, halts the run at its next start or reconnect.
+  Place such orders with `monitor place-order`, record them with `monitor
+  order-history`, or give the run an account of its own.
+- **Holdings are compared for one run.** Two runs of one account that hold
+  the same asset can each be covered by what only one of them could sell.
+  Runs that share an account and a market belong in one store: a run knows
+  another store's sells by their client IDs, but nothing of its open
+  orders, which halt it.
+- **A base asset that pays fees falls short.** Binance takes the fees of
+  other trades from BNB, where the account says so, and a run on a BNB
+  market then holds more than the account.
+- **`trade close` does not compare first.** It sells what the run's record
+  says.
+- **A closed trade that was never written stays missing.** A run killed
+  between saving a sell's position and writing its round trip says at its
+  next start that `the run's closed trades do not hold what it closed`, and
+  does not rebuild it: what the position was before it is not known then.

@@ -223,6 +223,14 @@ impl RunJournalStore for AnyStore {
         delegate!(self, store => store.unsettled_orders(scope))
     }
 
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        delegate!(self, store => store.list_order_transitions_since(scope, since_ms))
+    }
+
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
         delegate!(self, store => store.append_account_event(record))
     }

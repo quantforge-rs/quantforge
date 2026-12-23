@@ -1871,17 +1871,17 @@ fn trade_close_refuses_a_sell_the_markets_rules_refuse_before_sending_it(bed: &T
 // reported. A run of another market, and an ID no run has, are refused
 // before any request. With neither flag the report is the account's alone.
 
-const NEWER_RUN_ID: &str = "e2e-newer-dry";
+pub(crate) const NEWER_RUN_ID: &str = "e2e-newer-dry";
 
 /// The report of `monitor status`, and that of one loop of `monitor watch`.
-const REPORTS: [&[&str]; 2] = [
+pub(crate) const REPORTS: [&[&str]; 2] = [
     &["monitor", "status"],
     &["monitor", "watch", "--max-loops", "1"],
 ];
 
 /// What the exchange answers `reports` reports of an account that holds
 /// `btc`, with nothing open and no trades.
-fn script_reports(scenario: &mut Scenario, reports: usize, btc: &str) {
+pub(crate) fn script_reports(scenario: &mut Scenario, reports: usize, btc: &str) {
     for _ in 0..reports {
         scenario.exchange_info(exchange_info_btcusdt());
         scenario.account(account_response("BTC", btc));
@@ -1893,7 +1893,7 @@ fn script_reports(scenario: &mut Scenario, reports: usize, btc: &str) {
 /// A flat dry run of the strategy `seed_open_live_run` records, on its
 /// market, started and updated after it: the latest run of that strategy
 /// there.
-fn seed_newer_dry_run(bed: &TestBed) {
+pub(crate) fn seed_newer_dry_run(bed: &TestBed) {
     let older = open_live_run();
     let later_ms = older.updated_at_ms + 60_000;
     let state = BotRunState {

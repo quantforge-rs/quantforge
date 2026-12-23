@@ -329,6 +329,14 @@ pub enum Step {
         #[serde(default)]
         refused: Option<Refusal>,
     },
+    TransitionsSince {
+        scope: OrderScopeText,
+        since_ms: i64,
+        #[serde(default)]
+        expect: Option<Vec<String>>,
+        #[serde(default)]
+        refused: Option<Refusal>,
+    },
     UnsettledOrders {
         scope: OrderScopeText,
         expect: Vec<String>,

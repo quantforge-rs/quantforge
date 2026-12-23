@@ -2,7 +2,7 @@
 //! kept beside it so the module stays within its line budget.
 
 use super::*;
-use crate::{ExchangeId, Interval, MarketId, Symbol};
+use crate::{ExchangeId, Interval, MarketId, RunStatus, Symbol, VenueOrderId};
 use std::str::FromStr;
 
 fn market() -> MarketId {

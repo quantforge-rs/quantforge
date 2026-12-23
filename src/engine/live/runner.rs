@@ -4,6 +4,9 @@
 //! before, or would have, and the loop every bar after them. An
 //! interrupted run stops at its next check, before the next bar it would
 //! hand over or a poll's next request: the bar in hand is finished first.
+//! A live run that may have missed something of its account is compared
+//! with its exchange again before the next bar or order, and at each poll
+//! ([`super::reconcile`]).
 
 use super::account::RunAccount;
 use super::state::current_target;
@@ -100,6 +103,8 @@ impl<'a> LiveTradeEngine<'a> {
                 && last_bootstrap_target != current_target(&run_state.position)
                 && let Some(reference_bar) = closed_bootstrap.last()
             {
+                self.reconcile_if_due(cfg, run_state, summary, account)
+                    .await?;
                 self.execute_target(
                     cfg,
                     run_state,
@@ -148,6 +153,10 @@ impl<'a> LiveTradeEngine<'a> {
             )?;
             let closed_new_candles = filter_closed_candles(new_candles);
 
+            // At a poll with no new bar too: what came of an outage is said
+            // when it is over, and not when the next bar closes.
+            self.reconcile_if_due(cfg, run_state, summary, account)
+                .await?;
             for candle in closed_new_candles {
                 if run_state
                     .last_processed_open_time_ms
@@ -156,6 +165,10 @@ impl<'a> LiveTradeEngine<'a> {
                 {
                     continue;
                 }
+                // The bar before it may have taken a while, its order above
+                // all.
+                self.reconcile_if_due(cfg, run_state, summary, account)
+                    .await?;
                 if self.interrupts.asked() {
                     break;
                 }

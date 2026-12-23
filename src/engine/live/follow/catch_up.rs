@@ -16,9 +16,10 @@ use tracing::{debug, warn};
 
 use super::loss::Loss;
 use super::{Follower, LISTED};
+use crate::engine::live::orders::{is_of, lookup};
 use crate::{
-    AccountEvent, AccountEventKind, AccountRecord, ExchangeErrorKind, ExchangeOrder, Lookup,
-    OrderQueryRequest, OrderTransition, TransitionSource, now_utc_ms,
+    AccountEvent, AccountEventKind, AccountRecord, ExchangeErrorKind, Lookup, OrderTransition,
+    TransitionSource, now_utc_ms,
 };
 
 /// How many of the account's latest trades on the market are read for the
@@ -198,26 +199,5 @@ impl Follower<'_> {
             }
         }
         Ok(added)
-    }
-}
-
-/// Whether `order` is the one `row` is of: by the exchange's ID for it,
-/// where the row has one, or else by its client ID.
-fn is_of(row: &OrderTransition, order: &ExchangeOrder) -> bool {
-    match &row.venue_order_id {
-        Some(id) => order.order_id.as_ref() == Some(id),
-        None => order.client_order_id.as_ref() == Some(&row.subject.client_order_id),
-    }
-}
-
-/// The lookup that finds the order `row` is of.
-fn lookup(row: &OrderTransition) -> OrderQueryRequest {
-    OrderQueryRequest {
-        symbol: row.subject.symbol.clone(),
-        order_id: row.venue_order_id.clone(),
-        client_order_id: match &row.venue_order_id {
-            Some(_) => None,
-            None => Some(row.subject.client_order_id.clone()),
-        },
     }
 }

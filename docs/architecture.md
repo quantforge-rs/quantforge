@@ -82,7 +82,8 @@ src/
 │   │   └── close.rs            quantforge trade close: market-sell the bot's position
 │   ├── monitor/                account commands; every one needs credentials
 │   │   ├── mod.rs              quantforge monitor: subcommand enum and dispatch
-│   │   ├── status.rs           quantforge monitor status: balances, run, orders, trades, open replacements
+│   │   ├── status.rs           quantforge monitor status: balances, run, its reconciliation, orders, trades, open replacements
+│   │   ├── reconciliation.rs   where a live run's journal and its exchange differ now, and what the run's last comparison came to: a section of the status report
 │   │   ├── watch.rs            quantforge monitor watch: repeat the status report
 │   │   ├── orders.rs           quantforge monitor orders: open orders on a symbol
 │   │   ├── order_history.rs    quantforge monitor order-history: an order looked up, what the exchange reports of it recorded, and every state the store holds of it
@@ -182,6 +183,7 @@ src/
 │   ├── order/                  an order's lifecycle, beside it for the line budget
 │   │   └── lifecycle.rs        OrderLifecycle: the rows of the order journal, an order moved by each report of it, its totals and average price exact
 │   ├── provenance.rs           InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord: a job's provenance as a store keeps it
+│   ├── reconciliation.rs       Reconciliation, Drift: a live run's journal compared with its exchange, each difference with its class, what is done about it and an operator's remedy
 │   ├── refusal.rs              Refusal: why a request stops short of a venue
 │   ├── request.rs              the exchange-agnostic requests a connector serves
 │   ├── rules.rs                SymbolRules and AssetBalance: a market's rules, and every amount an order carries fitted to them
@@ -401,7 +403,7 @@ src/
 │   │   │   ├── engine.rs       the statements: a query, a guarded write, a pool's revision, an operation's number
 │   │   │   └── leases.rs       a position's lease row, the store's standing, and the lock an activation takes
 │   │   ├── journal.rs          RunJournalStore: one statement per call, run IDs in byte order
-│   │   ├── transitions.rs      the order journal: a row appended once by its key, guarded while a copy is unfinished, an order's rows in order, and the orders still open
+│   │   ├── transitions.rs      the order journal: a row appended once by its key, guarded while a copy is unfinished, an order's rows in order, a market's since a time, and the orders still open
 │   │   ├── account_events.rs   the account log: a row appended once by its key, guarded alike, and a run's last rows of a kind
 │   │   ├── control.rs          StoreControl: the store's record, its binding and legacy-run adoption
 │   │   ├── activation.rs       the store's activation: its change, one transaction with its log, and the log read back
@@ -447,7 +449,7 @@ src/
 │       ├── journal/            the journals beside a run's state, and its identity columns
 │       │   ├── identity.rs     a RunIdentity written to and read from its four columns
 │       │   ├── events.rs       order events and closed trades, and the schema-5 rewrite of their ids
-│       │   ├── transitions.rs  the order journal: its DDL, a row appended once by its key, an order's rows in order, and the orders still open
+│       │   ├── transitions.rs  the order journal: its DDL, a row appended once by its key, an order's rows in order, a market's since a time, and the orders still open
 │       │   └── account_events.rs the account log: its DDL, a row appended once by its key, and a run's last rows of a kind
 │       └── segments/           segment tables and the SegmentStore implementation
 │           ├── mod.rs          the tables, the dirty marks, resolving a range, loading a segment
@@ -490,8 +492,17 @@ src/
 │       │   └── tests.rs        dry-run fills on an awkward step, and the entry size and the exit quantity held to the rules
 │       ├── submit.rs           a run's order sent once, and settled by its answer, by the stream's report of it, or by a lookup, whichever says first that it can fill no more; its fills by the answer where the reports lack one
 │       ├── orders.rs           OrderJournal: every order a command sends recorded before its request, and moved by each report of it after
+│       ├── book.rs             what an order that can fill no more leaves in the run's record, its position first: one the run has just sent, or one a reconciliation finds
 │       ├── record.rs           FillJournal: what a filled order leaves in the journal, written until the store takes it, never by sending the order again
-│       ├── account.rs          RunAccount: what a live run and the follower of its account tell each other of an order on its way, and the fills the account log is owed
+│       ├── reconcile.rs        Reconciler: a live run's journal compared with what its exchange holds, by their ports alone, at the start and once the run may have missed something
+│       ├── reconcile/          the parts of a comparison, and what it comes to
+│       │   ├── orders.rs       what became of each order the journal has as open, waited for while it may be on its way, and the open orders the journal lacks
+│       │   ├── sent.rs         the orders a run sent, from its journal's rows and events and from the exchange, the oldest first
+│       │   ├── position.rs     what those orders left beside the run's position: in step, one order lacked, a fee held, or an operator's to settle
+│       │   ├── holdings.rs     what the account holds beside the position, and the sells since its entry that the journal lacks
+│       │   ├── heal.rs         the run mended or halted: a lacked order booked, what became of the others recorded, the comparison logged
+│       │   └── tests.rs        what a run's position comes to beside its orders, case by case
+│       ├── account.rs          RunAccount: what a live run and the follower of its account tell each other of an order on its way, the fills the account log is owed, and when the run is to be compared with its exchange
 │       ├── follow.rs           Follower: a live run's account followed beside the run, by the exchange's stream, or by the run's polls while none is up
 │       ├── follow/             what the follower does with what it is told
 │       │   ├── catch_up.rs     what a stream missed, read back: the orders that moved, the fills the log lacks, the balances
@@ -662,6 +673,12 @@ is down. The reports of the order the loop has on its way go to the loop,
 and the rest to the order journal and the account log; the follower itself
 sends nothing
 ([configuration.md](configuration.md#following-a-live-runs-account)).
+Before the strategy of a live run is asked anything, and again once the
+stream is back after the loop went on without it, `engine::live::reconcile`
+compares the run's journal with what the exchange holds. It knows both by
+their ports alone, sends and cancels nothing, and either mends the journal
+or ends the run with what an operator can do
+([reconciliation.md](reconciliation.md)).
 What a job writes while it runs reaches the server as frames from its
 worker, is kept in a log bounded per job, followed by clients over a
 WebSocket or a page at a time, and stored with the job at its end. The engines reach the exchange
@@ -731,7 +748,10 @@ code.
   `account_stream.rs` for a live run on the account stream of the mock's
   WebSocket API, on each backend: its fills logged as they are pushed, or
   read back after a cut, a subscription refused, and no log level that
-  shows a credential,
+  shows a credential, `reconciliation.rs` for a live run compared with its
+  exchange, on each backend: killed as its entry fills and started again,
+  halted over an order nobody journaled, closed while it goes on, and what
+  `monitor status` says of where the two stand,
   `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
 - `tests/e2e/stand_in/`: what stands in for a Python interpreter, which the
@@ -766,7 +786,11 @@ code.
   PostgreSQL: an order settled by its report before its request is
   answered, fills logged as they come and after the position, a stream
   killed part-way, refused, silent or ended, with what it missed polled for
-  and read back once each, and a store that does not take a row
+  and read back once each, and a store that does not take a row; and in
+  `drift.rs` the same run compared with that exchange, resumed from what a
+  kill leaves at each step of an order and after orders were filled,
+  cancelled, placed and sold by hand, each difference held to its row of
+  [reconciliation.md](reconciliation.md#what-comes-of-a-difference)
 - `tests/strategy_cases.rs`: the strategy boundary's shared cases, runs of
   a scripted strategy, and one of a strategy that follows a rule over
   generated candles, written to `tests/fixtures/strategy_cases.json` as

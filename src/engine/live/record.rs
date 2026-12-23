@@ -15,7 +15,8 @@ use tracing::warn;
 
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    BotRunState, ClosedTrade, ExchangeOrder, RunJournalStore, StorageError, StorageErrorKind,
+    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, RunJournalStore, StorageError,
+    StorageErrorKind,
 };
 
 /// How long the first wait before a write is made again lasts; each wait
@@ -117,10 +118,18 @@ impl<'a> FillJournal<'a> {
         .await;
         saved.map_err(|unrecorded| {
             let (failure, when) = unrecorded.parts();
+            // A live run finds the order by its request as it starts
+            // ([`super::reconcile`]); no exchange has a simulated one.
+            let then = match state.execution_mode {
+                ExecutionMode::Live => {
+                    ": start the run again, which takes it from the exchange, before a `trade \
+                     close` acts on the record"
+                }
+                ExecutionMode::DryRun => "",
+            };
             EngineError::InvalidState(format!(
                 "order {} executed, but the store did not take the run's new position{when} \
-                 ({failure}); run {} does not record it: reconcile manually with \
-                 `monitor status` before resuming the run",
+                 ({failure}); run {} does not record it{then}",
                 named(order),
                 state.run_id
             ))
@@ -155,7 +164,7 @@ impl<'a> FillJournal<'a> {
                                     .to_string(),
                             ));
                         }
-                        if self.holds_event(run_id, order)? {
+                        if self.holds_event(run_id, order, NEWEST)? {
                             return Ok(());
                         }
                     }
@@ -210,14 +219,41 @@ impl<'a> FillJournal<'a> {
         })
     }
 
-    /// Whether `order` is among the run's newest order events, by the
-    /// client order ID the venue reported, or else its own order ID.
-    fn holds_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<bool, StorageError> {
-        let events = self.store.list_order_events(run_id, NEWEST)?;
-        Ok(events.iter().any(|event| match &order.client_order_id {
-            Some(client) => event.client_order_id.as_ref() == Some(client),
-            None => order.order_id.is_some() && event.order_id == order.order_id,
-        }))
+    /// Whether `order` is among the run's `newest` order events: by the
+    /// exchange's ID for it, or by its client order ID where one of the two
+    /// lacks the other. An exchange takes a client ID again once the order
+    /// that had it is final.
+    pub(super) fn holds_event(
+        &self,
+        run_id: &str,
+        order: &ExchangeOrder,
+        newest: usize,
+    ) -> Result<bool, StorageError> {
+        let events = self.store.list_order_events(run_id, newest)?;
+        Ok(events
+            .iter()
+            .any(|event| match (&order.order_id, &event.order_id) {
+                (Some(ours), Some(theirs)) => ours == theirs,
+                _ => {
+                    order.client_order_id.is_some()
+                        && event.client_order_id == order.client_order_id
+                }
+            }))
+    }
+
+    /// Whether the round trip `order` closed is among the run's `newest`
+    /// closed trades.
+    pub(super) fn holds_exit(
+        &self,
+        run_id: &str,
+        order: &ExchangeOrder,
+        newest: usize,
+    ) -> Result<bool, StorageError> {
+        let trades = self.store.list_closed_trades(run_id, newest)?;
+        Ok(order.order_id.is_some()
+            && trades
+                .iter()
+                .any(|trade| trade.exit_order_id == order.order_id))
     }
 
     /// Whether `trade` is among the run's newest closed trades.

@@ -22,7 +22,11 @@
 //! The follower never ends the run nor fails it. A stream it cannot open, a
 //! report it cannot read and a store that does not take a row are all the
 //! stream lost, and made up for by the next connection. An order on its way
-//! is the run's alone ([`RunAccount`]).
+//! is the run's alone ([`RunAccount`]). So is its position: what a
+//! connection makes up for is the journal's and the log's, and the run is
+//! told to compare the position with its exchange itself, once the stream
+//! is back, or once an order of the run it did not send has executed
+//! ([`super::reconcile`]).
 
 mod catch_up;
 mod journal;
@@ -38,6 +42,7 @@ use tracing::{debug, info, warn};
 
 use self::loss::Loss;
 use super::account::RunAccount;
+use super::reconcile::scope_of;
 use super::{LiveTradeConfig, LiveTradeEngine};
 use crate::engine::Interrupts;
 use crate::engine::backoff::{Backoff, STEADY, passes, random};
@@ -130,12 +135,7 @@ impl<'a> LiveTradeEngine<'a> {
             interrupts: self.interrupts.clone(),
             account,
             run_id: run_state.run_id.clone(),
-            scope: OrderScope {
-                exchange: cfg.market.exchange,
-                environment: cfg.identity.environment,
-                account: cfg.identity.account.clone(),
-                symbol: cfg.market.symbol.clone(),
-            },
+            scope: scope_of(&cfg.market, &cfg.identity),
             assets: [rules.base_asset.clone(), rules.quote_asset.clone()],
             since_ms: run_state.started_at_ms.saturating_sub(CLOCKS_APART_MS),
             poll_interval: cfg.poll_interval,
@@ -158,6 +158,7 @@ impl Follower<'_> {
     /// fills of an order it sent last are waited for after it, for
     /// [`LAST_FILLS`] at most.
     pub(super) async fn beside<T>(mut self, run: impl Future<Output = T>) -> T {
+        self.next_poll = Instant::now() + self.poll_interval;
         let account = self.account;
         let interrupts = self.interrupts.clone();
         let ended = {
@@ -169,6 +170,7 @@ impl Follower<'_> {
                     () = sleep(FIRST_TRY) => {}
                     () = interrupts.more_than(0) => {}
                 }
+                account.begin();
                 run.await
             };
             let ended = tokio::select! {
@@ -281,6 +283,7 @@ impl Follower<'_> {
         self.log(AccountEvent::Feed(live.clone()), None)?;
         self.feed = Some(live);
         self.failing = false;
+        self.account.reconnected();
         self.account.tried_once();
         info!(
             run_id = self.run_id,

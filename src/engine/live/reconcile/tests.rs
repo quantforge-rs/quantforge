@@ -1,0 +1,510 @@
+//! Unit tests of what a run's position comes to beside its orders
+//! ([`Record::judge`]), kept beside the reconciler for its line budget. What
+//! a comparison does for a run is in `tests/live_stream/drift.rs`.
+
+use super::holdings::{Sold, sold_since};
+use super::*;
+use crate::{
+    ClosedTrade, ExchangeId, ExecutionMode, Fill, Interval, OrderLifecycle, OrderReport,
+    OrderStatus, OrderSubject, OrderTransition, PositionState, RunStatus, Side, Symbol,
+    TransitionSource, VenueOrderId, VenueTradeId,
+};
+use rust_decimal::Decimal;
+
+const RUN: &str = "run-1";
+
+/// A run's journal, and what the exchange has of the orders in it, built up
+/// order by order: each order's client ID is `c` and the exchange's ID for
+/// it.
+#[derive(Default)]
+struct Journal {
+    rows: Vec<OrderTransition>,
+    pending: Vec<Pending>,
+    events: Vec<ExchangeOrder>,
+    closed: Vec<ClosedTrade>,
+    trades: Vec<AccountTrade>,
+}
+
+impl Journal {
+    /// An order that executed `qty`, recorded in full but for a round trip:
+    /// its request, its order event with a fee of `fee` BTC, and its end.
+    fn sent(mut self, id: &str, side: Side, qty: &str, fee: &str) -> Self {
+        let order = filled(id, side, qty, Some(fee));
+        self.events.push(order.clone());
+        self.ended(&order)
+    }
+
+    /// The same of an order whose fills could not be read.
+    fn unread(mut self, id: &str, side: Side, qty: &str) -> Self {
+        let order = filled(id, side, qty, None);
+        self.events.push(order.clone());
+        self.ended(&order)
+    }
+
+    /// An order whose request and end the order journal has, and nothing
+    /// else does: what the stream reported of one its sender never
+    /// recorded.
+    fn streamed(self, id: &str, side: Side, qty: &str) -> Self {
+        let order = filled(id, side, qty, None);
+        self.ended(&order)
+    }
+
+    fn ended(mut self, order: &ExchangeOrder) -> Self {
+        let mut lifecycle = self.asked(order);
+        let report = OrderReport::of(order);
+        let row = lifecycle.apply(&report, TransitionSource::Answer, 0);
+        self.rows.push(row.expect("a report").expect("a move"));
+        self
+    }
+
+    /// An order whose request alone the journal has, and which executed.
+    fn unanswered(mut self, id: &str, side: Side, qty: &str) -> Self {
+        let order = filled(id, side, qty, None);
+        self.asked(&order);
+        let row = self.rows.last().expect("a request").clone();
+        self.pending.push(Pending {
+            row,
+            own: true,
+            found: Some(order),
+            due: true,
+        });
+        self
+    }
+
+    fn asked(&mut self, order: &ExchangeOrder) -> OrderLifecycle {
+        let subject = OrderSubject {
+            exchange: ExchangeId::BinanceSpot,
+            environment: None,
+            account: None,
+            run_id: Some(RUN.to_string()),
+            symbol: symbol(),
+            side: order.side,
+            order_type: "MARKET".to_string(),
+            client_order_id: order.client_order_id.clone().expect("a client ID"),
+        };
+        let (lifecycle, row) = OrderLifecycle::requested(subject, 0);
+        self.rows.push(row);
+        lifecycle
+    }
+
+    /// An order the run recorded before there was an order journal.
+    fn event(mut self, id: &str, side: Side, qty: &str) -> Self {
+        self.events.push(filled(id, side, qty, Some("0")));
+        self
+    }
+
+    fn round_trip(mut self, entry: &str, exit: &str) -> Self {
+        self.closed.push(ClosedTrade {
+            symbol: symbol(),
+            entry_time_ms: 0,
+            exit_time_ms: 0,
+            entry_price: Decimal::from(10_000),
+            exit_price: Decimal::from(10_000),
+            qty: Decimal::ONE,
+            gross_quote_pnl: Decimal::ZERO,
+            entry_order_id: Some(order_id(entry)),
+            exit_order_id: Some(order_id(exit)),
+        });
+        self
+    }
+
+    /// The account's trades list what order `id` bought, with its fee.
+    fn traded(mut self, id: &str, qty: &str, fee: &str) -> Self {
+        self.trades.push(AccountTrade {
+            symbol: symbol(),
+            trade_id: VenueTradeId::new("1").expect("a trade ID"),
+            order_id: order_id(id),
+            side: Side::Buy,
+            price: Decimal::from(10_000),
+            qty: decimal(qty),
+            quote_qty: decimal(qty) * Decimal::from(10_000),
+            commission: decimal(fee),
+            commission_asset: Some("BTC".to_string()),
+            time_ms: 0,
+        });
+        self
+    }
+
+    /// What a run comes to that holds `qty` BTC, bought by order `entry`.
+    fn holding(self, qty: &str, entry: &str) -> String {
+        self.judged(PositionState {
+            qty: decimal(qty),
+            entry_price: Some(Decimal::from(10_000)),
+            entry_time_ms: Some(0),
+            entry_order_id: Some(order_id(entry)),
+        })
+    }
+
+    fn flat(self) -> String {
+        self.judged(PositionState::flat())
+    }
+
+    fn judged(self, position: PositionState) -> String {
+        let market = MarketId::new(ExchangeId::BinanceSpot, symbol(), Interval::M1);
+        let scope = scope_of(&market, &RunIdentity::recorded(None, None));
+        let state = BotRunState {
+            run_id: RUN.to_string(),
+            market,
+            strategy_name: "strategy.py:MyStrategy".to_string(),
+            strategy_config: serde_json::json!({"kind": "python"}),
+            execution_mode: ExecutionMode::Live,
+            status: RunStatus::Running,
+            last_processed_open_time_ms: None,
+            started_at_ms: 0,
+            updated_at_ms: 0,
+            stopped_at_ms: None,
+            last_error: None,
+            position,
+        };
+        let run = Compared {
+            state: &state,
+            scope: &scope,
+            rules: &rules(),
+        };
+        let newest_first = self.events.into_iter().rev().collect();
+        let record = Record::of(RUN, &self.rows, &self.pending, newest_first, self.closed);
+        match record.judge(run, &self.trades).expect("a judgement") {
+            Judged::InStep => "in step".to_string(),
+            Judged::Overstates { fee, left, .. } => format!("{left} without a fee of {fee}"),
+            Judged::Lacks(own) => format!("lacks {} {}", own.named(), own.executed),
+            Judged::Differs { drifts, amount } => {
+                assert!(drifts.iter().all(Drift::halts), "{drifts:?}");
+                let details: Vec<_> = drifts.into_iter().map(|drift| drift.detail).collect();
+                let by = if amount { "amount" } else { "order" };
+                format!("differs by {by}: {}", details.join("; "))
+            }
+        }
+    }
+}
+
+fn filled(id: &str, side: Side, qty: &str, fee: Option<&str>) -> ExchangeOrder {
+    let fill = |fee| Fill {
+        price: Decimal::from(10_000),
+        qty: decimal(qty),
+        commission: decimal(fee),
+        commission_asset: Some("BTC".to_string()),
+        trade_id: None,
+    };
+    ExchangeOrder {
+        symbol: symbol(),
+        side,
+        order_type: "MARKET".to_string(),
+        status: OrderStatus::Filled,
+        order_id: Some(order_id(id)),
+        client_order_id: Some(format!("c{id}")),
+        requested_qty: Some(decimal(qty)),
+        requested_quote_qty: None,
+        executed_qty: Some(decimal(qty)),
+        cumulative_quote_qty: Some(decimal(qty) * Decimal::from(10_000)),
+        avg_price: None,
+        transact_time_ms: Some(0),
+        fills: fee.map(|fee| vec![fill(fee)]),
+        raw: serde_json::Value::Null,
+    }
+}
+
+fn rules() -> SymbolRules {
+    let step = Some(decimal("0.001"));
+    SymbolRules {
+        symbol: symbol(),
+        base_asset: "BTC".to_string(),
+        quote_asset: "USDT".to_string(),
+        min_qty: step,
+        max_qty: None,
+        step_size: step,
+        market_min_qty: step,
+        market_max_qty: None,
+        market_step_size: step,
+        min_notional: None,
+        tick_size: None,
+        min_price: None,
+        max_price: None,
+    }
+}
+
+fn symbol() -> Symbol {
+    Symbol::new("BTCUSDT").expect("a symbol")
+}
+
+fn order_id(id: &str) -> VenueOrderId {
+    VenueOrderId::new(id).expect("an order ID")
+}
+
+fn decimal(text: &str) -> Decimal {
+    text.parse().expect("a decimal")
+}
+
+#[test]
+fn a_position_that_is_what_its_orders_left_is_in_step() {
+    let entered = || Journal::default().sent("1", Side::Buy, "0.01", "0.00001");
+    for (case, judged) in [
+        ("nothing was sent", Journal::default().flat()),
+        ("bought, less its fee", entered().holding("0.00999", "1")),
+        (
+            "sold in part since",
+            entered()
+                .sent("2", Side::Sell, "0.004", "0")
+                .holding("0.00599", "1"),
+        ),
+        (
+            "sold, and what was left written off as dust",
+            entered().sent("2", Side::Sell, "0.009", "0").flat(),
+        ),
+        (
+            "bought, sold and bought again",
+            entered()
+                .sent("2", Side::Sell, "0.009", "0")
+                .round_trip("1", "2")
+                .sent("3", Side::Buy, "0.02", "0")
+                .holding("0.02", "3"),
+        ),
+        (
+            "bought too little to hold",
+            Journal::default()
+                .sent("1", Side::Buy, "0.0009", "0")
+                .flat(),
+        ),
+        (
+            "bought before there was an order journal",
+            Journal::default()
+                .event("1", Side::Buy, "0.01")
+                .holding("0.01", "1"),
+        ),
+        (
+            "an entry nothing has a record of stands, whatever was sold before",
+            Journal::default()
+                .sent("1", Side::Buy, "0.03", "0")
+                .sent("2", Side::Sell, "0.03", "0")
+                .holding("0.01", "9"),
+        ),
+    ] {
+        assert_eq!(judged, "in step", "{case}");
+    }
+}
+
+#[test]
+fn an_order_that_alone_explains_a_difference_is_lacked_whatever_was_recorded_of_it() {
+    let entered = || Journal::default().sent("1", Side::Buy, "0.01", "0.00001");
+    for (judged, lacked) in [
+        // The run was killed after the entry's request, or after the stream
+        // had reported its end.
+        (
+            Journal::default().unanswered("1", Side::Buy, "0.01").flat(),
+            "BUY order c1 (venue order 1) 0.01",
+        ),
+        (
+            Journal::default().streamed("1", Side::Buy, "0.01").flat(),
+            "BUY order c1 (venue order 1) 0.01",
+        ),
+        (
+            entered()
+                .sent("2", Side::Sell, "0.009", "0")
+                .round_trip("1", "2")
+                .unanswered("3", Side::Buy, "0.02")
+                .flat(),
+            "BUY order c3 (venue order 3) 0.02",
+        ),
+        // Of its exit, or of a part of it.
+        (
+            entered()
+                .unanswered("2", Side::Sell, "0.009")
+                .holding("0.00999", "1"),
+            "SELL order c2 (venue order 2) 0.009",
+        ),
+        (
+            entered()
+                .sent("2", Side::Sell, "0.004", "0")
+                .round_trip("1", "2")
+                .streamed("3", Side::Sell, "0.005")
+                .holding("0.00599", "1"),
+            "SELL order c3 (venue order 3) 0.005",
+        ),
+        // Two sold as much: it is the one whose round trip is not recorded.
+        (
+            entered()
+                .sent("2", Side::Sell, "0.004", "0")
+                .round_trip("1", "2")
+                .streamed("3", Side::Sell, "0.004")
+                .holding("0.00599", "1"),
+            "SELL order c3 (venue order 3) 0.004",
+        ),
+        // A close recorded in full, over which the run saved an older
+        // position.
+        (
+            entered()
+                .sent("2", Side::Sell, "0.009", "0")
+                .round_trip("1", "2")
+                .holding("0.00999", "1"),
+            "SELL order c2 (venue order 2) 0.009",
+        ),
+        // The fee of the entry was never read either.
+        (
+            Journal::default()
+                .unread("1", Side::Buy, "0.01")
+                .traded("1", "0.01", "0.00001")
+                .unanswered("2", Side::Sell, "0.004")
+                .holding("0.01", "1"),
+            "SELL order c2 (venue order 2) 0.004",
+        ),
+    ] {
+        assert_eq!(judged, format!("lacks {lacked}"));
+    }
+}
+
+// The run recorded all its entry executed, as its fills could not be read;
+// they are listed by now.
+#[test]
+fn a_position_that_holds_its_entrys_fee_too_is_overstated_by_it() {
+    let listed = || {
+        Journal::default()
+            .unread("1", Side::Buy, "0.01")
+            .traded("1", "0.01", "0.00001")
+    };
+    assert_eq!(
+        listed().holding("0.01", "1"),
+        "0.00999 without a fee of 0.00001"
+    );
+    assert_eq!(
+        listed()
+            .sent("2", Side::Sell, "0.004", "0")
+            .holding("0.006", "1"),
+        "0.00599 without a fee of 0.00001"
+    );
+    let unlisted = Journal::default().unread("1", Side::Buy, "0.01");
+    assert_eq!(unlisted.holding("0.01", "1"), "in step");
+}
+
+#[test]
+fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
+    let entered = || Journal::default().sent("1", Side::Buy, "0.01", "0.00001");
+    for (judged, differs) in [
+        (
+            Journal::default()
+                .streamed("1", Side::Buy, "0.01")
+                .streamed("2", Side::Buy, "0.02")
+                .flat(),
+            "order: BUY order c1 (venue order 1) executed 0.01 BTC, which the run's position does \
+             not hold; BUY order c2 (venue order 2) executed 0.02 BTC, which the run's position \
+             does not hold",
+        ),
+        (
+            entered()
+                .unanswered("2", Side::Buy, "0.02")
+                .holding("0.00999", "1"),
+            "order: BUY order c2 (venue order 2) executed 0.02 BTC, which the run's position does \
+             not hold",
+        ),
+        // Sold since, or not: it is not the last thing the run did.
+        (
+            Journal::default()
+                .unanswered("1", Side::Buy, "0.01")
+                .streamed("2", Side::Sell, "0.01")
+                .flat(),
+            "order: BUY order c1 (venue order 1) executed 0.01 BTC, which the run's position does \
+             not hold",
+        ),
+        // The order journal has no row to adopt it by.
+        (
+            Journal::default().event("1", Side::Buy, "0.01").flat(),
+            "order: BUY order c1 (venue order 1) executed 0.01 BTC, which the run's position does \
+             not hold",
+        ),
+        (
+            Journal::default()
+                .event("1", Side::Buy, "0.01")
+                .event("2", Side::Sell, "0.004")
+                .holding("0.01", "1"),
+            "amount: the run's position is 0.01 BTC, but its orders left 0.006 BTC",
+        ),
+        // A fee, or not: no fill of the entry says so.
+        (
+            Journal::default()
+                .unread("1", Side::Buy, "0.01")
+                .holding("0.00999", "1"),
+            "amount: the run's position is 0.00999 BTC, but its orders left 0.01 BTC",
+        ),
+        (
+            entered().holding("0.005", "1"),
+            "amount: the run's position is 0.005 BTC, but its orders left 0.00999 BTC",
+        ),
+        // Neither of two sells explains it alone.
+        (
+            entered()
+                .streamed("2", Side::Sell, "0.004")
+                .streamed("3", Side::Sell, "0.005")
+                .holding("0.00999", "1"),
+            "amount: the run's position is 0.00999 BTC, but its orders left 0.00099 BTC",
+        ),
+        (
+            Journal::default()
+                .unanswered("2", Side::Sell, "0.004")
+                .holding("0.01", "9"),
+            "order: SELL order c2 (venue order 2) executed 0.004 BTC, and the run's journal does \
+             not hold its entry, by which to tell whether its position still has that",
+        ),
+    ] {
+        assert_eq!(judged, format!("differs by {differs}"));
+    }
+}
+
+// An order asked for before any row that is read is older than all of them,
+// and an order event with no row is older still.
+#[test]
+fn a_runs_orders_are_in_the_order_it_asked_for_them() {
+    let mut journal = Journal::default()
+        .unanswered("2", Side::Buy, "0.01")
+        .sent("3", Side::Buy, "0.02", "0")
+        .streamed("4", Side::Sell, "0.02")
+        .event("1", Side::Buy, "0.03");
+    // The first row, of order 2's request, is older than what is read.
+    journal.rows.remove(0);
+    journal.events.rotate_right(1);
+    let newest_first = journal.events.into_iter().rev().collect();
+    let record = Record::of(
+        RUN,
+        &journal.rows,
+        &journal.pending,
+        newest_first,
+        journal.closed,
+    );
+    let own = record.own.iter();
+    let ids: Vec<_> = own
+        .map(|own| own.venue_order_id.as_ref().expect("an ID").as_str())
+        .collect();
+    assert_eq!(ids, ["1", "2", "3", "4"]);
+}
+
+// Each trade is a fill, and what it is of may have several.
+#[test]
+fn what_sold_since_an_entry_is_each_order_once_the_newest_first() {
+    let trade = |id: &str, side, qty: &str, time_ms| AccountTrade {
+        symbol: symbol(),
+        trade_id: VenueTradeId::new("1").expect("a trade ID"),
+        order_id: order_id(id),
+        side,
+        price: Decimal::from(10_000),
+        qty: decimal(qty),
+        quote_qty: Decimal::from(100),
+        commission: Decimal::ZERO,
+        commission_asset: None,
+        time_ms,
+    };
+    let trades = [
+        trade("before", Side::Sell, "9", 999),
+        trade("1", Side::Sell, "0.1", 1_000),
+        trade("bought", Side::Buy, "9", 1_500),
+        trade("2", Side::Sell, "0.2", 2_000),
+        trade("known", Side::Sell, "9", 2_500),
+        trade("1", Side::Sell, "0.3", 3_000),
+    ];
+    let known = order_id("known");
+    let sold = |id: &str, qty: &str, time_ms| Sold {
+        order_id: order_id(id),
+        qty: decimal(qty),
+        time_ms,
+    };
+    assert_eq!(
+        sold_since(1_000, &trades, &[&known].into()),
+        [sold("1", "0.4", 3_000), sold("2", "0.2", 2_000)]
+    );
+}

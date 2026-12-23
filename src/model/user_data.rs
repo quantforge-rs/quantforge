@@ -11,6 +11,9 @@
 //! - **What fed the run, and when.** A stream row marks each change: the
 //!   stream live and what was made up for, the stream lost and why, with
 //!   the run polling meanwhile, and the end of the run.
+//! - **What was compared.** A reconciliation row says where the run's
+//!   journal and the exchange differed, and what was done about it
+//!   ([`super::reconciliation`]).
 //!
 //! The order a report moves is the order journal's to record
 //! ([`super::OrderTransition`]), under the source `stream`.
@@ -21,7 +24,10 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{AccountTrade, AssetBalance, ExchangeOrder, ModelError, TimestampMs, TransitionSource};
+use super::{
+    AccountTrade, AssetBalance, ExchangeOrder, ModelError, Reconciliation, TimestampMs,
+    TransitionSource,
+};
 
 /// One update an exchange pushed of the account a stream follows, in the
 /// order things happened.
@@ -72,6 +78,8 @@ pub enum AccountEvent {
     },
     /// What feeds the run from here on.
     Feed(AccountFeed),
+    /// The run's journal compared with what the exchange holds.
+    Reconciliation(Reconciliation),
 }
 
 /// What tells a run of its orders and balances.
@@ -115,17 +123,20 @@ pub enum AccountEventKind {
     Fill,
     Balances,
     Feed,
+    Reconciliation,
 }
 
 impl AccountEventKind {
-    pub const ALL: [Self; 3] = [Self::Fill, Self::Balances, Self::Feed];
+    pub const ALL: [Self; 4] = [Self::Fill, Self::Balances, Self::Feed, Self::Reconciliation];
 
-    /// `fill`, `balances` or `feed`, as the log's column has it.
+    /// `fill`, `balances`, `feed` or `reconciliation`, as the log's column
+    /// has it.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Fill => "fill",
             Self::Balances => "balances",
             Self::Feed => "feed",
+            Self::Reconciliation => "reconciliation",
         }
     }
 }
@@ -146,7 +157,7 @@ impl FromStr for AccountEventKind {
             .ok_or_else(|| ModelError::InvalidIdentifier {
                 what: "account event kind",
                 value: value.to_string(),
-                rule: "fill, balances or feed",
+                rule: "fill, balances, feed or reconciliation",
             })
     }
 }
@@ -157,6 +168,7 @@ impl AccountEvent {
             Self::Fill { .. } => AccountEventKind::Fill,
             Self::Balances { .. } => AccountEventKind::Balances,
             Self::Feed(_) => AccountEventKind::Feed,
+            Self::Reconciliation(_) => AccountEventKind::Reconciliation,
         }
     }
 }
@@ -194,7 +206,9 @@ impl AccountRecord {
                     trade.symbol, trade.order_id, trade.trade_id
                 )
             }
-            AccountEvent::Balances { .. } | AccountEvent::Feed(_) => {
+            AccountEvent::Balances { .. }
+            | AccountEvent::Feed(_)
+            | AccountEvent::Reconciliation(_) => {
                 format!("{kind}|{}", Uuid::new_v4().simple())
             }
         };
@@ -211,7 +225,10 @@ impl AccountRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Side, Symbol, VenueOrderId, VenueTradeId};
+    use crate::model::{
+        Drift, DriftAction, DriftClass, DriftOrder, OrderStatus, ReconciliationTrigger, Side,
+        Symbol, VenueOrderId, VenueTradeId,
+    };
     use rust_decimal::Decimal;
 
     fn decimal(text: &str) -> Decimal {
@@ -298,6 +315,35 @@ mod tests {
                 AccountEvent::Feed(AccountFeed::Ended),
                 r#"{"Feed":"Ended"}"#,
             ),
+            (
+                AccountEvent::Reconciliation(Reconciliation {
+                    trigger: ReconciliationTrigger::Start,
+                    position_qty: decimal("0.00999000"),
+                    drifts: vec![
+                        Drift {
+                            class: DriftClass::OrderMissing,
+                            action: DriftAction::Adopt,
+                            order: Some(DriftOrder {
+                                client_order_id: Some("qf-entry-1".to_string()),
+                                venue_order_id: Some(VenueOrderId::new("99").expect("an order id")),
+                                side: Side::Buy,
+                                status: Some(OrderStatus::Filled),
+                                executed_qty: Some(decimal("0.01000000")),
+                            }),
+                            detail: "it filled".to_string(),
+                            remedy: None,
+                        },
+                        Drift {
+                            class: DriftClass::PositionMismatch,
+                            action: DriftAction::Halt,
+                            order: None,
+                            detail: "the account holds less".to_string(),
+                            remedy: Some("settle it".to_string()),
+                        },
+                    ],
+                }),
+                r#"{"Reconciliation":{"trigger":"Start","position_qty":"0.00999000","drifts":[{"class":"OrderMissing","action":"Adopt","order":{"client_order_id":"qf-entry-1","venue_order_id":"99","side":"Buy","status":"Filled","executed_qty":"0.01000000"},"detail":"it filled","remedy":null},{"class":"PositionMismatch","action":"Halt","order":null,"detail":"the account holds less","remedy":"settle it"}]}}"#,
+            ),
         ] {
             let stored = serde_json::to_string(&event).expect("an event's json");
             assert_eq!(stored, json);
@@ -320,7 +366,7 @@ mod tests {
         let refused = "Fill".parse::<AccountEventKind>().expect_err("refused");
         assert_eq!(
             refused.to_string(),
-            "invalid account event kind \"Fill\": fill, balances or feed"
+            "invalid account event kind \"Fill\": fill, balances, feed or reconciliation"
         );
     }
 }

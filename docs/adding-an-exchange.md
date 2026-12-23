@@ -68,6 +68,13 @@ The contract asks a few things most exchanges need help with:
   amount, fills and their trade ids, both order ids, and the transaction
   time; fetch the fills after placing the order if the exchange does not
   return them;
+- an order found by the client's ID as by the exchange's own, whatever has
+  become of it since, and one the exchange does not know reported as
+  `UnknownOrder` and as nothing else; and every order open on a market
+  listed, whoever placed it, with the client's ID it was placed under. A
+  live run goes by these as it starts: what they say it takes for what
+  happened to an order whose record it lacks
+  ([reconciliation.md](reconciliation.md));
 - every trading rule mapped onto its `SymbolRules` field: the quantity step,
   minimum and maximum, the market-order ones where the exchange sets them
   apart, the minimum notional, and the price tick, minimum and maximum, with

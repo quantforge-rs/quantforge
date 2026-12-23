@@ -34,10 +34,10 @@ use crate::{
 };
 
 /// How many of the account's latest trades on the market are read for an
-/// entry's fills: the most one request returns.
+/// order's fills: the most one request returns.
 const RECENT_TRADES: usize = 1_000;
 
-/// How often the account's trades are read for an entry's fills, and the
+/// How often the account's trades are read for an order's fills, and the
 /// pause between two reads: a trade may be listed a moment after its order
 /// reads as filled.
 const TRADE_READS: u32 = 3;
@@ -179,10 +179,10 @@ fn settled(
 /// `order` with its fills read back from the account's trades, where it
 /// executed and what reported it carried none, as an order found by its
 /// client ID does: a fee in the base asset comes off the position only
-/// through them. The trades are read up to [`TRADE_READS`] times, until
-/// they add up to what the order executed; where they never do, the order
-/// is left as it was, and the entry records the gross quantity and stops
-/// the run.
+/// through them. The last of them dates the order where its report did not.
+/// The trades are read up to [`TRADE_READS`] times, until they add up to
+/// what the order executed; where they never do, the order is left as it
+/// was, and an entry records the gross quantity and stops the run.
 pub(super) async fn with_fills(
     account: &dyn AccountConnector,
     order: ExchangeOrder,
@@ -208,16 +208,18 @@ pub(super) async fn with_fills(
                     order_id = order_id.as_str(),
                     read,
                     %error,
-                    "the entry's trades could not be read"
+                    "the order's trades could not be read"
                 );
                 continue;
             }
         };
         trades.retain(|trade| trade.order_id == order_id);
         let traded = traded(&trades);
+        let last_ms = trades.iter().map(|trade| trade.time_ms).max();
         if let Some(fills) = fills_of(executed, trades) {
             return ExchangeOrder {
                 fills: Some(fills),
+                transact_time_ms: order.transact_time_ms.or(last_ms),
                 ..order
             };
         }
@@ -226,7 +228,7 @@ pub(super) async fn with_fills(
             read,
             %executed,
             traded = ?traded,
-            "the entry's trades do not add up to what it executed"
+            "the order's trades do not add up to what it executed"
         );
     }
     order
@@ -234,7 +236,7 @@ pub(super) async fn with_fills(
 
 /// The fills `trades` are, one order's, where they add up to all of the
 /// `executed` it did.
-fn fills_of(executed: Decimal, trades: Vec<AccountTrade>) -> Option<Vec<Fill>> {
+pub(super) fn fills_of(executed: Decimal, trades: Vec<AccountTrade>) -> Option<Vec<Fill>> {
     if traded(&trades) != Some(executed) {
         return None;
     }

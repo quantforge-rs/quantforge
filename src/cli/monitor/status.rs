@@ -4,8 +4,10 @@
 //! `--run-id` does; with neither, the report shows the account alone, and
 //! says so. Beside a live run stands what its account log holds: whether
 //! the exchange's stream feeds it, whether the log may lack fills, and the
-//! balances the run last knew.
+//! balances the run last knew; and where its journal and the exchange
+//! differ ([`super::reconciliation`]).
 
+use super::reconciliation::{self, standing};
 use crate::cli::common::{MarketArgs, parse_market, venue_id};
 use crate::cli::context::AppContext;
 use anyhow::{Result, anyhow, bail};
@@ -13,7 +15,7 @@ use clap::Args;
 // The execution vocabulary is used through its module (src/lib.rs).
 use quantforge::model::execution::ExecutionScope;
 use quantforge::{
-    AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AnyStore, BotRunState,
+    AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AccountView, AnyStore, BotRunState,
     ExecutionStore, MarketId, RunJournalStore, SignedConnectors, ms_to_rfc3339, now_utc_ms,
 };
 
@@ -73,13 +75,28 @@ pub(super) async fn render_status(
     // Read before the first request, so that a run the report cannot show
     // is refused with nothing asked of the exchange.
     let run = reported_run(store, &market, run_args)?;
+    let identity = match &run {
+        Some(run) => store.run_identity(&run.run_id)?,
+        None => None,
+    };
     let rules = market_data.fetch_symbol_rules(&market.symbol).await?;
     let balances = signed.account.account_balances().await?;
     let open_orders = signed.trading.open_orders(Some(&market.symbol)).await?;
-    let trades = signed
-        .account
-        .recent_trades(&market.symbol, recent_trades)
-        .await?;
+    let read = reconciliation::trades_to_read(run.as_ref(), recent_trades);
+    let trades = signed.account.recent_trades(&market.symbol, read).await?;
+    let compared = match &run {
+        Some(run) => {
+            let seen = AccountView {
+                open_orders: &open_orders,
+                balances: &balances,
+                trades: &trades,
+            };
+            Some(standing(ctx, signed, run, identity.as_ref(), &rules, seen).await)
+        }
+        None => None,
+    };
+    // The latest that were asked for: the newest are listed last.
+    let trades = &trades[trades.len().saturating_sub(recent_trades)..];
 
     println!("symbol: {}", market.symbol);
     println!("base_asset: {}", rules.base_asset);
@@ -94,7 +111,6 @@ pub(super) async fn render_status(
             "latest_run_id"
         };
         println!("{key}: {}", run.run_id);
-        let identity = store.run_identity(&run.run_id)?;
         println!(
             "run_identity: {}",
             identity.as_ref().map_or_else(
@@ -131,6 +147,10 @@ pub(super) async fn render_status(
         print_feed(&feeds);
         println!("fill_gap: {}", fill_gap(&feeds, FEED_ROWS));
         print_known_balances(&newest(AccountEventKind::Balances, 1)?);
+        if let Some(compared) = compared {
+            compared.print();
+        }
+        reconciliation::print_last(&newest(AccountEventKind::Reconciliation, 1)?);
     } else if run_args.entry.is_some() {
         println!("latest_run_id: none");
         println!(

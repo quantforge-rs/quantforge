@@ -482,7 +482,10 @@ journal are the command's.
   ([storage-durability.md](storage-durability.md#retrying)). A store that
   cannot take the record is waited out, and the order is never sent again.
   The strategy is asked nothing meanwhile: whatever becomes of it, no
-  order is on its way that the run does not come to record.
+  order is on its way that the run does not come to record. A run that is
+  itself killed before it could finds the order as it starts again, and
+  takes what it left before its strategy is asked anything
+  ([reconciliation.md](reconciliation.md)).
 - **A strategy that fails leaves its position where it is.** A callback
   that raises, a worker that stops, or Ctrl-C while a callback has not
   answered fails the run, as in dry-run: nothing more is sent, and the
@@ -501,9 +504,12 @@ journal are the command's.
   the store did not take the run as it failed: its record may not hold
   this position, so reconcile the two with `monitor status --symbol
   <symbol> --run-id <run id>` before `trade close` or a resume acts on the
-  record``. The command, as the first warning writes it out, shows what it
-  would sell, and with `--yes` sells it and records the trade. It names the
-  run by its ID, as the status the second writes out does:
+  record``. A run that ended because it and its exchange differ has a
+  warning of its own, which names the status alone as well
+  ([reconciliation.md](reconciliation.md#when-a-run-halts)). The command,
+  as the first warning writes it out, shows what it would sell, and with
+  `--yes` sells it and records the trade. It names the run by its ID, as the
+  status the second writes out does:
   `--entry crossover.py:Crossover` finds the latest run of the
   strategy on the market, and a run started since, a dry run among them,
   is that one, not the run that failed. A run whose worker was killed is

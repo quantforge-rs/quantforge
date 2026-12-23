@@ -257,6 +257,14 @@ pub trait RunJournalStore: Send + Sync {
     /// every request nothing has answered, which no row of its client ID
     /// follows.
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError>;
+    /// Every row of the orders of `scope` recorded at `since_ms` or later,
+    /// by the clock of whoever recorded it, in the order they were
+    /// appended. An order's rows from before then are left out.
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError>;
     /// Appends `record` to its run's account log unless that run has a row
     /// with its key: `true` where it was appended, `false` where the log
     /// held it already.
