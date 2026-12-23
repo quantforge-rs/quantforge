@@ -429,16 +429,18 @@ the `journal.order_lifecycles` and `journal.transition*` scenarios).
   and a missing environment or account matches only a missing one. An
   exchange takes a client ID again once its order is final, so the rows of
   one order are those with its exchange order ID, after the `PENDING_NEW`
-  its first answer moved it from.
+  its first answer moved it from. Two writers may append them out of the
+  order of its life, such as a live run that records a fill before the
+  command that sent the order has its answer: the order stands where the
+  row furthest along left it, whichever came last.
 - **What is left open.** `RunJournalStore::unsettled_orders` answers the
   orders of one market and account (`OrderScope`) whose end the journal
   does not hold, each as its last row: every order the exchange gave an ID
   that none of its rows has final, and every request nothing has answered,
-  which no row of its client ID follows. Two writers may append an order's
-  rows out of the order of its life, so an order with an end anywhere among
-  its rows has ended, whichever row came last. A live run asks the exchange
-  for these, and for no other, as its [stream](#the-account-log) comes up
-  and at each poll while it has none.
+  which no row of its client ID follows. An order with an end anywhere
+  among its rows has ended, whichever row came last. A live run asks the
+  exchange for these, and for no other, as its [stream](#the-account-log)
+  comes up and at each poll while it has none.
 
 The order events stay beside it as they were, raw and with duplicates
 kept: what the exchange answered to a run's orders or, where the stream

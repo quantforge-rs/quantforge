@@ -36,6 +36,8 @@ pub(super) struct MadeUp {
 impl Follower<'_> {
     /// Brings the journal and the log up to what the exchange holds now.
     pub(super) async fn catch_up(&mut self) -> Result<MadeUp, Loss> {
+        // Ahead of the lookups, which may fail: an order can be asked for
+        // again, and a fill kept may be held nowhere else.
         self.log_held()?;
         let orders = self.look_up_orders().await?;
         // The stream brings no fill made before it, so the trades are read

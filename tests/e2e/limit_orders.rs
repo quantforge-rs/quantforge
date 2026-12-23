@@ -21,8 +21,9 @@ use quantforge::model::execution::{
 };
 use quantforge::model::{Asset, InstrumentId};
 use quantforge::{
-    Environment, ExchangeId, ExecutionStore, KeyFingerprint, OrderStatus, RunJournalStore, Symbol,
-    TransitionSource, VenueAccountId, VenueOrderId,
+    Environment, ExchangeId, ExecutionStore, KeyFingerprint, OrderLifecycle, OrderReport,
+    OrderStatus, OrderSubject, RunJournalStore, Side, Symbol, TransitionSource, VenueAccountId,
+    VenueOrderId,
 };
 use serde_json::{Value, json};
 
@@ -440,6 +441,79 @@ fn a_limit_order_that_partly_fills_and_is_cancelled_shows_each_state_it_passed_t
         "an operator's order belongs to no run"
     );
     assert_eq!(rows[3].venue_time_ms, Some(1_786_066_000_500));
+}
+
+// An operator's order has two writers where a live run follows the account:
+// the command that sent it, and the run, which may record the fill before
+// the command has its answer. The answer's row then lands last, and the
+// order stays filled: a lookup that finds it filled says nothing new.
+#[test]
+fn an_order_whose_late_answer_landed_after_its_fill_is_shown_filled_once() {
+    let bed = TestBed::new();
+    let mut scenario = Scenario::new();
+    scenario.order_query_response(looked_up("FILLED", "0.00200000", "100.00000000"));
+    let mock = MockBinance::start(scenario);
+
+    let identity = journaled("lifecycle-order");
+    let subject = OrderSubject {
+        exchange: identity.exchange,
+        environment: identity.environment,
+        account: identity.account.clone(),
+        run_id: None,
+        symbol: identity.symbol.clone(),
+        side: Side::Buy,
+        order_type: "LIMIT".to_string(),
+        client_order_id: identity.client_order_id.clone(),
+    };
+    let report = |status, executed: &str, quote: &str| OrderReport {
+        status,
+        venue_order_id: Some(VenueOrderId::new("7002").expect("an order id")),
+        executed_qty: Some(executed.parse().expect("a quantity")),
+        cumulative_quote_qty: Some(quote.parse().expect("an amount")),
+        venue_time_ms: None,
+    };
+    let (mut command, sent) = OrderLifecycle::requested(subject, 1_786_066_000_000);
+    let mut run = command.clone();
+    let filled = run
+        .apply(
+            &report(OrderStatus::Filled, "0.00200000", "100.00000000"),
+            TransitionSource::Stream,
+            1_786_066_000_100,
+        )
+        .expect("a fill")
+        .expect("a row");
+    let answered = command
+        .apply(
+            &report(OrderStatus::New, "0.00000000", "0.00000000"),
+            TransitionSource::Answer,
+            1_786_066_000_200,
+        )
+        .expect("an answer")
+        .expect("a row");
+    let store = bed.store();
+    for row in [&sent, &filled, &answered] {
+        assert!(store.append_order_transition(row).expect("the journal"));
+    }
+
+    let shown = order_history(&bed, &mock, "--client-order-id", "lifecycle-order");
+    assert!(shown.status.success(), "{}", stderr_of(&shown));
+    assert_eq!(
+        transitions(&stdout_of(&shown)),
+        [
+            "none -> PENDING_NEW id=n/a executed_qty=0 cumulative_quote_qty=n/a avg_price=n/a \
+             source=request",
+            "PENDING_NEW -> FILLED id=7002 executed_qty=0.00200000 \
+             cumulative_quote_qty=100.00000000 avg_price=50000 source=stream",
+            "PENDING_NEW -> NEW id=7002 executed_qty=0.00000000 \
+             cumulative_quote_qty=0.00000000 avg_price=n/a source=answer",
+        ]
+    );
+    assert_eq!(
+        store
+            .list_order_transitions(&identity)
+            .expect("the order journal"),
+        [sent, filled, answered]
+    );
 }
 
 /// The warning a command printed that the order journal lacks the row of

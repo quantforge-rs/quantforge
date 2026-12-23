@@ -258,10 +258,13 @@ live run also appends, which are looked for first:
   account's trades may not list it yet: it stays kept, as one that was
   waiting for the run to record its order does with the ones after it, and
   is tried again by that connection or poll. So does the fill of a report
-  whose order the store did not move, which is the row before it. Balances
-  are read as they stand by then, so what the account held in between stays
-  out of the log. The run goes on meanwhile, and what it writes of its own
-  orders waits for the store as above.
+  whose order the store did not move, which is the row before it. It then
+  goes in ahead of that row: an order whose end the journal does not hold
+  is looked up by every later connection, a later run's too, while the fill
+  may be held nowhere else. Balances are read as they stand by then, so
+  what the account held in between stays out of the log. The run goes on
+  meanwhile, and what it writes of its own orders waits for the store as
+  above.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other

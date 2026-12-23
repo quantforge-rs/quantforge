@@ -193,7 +193,9 @@ class Lifecycle:
 
 def resumed(rows, venue_order_id):
     """The order a report of venue_order_id is about among rows, every row
-    of one client ID, oldest first: its lifecycle and its rows, or None."""
+    of one client ID, oldest first: its lifecycle and its rows, or None. It
+    stands where the row furthest along left it, since two writers' rows may
+    land out of the order of its life."""
     first = next((i for i, row in enumerate(rows)
                   if venue_order_id is not None and row["venue_order_id"] == venue_order_id),
                  None)
@@ -211,7 +213,7 @@ def resumed(rows, venue_order_id):
         if last["venue_order_id"] is not None or last["to"] != INITIAL:
             return None
         held = [last]
-    last = held[-1]
+    last = max(held, key=lambda row: (RANK[row["to"]], Decimal(row["executed_qty"])))
     lifecycle = Lifecycle(last["subject"], last["venue_order_id"],
                           (last["to"], last["executed_qty"]))
     return lifecycle, held
@@ -574,6 +576,19 @@ def resumptions():
         "answer", 101_010)
     pending, pending_row = Lifecycle.requested(reused, 102_000)
     held_rows = [request_row, refusal, before_row, before_answer, pending_row]
+    # Two writers of one order: the command that sent it, whose answer comes
+    # late, and a live run that recorded what the stream brought meanwhile.
+    shared = subject(client_order_id="qf-place-3k9x0b1c-10")
+    sender, sent = Lifecycle.requested(shared, 103_000)
+    late_answer = sender.apply(report("NEW", venue_order_id="1500"), "answer", 103_030)
+    follower, _ = resumed([sent], "1500")
+    partly = follower.apply(
+        report("PARTIALLY_FILLED", venue_order_id="1500", executed="0.00400000",
+               quote="120.00000000"),
+        "stream", 103_010)
+    filled = follower.apply(
+        report("FILLED", venue_order_id="1500", executed="0.01000000", quote="300.00000000"),
+        "stream", 103_020)
     out = []
     for name, rows, venue_order_id in [
         ("a report of an order's venue ID resumes its rows after the request it answered",
@@ -586,6 +601,10 @@ def resumptions():
          held_rows[:4], "1300"),
         ("a report on a client ID the journal holds nothing of starts a journal of its own",
          [], "1400"),
+        ("an order whose late answer landed after its end is resumed as it ended",
+         [sent, partly, filled, late_answer], "1500"),
+        ("an order whose late answer landed after a partial fill is resumed as partly filled",
+         [sent, partly, late_answer], "1500"),
     ]:
         found = resumed(rows, venue_order_id)
         out.append({
@@ -604,6 +623,10 @@ def resumptions():
                                  "venue_order_id": None, "rows": [4]}
     assert out[2]["resumed"]["rows"] == [2, 3]
     assert out[3]["resumed"] is None and out[4]["resumed"] is None
+    assert out[5]["resumed"] == {"status": "FILLED", "executed_qty": "0.01000000",
+                                 "venue_order_id": "1500", "rows": [0, 1, 2, 3]}
+    assert out[6]["resumed"] == {"status": "PARTIALLY_FILLED", "executed_qty": "0.00400000",
+                                 "venue_order_id": "1500", "rows": [0, 1, 2]}
     return out
 
 

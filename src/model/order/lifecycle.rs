@@ -347,7 +347,8 @@ impl OrderLifecycle {
     /// `PENDING_NEW` its first answer moved it from; where no row has the
     /// ID, it is an order recorded and not yet answered, when the last row
     /// is one; and `None` where it is neither, an order the journal has
-    /// not met.
+    /// not met. The order stands where the row furthest along left it: two
+    /// writers' rows may land out of the order of its life.
     pub fn resumed(
         rows: &[OrderTransition],
         venue_order_id: Option<&VenueOrderId>,
@@ -385,7 +386,9 @@ impl OrderLifecycle {
                 vec![last.clone()]
             }
         };
-        let last = held.last()?;
+        let last = held
+            .iter()
+            .max_by_key(|row| (rank(row.to), row.executed_qty))?;
         let lifecycle = Self {
             subject: last.subject.clone(),
             venue_order_id: last.venue_order_id.clone(),
