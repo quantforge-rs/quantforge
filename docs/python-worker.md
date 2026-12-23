@@ -680,4 +680,5 @@ The package's tests run the worker for real (`quantforge-py/tests/`):
   answers on the test's own machine.
 
 They run in CI's `python` job, on the oldest Python and the newest, and on
-every `wheel` leg, on Linux, macOS and Windows ([ci.md](ci.md)).
+every `wheel` leg, on Linux and macOS, and on Windows when a maintainer
+starts it ([ci.md](ci.md)).

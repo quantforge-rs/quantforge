@@ -4,8 +4,9 @@
 //! every job of a workflow that can run a fork's code sends a fork's pull
 //! request to GitHub's runners. And to its capacity ("Capacity"): every job
 //! states how long it may run, every RunsOn runner a job can take has two
-//! vCPUs of Linux, and the page's table states each job's `max-parallel`
-//! and `timeout-minutes` as its workflow sets them. And to its move ("Moving
+//! vCPUs of Linux or is the one Windows runner, and the page's table states
+//! each job's `max-parallel` and `timeout-minutes` as its workflow sets
+//! them. And to its move ("Moving
 //! a job to RunsOn"): the page's table states what each job on RunsOn asks
 //! of it, as the job's `runs-on` does, and a job that checks the repository
 //! out there fails first where its runner holds an exchange's keys ("The
@@ -85,15 +86,27 @@ const CHECKED_EVENTS: [&str; 2] = ["pull_request", "workflow_call"];
 /// can write, on behalf of a fork's pull request.
 const PRIVILEGED_TRIGGERS: [&str; 2] = ["pull_request_target", "workflow_run"];
 
-/// The one RunsOn runner a job may take, as `docs/ci.md` counts each of
-/// them against the account's vCPU quotas ("Capacity"): two vCPUs of Linux
-/// on x86-64. A larger runner joins this rule only once the page has read
-/// the quotas again and holds it.
+/// The one Linux runner of RunsOn's a job may take, as `docs/ci.md` counts
+/// each of them against the account's vCPU quotas ("Capacity"): two vCPUs on
+/// x86-64. A larger runner joins this rule only once the page has read the
+/// quotas again and holds it.
 const RUNS_ON_RUNNER: &str = "2cpu-linux-x64";
+
+/// The one Windows runner of RunsOn's a job may take, which the page counts
+/// beside the Linux ones. RunsOn has no name for a Windows runner, so a label
+/// asks for it by these three parts, all in the one label: the image, the
+/// vCPUs and the family. Another size joins this rule as a larger Linux
+/// runner does.
+const WINDOWS_RUNNER: [(&str, &str); 3] = [
+    ("image", "windows25-full-x64"),
+    ("cpu", "4"),
+    ("family", "m8i"),
+];
 
 /// RunsOn's labels that size a runner without naming one, and the one that
 /// takes a runner from a warm pool, whose instances hold vCPUs while they
-/// wait: none of them has a place in the page's count.
+/// wait: but for [`WINDOWS_RUNNER`]'s, none of them has a place in the page's
+/// count.
 const SIZING_LABELS: [&str; 4] = ["cpu", "ram", "family", "pool"];
 
 /// The contexts that give a number, with which a RunsOn label tells one run,
@@ -890,14 +903,59 @@ fn timeouts(text: &str) -> Vec<String> {
     breaches
 }
 
-/// The labels of RunsOn's that name or size a runner, as `key=value` pairs,
-/// among those a label holds: all of them in one, a `/` or a `,` between two
-/// (`runs-on=1/runner=2cpu-linux-x64`), or one of a list's.
+/// The labels of RunsOn's that name or size a runner, or give it Windows, as
+/// `key=value` pairs, among those a label holds: all of them in one, a `/` or
+/// a `,` between two (`runs-on=1/runner=2cpu-linux-x64`), or one of a list's.
 fn runs_on_labels(label: &str) -> impl Iterator<Item = (&str, &str)> {
     label
         .split(['/', ','])
         .filter_map(|pair| pair.split_once('='))
-        .filter(|(key, _)| *key == "runner" || SIZING_LABELS.contains(key))
+        .filter(|pair| pair.0 == "runner" || SIZING_LABELS.contains(&pair.0) || windows_image(pair))
+}
+
+/// Whether a part of a label boots one of RunsOn's Windows images, whose
+/// names all start so.
+fn windows_image((key, value): &(&str, &str)) -> bool {
+    *key == "image" && value.starts_with("windows")
+}
+
+/// Parts of a label, as RunsOn's labels are written.
+fn written(parts: &[(&str, &str)]) -> String {
+    let parts: Vec<String> = parts
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    parts.join("/")
+}
+
+/// How one label breaks the fifth rule: by a runner of RunsOn's other than
+/// [`RUNS_ON_RUNNER`] and [`WINDOWS_RUNNER`], by a size, or by a pool. A label
+/// that boots Windows is one of `WINDOWS_RUNNER`'s three parts and no other,
+/// in any order, or a breach whole: a part of it alone, such as `cpu=4`, sizes
+/// a runner of another system.
+fn label_breaches(label: &str) -> Vec<String> {
+    let asked: Vec<(&str, &str)> = runs_on_labels(label).collect();
+    if asked.iter().any(windows_image) {
+        let kept = asked.len() == WINDOWS_RUNNER.len()
+            && WINDOWS_RUNNER.iter().all(|part| asked.contains(part));
+        let breach = || {
+            format!(
+                "asks for the Windows runner `{}`, not `{}`",
+                written(&asked),
+                written(&WINDOWS_RUNNER)
+            )
+        };
+        return (!kept).then(breach).into_iter().collect();
+    }
+    asked
+        .into_iter()
+        .filter(|part| *part != ("runner", RUNS_ON_RUNNER))
+        .map(|(key, value)| match key {
+            "runner" => format!("names the RunsOn runner `{value}`, not `{RUNS_ON_RUNNER}`"),
+            "pool" => format!("takes a RunsOn runner from a pool: `pool={value}`"),
+            _ => format!("sizes a RunsOn runner by a label: `{key}={value}`"),
+        })
+        .collect()
 }
 
 /// Whether a text holds nothing but what RunsOn's labels are written in:
@@ -1071,9 +1129,9 @@ fn runner_labels(line: &str, below: &[&str], job: &[&str]) -> Result<Vec<String>
 }
 
 /// How a job breaks the fifth rule: with a label its `runs-on` can give
-/// ([`runner_labels`]) that names a RunsOn runner other than
-/// [`RUNS_ON_RUNNER`], sizes one or takes one from a pool, or with a runner
-/// the check cannot read, which could be any of these.
+/// ([`runner_labels`]) that asks for another RunsOn runner than the rule's
+/// two ([`label_breaches`]), or with a runner the check cannot read, which
+/// could be any.
 fn runner_breaches(job: &[&str]) -> Vec<String> {
     let keys = entries(job);
     let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
@@ -1101,13 +1159,7 @@ fn runner_breaches(job: &[&str]) -> Vec<String> {
     };
     let mut breaches: Vec<String> = labels
         .iter()
-        .flat_map(|label| runs_on_labels(label))
-        .filter(|label| *label != ("runner", RUNS_ON_RUNNER))
-        .map(|(key, value)| match key {
-            "runner" => format!("names the RunsOn runner `{value}`, not `{RUNS_ON_RUNNER}`"),
-            "pool" => format!("takes a RunsOn runner from a pool: `pool={value}`"),
-            _ => format!("sizes a RunsOn runner by a label: `{key}={value}`"),
-        })
+        .flat_map(|label| label_breaches(label))
         .collect();
     // two operands, or two of a matrix's legs, can give one label
     breaches.sort();
@@ -1170,7 +1222,7 @@ fn every_job_states_how_long_it_may_run_in_whole_minutes() {
 }
 
 #[test]
-fn every_runs_on_runner_a_job_can_take_has_two_vcpus_of_linux() {
+fn every_runs_on_runner_a_job_can_take_has_two_vcpus_of_linux_or_is_the_one_windows_runner() {
     let breaches = breaches(runner_sizes);
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
@@ -1460,6 +1512,158 @@ fn key_checks(text: &str) -> Vec<String> {
 fn every_job_that_checks_out_on_a_runs_on_runner_checks_it_for_exchange_keys_first() {
     let breaches = breaches(key_checks);
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+/// What a key holds, without its quotes, where all of it stands on the key's
+/// line. A block scalar (`|`, `>-`), or a value that goes on below its line, is
+/// not read: what YAML makes of its indentation and its blank lines is no
+/// matter for a comparison of lines.
+fn one_line<'a>(line: &'a str, below: &[&str]) -> Result<&'a str, String> {
+    if below.is_empty() && !value(line).starts_with(['|', '>']) {
+        return Ok(unquote(value(line)));
+    }
+    let line = line.trim();
+    Err(format!(
+        "`{line}` goes on below its line, which the check cannot compare"
+    ))
+}
+
+/// A step as `windows.yml` has to repeat it, in one line: its name, the action
+/// or the command it runs, and each input it gives the action, with the
+/// matrix's `os` written out for Windows. Its `env` and its shell are left
+/// out, which differ where a platform has no server or sandbox, and so is
+/// `manylinux`, which names a container for Linux. The error names a value
+/// that is not on one line ([`one_line`]).
+fn step_on_windows((_, line, below): &Entry<'_>) -> Result<String, String> {
+    // The step's keys as a mapping's, the one on the line of its `-` too.
+    let depth = line.len() - item(line).len();
+    let first = format!("{}{}", " ".repeat(depth), item(line));
+    let lines: Vec<&str> = std::iter::once(first.as_str())
+        .chain(below.iter().copied())
+        .collect();
+    let mut parts = Vec::new();
+    for (key, line, below) in entries(&lines) {
+        if ["name", "id", "uses", "run", "if", "continue-on-error"].contains(&key) {
+            parts.push(format!("{key}: {}", one_line(line, &below)?));
+        } else if key == "with" {
+            for (input, line, below) in entries(&below) {
+                if input != "manylinux" {
+                    parts.push(format!("{input}: {}", one_line(line, &below)?));
+                }
+            }
+        }
+    }
+    Ok(parts
+        .join("; ")
+        .replace("${{ matrix.os }}", "windows-latest"))
+}
+
+/// The steps of a workflow's job as Windows has to run them
+/// ([`step_on_windows`]), in order: those that run on Linux alone left out.
+fn steps_on_windows(text: &str, job: &str) -> Result<Vec<String>, String> {
+    let (jobs, _) = jobs(text);
+    let (_, _, lines) = jobs
+        .iter()
+        .find(|(name, _, _)| *name == job)
+        .ok_or_else(|| format!("no job `{job}`"))?;
+    let keys = entries(lines);
+    let (_, _, steps) = keys
+        .iter()
+        .find(|(key, _, _)| *key == "steps")
+        .ok_or_else(|| format!("no steps in job `{job}`"))?;
+    entries(steps)
+        .iter()
+        .filter(|step| step_value(step, "if") != Some("runner.os == 'Linux'"))
+        .map(step_on_windows)
+        .collect()
+}
+
+/// `windows.yml` repeats two jobs of `ci.yml`, and no pull request runs it,
+/// so a step changed in one alone would go unseen until the next dispatch.
+#[test]
+fn windows_runs_the_steps_the_other_platforms_run_but_for_those_of_linux_alone() {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let text = |name: &str| {
+        workflows
+            .iter()
+            .find(|(file, _)| file == name)
+            .map(|(_, text)| text.as_str())
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    for job in ["checks", "wheel"] {
+        let steps = steps_on_windows(text("windows.yml"), job).expect("the steps on windows");
+        assert!(steps.len() > 5, "too few steps read in `{job}`: {steps:?}");
+        assert_eq!(
+            steps,
+            steps_on_windows(text("ci.yml"), job).expect("the steps of ci.yml"),
+            "job `{job}`: windows.yml is to run the steps of ci.yml's"
+        );
+    }
+}
+
+/// A step that differs in what it runs, or in what it gives its action, is
+/// seen, and one of Linux alone, an `env` and `manylinux` are not.
+#[test]
+fn a_step_windows_would_run_otherwise_is_seen_and_what_linux_alone_has_is_not() {
+    let steps = |steps: &str| {
+        let workflow = format!("name: steps\non: push\njobs:\n  wheel:\n    steps:\n{steps}");
+        steps_on_windows(&workflow, "wheel")
+    };
+    let read = |text: &str| steps(text).expect("steps on one line each");
+    let linux = "      - name: size\n        if: runner.os == 'Linux'\n        run: ./size.sh\n      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n          manylinux: \"2_28\"\n      - run: ./test.sh\n        env:\n          SERVER: \"1\"\n      - uses: a/keep@v1\n        with:\n          name: wheel-${{ matrix.os }}\n";
+    let windows = "      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n      - run: ./test.sh\n      - uses: a/keep@v1\n        with:\n          name: wheel-windows-latest\n";
+    assert_eq!(read(windows), read(linux));
+    assert_eq!(
+        read(windows),
+        [
+            "name: build; uses: a/build@v1; args: --release",
+            "run: ./test.sh",
+            "uses: a/keep@v1; name: wheel-windows-latest",
+        ]
+    );
+    for (written, changed) in [
+        ("args: --release", "args: --debug"),
+        ("a/build@v1", "a/build@v2"),
+        ("./test.sh", "./test.sh --quick"),
+        ("      - run: ./test.sh\n", ""),
+        ("wheel-windows-latest", "wheel"),
+    ] {
+        assert_ne!(
+            read(&windows.replace(written, changed)),
+            read(linux),
+            "`{changed}` for `{written}`"
+        );
+    }
+
+    // A value of more than one line fails, in either file, rather than being
+    // read as other text than YAML's: its indentation and its blank lines
+    // could make another command of the same words.
+    for (written, on_more_lines, named) in [
+        (
+            "run: ./test.sh",
+            "run: |\n          ./test.sh\n          ./more.sh",
+            "run: |",
+        ),
+        (
+            "run: ./test.sh",
+            "run: ./test.sh\n          --quick",
+            "run: ./test.sh",
+        ),
+        (
+            "args: --release",
+            "args: >-\n            --release\n\n            --locked",
+            "args: >-",
+        ),
+    ] {
+        assert_eq!(
+            steps(&windows.replace(written, on_more_lines)),
+            Err(format!(
+                "`{named}` goes on below its line, which the check cannot compare"
+            ))
+        );
+    }
 }
 
 /// The revision a scan takes its runner check from: a pull request's base,
@@ -2587,6 +2791,11 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             &format!("            runner: runs-on=${{{{ github.run_id }}}}/{runner}\n"),
         )
     };
+    let windows_not = |asked: &str| {
+        vec![format!(
+            "job `matrix` asks for the Windows runner `{asked}`, not `image=windows25-full-x64/cpu=4/family=m8i`"
+        )]
+    };
     let cases: Vec<(String, Rule, Vec<String>)> = vec![
         // a job that states no timeout, or one that is no whole number of
         // minutes from 1 to the longest, or that the reader cannot read
@@ -2691,6 +2900,64 @@ fn the_capacity_rules_find_each_breach_in_a_workflow_that_has_one() {
             leg_takes("pool=small-x64"),
             runner_sizes,
             says(&["job `matrix` takes a RunsOn runner from a pool: `pool=small-x64`"]),
+        ),
+        // Windows on another runner than the one the page counts: of another
+        // size or family, on another image, of a size or a family it leaves
+        // to RunsOn, with a part beside the three, or on the Linux runner
+        (
+            leg_takes("image=windows25-full-x64/cpu=8/family=m8i"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/cpu=8/family=m8i"),
+        ),
+        (
+            leg_takes("image=windows25-full-x64/cpu=4/family=m8i+c8i"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/cpu=4/family=m8i+c8i"),
+        ),
+        (
+            leg_takes("image=windows22-full-x64/cpu=4/family=m8i"),
+            runner_sizes,
+            windows_not("image=windows22-full-x64/cpu=4/family=m8i"),
+        ),
+        (
+            leg_takes("image=windows25-full-x64/family=m8i"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/family=m8i"),
+        ),
+        (
+            leg_takes("image=windows25-full-x64/cpu=4"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/cpu=4"),
+        ),
+        (
+            leg_takes("image=windows25-full-x64/cpu=4/family=m8i/ram=64"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/cpu=4/family=m8i/ram=64"),
+        ),
+        (
+            leg_takes("image=windows25-full-x64/cpu=4/family=m8i/cpu=8"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/cpu=4/family=m8i/cpu=8"),
+        ),
+        (
+            leg_takes("image=windows25-full-x64/cpu=4/family=m8i/pool=windows"),
+            runner_sizes,
+            windows_not("image=windows25-full-x64/cpu=4/family=m8i/pool=windows"),
+        ),
+        (
+            leg_takes("runner=2cpu-linux-x64/image=windows25-full-x64"),
+            runner_sizes,
+            windows_not("runner=2cpu-linux-x64/image=windows25-full-x64"),
+        ),
+        // the Windows runner's size and family without its image, which would
+        // size a Linux one
+        (
+            leg_takes("cpu=4/family=m8i"),
+            runner_sizes,
+            says(&[
+                "job `matrix` sizes a RunsOn runner by a label: `cpu=4`",
+                "job `matrix` sizes a RunsOn runner by a label: `family=m8i`",
+            ]),
         ),
         // a label put together from a matrix's values, though its legs make the
         // two-vCPU runner alone: a value counts beside each of another's, and
@@ -2955,7 +3222,20 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         let found = runner_sizes(&workflow);
         assert_eq!(found, [format!("job `nightly` {breach}")], "{workflow}");
     }
-    // GitHub's runners and the two-vCPU one keep the rule: as RunsOn's
+    // the Windows runner's parts in a list, each a label of its own, which the
+    // rule does not put together
+    assert_eq!(
+        runner_sizes(&nightly(
+            "[runs-on, image=windows25-full-x64, cpu=4, family=m8i]"
+        )),
+        [
+            "job `nightly` asks for the Windows runner `image=windows25-full-x64`, not `image=windows25-full-x64/cpu=4/family=m8i`",
+            "job `nightly` sizes a RunsOn runner by a label: `cpu=4`",
+            "job `nightly` sizes a RunsOn runner by a label: `family=m8i`",
+        ]
+    );
+    // GitHub's runners, the two-vCPU one and the Windows one, its parts in any
+    // order and case, keep the rule: as RunsOn's
     // documentation writes its label, with a number for the run and the leg, or
     // a value of the matrix that tells the leg, from an expression however it is
     // spaced and whatever its conditions ask, for an alternative that gives
@@ -2989,6 +3269,14 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         legs(
             "${{ matrix.runner || matrix.os }}",
             "runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64",
+        ),
+        nightly("runs-on=${{ github.run_id }}-nightly/image=windows25-full-x64/cpu=4/family=m8i"),
+        nightly(
+            "runs-on=${{ github.run_id }}/family=m8i/Image=Windows25-full-x64/spot=false/cpu=4",
+        ),
+        legs(
+            "${{ matrix.runner || matrix.os }}",
+            "runner: runs-on=${{ github.run_id }}/image=windows25-full-x64/cpu=4/family=m8i",
         ),
         legs("${{ matrix.runner || matrix.os }}", "size: cpu=4"),
         legs(
@@ -3055,6 +3343,19 @@ fn a_job_asks_of_runs_on_what_follows_its_runs_name_and_a_label_in_another_form_
             nightly(legs, "${{ matrix.runner || matrix.os }}"),
             asks(&[
                 "runner=2cpu-linux-x64",
+                "runner=2cpu-linux-x64/extras=real-fsync",
+            ]),
+        ),
+        (
+            nightly(
+                &legs.replace(
+                    "-b/runner=2cpu-linux-x64",
+                    "-b/image=windows25-full-x64/cpu=4/family=m8i",
+                ),
+                "${{ matrix.runner || matrix.os }}",
+            ),
+            asks(&[
+                "image=windows25-full-x64/cpu=4/family=m8i",
                 "runner=2cpu-linux-x64/extras=real-fsync",
             ]),
         ),

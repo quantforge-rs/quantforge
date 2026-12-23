@@ -150,15 +150,18 @@ ones a merge requires, and how to reproduce each.
 - `--locked` everywhere, and `Cargo.lock` is committed: a dependency change
   includes the lock file.
 - `ci.yml` runs on pull requests to `main` only; do not give it a `push`
-  trigger. Its matrix is Linux, macOS and Windows: keep tests
-  platform-neutral (`tempfile`, no hardcoded `/`, LF line endings).
+  trigger. Its matrix is Linux and macOS, and `windows.yml` has the same
+  steps for Windows, started by a maintainer's dispatch alone: no merge
+  waits for it, so keep tests platform-neutral (`tempfile`, no hardcoded
+  `/`, LF line endings), and change both files together.
 - Branch protection requires checks by name (`docs/ci.md`, "Required
   checks"): a renamed job blocks every merge. Give a leg another runner
   beside its `os` in the matrix, never through the `os` its check is named
   after.
 - Every job states `timeout-minutes`, and a RunsOn runner is
-  `runner=2cpu-linux-x64` alone: more vCPUs at once wait for a new reading
-  of the quotas (`docs/ci.md`, "Capacity").
+  `runner=2cpu-linux-x64`, or on Windows
+  `image=windows25-full-x64/cpu=4/family=m8i`, and no other: more vCPUs at
+  once wait for a new reading of the quotas (`docs/ci.md`, "Capacity").
 - A new job runs on RunsOn, a fork's pull request on GitHub's runners: a leg
   on a runner GitHub hosts, or one the test does not know, fails `checks`
   unless `docs/ci.md` ("GitHub's runners") lists it with its issue.
@@ -440,7 +443,7 @@ the logic lives in both engines and in `trade close`.
 - Fakes are hand-written trait implementations: no mocking crate. Fixtures
   are deterministic: nothing depends on `now()`.
 - Whatever only Unix tests or only PostgreSQL tests use is `cfg`-gated, or
-  the Windows and SQLite-only clippy legs fail on dead code.
+  the Windows and SQLite-only clippy runs fail on dead code.
 - Every wait in a test is bounded. A new timing or race test is repeated
   many times, and under load, before it is called stable.
 - **A fixture an independent oracle writes is regenerated only by that
