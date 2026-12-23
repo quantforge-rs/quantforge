@@ -125,12 +125,12 @@ the drawdown of the Rust one's frozen run, digit for digit
 the engine held to the same files by the decisions they record, runs in both
 `checks` legs.
 
-**`python` and the `wheel` legs are required for the parity contract too,**
-which runs in each of them: the goldens, a run made in Python and a run a
-server made are one result, on SQLite and on PostgreSQL
-([The parity contract](#the-parity-contract)). It brought no check of its
-own. It is one module of the package's suite, which these checks already
-ran whole, so nothing was added to branch protection for it.
+**`python` and the `wheel` legs on Linux and macOS are required for the
+parity contract too,** which runs in each of them: the goldens, a run made
+in Python and a run a server made are one result, on SQLite and on
+PostgreSQL ([The parity contract](#the-parity-contract)). It brought no
+check of its own. It is one module of the package's suite, which these
+checks already ran whole, so nothing was added to branch protection for it.
 
 **`storage` stands for the `postgres` legs.** It passes only when every leg
 passed, and it runs even when a leg failed or was cancelled
@@ -1225,9 +1225,11 @@ gh workflow run windows.yml --ref <branch>
 gh workflow run windows.yml
 ```
 
-- **Both checks report on the branch's last commit,** so a pull request shows
-  them beside its own. They test the branch as it is, not the merge commit
-  that `ci.yml` tests.
+- **A pull request does not list them.** Both checks report on the branch's
+  last commit, but a pull request shows the checks of its own runs alone, as
+  a dispatch of the runner pilot on one showed on 2026-12-23. Read them on
+  the run: `gh run list --workflow windows.yml --branch <branch>` finds it.
+  They test the branch as it is, not the merge commit that `ci.yml` tests.
 - **No merge waits for them,** and none is stopped by one that failed
   ([Required checks](#required-checks)). So what breaks on Windows alone
   reaches `main` unseen until somebody runs them. Run them for a change that
@@ -2028,4 +2030,5 @@ interpreter ([architecture.md](architecture.md#tests)), so `backtest` and
 the library's own worker between them and the strategy the tests share,
 and no line of Python runs. A strategy's file runs from the command line
 only in the jobs that test the package, each of them
-[required](#required-checks).
+[required](#required-checks) but the one on Windows, which a maintainer
+starts.

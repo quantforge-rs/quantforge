@@ -1514,16 +1514,38 @@ fn every_job_that_checks_out_on_a_runs_on_runner_checks_it_for_exchange_keys_fir
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
-/// A step as `windows.yml` has to repeat it, in one line: its name, the
-/// action or the command it runs, and each input it gives the action, with
-/// the matrix's `os` written out for Windows. Its `env` and its shell are left
+/// What a key holds, whole: its value without quotes, and the lines below it,
+/// such as a block scalar's (`|`, `>-`), without their indentation.
+fn held_text(line: &str, below: &[&str]) -> String {
+    std::iter::once(unquote(value(line)))
+        .chain(below.iter().map(|line| line.trim()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a step holds under `key`, whole ([`held_text`]), where [`step_value`]
+/// reads the key's own line alone.
+fn step_text((_, line, below): &Entry<'_>, key: &str) -> Option<String> {
+    let depth = line.len() - item(line).len();
+    let mut lines = std::iter::once(*line).chain(below.iter().copied());
+    let head = lines.find(|own| {
+        (own == line || indent(own) == depth)
+            && key_of(item(own)).is_some_and(|(name, _)| name == key)
+    })?;
+    let held: Vec<&str> = lines.take_while(|line| indent(line) > depth).collect();
+    Some(held_text(head, &held))
+}
+
+/// A step as `windows.yml` has to repeat it, in one text: its name, the action
+/// or the command it runs, and each input it gives the action, whole, with the
+/// matrix's `os` written out for Windows. Its `env` and its shell are left
 /// out, which differ where a platform has no server or sandbox, and so is
 /// `manylinux`, which names a container for Linux.
 fn step_on_windows(step: &Entry<'_>) -> String {
     let (_, _, below) = step;
     let mut parts: Vec<String> = ["name", "id", "uses", "run", "if", "continue-on-error"]
         .into_iter()
-        .filter_map(|key| step_value(step, key).map(|value| format!("{key}: {value}")))
+        .filter_map(|key| step_text(step, key).map(|text| format!("{key}: {text}")))
         .collect();
     if let Some((_, _, with)) = entries(below)
         .into_iter()
@@ -1533,7 +1555,7 @@ fn step_on_windows(step: &Entry<'_>) -> String {
             entries(&with)
                 .into_iter()
                 .filter(|(input, _, _)| *input != "manylinux")
-                .map(|(input, line, _)| format!("{input}: {}", unquote(value(line)))),
+                .map(|(input, line, below)| format!("{input}: {}", held_text(line, &below))),
         );
     }
     parts
@@ -1615,6 +1637,30 @@ fn a_step_windows_would_run_otherwise_is_seen_and_what_linux_alone_has_is_not() 
         assert_ne!(
             steps(&windows.replace(written, changed)),
             steps(linux),
+            "`{changed}` for `{written}`"
+        );
+    }
+
+    // A block's body counts, not its `|` alone: a command's, on the line of
+    // the step's `-` or below it, and an input's.
+    let blocks = "      - run: |\n          ./test.sh\n          ./more.sh\n      - name: build\n        run: >-\n          ./build.sh\n          --release\n        shell: bash\n      - uses: a/keep@v1\n        with:\n          path: |\n            dist/*.whl\n            dist/*.txt\n          name: wheel\n";
+    assert_eq!(
+        steps(blocks),
+        [
+            "run: |\n./test.sh\n./more.sh",
+            "name: build; run: >-\n./build.sh\n--release",
+            "uses: a/keep@v1; path: |\ndist/*.whl\ndist/*.txt; name: wheel",
+        ]
+    );
+    for (written, changed) in [
+        ("./test.sh", "./test.sh --quick"),
+        ("          ./more.sh\n", ""),
+        ("--release", "--debug"),
+        ("dist/*.txt", "dist/*.zip"),
+    ] {
+        assert_ne!(
+            steps(&blocks.replace(written, changed)),
+            steps(blocks),
             "`{changed}` for `{written}`"
         );
     }
