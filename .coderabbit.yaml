@@ -1,5 +1,12 @@
 reviews:
+  # CodeRabbit comments and never approves or blocks: with one maintainer, no
+  # approval is required, and `main` waits for every review thread to be
+  # resolved instead.
   auto_approvals:
-    enabled: true
+    enabled: false
+  # A review that ends in an error fails the required `CodeRabbit` check.
+  fail_commit_status: true
   auto_review:
     enabled: true
+    # Never pause: a paused review is skipped, and a skipped check passes.
+    auto_pause_after_reviewed_commits: 0

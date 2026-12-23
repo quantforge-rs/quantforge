@@ -88,9 +88,11 @@ decides for the project.
      `@coderabbitai`; a person's thread gets no prefix. Never paste the
      reviewer's prompt back. After a round's push, add or extend a "Since
      the first review" section in the description.
-   - Post no summary comment and resolve no thread by hand. Post
-     `@coderabbitai approve`, which closes threads without a fix, only when
-     the maintainer says so. Rebase only when asked.
+   - Post no summary comment. A merge waits for every thread to be resolved:
+     CodeRabbit resolves its own once a fix or a reply satisfies it, and the
+     maintainer decides on the rest, so resolve none by hand unless told to.
+     Never post `@coderabbitai approve` or `@coderabbitai resolve`, which
+     close every thread without a fix. Rebase only when asked.
 8. **Ask before building what is the maintainer's to decide.** Stories are
    Linear issues `QUA-NNN`; older ones, and the parity matrix's names, are
    `ALG-NNN`. Meet every box of an issue's acceptance list, or say in the
