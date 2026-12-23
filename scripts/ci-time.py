@@ -22,7 +22,9 @@ that the script names what it waits for, and exits 1.
   named as the commit was pushed.
 - `--since` takes the pushes whose workflow runs all passed at the first
   attempt, with every required job on a RunsOn runner, and counts the rest
-  by why they are left out. A percentile between two pushes is interpolated.
+  by why they are left out. A push is in the window if GitHub made one of its
+  runs there, seconds after it. A percentile between two pushes is
+  interpolated.
 """
 
 from __future__ import annotations
@@ -92,10 +94,17 @@ class Check(typing.NamedTuple):
     runs_on: bool
 
 
+def meets(check: Check, name: str, app: int | None) -> bool:
+    """Whether the check is the one required: of any app, where branch
+    protection names none."""
+    return check.name == name and app in (None, -1, check.app)
+
+
 class Push(typing.NamedTuple):
     """A commit's checks, from the time they could start."""
 
     sha: str
+    runs: list
     pull: int | None
     start: datetime.datetime
     source: str
@@ -110,16 +119,16 @@ class Push(typing.NamedTuple):
             ends = [
                 check.ended
                 for check in self.checks
-                if check.name == name
-                and app in (None, -1, check.app)
-                and check.outcome in PASSED
-                and check.ended
+                if meets(check, name, app) and check.outcome in PASSED and check.ended
             ]
             if ends:
                 passed.append((min(ends), name))
             else:
                 waiting.append(name)
         return sorted(passed), waiting
+
+    def requires(self, check: Check) -> bool:
+        return any(meets(check, name, app) for name, app in self.required)
 
     def minutes(self, end: datetime.datetime) -> float:
         return seconds(self.start, end) / 60
@@ -158,7 +167,7 @@ def jobs_of(api, run: dict) -> list:
             moment(job["created_at"]),
             moment(job["started_at"]),
             moment(job["completed_at"]),
-            job["steps"],
+            job.get("steps") or [],
             any(label.startswith("runs-on") for label in job["labels"]),
         )
         for job in jobs.values()
@@ -222,7 +231,7 @@ def push_of(api, sha: str, required: list) -> Push:
     runs = runs_of(api, sha)
     start, source, pull = start_of(api, sha, runs)
     checks = [check for run in runs for check in jobs_of(api, run)] + other_checks(api, sha)
-    return Push(sha, pull, start, source, checks, required)
+    return Push(sha, runs, pull, start, source, checks, required)
 
 
 def commit_of(api, target: str) -> str:
@@ -253,7 +262,7 @@ def slowest(check: Check) -> str:
     timed = [
         (seconds(moment(step["started_at"]), moment(step["completed_at"])), step["name"])
         for step in check.steps
-        if step["started_at"] and step["completed_at"]
+        if step.get("started_at") and step.get("completed_at")
     ]
     timed.sort(key=lambda step: -step[0])
     shown = [(name, f"{took / 60:.1f}") for took, name in timed[:SLOWEST]]
@@ -273,7 +282,6 @@ def report(push: Push) -> tuple[list, bool]:
     else:
         end, name = passed[-1]
         lines.append(f"last required check: {name}, {push.minutes(end):.1f} min after")
-    names = {name for name, _ in push.required}
     rows = [
         ("check", "required", "attempt", "outcome", "queued s", "ran min", "ended at min")
         + ("slowest steps, min",)
@@ -288,7 +296,7 @@ def report(push: Push) -> tuple[list, bool]:
             ran = f"{seconds(check.started, check.ended) / 60:.1f}"
         if check.ended:
             ended = f"{push.minutes(check.ended):.1f}"
-        required = "yes" if check.name in names else "no"
+        required = "yes" if push.requires(check) else "no"
         about = (check.name, required, str(check.attempt), check.outcome)
         rows.append(about + (queued, ran, ended, slowest(check)))
     return lines + [""] + table(rows), not waiting
@@ -301,18 +309,33 @@ def percentile(values: list, share: float) -> float:
     return below + (above - below) * (at - math.floor(at))
 
 
+def not_at_once(runs: list) -> str | None:
+    """Why a push with these runs did not pass at the first attempt."""
+    if any(run["status"] != "completed" for run in runs):
+        return "a run that has not ended"
+    if any(run["run_attempt"] > 1 for run in runs):
+        return "a run that ran again"
+    if any(run["conclusion"] != "success" for run in runs):
+        return "a run that failed or was cancelled"
+    return None
+
+
 def left_out(push: Push) -> str | None:
-    """Why a push whose runs passed at once is no part of the percentiles."""
-    names = {name for name, app in push.required if app == ACTIONS}
+    """Why a push is no part of the percentiles."""
+    # Of all its runs: the window can hold some of them and not the others.
+    if why := not_at_once(push.runs):
+        return why
     if push.last()[1]:
         return "a required check that never passed"
-    if not all(check.runs_on for check in push.checks if check.name in names):
+    jobs = [check for check in push.checks if check.app == ACTIONS and push.requires(check)]
+    if not all(job.runs_on for job in jobs):
         return "a required job on a runner that is not RunsOn's"
     return None
 
 
 def baseline(api, since: str, until: str | None) -> tuple[list, bool]:
-    """The lines on every push from `since` on, and whether any counted."""
+    """The lines on every push with a run made from `since` on, and whether
+    any counted."""
     created = f"{since}..{until}" if until else f">={since}"
     pages = api(f"repos/{REPO}/actions/runs", event="pull_request", created=created)
     if pages[0]["total_count"] > MOST_RUNS:
@@ -323,12 +346,8 @@ def baseline(api, since: str, until: str | None) -> tuple[list, bool]:
             commits[run["head_sha"]].append(run)
     passed_at_once, others = [], collections.Counter()
     for sha, runs in commits.items():
-        if any(run["status"] != "completed" for run in runs):
-            others["a run that has not ended"] += 1
-        elif any(run["run_attempt"] > 1 for run in runs):
-            others["a run that ran again"] += 1
-        elif any(run["conclusion"] != "success" for run in runs):
-            others["a run that failed or was cancelled"] += 1
+        if why := not_at_once(runs):
+            others[why] += 1
         else:
             passed_at_once.append(sha)
     required = required_checks(api)
@@ -382,7 +401,9 @@ def main(arguments: list, api=gh) -> int:
         "target", nargs="?", help="a pull request's number, for its last commit, or a commit"
     )
     parser.add_argument(
-        "--since", type=utc, help="p50 and p95 over the pushes from this utc date or time on"
+        "--since",
+        type=utc,
+        help="p50 and p95 over the pushes whose runs github made from this utc date or time on",
     )
     parser.add_argument(
         "--until", type=utc, help="with --since, up to this one, a date's day with it"

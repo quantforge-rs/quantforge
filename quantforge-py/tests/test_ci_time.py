@@ -69,7 +69,7 @@ class GitHub:
     """The answers of GitHub's API on a repository's pushes, page by page."""
 
     def __init__(self, ci_time):
-        self.repo = ci_time.REPO
+        self.repo, self.required = ci_time.REPO, REQUIRED
         self.runs, self.jobs, self.checks, self.activity = [], {}, {}, []
         self.pulls = [
             {"number": 125, "created_at": at(-600), "head": {"sha": SHA}},
@@ -103,12 +103,17 @@ class GitHub:
         assert path.startswith(f"repos/{self.repo}/")
         match path.removeprefix(f"repos/{self.repo}/").split("/"):
             case ["branches", "main"]:
-                checks = [{"context": name, "app_id": app} for name, app in REQUIRED]
+                checks = [{"context": name, "app_id": app} for name, app in self.required]
                 return [{"protection": {"required_status_checks": {"checks": checks}}}]
             case ["actions", "runs"]:
                 assert query.pop("event") == "pull_request"
                 sha = query.pop("head_sha", None)
-                runs = [run for run in self.runs if sha in (None, run["head_sha"])]
+                _, _, until = query.pop("created", "").partition("..")
+                runs = [
+                    run
+                    for run in self.runs
+                    if sha in (None, run["head_sha"]) and run["created_at"] <= (until or "9")
+                ]
                 return [{"total_count": len(runs), "workflow_runs": [run]} for run in runs]
             case ["actions", "runs", number, "jobs"]:
                 assert query == {"filter": "all"}
@@ -227,6 +232,17 @@ def test_a_push_has_no_number_until_every_required_check_passed(github, run):
     assert lines[3] == "last required check: none yet, not passed: python, wheels, CodeRabbit"
     # What has not ended comes first.
     assert lines[6].split()[:7] == ["python", "yes", "1", "in_progress", "30", "-", "-"]
+    assert row(lines, "CodeRabbit")[1] == "no"
+
+
+def test_a_job_whose_steps_github_leaves_out_is_reported_without_them(github, run):
+    bare, untimed = job("python", 0.5, 1, 20), job("wheels", 12, 12.5, 13)
+    del bare["steps"]
+    untimed["steps"] = [{"name": "build", "number": 1}]
+    code, lines = run(github.push(jobs=[bare, untimed]), "125")
+    assert (code, lines[3]) == (0, "last required check: python, 20.0 min after")
+    assert row(lines, "python") == "python yes 1 success 30 19.0 20.0".split()
+    assert row(lines, "wheels") == "wheels yes 1 success 30 0.5 13.0".split()
 
 
 def test_the_percentiles_take_the_pushes_that_passed_at_once_on_runson(github, run):
@@ -253,6 +269,22 @@ def test_the_percentiles_take_the_pushes_that_passed_at_once_on_runson(github, r
     # Between the second push and the third, nine tenths of the way.
     assert row(lines, "last required check") == "last required check 22.0 29.2".split()
     assert row(lines, "wheels") == ["wheels", "13.0", "13.0"]
+
+
+def test_a_job_required_of_any_app_has_to_run_on_runson_too(github, run):
+    github.required = [("python", None), *REQUIRED[1:]]
+    github.push(jobs=[job("python", 0.5, 1, 90, label="ubuntu-latest"), JOBS[1]])
+    code, lines = run(github, "--since", "2026-12-23")
+    assert code == 1
+    assert lines[1:] == ["left out, for a required job on a runner that is not RunsOn's: 1"]
+
+
+def test_a_push_is_left_out_for_a_run_the_window_does_not_hold(github, run):
+    github.push(first=1)
+    github.push(first=2, jobs=[], pushed=None, run_attempt=2)
+    code, lines = run(github, "--since", "2026-12-23", "--until", at(1))
+    assert code == 1
+    assert lines == ["pushes: 1, of which 0 count", "left out, for a run that ran again: 1"]
 
 
 def test_no_push_that_counts_is_no_percentile(github, run):
