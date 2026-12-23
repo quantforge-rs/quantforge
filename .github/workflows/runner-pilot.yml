@@ -1,11 +1,10 @@
 name: runner-pilot
 
 # the pilot of a RunsOn runner (docs/ci.md, "The runner pilot"): the steps of
-# `checks (ubuntu-latest)` up to its fmt step, on one commit, on GitHub's
-# runner and on a RunsOn runner in AWS, each leg keeping a report of where it
-# ran and what it found. only a maintainer's dispatch runs it, never a pull
-# request: no fork's code reaches the RunsOn runner (docs/ci.md, "Runners and
-# untrusted code")
+# `checks (ubuntu-latest)` up to its fmt step, on a RunsOn runner in AWS,
+# keeping a report of where it ran and what it found. only a maintainer's
+# dispatch runs it, never a pull request: no fork's code reaches the RunsOn
+# runner (docs/ci.md, "Runners and untrusted code")
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +13,7 @@ on:
         type: boolean
         default: false
       hold:
-        description: Minutes to wait before the check on the first attempt, 0 to 20, for a cancel to land while the leg runs
+        description: Minutes to wait before the check on the first attempt, 0 to 20, for a cancel to land while the job runs
         type: number
         default: 0
 
@@ -23,33 +22,18 @@ permissions:
 
 jobs:
   fmt:
-    # no check branch protection requires has either leg's name (docs/ci.md,
-    # "Required checks"), so a pilot run neither passes nor blocks a merge
-    name: fmt (${{ matrix.leg }})
+    # no check branch protection requires has this name (docs/ci.md, "Required
+    # checks"), so a pilot run neither passes nor blocks a merge
+    name: fmt (pilot)
     # a copy of the repository has no RunsOn runner: the pilot runs here alone
     if: github.repository == 'quantforge-rs/quantforge'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # GitHub's runner, which `checks (ubuntu-latest)` runs on
-          - leg: baseline
-            os: ubuntu-latest
-          # a RunsOn runner beside the leg's os, as a job moves (docs/ci.md,
-          # "Moving a job to RunsOn"). without it, as after a rollback, the
-          # leg runs on its os under the same name
-          - leg: pilot
-            os: ubuntu-latest
-            runner: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
-    runs-on: ${{ matrix.runner || matrix.os }}
+    runs-on: runs-on=${{ github.run_id }}/runner=2cpu-linux-x64
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
-    env:
-      LEG: ${{ matrix.leg }}
     steps:
-      # where the leg runs, before anything of its own: the runner, its image
+      # where the job runs, before anything of its own: the runner, its image
       # and, on an EC2 instance, the instance its metadata service describes,
       # with the account cut to its last four digits
       - name: runner
@@ -57,7 +41,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pilot"
           report="$RUNNER_TEMP/pilot/report.txt"
           {
-            echo "leg: $LEG"
             echo "attempt: $GITHUB_RUN_ATTEMPT"
             echo "commit: $GITHUB_SHA"
             echo "started: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -73,7 +56,7 @@ jobs:
             exit 0
           fi
           # an answer that does not come is reported, and the check still runs:
-          # where the leg ran is one finding, whether the check passed another
+          # where the job ran is one finding, whether the check passed another
           metadata=http://169.254.169.254/latest
           ask() { curl -sSf -m 5 --retry 2 --retry-connrefused "$@"; }
           instance() {
@@ -102,13 +85,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      # each leg a cache entry of its own, keyed by its name, so that one
-      # leg's entry is never the other's hit: a leg that finds no entry of its
-      # own saves one, and the next run restores it
+      # a cache entry of the pilot's own: a run that finds none saves one, and
+      # the next run restores it
       - uses: Swatinem/rust-cache@v2
         id: cache
         with:
-          key: ${{ matrix.leg }}
+          key: pilot
       - name: tools
         run: |
           {
@@ -121,7 +103,7 @@ jobs:
           } | tee -a "$RUNNER_TEMP/pilot/report.txt"
         env:
           CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
-      # for a cancel to land while the leg runs: the first attempt waits, and
+      # for a cancel to land while the job runs: the first attempt waits, and
       # a re-run goes straight on
       - name: hold
         if: inputs.hold > 0 && github.run_attempt == '1'
@@ -153,6 +135,6 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: runner-pilot-${{ matrix.leg }}-attempt-${{ github.run_attempt }}
+          name: runner-pilot-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pilot/report.txt
           if-no-files-found: error
