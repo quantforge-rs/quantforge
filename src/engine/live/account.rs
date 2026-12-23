@@ -127,6 +127,12 @@ impl RunAccount {
         self.state().due.take()
     }
 
+    /// Whether the run is to be compared with its exchange before it sends
+    /// anything more.
+    pub(super) fn is_due(&self) -> bool {
+        self.state().due.is_some()
+    }
+
     /// Returns once the account log owes nothing.
     pub(super) async fn paid(&self) {
         self.until(|state| state.held.is_empty() && state.owed.is_empty())

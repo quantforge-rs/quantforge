@@ -81,6 +81,29 @@ impl Record {
         }
     }
 
+    /// What the run has sold since its last entry that none of its closed
+    /// trades holds: whoever sent the order ended between the position it
+    /// left and that. The order journal may have the order's end by then, so
+    /// nothing else says so. Told until the run enters again, which none does
+    /// before it was compared.
+    pub(super) fn unclosed(&self) -> impl Iterator<Item = Drift> {
+        let entered = self.own.iter().rposition(|own| own.side == Side::Buy);
+        let since = &self.own[entered.map_or(0, |at| at + 1)..];
+        let unclosed = since.iter().filter(|own| {
+            own.venue_order_id.is_some() && !self.exited_by(own.venue_order_id.as_ref())
+        });
+        unclosed.map(|own| {
+            let named = own.named();
+            Drift {
+                class: DriftClass::OrderMissing,
+                action: DriftAction::Note,
+                detail: format!("the run's closed trades do not hold what {named} closed"),
+                order: Some(named),
+                remedy: None,
+            }
+        })
+    }
+
     /// The place of the order that entered `position`: the one it names, or
     /// the last buy where it names none. `None` where the position is flat,
     /// or its entry is not among the orders.
@@ -267,8 +290,23 @@ fn amount_drift(run: Compared<'_>, left: Option<Decimal>) -> Drift {
     }
 }
 
-/// What an operator can do about a position that is not what it should be.
-pub(super) fn sell_or_start_anew(run: Compared<'_>) -> String {
+/// `own` was sent under the run while it went on, and not by it.
+pub(super) fn sent_elsewhere(own: &Own) -> Drift {
+    let named = own.named();
+    Drift {
+        class: DriftClass::OrderUnknown,
+        action: DriftAction::Halt,
+        detail: format!(
+            "this process did not send {named}: a `trade close`, or another process that drives \
+             the run, sent it while the run went on"
+        ),
+        order: Some(named),
+        remedy: Some("start the run again once nothing else acts on it".to_string()),
+    }
+}
+
+/// What an operator can do about a position that is not what its orders left.
+fn sell_or_start_anew(run: Compared<'_>) -> String {
     let (symbol, run_id) = (&run.scope.symbol, &run.state.run_id);
     format!(
         "see what moved it with `monitor trades --symbol {symbol}`; then sell what is left of it \

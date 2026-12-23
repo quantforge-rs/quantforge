@@ -2,6 +2,8 @@
 //! and settled by whichever says first that it can fill no more, which are
 //! the request's answer, the stream's report of the order, and the lookups
 //! made where the request ended with no answer ([`submit_once_reported`]).
+//! None goes out while the run is due a comparison with its exchange
+//! ([`send`]): this is the last place that can keep one back.
 //!
 //! A market order fills within the moment it reaches the exchange, so the
 //! stream may report it filled before the request is answered, and does so
@@ -21,6 +23,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use rust_decimal::Decimal;
+use tokio::task::yield_now;
 use tokio::time::timeout;
 use tracing::warn;
 
@@ -62,24 +65,39 @@ pub(super) struct Sent<'a> {
 /// sent where the store does not take the order's request, with the
 /// exchange's refusal, recorded, where it refuses the order, and naming the
 /// order where nothing says what became of it.
+///
+/// `None`, with nothing sent, where the run is to be compared with its
+/// exchange first: what makes it due may have come as the order was sized,
+/// or while the store took its request. The row then stands for an order
+/// that was never sent, as the comparison finds.
 pub(super) async fn send<'a>(
     venue: SignedConnectors<'_>,
     orders: &OrderJournal<'_>,
     account: &'a RunAccount,
     subject: OrderSubject,
     request: &MarketOrderRequest,
-) -> Result<Sent<'a>, EngineError> {
+) -> Result<Option<Sent<'a>>, EngineError> {
+    // The run goes first where both it and what follows its account could go
+    // on: what the stream has brought by now is taken before the order is
+    // sent.
+    yield_now().await;
+    if account.is_due() {
+        return Ok(None);
+    }
     let mut watch = account.watch(&subject.client_order_id);
     let mut lifecycle = orders.request(subject).await?;
+    if account.is_due() {
+        return Ok(None);
+    }
     match settle(venue, orders, &mut lifecycle, &mut watch, request).await {
         Ok((order, source)) => {
             watch.settled(&order);
-            Ok(Sent {
+            Ok(Some(Sent {
                 order,
                 source,
                 lifecycle,
                 watch,
-            })
+            }))
         }
         Err(error) => Err(orders.refused(&mut lifecycle, error).await),
     }

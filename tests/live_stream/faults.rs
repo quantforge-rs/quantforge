@@ -1,8 +1,9 @@
 //! A journal that is the store behind it but for its account log, which
 //! refuses a row when a test says so, or is kept in memory, for a test that
 //! writes more rows than it would wait for a disk to take; for a row of its
-//! order journal, where a test has it refuse one; and for the answers of
-//! its writes, where a test has it lose the first of each.
+//! order journal, where a test has it refuse one; for the answers of its
+//! writes, where a test has it lose the first of each; and for whatever a
+//! process killed between two writes would have written after them.
 
 use quantforge::{
     AccountEventKind, AccountRecord, BotRunState, ClosedTrade, ExchangeOrder, MarketId,
@@ -21,6 +22,9 @@ pub struct Faulty<'a, S> {
     kept: Option<Mutex<Vec<AccountRecord>>>,
     /// The writes whose next answer it loses, once they have landed.
     loses: Mutex<Vec<Write>>,
+    /// How many more writes of what an order left it takes before the
+    /// process that makes them is killed.
+    dies_after: Mutex<Option<usize>>,
 }
 
 /// A write of what an order left.
@@ -33,15 +37,24 @@ enum Write {
 }
 
 impl<'a, S> Faulty<'a, S> {
+    /// Takes everything.
+    fn over(inner: &'a S) -> Self {
+        Self {
+            inner,
+            refuses: Mutex::default(),
+            refuses_a_move: Mutex::default(),
+            kept: None,
+            loses: Mutex::default(),
+            dies_after: Mutex::default(),
+        }
+    }
+
     /// Takes the `first` rows of `kind`, refuses the one after them, and
     /// takes every other row.
     pub fn refusing(inner: &'a S, kind: AccountEventKind, first: usize) -> Self {
         Self {
-            inner,
             refuses: Mutex::new(Some((kind, first))),
-            refuses_a_move: Mutex::default(),
-            kept: None,
-            loses: Mutex::default(),
+            ..Self::over(inner)
         }
     }
 
@@ -49,23 +62,14 @@ impl<'a, S> Faulty<'a, S> {
     /// them, and takes every other row.
     pub fn refusing_a_move(inner: &'a S, first: usize) -> Self {
         Self {
-            inner,
-            refuses: Mutex::default(),
             refuses_a_move: Mutex::new(Some(first)),
-            kept: None,
-            loses: Mutex::default(),
+            ..Self::over(inner)
         }
     }
 
     /// Keeps the account log in memory.
     pub fn in_memory(inner: &'a S) -> Self {
-        Self {
-            inner,
-            refuses: Mutex::default(),
-            refuses_a_move: Mutex::default(),
-            kept: Some(Mutex::default()),
-            loses: Mutex::default(),
-        }
+        Self::over(inner).kept_in_memory()
     }
 
     /// Takes everything, and loses the first answer of each write of what an
@@ -73,11 +77,41 @@ impl<'a, S> Faulty<'a, S> {
     pub fn losing_answers(inner: &'a S) -> Self {
         let writes = vec![Write::State, Write::Event, Write::Trade, Write::Move];
         Self {
-            inner,
-            refuses: Mutex::default(),
-            refuses_a_move: Mutex::default(),
-            kept: None,
             loses: Mutex::new(writes),
+            ..Self::over(inner)
+        }
+    }
+
+    /// Takes the first `writes` writes of what an order left, and nothing
+    /// more of any kind: what a process killed after them leaves.
+    pub fn killed_after(inner: &'a S, writes: usize) -> Self {
+        Self {
+            dies_after: Mutex::new(Some(writes)),
+            ..Self::over(inner)
+        }
+    }
+
+    /// How many writes it takes still before the process is dead.
+    pub fn writes_left(&self) -> usize {
+        self.dies_after
+            .lock()
+            .expect("the writes left")
+            .unwrap_or(0)
+    }
+
+    /// Fails where the process is dead by now, and otherwise counts a write
+    /// of what an order left, where this is `one`.
+    fn alive(&self, one: bool) -> Result<(), StorageError> {
+        let mut left = self.dies_after.lock().expect("the writes left");
+        match &mut *left {
+            Some(0) => Err(StorageError::InvalidArgument(
+                "the process was killed".to_string(),
+            )),
+            Some(left) => {
+                *left -= usize::from(one);
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 
@@ -109,6 +143,7 @@ impl<'a, S> Faulty<'a, S> {
 
 impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.alive(false)?;
         let mut refuses = self.refuses.lock().expect("the row to refuse");
         match &mut *refuses {
             Some((kind, 0)) if *kind == record.event.kind() => {
@@ -156,6 +191,7 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     }
 
     fn save_run_state(&self, state: &BotRunState) -> Result<(), StorageError> {
+        self.alive(true)?;
         self.inner.save_run_state(state)?;
         self.answer(Write::State, ())
     }
@@ -177,11 +213,13 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
     }
 
     fn append_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        self.alive(true)?;
         self.inner.append_order_event(run_id, order)?;
         self.answer(Write::Event, ())
     }
 
     fn append_closed_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<(), StorageError> {
+        self.alive(true)?;
         self.inner.append_closed_trade(run_id, trade)?;
         self.answer(Write::Trade, ())
     }
@@ -213,6 +251,7 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
             None => {}
         }
         drop(refuses);
+        self.alive(true)?;
         let appended = self.inner.append_order_transition(transition)?;
         self.answer(Write::Move, appended)
     }

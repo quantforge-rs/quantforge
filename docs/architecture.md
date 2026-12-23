@@ -790,7 +790,8 @@ code.
   `drift.rs` the same run compared with that exchange, resumed from what a
   kill leaves at each step of an order and after orders were filled,
   cancelled, placed and sold by hand, each difference held to its row of
-  [reconciliation.md](reconciliation.md#what-comes-of-a-difference)
+  [reconciliation.md](reconciliation.md#what-comes-of-a-difference), with an
+  order held back until a comparison that is due was made (`drift/gate.rs`)
 - `tests/strategy_cases.rs`: the strategy boundary's shared cases, runs of
   a scripted strategy, and one of a strategy that follows a rule over
   generated candles, written to `tests/fixtures/strategy_cases.json` as

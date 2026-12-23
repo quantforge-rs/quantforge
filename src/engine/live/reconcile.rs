@@ -11,7 +11,8 @@
 //! - **The position** ([`position`]). The orders the run sent ([`sent`]) say
 //!   what it holds. A position that lacks what one of them executed takes
 //!   it, booked as an order the run has just sent is ([`super::book`]); one
-//!   they do not add up to halts the run.
+//!   they do not add up to halts the run. A sell that is off the position
+//!   and has no closed trade is told of.
 //! - **The holdings** ([`holdings`]). An account that holds less than the
 //!   run's position, by more than dust, halts the run, and so does a sell
 //!   made since the run's entry that the journal does not hold: it may have
@@ -162,10 +163,7 @@ impl<'a> Reconciler<'a> {
         };
 
         let mut found = Found::default();
-        let stands = match &judged {
-            None | Some(Judged::Differs { .. }) => None,
-            Some(_) => Some(&record),
-        };
+        let stands = !matches!(&judged, None | Some(Judged::Differs { .. }));
         let latest = rows
             .iter()
             .rfind(|row| row.subject.run_id.as_ref() == Some(run_id));
@@ -179,6 +177,7 @@ impl<'a> Reconciler<'a> {
         match judged {
             None => {}
             Some(Judged::InStep) => {
+                found.drifts.extend(record.unclosed());
                 if run.state.position.is_open() {
                     let known = record.venue_ids(&rows, pending);
                     let held = self.holdings(run, &known, balances, trades).await?;

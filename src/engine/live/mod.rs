@@ -129,9 +129,11 @@ impl<'a> LiveTradeEngine<'a> {
     /// the next bar it would hand its strategy, the warm-up's among them,
     /// before a poll's next request, and in its sleep, which they cut
     /// short. The bar in hand is finished first, with its order and its
-    /// record; the strategy is then asked to finish, and the run is
-    /// recorded as stopped, as when `max_loops` polls have run: where the
-    /// store does not take that, the run has failed
+    /// record, but for an order that waits for the run to be compared with
+    /// its exchange: it is not sent, and its bar is left for the run to
+    /// decide on as it starts again. The strategy is then asked to finish,
+    /// and the run is recorded as stopped, as when `max_loops` polls have
+    /// run: where the store does not take that, the run has failed
     /// ([`LiveTradeEngine::run_with_strategy`]). A run asked before its
     /// first bar was decided enters nothing and records no bar. The wait
     /// for a store that cannot take what a filled order left ends on one

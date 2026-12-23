@@ -9,6 +9,8 @@
 //! its answer, by the stream's report of it, or, where its request ended
 //! with no answer, by a lookup of that ID for as long as an order may take
 //! to reach the books; one still not found fails the run, which names it.
+//! A run that comes to be due a comparison with its exchange meanwhile makes
+//! that first ([`super::reconcile`]), and sizes the order again after it.
 //! An entry reported without its fills reads them from the account's
 //! trades; where they never add up to what it executed, it records the
 //! gross quantity and stops the run.
@@ -34,6 +36,11 @@ use rust_decimal::Decimal;
 use tracing::{info, warn};
 
 impl<'a> LiveTradeEngine<'a> {
+    /// Trades the run of `run_state` to `target`, which it decided on
+    /// `reference_bar`, and says whether that bar is done with. It is not
+    /// where the run was asked to stop before it could be compared with its
+    /// exchange, which its order waited for: nothing was sent, and the run
+    /// decides on the bar again as it starts again.
     pub(super) async fn execute_target(
         &self,
         cfg: &LiveTradeConfig,
@@ -42,7 +49,7 @@ impl<'a> LiveTradeEngine<'a> {
         reference_bar: &Candle,
         summary: &mut LiveTradeSummary,
         account: &RunAccount,
-    ) -> Result<(), EngineError> {
+    ) -> Result<bool, EngineError> {
         // The rules as they stand for this order: the connector keeps them
         // a while and reads them again once they are old, so a long run
         // meets a market's changed rules without a request per order. A
@@ -99,28 +106,41 @@ impl<'a> LiveTradeEngine<'a> {
                     TargetPosition::LongAllIn => (SpotOrderLeg::Entry, Side::Buy),
                     TargetPosition::Flat => (SpotOrderLeg::Exit, Side::Sell),
                 };
-                let quantity = match target {
-                    TargetPosition::LongAllIn => None,
-                    TargetPosition::Flat => match exit_quantity(venue, rules, run_state).await? {
-                        Some(quantity) => Some(quantity),
-                        None => return Ok(()),
-                    },
-                };
                 let id = client_order_id(leg, run_state, reference_bar);
-                let request = MarketOrderRequest {
-                    symbol: cfg.market.symbol.clone(),
-                    side,
-                    quantity,
-                    quote_order_qty: quantity.is_none().then_some(quote_order_qty),
-                    new_client_order_id: Some(id.to_string()),
+                // Until nothing came due between a comparison and the order.
+                let sent = loop {
+                    let compared = self.reconcile_if_due(cfg, run_state, summary, account);
+                    if !compared.await? {
+                        return Ok(false);
+                    }
+                    let quantity = match target {
+                        TargetPosition::LongAllIn => None,
+                        TargetPosition::Flat => {
+                            match exit_quantity(venue, rules, run_state).await? {
+                                Some(quantity) => Some(quantity),
+                                None => return Ok(true),
+                            }
+                        }
+                    };
+                    let request = MarketOrderRequest {
+                        symbol: cfg.market.symbol.clone(),
+                        side,
+                        quantity,
+                        quote_order_qty: quantity.is_none().then_some(quote_order_qty),
+                        new_client_order_id: Some(id.to_string()),
+                    };
+                    let subject = run_order(cfg, &run_id, side, id.as_str());
+                    let sent = submit::send(venue, &orders, account, subject, &request).await?;
+                    if let Some(sent) = sent {
+                        break sent;
+                    }
                 };
-                let subject = run_order(cfg, &run_id, side, id.as_str());
                 let Sent {
                     mut order,
                     source,
                     lifecycle,
                     watch,
-                } = submit::send(venue, &orders, account, subject, &request).await?;
+                } = sent;
                 if side == Side::Buy {
                     order = with_fills(venue.account, order).await;
                 }
@@ -146,7 +166,8 @@ impl<'a> LiveTradeEngine<'a> {
             undated: Undated::by(reference_bar),
             found: false,
         };
-        self.book(cfg, run_state, rules, settled, summary).await
+        self.book(cfg, run_state, rules, settled, summary).await?;
+        Ok(true)
     }
 }
 

@@ -2,11 +2,14 @@
 //! the position the fill left, the order event, and for an exit the closed
 //! trade. Each is written until the store takes it. A store that cannot
 //! answer is waited out, and only the operator ends the wait, by an
-//! interrupt asked while it waits; an append whose outcome is unknown is
-//! looked for before it is made again, though one that the PostgreSQL
-//! server commits after the look is then journaled twice; and the order is
-//! never sent again, only its journal written again
-//! (`docs/storage-durability.md`, "Retrying").
+//! interrupt asked while it waits; and the order is never sent again, only
+//! its journal written again (`docs/storage-durability.md`, "Retrying").
+//!
+//! An append is looked for before it is made, each time: one whose outcome
+//! is unknown may have landed, and a `trade close` and the run it closes,
+//! where that goes on, may both come to record the one sell. One that
+//! another writer, or the PostgreSQL server, commits after the look is
+//! journaled twice.
 
 use std::fmt;
 use std::time::Duration;
@@ -15,7 +18,7 @@ use tracing::warn;
 
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, RunJournalStore, StorageError,
+    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, RunJournalStore, Side, StorageError,
     StorageErrorKind,
 };
 
@@ -27,8 +30,8 @@ const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const LONGEST_PAUSE: Duration = Duration::from_secs(8);
 
 /// How many of a run's newest order events or closed trades are read to
-/// find out whether a write whose outcome is unknown landed: it would be
-/// the newest.
+/// find out whether a write is there already, by an earlier try of it or by
+/// another writer: it would be among the newest.
 const NEWEST: usize = 20;
 
 /// Writes what a filled order leaves in a run's journal, until the store
@@ -136,10 +139,19 @@ impl<'a> FillJournal<'a> {
         })
     }
 
+    /// Tries once to append `order` to run `run_id`'s order events, unless
+    /// it is there. How that ended is for [`FillJournal::append_order_event`]
+    /// to go by, once the position the order left is saved.
+    pub fn try_order_event(&self, run_id: &str, order: &ExchangeOrder) -> Result<(), StorageError> {
+        match self.holds_event(run_id, order, NEWEST)? {
+            true => Ok(()),
+            false => self.store.append_order_event(run_id, order),
+        }
+    }
+
     /// Appends `order` to run `run_id`'s order events, unless it is there:
-    /// `first` is how the append made as the order filled ended, and an
-    /// append whose outcome is unknown is looked for before it is made
-    /// again.
+    /// `first` is how [`FillJournal::try_order_event`] ended as the order
+    /// filled.
     pub async fn append_order_event(
         &self,
         run_id: &str,
@@ -152,24 +164,17 @@ impl<'a> FillJournal<'a> {
         let appended = patiently("the order event", Waiting::Filled, &self.interrupts, || {
             let answer = match first.take() {
                 Some(answer) => answer,
-                None => {
-                    if unknown {
-                        // Without an ID the event cannot be told from
-                        // another, so it is never found: it is not appended
-                        // again but left to reconcile.
-                        if order.client_order_id.is_none() && order.order_id.is_none() {
-                            return Err(StorageError::InvalidArgument(
-                                "its first append's outcome is unknown, and the order carries \
-                                 no ID to find its event by"
-                                    .to_string(),
-                            ));
-                        }
-                        if self.holds_event(run_id, order, NEWEST)? {
-                            return Ok(());
-                        }
-                    }
-                    self.store.append_order_event(run_id, order)
+                // Without an ID the event cannot be told from another, so
+                // it is never found: it is not appended again but left to
+                // reconcile.
+                None if unknown && order.client_order_id.is_none() && order.order_id.is_none() => {
+                    return Err(StorageError::InvalidArgument(
+                        "its first append's outcome is unknown, and the order carries no ID to \
+                         find its event by"
+                            .to_string(),
+                    ));
                 }
+                None => self.try_order_event(run_id, order),
             };
             unknown = unknown || is_unknown(&answer);
             answer
@@ -185,27 +190,20 @@ impl<'a> FillJournal<'a> {
     }
 
     /// Appends `trade`, the round trip `order` closed, to run `run_id`'s
-    /// closed trades, unless it is there: one whose outcome is unknown is
-    /// looked for before it is made again.
+    /// closed trades, unless it is there.
     pub async fn append_closed_trade(
         &self,
         run_id: &str,
         order: &ExchangeOrder,
         trade: &ClosedTrade,
     ) -> Result<(), EngineError> {
-        // Once an append's outcome is unknown, the trade may be there.
-        let mut unknown = false;
         let appended = patiently(
             "the closed trade",
             Waiting::Filled,
             &self.interrupts,
-            || {
-                if unknown && self.holds_trade(run_id, trade)? {
-                    return Ok(());
-                }
-                let answer = self.store.append_closed_trade(run_id, trade);
-                unknown = unknown || is_unknown(&answer);
-                answer
+            || match self.holds_trade(run_id, trade)? {
+                true => Ok(()),
+                false => self.store.append_closed_trade(run_id, trade),
             },
         )
         .await;
@@ -223,15 +221,20 @@ impl<'a> FillJournal<'a> {
     /// exchange's ID for it, or by its client order ID where one of the two
     /// lacks the other. An exchange takes a client ID again once the order
     /// that had it is final.
+    ///
+    /// A buy with its fills is not, where its event has none: they say what
+    /// fee came off the position it entered, and nothing else does for long.
     pub(super) fn holds_event(
         &self,
         run_id: &str,
         order: &ExchangeOrder,
         newest: usize,
     ) -> Result<bool, StorageError> {
+        let fills = order.side == Side::Buy && order.fills.is_some();
         let events = self.store.list_order_events(run_id, newest)?;
         Ok(events
             .iter()
+            .filter(|event| event.fills.is_some() || !fills)
             .any(|event| match (&order.order_id, &event.order_id) {
                 (Some(ours), Some(theirs)) => ours == theirs,
                 _ => {
@@ -256,10 +259,15 @@ impl<'a> FillJournal<'a> {
                 .any(|trade| trade.exit_order_id == order.order_id))
     }
 
-    /// Whether `trade` is among the run's newest closed trades.
+    /// Whether `trade` is among the run's newest closed trades: by the order
+    /// that closed it, which closed one alone, or as it stands where the
+    /// exchange gave that order no ID, as none does a simulated one.
     fn holds_trade(&self, run_id: &str, trade: &ClosedTrade) -> Result<bool, StorageError> {
         let trades = self.store.list_closed_trades(run_id, NEWEST)?;
-        Ok(trades.contains(trade))
+        Ok(trades.iter().any(|held| match &trade.exit_order_id {
+            Some(_) => held.exit_order_id == trade.exit_order_id,
+            None => held == trade,
+        }))
     }
 }
 

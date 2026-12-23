@@ -95,8 +95,10 @@ struct State {
     /// When each of `trades` was made, and how long after that it is listed.
     traded: Vec<Instant>,
     lists_after: Duration,
-    /// How long a request for the balances takes.
+    /// How long a request for the balances takes, and one for the market's
+    /// rules.
     balances_after: Duration,
+    rules_after: Duration,
     base: Balance,
     quote: Balance,
     asked: Vec<Asked>,
@@ -209,6 +211,18 @@ impl Exchange {
     /// A request for the balances is answered `after` it came, from here on.
     pub fn answers_balances_after(&self, after: Duration) {
         self.state().balances_after = after;
+    }
+
+    /// A request for the market's rules is answered `after` it came, from
+    /// here on.
+    pub fn answers_rules_after(&self, after: Duration) {
+        self.state().rules_after = after;
+    }
+
+    /// Lists none of the account's trades from here on, as an exchange that
+    /// lists the latest does of one that has traded much since.
+    pub fn lists_no_trades(&self) {
+        self.state().lists_after = Duration::from_secs(365 * 86_400);
     }
 
     /// The account holds `free` BTC from here on, and is told of nothing.
@@ -613,6 +627,10 @@ impl MarketDataConnector for Exchange {
     }
 
     async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        let after = self.state().rules_after;
+        if !after.is_zero() {
+            tokio::time::sleep(after).await;
+        }
         let step = Some(decimal("0.001"));
         Ok(SymbolRules {
             symbol: symbol.clone(),

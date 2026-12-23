@@ -1,6 +1,7 @@
 //! Unit tests of what a run's position comes to beside its orders
-//! ([`Record::judge`]), kept beside the reconciler for its line budget. What
-//! a comparison does for a run is in `tests/live_stream/drift.rs`.
+//! ([`Record::judge`]), and of the round trips it lacks, kept beside the
+//! reconciler for its line budget. What a comparison does for a run is in
+//! `tests/live_stream/drift.rs`.
 
 use super::holdings::{Sold, sold_since};
 use super::*;
@@ -139,6 +140,12 @@ impl Journal {
         self.judged(PositionState::flat())
     }
 
+    fn record(&self) -> Record {
+        let newest_first = self.events.iter().rev().cloned().collect();
+        let closed = self.closed.clone();
+        Record::of(RUN, &self.rows, &self.pending, newest_first, closed)
+    }
+
     fn judged(self, position: PositionState) -> String {
         let market = MarketId::new(ExchangeId::BinanceSpot, symbol(), Interval::M1);
         let scope = scope_of(&market, &RunIdentity::recorded(None, None));
@@ -161,9 +168,7 @@ impl Journal {
             scope: &scope,
             rules: &rules(),
         };
-        let newest_first = self.events.into_iter().rev().collect();
-        let record = Record::of(RUN, &self.rows, &self.pending, newest_first, self.closed);
-        match record.judge(run, &self.trades).expect("a judgement") {
+        match self.record().judge(run, &self.trades).expect("a judgement") {
             Judged::InStep => "in step".to_string(),
             Judged::Overstates { fee, left, .. } => format!("{left} without a fee of {fee}"),
             Judged::Lacks(own) => format!("lacks {} {}", own.named(), own.executed),
@@ -444,6 +449,39 @@ fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
         ),
     ] {
         assert_eq!(judged, format!("differs by {differs}"));
+    }
+}
+
+// Each sell since the run's last entry is to have a closed trade: one that
+// has none is told of, wherever else it is recorded. Those before that entry
+// were told of before it, and are not again.
+#[test]
+fn a_sell_since_the_last_entry_that_no_closed_trade_holds_is_told_of() {
+    let entered = || Journal::default().sent("1", Side::Buy, "0.03", "0");
+    let sold = || {
+        entered()
+            .sent("2", Side::Sell, "0.01", "0")
+            .sent("3", Side::Sell, "0.02", "0")
+    };
+    for (journal, missing) in [
+        (entered(), vec![]),
+        (sold(), vec!["2", "3"]),
+        (sold().round_trip("1", "3"), vec!["2"]),
+        (sold().round_trip("1", "2"), vec!["3"]),
+        (sold().round_trip("1", "2").round_trip("1", "3"), vec![]),
+        (sold().sent("4", Side::Buy, "0.01", "0"), vec![]),
+        // Which the journal has as open, and which it had no rows of yet.
+        (entered().unanswered("2", Side::Sell, "0.01"), vec!["2"]),
+        (Journal::default().event("2", Side::Sell, "1"), vec!["2"]),
+    ] {
+        let told: Vec<String> = journal.record().unclosed().map(|it| it.detail).collect();
+        let missing = missing.into_iter().map(|id| {
+            format!(
+                "the run's closed trades do not hold what SELL order c{id} (venue order {id}) \
+                 closed"
+            )
+        });
+        assert_eq!(told, missing.collect::<Vec<_>>());
     }
 }
 

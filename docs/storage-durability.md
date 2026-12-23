@@ -212,10 +212,12 @@ live run also appends, which are looked for first:
   trade, until the store takes each, pausing longer each time up to 8 s,
   and only the operator ends the wait, with a Ctrl-C or SIGTERM that comes
   while it waits: one that came while the order was on its way stops the
-  run once the fill is recorded, and does not end the wait. An append
-  whose outcome was unknown is looked for among the run's newest before it
-  is made again, since an append made twice is two rows; an event with no
-  ID to look for is not appended again but left to reconcile. The order
+  run once the fill is recorded, and does not end the wait. An append is
+  looked for among the run's newest before it is made, the first time as
+  much as after an outcome that is unknown, since an append made twice is
+  two rows: a `trade close` and the run it closes, where that goes on, may
+  both come to record the one sell. An event with no ID to look for is not
+  appended again after an unknown outcome, but left to reconcile. The order
   itself is never part of what is made again. A run stopped before the
   store took its position fails naming the order. The order journal has
   held that order's request since before it was sent, so the run finds it
@@ -225,7 +227,8 @@ live run also appends, which are looked for first:
   store holds of the order by then is looked for, and not written again. No
   look closes every window: a PostgreSQL client gives up on a call at its
   deadline without waiting for the server, so a commit the server finishes
-  after the look is written twice. That is a duplicate row in the journal,
+  after the look is written twice, and so is an append that two commands
+  look for at the same moment. That is a duplicate row in the journal,
   never a second order; appends that land once by their order's ID are
   QUA-555's.
 - **The order journal** (`trade run`, `trade close`, and the `monitor`
@@ -332,7 +335,7 @@ crash and a database crash, and say nothing of the last two.
 | Writers at once, both backends | Stores starting together on a new database (`tests/storage/sqlite.rs`, `tests/storage/postgres/schema.rs`), and `recovery.same_candles_at_once`, `recovery.journal_writers_at_once` and `recovery.end_racing_cancel` | One schema and one migration row; each candle stored and each window marked once; no event lost and each writer's order kept, a state saved whole; a job ended once, with all its results or none. No race ended in `conflict` |
 | A write made again after its answer was lost, both backends | `recovery.asked_again_lands_once`; a job's writes whose answers are lost, before or after they land (`src/server/tests/outages.rs`) | Candles, a run's state, a job's end, its log and its provenance land once; an append made again is a second row |
 | A live order filling as its store goes away, both backends | The venue stub filling the order as the store stops taking calls for 2.5 s (`tests/live_engine.rs`), and the binary stopped with Ctrl-C meanwhile (`tests/e2e/outages.rs`) | One order sent; once the store is back, the position and its event recorded once, and a run resumed from before the fill's bar sends nothing more; a run stopped first fails naming the order |
-| A live run killed between an order and the record of it, both backends, on 2026-12-23 | The binary killed with `SIGKILL` as the venue stub has its order (`tests/e2e/reconciliation.rs`), and the engine resumed from what a kill leaves after the order's request, after its position, and before its last row (`tests/live_stream/drift.rs`) | One order sent. The run resumed finds it by its client ID, records what was missing of it once and nothing twice, and decides on its bar again without a second order |
+| A live run killed between an order and the record of it, both backends, on 2026-12-23 | The binary killed with `SIGKILL` as the venue stub has its order (`tests/e2e/reconciliation.rs`), and the engine resumed from what a kill leaves after the order's request, after its position, and before its last row, and, on SQLite, from what is left where the start that takes the order up is killed after any of its own writes (`tests/live_stream/drift.rs`) | One order sent. The run resumed finds it by its client ID, records what was missing of it once and nothing twice, and decides on its bar again without a second order |
 | A server's store goes away while a job runs and another waits, both backends | A SQLite file that cannot be opened, and PostgreSQL crashed and held down (`tests/workers/outages.rs`); `serve run` through a crash (`tests/e2e/outages.rs`) | `503` while it is away; the finished job served as it was, the running one ended once the store is back, its log kept, and the queued one run once; within the pool's 8 connections, and none left, nor any worker, once the server stops |
 | A job's store away past ten tries, its answers lost, the job cancelled or its server stopping meanwhile | `src/server/tests/outages.rs` | The job waits and succeeds once; a write asked again lands once; a job cancelled while its provenance, its log or its end cannot be written gives up without asking the store again, stays `cancelled`, and its slot goes to the next job; a server that stops gives up at once, leaving the job for the next start to fail |
 | Candles written while jobs start, both backends | A writer correcting a candle in every window and refreshing round after round (`tests/workers/ingestion.rs`) | Every segment a job's provenance names opens under its name, and every rerun is verified |
@@ -351,6 +354,6 @@ and a network partition. Nothing here shows the last two rows of [the
 table](#what-a-commit-survives) hold on any particular machine: they follow
 from the settings and [the assumptions](#what-it-assumes). The disk failures
 are classified by table tests over SQLite's error codes, never provoked. Nor is
-a live run killed, rather than stopped, while its store cannot take an
-order's fill: its journal then lacks the order, and a run resumed afterwards
-could send another; recording an order before it is sent is QUA-555's.
+a live run killed, rather than stopped, in the middle of an outage that keeps
+its store from taking an order's fill: the store then holds the order's
+request alone, as after a kill right after it, which is exercised.

@@ -460,8 +460,10 @@ refuses or the store does not take the record of the run's stop. Where
 the store does not take the failure either, the run's record may not hold
 the position: the warning then names `monitor status --run-id` in place of
 the close, to reconcile the two before a close or a resume acts on the
-record. A strategy that was mended is another bundle, which its old run
-refuses: close that run, and start a new one.
+record. It does so too where a difference from its exchange ended the run:
+settle that first, or the run taken up again ends over it as well. A
+strategy that was mended is another bundle, which its old run refuses: close
+that run, and start a new one.
 
 A strategy is read once, as the command starts: what a live run's
 confirmation names is what runs. Its worker is sandboxed on Linux. Where it

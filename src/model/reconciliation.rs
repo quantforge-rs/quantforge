@@ -58,8 +58,9 @@ pub struct Drift {
 /// What kind of difference a drift is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DriftClass {
-    /// The journal has an order as open that is not open at the exchange:
-    /// it filled, was cancelled, expired, or never got there.
+    /// The journal lacks something of an order. It has as open one that is
+    /// not open at the exchange: it filled, was cancelled, expired, or never
+    /// got there. Or no closed trade holds what one of the run's sold.
     OrderMissing,
     /// The exchange has an order that nobody told the run of: one the
     /// journal does not hold, which rests on its books or sold since the

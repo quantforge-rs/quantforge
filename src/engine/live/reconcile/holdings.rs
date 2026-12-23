@@ -9,7 +9,6 @@ use std::collections::HashSet;
 use rust_decimal::Decimal;
 
 use super::orders::{NAMED, order_flag};
-use super::position::sell_or_start_anew;
 use super::{Compared, Reconciler};
 use crate::EngineError;
 use crate::{
@@ -141,8 +140,10 @@ pub(super) fn sold_since(
 }
 
 /// The account holds less of the base asset than the position of `run`, by
-/// more than dust.
+/// more than dust. A close sells what the account has free, and what it
+/// lacks stays in the run's record, over which the run halts again.
 fn shortfall(run: Compared<'_>, balances: &[AssetBalance]) -> Option<Drift> {
+    let (symbol, run_id) = (&run.scope.symbol, &run.state.run_id);
     let base = &run.rules.base_asset;
     let position = run.state.position.qty;
     let (free, locked) = balances
@@ -163,7 +164,12 @@ fn shortfall(run: Compared<'_>, balances: &[AssetBalance]) -> Option<Drift> {
             "the run's position is {position} {base}, but the account holds {free} {base} free \
              and {locked} locked"
         ),
-        remedy: Some(sell_or_start_anew(run)),
+        remedy: Some(format!(
+            "see what moved it with `monitor trades --symbol {symbol}`; then put it back, or sell \
+             what the account still has of it with `trade close --symbol {symbol} --run-id \
+             {run_id} --yes` and start a new run, under another --run-id, since this one halts \
+             again over the rest"
+        )),
     })
 }
 

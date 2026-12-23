@@ -3,18 +3,20 @@
 //! with a difference for an operator to settle fails, before its strategy is
 //! asked anything more and with nothing sent.
 //!
-//! A mended position is saved before anything else is written, as a filled
-//! order's is ([`super::super::book`]). What became of an order is recorded
-//! even where the run then halts: it is a fact either way. An order is
-//! never sent again, and none is cancelled.
+//! A position that takes an order is saved before anything else is written,
+//! as a filled order's is ([`super::super::book`]); one that a fee comes off
+//! is saved after what says so. What became of an order is recorded even
+//! where the run then halts: it is a fact either way. An order is never sent
+//! again, and none is cancelled.
 
 use std::time::Duration;
 
 use rust_decimal::Decimal;
+use tokio::time::Instant;
 use tracing::{info, warn};
 
 use super::orders::{PAUSE, Pending};
-use super::position::Judged;
+use super::position::{Judged, sent_elsewhere};
 use super::sent::Own;
 use super::{Compared, Found, NEWEST, Reconciler, scope_of};
 use crate::EngineError;
@@ -25,8 +27,8 @@ use crate::engine::live::record::FillJournal;
 use crate::engine::live::submit::with_fills;
 use crate::engine::live::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::{
-    AccountEvent, AccountRecord, BotRunState, Drift, DriftAction, DriftClass, ExchangeOrder,
-    ExecutionMode, OrderLifecycle, OrderQueryRequest, OrderScope, PositionState, Reconciliation,
+    AccountEvent, AccountRecord, BotRunState, Drift, DriftAction, ExchangeOrder, ExecutionMode,
+    OrderLifecycle, OrderQueryRequest, OrderScope, PositionState, Reconciliation,
     ReconciliationTrigger, SignedConnectors, SymbolRules, TimestampMs, TransitionSource,
     now_utc_ms,
 };
@@ -52,16 +54,17 @@ struct Healed<'h> {
 
 impl LiveTradeEngine<'_> {
     /// Compares the run of `run_state` again where `account` has something
-    /// it is due for.
+    /// it is due for, and says whether the run may act on its position: not
+    /// where it was asked to stop before the comparison came to anything.
     pub(in crate::engine::live) async fn reconcile_if_due(
         &self,
         cfg: &LiveTradeConfig,
         run_state: &mut BotRunState,
         summary: &mut LiveTradeSummary,
         account: &RunAccount,
-    ) -> Result<(), EngineError> {
+    ) -> Result<bool, EngineError> {
         let Some(trigger) = account.take_due() else {
-            return Ok(());
+            return Ok(true);
         };
         let rules = self
             .market_data
@@ -75,11 +78,12 @@ impl LiveTradeEngine<'_> {
     /// holds, and mends the one by the other. It fails with
     /// [`EngineError::Drifted`] where they differ in a way that is an
     /// operator's to settle, and with the exchange's or the store's error
-    /// where either cannot say. A dry run, whose orders no exchange has, is
-    /// not compared.
+    /// where either cannot say, and answers whether it compared them. A dry
+    /// run, whose orders no exchange has, is not compared.
     ///
-    /// A run asked to stop is not compared, or no further: it hands its
-    /// strategy no bar either, and is compared as it starts again.
+    /// Nor is a run asked to stop, or no further: it hands its strategy no
+    /// bar either, sends no order that waits for this, and is compared as it
+    /// starts again.
     pub(in crate::engine::live) async fn reconcile(
         &self,
         cfg: &LiveTradeConfig,
@@ -88,10 +92,10 @@ impl LiveTradeEngine<'_> {
         summary: &mut LiveTradeSummary,
         trigger: ReconciliationTrigger,
         account: &RunAccount,
-    ) -> Result<(), EngineError> {
+    ) -> Result<bool, EngineError> {
         let live = cfg.execution_mode == ExecutionMode::Live;
         let Some(venue) = self.signed.filter(|_| live && !self.interrupts.asked()) else {
-            return Ok(());
+            return Ok(false);
         };
         let healed = Healed {
             cfg,
@@ -103,7 +107,7 @@ impl LiveTradeEngine<'_> {
         };
         let mended = self.mend(&healed, run_state, summary).await?;
         let Some(drifts) = mended else {
-            return Ok(());
+            return Ok(false);
         };
         let made = Reconciliation {
             trigger,
@@ -113,7 +117,7 @@ impl LiveTradeEngine<'_> {
         self.log_reconciliation(&run_state.run_id, &made);
         match made.halts() {
             true => Err(EngineError::Drifted(Box::new(made))),
-            false => Ok(()),
+            false => Ok(true),
         }
     }
 
@@ -127,9 +131,10 @@ impl LiveTradeEngine<'_> {
     ) -> Result<Option<Vec<Drift>>, EngineError> {
         let (venue, scope) = (healed.venue, &healed.scope);
         let reconciler = Reconciler::new(venue, self.journal_store);
-        let open = venue.trading.open_orders(Some(&scope.symbol)).await?;
-        let mut drifts = reconciler.unknown_orders(scope, &open)?;
+        let read = Instant::now();
+        let mut open = venue.trading.open_orders(Some(&scope.symbol)).await?;
         let mut pending = reconciler.pending(scope, &run_state.run_id, &open).await?;
+        let mut drifts = Vec::new();
         for order in pending.iter_mut().filter(|order| order.own) {
             if !reconciler.settle(order, &self.interrupts).await? {
                 return Ok(None);
@@ -159,7 +164,14 @@ impl LiveTradeEngine<'_> {
             self.record(healed, &run_state.run_id, &pending, found.mend.as_ref())
                 .await?;
             if found.mend.is_none() {
-                return Ok(Some(drifts));
+                // Somebody may have placed another while an order was waited
+                // for.
+                if read.elapsed() >= PAUSE {
+                    open = venue.trading.open_orders(Some(&scope.symbol)).await?;
+                }
+                let mut told = reconciler.unknown_orders(scope, &open)?;
+                told.append(&mut drifts);
+                return Ok(Some(told));
             }
             // Recorded, and told of: the next look is at what the mend left.
             pending.clear();
@@ -266,26 +278,27 @@ impl LiveTradeEngine<'_> {
 
     /// Takes the fee off the position that `entry`, its entry, paid in what
     /// it bought: `left` is what it is then. The fills that say so are kept
-    /// as an order event, since the account's trades list them for so long.
+    /// first, as an order event, since the account's trades list them for so
+    /// long: a run killed after them takes the fee off as it starts again,
+    /// where one that had saved the position alone would be left with a
+    /// quantity that nothing explains.
     async fn take_fee(
         &self,
         run_state: &mut BotRunState,
         entry: &ExchangeOrder,
         left: Decimal,
     ) -> Result<(), EngineError> {
+        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
+        let first = fills.try_order_event(&run_state.run_id, entry);
+        fills
+            .append_order_event(&run_state.run_id, entry, first)
+            .await?;
         run_state.position = PositionState {
             qty: left,
             ..run_state.position.clone()
         };
         run_state.updated_at_ms = now_utc_ms();
-        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
-        fills.save_state(run_state, entry).await?;
-        let first = self
-            .journal_store
-            .append_order_event(&run_state.run_id, entry);
-        fills
-            .append_order_event(&run_state.run_id, entry, first)
-            .await
+        fills.save_state(run_state, entry).await
     }
 
     /// Records what became of the orders the journal had as open, but for
@@ -318,7 +331,7 @@ impl LiveTradeEngine<'_> {
             let ended = order.own && order.ended().is_some();
             if ended && !fills.holds_event(run_id, report, NEWEST)? {
                 let event = with_fills(healed.venue.account, report.clone()).await;
-                let first = self.journal_store.append_order_event(run_id, &event);
+                let first = fills.try_order_event(run_id, &event);
                 fills.append_order_event(run_id, &event, first).await?;
             }
             let before = lifecycle.executed_qty();
@@ -377,19 +390,4 @@ impl LiveTradeEngine<'_> {
 fn since(at_ms: TimestampMs) -> Duration {
     let age_ms = now_utc_ms().saturating_sub(at_ms);
     Duration::from_millis(u64::try_from(age_ms).unwrap_or(0))
-}
-
-/// `own` was sent under the run while it went on, and not by it.
-fn sent_elsewhere(own: &Own) -> Drift {
-    let named = own.named();
-    Drift {
-        class: DriftClass::OrderUnknown,
-        action: DriftAction::Halt,
-        detail: format!(
-            "this process did not send {named}: a `trade close`, or another process that drives \
-             the run, sent it while the run went on"
-        ),
-        order: Some(named),
-        remedy: Some("start the run again once nothing else acts on it".to_string()),
-    }
 }

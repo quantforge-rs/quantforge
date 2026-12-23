@@ -176,9 +176,11 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
     // Journal the order event, but defer any journaling failure until the
     // position mutation below is persisted: the executed sell must be
     // reflected in run state even when the journal write fails. Both are
-    // written until the store takes them; the sell is never sent again.
+    // written until the store takes them; the sell is never sent again. A
+    // run that goes on beside this command records a sell it finds
+    // unrecorded, so what it left is looked for before it is written.
     let fills = FillJournal::new(store).with_interrupts(&interrupts);
-    let appended = store.append_order_event(&run_state.run_id, &order);
+    let appended = fills.try_order_event(&run_state.run_id, &order);
 
     let executed_qty = order.executed_qty.ok_or_else(|| {
         anyhow!(

@@ -13,13 +13,12 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::sent::Record;
 use super::{Compared, Reconciler};
 use crate::engine::live::orders::{is_of, lookup};
 use crate::engine::{EngineError, Interrupts};
 use crate::{
     Drift, DriftAction, DriftClass, DriftOrder, ExchangeErrorKind, ExchangeOrder, Lookup,
-    ModelError, OrderLifecycle, OrderReport, OrderScope, OrderTransition, Side, StorageError,
+    ModelError, OrderLifecycle, OrderReport, OrderScope, OrderTransition, StorageError,
     TimestampMs, TransitionSource, ms_to_rfc3339, now_utc_ms,
 };
 use rust_decimal::Decimal;
@@ -83,15 +82,10 @@ impl Pending {
     }
 
     /// What the journal has wrong of the order, where it has, but for one
-    /// whose execution the run's position is to take. `stands` is the run's
-    /// record, where its position has what its other orders executed, and
-    /// `last` says whether this is the last one the run asked for.
-    pub(super) fn drift(
-        &self,
-        run: Compared<'_>,
-        stands: Option<&Record>,
-        last: bool,
-    ) -> Option<Drift> {
+    /// whose execution the run's position is to take. `stands` says whether
+    /// its position has what its other orders executed, and `last` whether
+    /// this is the last one the run asked for.
+    pub(super) fn drift(&self, run: Compared<'_>, stands: bool, last: bool) -> Option<Drift> {
         let Some(order) = &self.found else {
             return (self.own && self.due && last).then(|| self.never_placed());
         };
@@ -103,23 +97,16 @@ impl Pending {
         }
         let named = DriftOrder::reported(order);
         let executed = order.executed_qty.unwrap_or(Decimal::ZERO);
-        let held_by = stands.filter(|_| self.own && !executed.is_zero());
+        let held = stands && self.own && !executed.is_zero();
         let mut detail = format!("{named} is {} at the exchange with ", order.status);
         match executed.is_zero() {
             true => detail.push_str("nothing executed"),
             false => detail.push_str(&format!("{executed} {} executed", run.rules.base_asset)),
         }
-        if held_by.is_some() {
+        if held {
             detail.push_str(", as the run's position has it");
         }
         detail.push_str(&format!(", and the order journal had it {}", self.row.to));
-        // What it sold is off the position, so nothing else will say so.
-        if let Some(record) = held_by
-            && order.side == Side::Sell
-            && !record.exited_by(order.order_id.as_ref())
-        {
-            detail.push_str("; the run's closed trades do not hold what it closed");
-        }
         Some(Drift {
             class: DriftClass::OrderMissing,
             action: DriftAction::Record,

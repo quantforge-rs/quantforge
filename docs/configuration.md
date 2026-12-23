@@ -488,7 +488,10 @@ next check, where nothing it began is under way:
   the warm-up's among them, before a poll's next request, between two
   pages of the bars it fetches, and in its sleep, which ends at once, as a
   live run's wait for its [account's stream](#following-a-live-runs-account)
-  does. The bar in hand is finished first, with its order and its record.
+  does. The bar in hand is finished first, with its order and its record; an
+  order that waits for the run to be [compared with its
+  exchange](reconciliation.md#when-a-run-is-compared) is not sent, and its
+  bar is left for the run to decide on as it starts again.
   The strategy is then asked to finish, the run is recorded as `stopped`, and
   the summary is printed, with exit status 0. Where the store does not
   take the record of a stop, this one or one after `--max-loops`, its

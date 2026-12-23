@@ -342,9 +342,9 @@ Never weaken any of these.
     holds stays recorded, from the run's first request on, with a warning
     that names the run, the quantity and the `trade close --run-id` that
     sells it, or for a resumed run to take up. A stop the store does not
-    record is such a failure. Where the store did not take the failure,
-    the warning names no close and no resume: the record may not hold the
-    position, and the run's `monitor status --run-id` comes first.
+    record is such a failure. The warning names the run's `monitor status
+    --run-id` alone where the store did not take the failure, as the record
+    may lack the position, and where rail 13 halted it, as a resume would.
 13. **A live run never trades over a difference between its journal and its
     exchange** (`docs/reconciliation.md`): it adopts what its own order
     left, or halts, and sends nothing to settle one.

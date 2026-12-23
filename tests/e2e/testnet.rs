@@ -535,12 +535,18 @@ fn testnet_what_was_done_by_hand_since_a_run_was_killed_is_settled_or_halts_it_a
     request.expect("the request's row");
     let bought = by_hand.trades(entry.as_str(), Side::Buy, qty);
     held.run_id = Some(run_id.clone());
-    assert_eq!(start(&run_id, &[]), went_on);
+    let started = start(&run_id, &[]);
+    let taken = position(&bed, &run_id).expect("the run");
+    if taken.entry_order_id != bought.order_id {
+        // The run does not hold it, so no close of the run would sell it.
+        held.run_id = None;
+        by_hand.trades(&format!("web-{at}-back"), Side::Sell, qty);
+    }
+    assert_eq!(started, went_on);
     assert_eq!(
         differed(&bed, &run_id),
         [(DriftClass::OrderMissing, DriftAction::Adopt, id_of(&bought))]
     );
-    let taken = position(&bed, &run_id).expect("the run");
     assert_eq!(taken.entry_order_id, bought.order_id);
     let shown = monitor(&[&status[..], &[&run_id]].concat());
     assert_eq!(shown.get("reconciliation"), Some("in_step"));

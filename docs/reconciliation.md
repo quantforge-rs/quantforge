@@ -28,6 +28,12 @@ on SQLite and on PostgreSQL. `tests/live_stream/drift.rs` holds that, and
 - **Once an order of the run has executed that this process did not send**
   (`execution`), such as a `trade close` beside a run that goes on.
 
+An order never goes out ahead of a comparison that is due. One that comes
+due while the run reads the balance for its exit, or while the store takes
+the order's request, is made first, and the order is sized again after it. A
+run asked to stop meanwhile sends nothing: the bar it decided on is not done
+with, and it decides on that again as it starts again.
+
 A dry run is not compared, since no exchange has its orders, and neither is
 a run that was asked to stop. Where the exchange does not answer, or the
 store does not, the run fails as it does on any request or write of its own,
@@ -39,7 +45,9 @@ with nothing sent.
    [order journal](storage-schema.md#the-order-journal) does not hold, the
    run's own and an operator's, is asked for at the exchange; and each order
    open at the exchange on the run's market is looked for in the journal.
-   Another run's orders are that run's to settle.
+   Another run's orders are that run's to settle. Where a comparison waits 2
+   seconds or more for something, it reads the open orders again at its end:
+   somebody may have placed one meanwhile.
 2. **The position.** It is to be what the run's orders left: what its entry
    bought, less a fee paid in that, less what was sold of it since. A `trade
    close` of the run is one of its orders.
@@ -66,6 +74,7 @@ being its side and its IDs, as `BUY order qf-entry-… (venue order 1001)`:
 | `order_missing` | `record` | `<order> is <status> at the exchange with <qty> executed, and the order journal had it <status>` |
 | `order_missing` | `record` | `<order> is <status> at the exchange with <qty> executed, as the run's position has it, and the order journal had it <status>` |
 | `order_missing` | `note` | `the exchange knows no <order>, requested at <time>: it was never placed` |
+| `order_missing` | `note` | `the run's closed trades do not hold what <order> closed` |
 | `order_unsettled` | `halt` | `<order> is still <status> at the exchange, long after it was sent` |
 | `order_unsettled` | `halt` | `order <order> cannot take the exchange's report: <reason>` |
 | `order_unsettled` | `note` | `order <order> cannot take the exchange's report: <reason>` |
@@ -119,14 +128,17 @@ The run books the order as it books one it has just sent: the position
 first, then its order event, for a sell the closed trade, and last the
 order journal's row, each until the store takes it
 ([storage-durability.md](storage-durability.md#retrying)). Whatever of it
-the record holds already is not written again. A closed trade adopted counts
-in the run's `closed_trades:`; the order does not count in
+the record holds already is not written again, by the run or by a `trade
+close` that comes to record the same sell after it. A closed trade adopted
+counts in the run's `closed_trades:`; the order does not count in
 `submitted_orders:`, since this process did not send it.
 
 A fee paid in the base asset comes off the position by the order's fills,
 which are read from the account's trades. Where they cannot be read, the
 position takes all the order executed and the run stops, as it does for an
-order of its own; the next start takes the fee off.
+order of its own; the next start that can read them takes the fee off. It
+keeps them as an order event before it does, since the exchange lists an
+account's trades for so long only.
 
 ## When a run halts
 
@@ -155,9 +167,14 @@ Settle what differs, and start the same `trade run --run-id` again:
   was, the run's position is gone: no command writes it off, so start a new
   run, under another `--run-id`.
 - **An order of the run's that has not ended**: wait for it, or cancel it.
-- **A position that its orders or the account do not cover**: `monitor
-  trades` shows what moved it. `trade close --run-id` sells what is left of
-  it, after which the run goes on, or a new run starts with nothing held.
+- **A position that its orders do not add up to**: `monitor trades` shows
+  what moved it. `trade close --run-id` sells what is left of it, after which
+  the run goes on, or a new run starts with nothing held.
+- **A position that the account does not cover**: `monitor trades` shows what
+  moved it. Put back what is missing. Or have `trade close --run-id` sell as
+  much of it as the account has free, and start a new run, under another
+  `--run-id`: what the account lacks stays in the old run's record, over
+  which that one halts again, and no command writes it off.
 
 ## Where it is told
 
@@ -203,9 +220,17 @@ what is adopted or halts the run is a warning.
 - **A base asset that pays fees falls short.** Binance takes the fees of
   other trades from BNB, where the account says so, and a run on a BNB
   market then holds more than the account.
+- **A sell out of its sight is told of, and halts nothing.** Of the orders
+  that sold since the run's entry and that the journal does not hold, the
+  newest 20 are looked up, and any more are counted in a note. Another note
+  says where the account's latest 1,000 trades on the market do not reach
+  back to the entry. A run that has held its position for long, on an account
+  that other runs trade much, would otherwise halt at every start over what
+  those runs sold. What the account holds is compared all the same.
 - **`trade close` does not compare first.** It sells what the run's record
-  says.
+  says, as far as the account has it free.
 - **A closed trade that was never written stays missing.** A run killed
-  between saving a sell's position and writing its round trip says at its
-  next start that `the run's closed trades do not hold what it closed`, and
-  does not rebuild it: what the position was before it is not known then.
+  between saving a sell's position and writing its round trip does not
+  rebuild that: what the position was before the sell is not known then. Each
+  comparison says that the run's closed trades do not hold it, until the run
+  enters again.

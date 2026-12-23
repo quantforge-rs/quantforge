@@ -116,7 +116,7 @@ impl LiveTradeEngine<'_> {
     ) -> Result<(), StorageError> {
         match booking.holds_event {
             true => Ok(()),
-            false => self.journal_store.append_order_event(run_id, order),
+            false => booking.fills.try_order_event(run_id, order),
         }
     }
 

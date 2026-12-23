@@ -16,8 +16,8 @@ use crate::offline::{
 };
 use crate::stand_in;
 use quantforge::{
-    BotRunState, ExchangeOrder, OrderStatus, RunJournalStore, RunStatus, SpotClientOrderId,
-    SpotOrderLeg, TransitionSource, ms_to_rfc3339,
+    BotRunState, ClosedTrade, ExchangeOrder, OrderStatus, RunJournalStore, RunStatus, Side,
+    SpotClientOrderId, SpotOrderLeg, TransitionSource, VenueOrderId, ms_to_rfc3339,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -202,7 +202,12 @@ fn a_run_killed_as_its_entry_fills_is_resumed_holding_it_and_sends_no_second_ord
 
     let mut command = offline_std_cmd(bed, &mock, "error");
     command.args(live_run(&[3], "5"));
-    *running.lock().expect("the run") = Some(Running::start(command));
+    {
+        // Held before the run starts: its order waits here for the run it
+        // is to kill, however late this thread puts it there.
+        let mut slot = running.lock().expect("the run");
+        *slot = Some(Running::start(command));
+    }
     wait_until("the entry was not sent", || orders_sent(&mock) == 1);
     wait_until("the run was not killed", || {
         running.lock().expect("the run").is_none()
@@ -417,6 +422,116 @@ fn a_close_beside_a_run_that_goes_on_is_recorded_once_and_ends_the_run(bed: &Tes
     assert_eq!(trades[0].qty, decimal("0.00999"));
 }
 
+/// Has `trade close` sell what the seeded run holds, which has to succeed.
+fn close(bed: &TestBed, mock: &MockBinance) {
+    offline_cmd(bed, mock)
+        .args(["trade", "close", "--symbol", "BTCUSDT", "--yes"])
+        .args(["--run-id", CLOSE_RUN_ID])
+        .assert()
+        .success();
+}
+
+// The run beside a close has recorded what its sell left by the time the
+// close has its answer: the order event and the closed trade are there once.
+fn a_close_whose_sell_the_run_has_recorded_writes_it_no_second_time(bed: &TestBed) {
+    let seeded = seed_open_live_run(bed);
+    let sold = order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    );
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(sold);
+    // By the run's own clock, and with the fills it read from the account's
+    // trades left out.
+    let id = VenueOrderId::new("1002").expect("an order id");
+    let event = ExchangeOrder {
+        symbol: seeded.market.symbol.clone(),
+        side: Side::Sell,
+        order_type: "MARKET".to_string(),
+        status: OrderStatus::Filled,
+        order_id: Some(id.clone()),
+        client_order_id: None,
+        requested_qty: Some(decimal("0.01")),
+        requested_quote_qty: None,
+        executed_qty: Some(decimal("0.01")),
+        cumulative_quote_qty: Some(decimal("110")),
+        avg_price: None,
+        transact_time_ms: None,
+        fills: None,
+        raw: Value::Null,
+    };
+    let trade = ClosedTrade {
+        symbol: seeded.market.symbol.clone(),
+        entry_time_ms: 1,
+        exit_time_ms: 2,
+        entry_price: decimal("10000"),
+        exit_price: decimal("11000"),
+        qty: decimal("0.01"),
+        gross_quote_pnl: decimal("10"),
+        entry_order_id: seeded.position.entry_order_id,
+        exit_order_id: Some(id),
+    };
+    let store = bed.store();
+    let written = (event.clone(), trade.clone());
+    scenario.on_request("POST", "/api/v3/order", move || {
+        let (event, trade) = &written;
+        let appended = store.append_order_event(CLOSE_RUN_ID, event);
+        appended.expect("the run's event");
+        let appended = store.append_closed_trade(CLOSE_RUN_ID, trade);
+        appended.expect("the run's trade");
+    });
+    let mock = MockBinance::start(scenario);
+
+    close(bed, &mock);
+    assert_eq!(orders_sent(&mock), 1);
+    let events = bed.store().list_order_events(CLOSE_RUN_ID, 10);
+    assert_eq!(events.expect("the order events"), [event]);
+    let trades = bed.store().list_closed_trades(CLOSE_RUN_ID, 10);
+    assert_eq!(trades.expect("the closed trades"), [trade]);
+}
+
+// The account has 0.004 of the seeded run's 0.01 BTC. A close sells that
+// much of it, and the rest stays in the run's record, over which the run
+// would halt again: a report says so, with what is left to do about it.
+fn a_close_sells_what_the_account_has_of_a_position_and_the_run_halts_over_the_rest(bed: &TestBed) {
+    seed_open_live_run(bed);
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.00400000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.00400000",
+        "44.00000000",
+        "11000.00000000",
+        "0.04400000",
+    ));
+    script_reports(&mut scenario, 1, "0.00000000");
+    let mock = MockBinance::start(scenario);
+
+    close(bed, &mock);
+    assert_eq!(orders_sent(&mock), 1);
+    let state = bed.store().load_run_state(CLOSE_RUN_ID).expect("a read");
+    assert_eq!(state.expect("the run").position.qty, decimal("0.006"));
+    assert_eq!(
+        reconciliation(&status(bed, &mock, CLOSE_RUN_ID)),
+        format!(
+            "drifts=1 halts=1\n  position_mismatch halt: the run's position is 0.00600000 BTC, but \
+             the account holds 0.00000000 BTC free and 0.00000000 locked\n    remedy: see what \
+             moved it with `monitor trades --symbol BTCUSDT`; then put it back, or sell what the \
+             account still has of it with `trade close --symbol BTCUSDT --run-id {CLOSE_RUN_ID} \
+             --yes` and start a new run, under another --run-id, since this one halts again over \
+             the rest\nlast_reconciliation: none"
+        )
+    );
+}
+
 // The seeded run holds 0.01 BTC. Each report says where it and the exchange
 // stand now, which is another thing than what it was last stopped for.
 fn a_report_says_where_a_live_run_and_its_exchange_stand(bed: &TestBed) {
@@ -450,7 +565,6 @@ fn a_report_says_where_a_live_run_and_its_exchange_stand(bed: &TestBed) {
             order["clientOrderId"] = json!("web_2");
             order
         });
-        let anew = "or start a new run, under another --run-id, with nothing held";
         assert_eq!(
             reconciliation(&report(scenario, command)),
             format!(
@@ -462,8 +576,10 @@ fn a_report_says_where_a_live_run_and_its_exchange_stand(bed: &TestBed) {
                  --symbol BTCUSDT --order-id 42`
   position_mismatch halt: the run's position is 0.01 BTC, but the account holds 0.00400000 BTC \
                  free and 0.00000000 locked
-    remedy: see what moved it with `monitor trades --symbol BTCUSDT`; then sell what is left of \
-                 it with `trade close --symbol BTCUSDT --run-id {CLOSE_RUN_ID} --yes`, {anew}
+    remedy: see what moved it with `monitor trades --symbol BTCUSDT`; then put it back, or sell \
+                 what the account still has of it with `trade close --symbol BTCUSDT --run-id \
+                 {CLOSE_RUN_ID} --yes` and start a new run, under another --run-id, since this one \
+                 halts again over the rest
   order_unknown halt: SELL order web_2 (venue order 1002) sold 0.01000000 BTC at {sold_at}, \
                  since the run's entry, and the order journal does not hold it: what it sold may \
                  be the run's
@@ -513,6 +629,8 @@ on_each_backend!(
     a_run_killed_as_its_entry_fills_is_resumed_holding_it_and_sends_no_second_order,
     a_live_run_halts_over_an_order_nobody_journaled_until_order_history_records_it,
     a_close_beside_a_run_that_goes_on_is_recorded_once_and_ends_the_run,
+    a_close_whose_sell_the_run_has_recorded_writes_it_no_second_time,
+    a_close_sells_what_the_account_has_of_a_position_and_the_run_halts_over_the_rest,
     a_report_says_where_a_live_run_and_its_exchange_stand,
     a_report_compares_no_dry_run_and_no_run_of_another_key,
 );
