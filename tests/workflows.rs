@@ -5032,10 +5032,20 @@ fn leg_expression_values(expression: &str, leg: &Leg) -> Result<Vec<(String, boo
 /// false ([`leg_expression_values`]), as [`operand_texts`] reads it, but for
 /// a variable of the matrix: the leg's value ([`LegValue`]), a scalar whose
 /// own expressions read no matrix ([`texts`]), or nothing where the leg
-/// gives it none. Nothing counts as false.
+/// gives it none; and for one of [`NUMBERS`], which differs from run to run
+/// or from leg to leg: its name, which no runner the page lists may hold
+/// ([`job_off_runs_on`]), and for `strategy.job-index`, `0` as well, which
+/// it is on the first leg. Nothing counts as false, and `0` too.
 fn leg_operand_values(operand: &str, leg: &Leg) -> Result<Vec<(String, bool)>, String> {
     if let Some(expression) = in_parentheses(operand) {
         return leg_expression_values(expression, leg);
+    }
+    if NUMBERS.contains(&operand) {
+        let mut values = vec![(operand.to_string(), false)];
+        if operand == "strategy.job-index" {
+            values.push(("0".to_string(), true));
+        }
+        return Ok(values);
     }
     let texts = if let Some(key) = operand.strip_prefix("matrix.").filter(|key| plain_key(key)) {
         match leg.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)) {
@@ -5229,15 +5239,19 @@ fn job_off_runs_on(job: &str, lines: &[&str], workflows: &[&str]) -> (Vec<OffLeg
                 found.push(format!("{job_as} names no runner"));
             }
             Ok(outcomes) => {
-                let runners = outcomes.iter().filter_map(|outcome| off_runner(outcome));
-                match &check {
-                    Some(check) => {
-                        off.extend(runners.map(|runner| (job.to_string(), check.clone(), runner)));
+                for runner in outcomes.iter().filter_map(|outcome| off_runner(outcome)) {
+                    let number = NUMBERS.iter().find(|number| runner.contains(**number));
+                    match (&check, number) {
+                        // the page could list no runner that changes so
+                        (_, Some(number)) => found.push(format!(
+                            "{job_as} takes `{runner}` off RunsOn, whose `{number}` differs from run to run or from leg to leg, and the page could name no runner for it: a maintainer reviews it"
+                        )),
+                        (Some(check), None) => off.push((job.to_string(), check.clone(), runner)),
+                        // the page could list a check of no leg's name
+                        (None, None) => found.push(format!(
+                            "{job_text} takes `{runner}` off RunsOn on a leg whose name the check cannot work out, and the page could name no check for it: a maintainer reviews it"
+                        )),
                     }
-                    // the page could list a check of no leg's name
-                    None => found.extend(runners.map(|runner| {
-                        format!("{job_text} takes `{runner}` off RunsOn on a leg whose name the check cannot work out, and the page could name no check for it: a maintainer reviews it")
-                    })),
                 }
             }
         }
@@ -5719,6 +5733,29 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
             "{workflow}"
         );
     }
+    // a number that differs from run to run, or from leg to leg, gives no
+    // runner the page could list, and `strategy.job-index` is `0`, which
+    // counts as false, on the first leg
+    assert_eq!(
+        off_runs_on(
+            &one("${{ strategy.job-index || 'ubuntu-latest' }}"),
+            &files
+        ),
+        (
+            vec![leg("nightly", "nightly", "ubuntu-latest")],
+            vec!["job `nightly`, as `nightly`, takes `strategy.job-index` off RunsOn, whose `strategy.job-index` differs from run to run or from leg to leg, and the page could name no runner for it: a maintainer reviews it".to_string()]
+        )
+    );
+    assert_eq!(
+        off_runs_on(
+            &one("${{ format('{0}-runner', github.run_id) }}"),
+            &files
+        ),
+        (
+            Vec::new(),
+            vec!["job `nightly`, as `nightly`, takes `github.run_id-runner` off RunsOn, whose `github.run_id` differs from run to run or from leg to leg, and the page could name no runner for it: a maintainer reviews it".to_string()]
+        )
+    );
     // a leg on RunsOn needs no name the check can work out
     assert_eq!(
         off_runs_on(&nightly(&unnamed, "runs-on/runner=2cpu-linux-x64"), &files),

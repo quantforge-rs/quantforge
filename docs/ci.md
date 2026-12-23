@@ -1041,9 +1041,14 @@ GitHub matches it, and a list as one runner that holds each of its labels,
 which is RunsOn's where one of them is. A job that calls a workflow of this
 repository runs that workflow's jobs, which the test reads where it reads
 that file. A leg's check in the table is its name as GitHub writes it: the
-job's `name` with the leg's values in it, or the job's id. A leg off RunsOn
-whose `name` holds another expression, such as `${{ github.ref_name }}`,
-fails for review: the table could name no check for it.
+job's `name` with the leg's values in it, or the job's id, which for a leg
+of a matrix has each of the leg's values after it, those an `include` entry
+adds among them, as in `build (ubuntu-latest, 16)`. A leg off RunsOn whose
+`name` holds another expression, such as `${{ github.ref_name }}`, fails
+for review: the table could name no check for it. So does a runner off
+RunsOn that holds `github.run_id` or `strategy.job-index`, which differ
+from run to run or from leg to leg, `strategy.job-index` being `0`, which
+counts as false, on the first leg.
 
 **Dependabot is held too.** It runs each update on GitHub's runners unless
 the repository sends its jobs to its own, and its version updates start
