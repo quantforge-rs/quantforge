@@ -241,7 +241,7 @@ package has two builds:
 <!-- begin: builds -->
 | Build | Features | `STORAGE_BACKENDS` | Published | Built and tested in CI |
 | --- | --- | --- | --- | --- |
-| The package | The default: `postgres` | `("sqlite", "postgres")` | As `quantforge-py`, one wheel for each platform | For release on Linux, macOS and Windows, by the `wheel` legs, the Windows one when a maintainer starts it; in the `dev` profile on Linux, by `python` |
+| The package | The default: `postgres` | `("sqlite", "postgres")` | As `quantforge-py`, one wheel for each platform | For release on Linux, macOS and Windows, by the `wheel` legs, the macOS and Windows ones when a maintainer starts them; in the `dev` profile on Linux, by `python` |
 | The SQLite-only package | None: `--no-default-features` | `("sqlite",)` | Never | In the `dev` profile on Linux, by `python` |
 <!-- end: builds -->
 
@@ -560,7 +560,7 @@ A wheel carries the package, the extension module, the repository's
 which maturin writes.
 
 **CI builds the wheel a release carries for each platform,** and tests it on
-that platform, on Linux and macOS for every pull request and on Windows when
+that platform, on Linux for every pull request and on macOS and Windows when
 a maintainer starts it ([ci.md](ci.md#the-wheels)): Linux on x86-64, in a
 `manylinux_2_28` container, so that it loads on any Linux with glibc 2.28 or
 later; macOS on Apple silicon; and Windows on x86-64. Each is built with

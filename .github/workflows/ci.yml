@@ -21,8 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # windows has these steps in windows.yml, which a maintainer starts
-        os: [ubuntu-latest, macos-latest]
+        # macos and windows have these steps in macos.yml and windows.yml,
+        # which a maintainer starts (docs/ci.md, "Windows and macOS")
+        os: [ubuntu-latest]
         # the linux leg runs on a runs-on runner, named beside its os
         # (docs/ci.md, "Moving a job to RunsOn"): one whose fsync waits for
         # the disk, since the leg's tests hold a store to its durability, and
@@ -34,9 +35,9 @@ jobs:
     # a fork's pull request runs every leg on github's runners (docs/ci.md,
     # "Runners and untrusted code")
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
-    # a leg took at most 10 minutes on linux and 14 on macos in the 30 days
-    # to 2026-12-20: a hung one gives its runner back here, not after
-    # github's 6 hours (docs/ci.md, "Capacity")
+    # it took at most 10 minutes in the 30 days to 2026-12-20: a hung one
+    # gives its runner back here, not after github's 6 hours (docs/ci.md,
+    # "Capacity")
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -70,8 +71,8 @@ jobs:
       - name: clippy (sqlite only)
         run: cargo clippy --all-targets --no-default-features -- -D warnings
       # on linux the job workers' sandbox has to hold (docs/ci.md): there a
-      # test of a guard the workers do not enforce fails, where on macos,
-      # which has no such guard, it skips. empty is as if unset
+      # test of a guard the workers do not enforce fails, where on a platform
+      # with no such guard, it skips. empty is as if unset
       - name: test
         run: cargo test --all-features --locked
         env:
@@ -290,10 +291,10 @@ jobs:
           # uncontained on a system without a sandbox
           QUANTFORGE_TEST_SANDBOX_REQUIRED: "1"
 
-  # the python package's wheel for linux and macos (docs/ci.md, the wheels),
-  # as windows.yml has it for windows: built for release as it would be
-  # published, then installed and tested on the platform it is for, and kept
-  # with the run.
+  # the python package's wheel for linux (docs/ci.md, the wheels), as
+  # macos.yml and windows.yml have it for theirs: built for release as it
+  # would be published, then installed and tested on the platform it is for,
+  # and kept with the run.
   # scripts/python-wheel-check.sh tests a wheel, here and locally
   wheel:
     # branch protection requires these checks by name (docs/ci.md), and
@@ -302,17 +303,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # the wheels of macos and windows are macos.yml's and windows.yml's,
+        # which a maintainer starts
+        os: [ubuntu-latest]
         # github runs service containers on linux alone: the linux leg has
         # a postgresql server for the candle reader's tests and the parity
-        # contract's postgresql legs, and on the macos leg the service's
+        # contract's postgresql legs, and on any other leg the service's
         # image is empty, which starts none. the oldest major adr 0001
         # supports, where the python job has the newest: between them the
         # package's suite runs on both majors the parity matrix takes its
         # evidence on (docs/ci.md). the linux leg runs on a runs-on runner,
         # named beside its os (docs/ci.md, "Moving a job to RunsOn"), whose
         # root volume has room for the wheel's build and the binary's beside
-        # it; macos stays on github's runner
+        # it
         include:
           - os: ubuntu-latest
             postgres: postgres:16
@@ -321,7 +324,7 @@ jobs:
     # "Runners and untrusted code")
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
     timeout-minutes: 60
-    # one script on every leg, and in windows.yml's git bash
+    # one script on every platform, and in windows.yml's git bash
     defaults:
       run:
         shell: bash
@@ -372,11 +375,10 @@ jobs:
       # with the maturin pyproject.toml asks for, and the crate's default
       # features, both stores, as every published artifact has them: on
       # linux in a manylinux_2_28 container, so that the wheel loads on any
-      # linux with glibc 2.28 or later, and on macos on the runner.
-      # `--compatibility pypi` fails a wheel pypi would refuse. the
-      # wheel's target directory is its own: before building in the
-      # container the action removes the build scripts of the one it builds
-      # in, which the command line's build on the runner needs
+      # linux with glibc 2.28 or later. `--compatibility pypi` fails a wheel
+      # pypi would refuse. the wheel's target directory is its own: before
+      # building in the container the action removes the build scripts of the
+      # one it builds in, which the command line's build on the runner needs
       - name: build
         uses: PyO3/maturin-action@v1
         with:
@@ -387,7 +389,7 @@ jobs:
         env:
           OLDEST: ${{ steps.oldest.outputs.python-path }}
           NEWEST: ${{ steps.newest.outputs.python-path }}
-          # on linux the job's server, which has to be tested; on macos
+          # on linux the job's server, which has to be tested; on another leg
           # both are empty, as if unset, and those tests skip
           QUANTFORGE_TEST_POSTGRES_REQUIRED: ${{ matrix.postgres && '1' || '' }}
           QUANTFORGE_TEST_POSTGRES_URL: ${{ matrix.postgres && 'postgres://quant:test-pw@127.0.0.1:5432/postgres?sslmode=disable' || '' }}

@@ -150,10 +150,10 @@ ones a merge requires, and how to reproduce each.
 - `--locked` everywhere, and `Cargo.lock` is committed: a dependency change
   includes the lock file.
 - `ci.yml` runs on pull requests to `main` only; do not give it a `push`
-  trigger. Its matrix is Linux and macOS, and `windows.yml` has the same
-  steps for Windows, started by a maintainer's dispatch alone: no merge
-  waits for it, so keep tests platform-neutral (`tempfile`, no hardcoded
-  `/`, LF line endings), and change both files together.
+  trigger. Its matrix is Linux alone, and `macos.yml` and `windows.yml` have
+  the same steps for the other two, started by a maintainer's dispatch alone:
+  no merge waits for them, so keep tests platform-neutral (`tempfile`, no
+  hardcoded `/`, LF line endings), and change the three files together.
 - Branch protection requires checks by name (`docs/ci.md`, "Required
   checks"): a renamed job blocks every merge. Give a leg another runner
   beside its `os` in the matrix, never through the `os` its check is named

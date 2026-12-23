@@ -1528,13 +1528,21 @@ fn one_line<'a>(line: &'a str, below: &[&str]) -> Result<&'a str, String> {
     ))
 }
 
-/// A step as `windows.yml` has to repeat it, in one line: its name, the action
-/// or the command it runs, and each input it gives the action, with the
-/// matrix's `os` written out for Windows. Its `env` and its shell are left
-/// out, which differ where a platform has no server or sandbox, and so is
-/// `manylinux`, which names a container for Linux. The error names a value
-/// that is not on one line ([`one_line`]).
-fn step_on_windows((_, line, below): &Entry<'_>) -> Result<String, String> {
+/// The workflows that repeat two jobs of `ci.yml` for another platform, which
+/// a maintainer starts (`docs/ci.md`, "Windows and macOS"), each with the `os`
+/// its checks are named after.
+const BY_HAND: [(&str, &str); 2] = [
+    ("macos.yml", "macos-latest"),
+    ("windows.yml", "windows-latest"),
+];
+
+/// A step as a workflow of [`BY_HAND`] has to repeat it, in one line: its name,
+/// the action or the command it runs, and each input it gives the action, with
+/// the matrix's `os` written out. Its `env` and its shell are left out, which
+/// differ where a platform has no server or sandbox, and so is `manylinux`,
+/// which names a container for Linux. The error names a value that is not on
+/// one line ([`one_line`]).
+fn step_on((_, line, below): &Entry<'_>, os: &str) -> Result<String, String> {
     // The step's keys as a mapping's, the one on the line of its `-` too.
     let depth = line.len() - item(line).len();
     let first = format!("{}{}", " ".repeat(depth), item(line));
@@ -1553,14 +1561,12 @@ fn step_on_windows((_, line, below): &Entry<'_>) -> Result<String, String> {
             }
         }
     }
-    Ok(parts
-        .join("; ")
-        .replace("${{ matrix.os }}", "windows-latest"))
+    Ok(parts.join("; ").replace("${{ matrix.os }}", os))
 }
 
-/// The steps of a workflow's job as Windows has to run them
-/// ([`step_on_windows`]), in order: those that run on Linux alone left out.
-fn steps_on_windows(text: &str, job: &str) -> Result<Vec<String>, String> {
+/// The steps of a workflow's job as another platform than Linux has to run
+/// them ([`step_on`]), in order: those that run on Linux alone left out.
+fn steps_on(text: &str, job: &str, os: &str) -> Result<Vec<String>, String> {
     let (jobs, _) = jobs(text);
     let (_, _, lines) = jobs
         .iter()
@@ -1574,14 +1580,15 @@ fn steps_on_windows(text: &str, job: &str) -> Result<Vec<String>, String> {
     entries(steps)
         .iter()
         .filter(|step| step_value(step, "if") != Some("runner.os == 'Linux'"))
-        .map(step_on_windows)
+        .map(|step| step_on(step, os))
         .collect()
 }
 
-/// `windows.yml` repeats two jobs of `ci.yml`, and no pull request runs it,
-/// so a step changed in one alone would go unseen until the next dispatch.
+/// `macos.yml` and `windows.yml` repeat two jobs of `ci.yml`, and no pull
+/// request runs them, so a step changed in one file alone would go unseen
+/// until the next dispatch.
 #[test]
-fn windows_runs_the_steps_the_other_platforms_run_but_for_those_of_linux_alone() {
+fn macos_and_windows_run_the_steps_ci_runs_but_for_those_of_linux_alone() {
     let Some(workflows) = workflows() else {
         return;
     };
@@ -1592,24 +1599,29 @@ fn windows_runs_the_steps_the_other_platforms_run_but_for_those_of_linux_alone()
             .map(|(_, text)| text.as_str())
             .unwrap_or_else(|| panic!("no {name}"))
     };
-    for job in ["checks", "wheel"] {
-        let steps = steps_on_windows(text("windows.yml"), job).expect("the steps on windows");
-        assert!(steps.len() > 5, "too few steps read in `{job}`: {steps:?}");
-        assert_eq!(
-            steps,
-            steps_on_windows(text("ci.yml"), job).expect("the steps of ci.yml"),
-            "job `{job}`: windows.yml is to run the steps of ci.yml's"
-        );
+    for (file, os) in BY_HAND {
+        for job in ["checks", "wheel"] {
+            let steps = steps_on(text(file), job, os).expect("the steps of the platform");
+            assert!(
+                steps.len() > 5,
+                "{file}: too few steps read in `{job}`: {steps:?}"
+            );
+            assert_eq!(
+                steps,
+                steps_on(text("ci.yml"), job, os).expect("the steps of ci.yml"),
+                "job `{job}`: {file} is to run the steps of ci.yml's"
+            );
+        }
     }
 }
 
 /// A step that differs in what it runs, or in what it gives its action, is
 /// seen, and one of Linux alone, an `env` and `manylinux` are not.
 #[test]
-fn a_step_windows_would_run_otherwise_is_seen_and_what_linux_alone_has_is_not() {
+fn a_step_another_platform_would_run_otherwise_is_seen_and_what_linux_alone_has_is_not() {
     let steps = |steps: &str| {
         let workflow = format!("name: steps\non: push\njobs:\n  wheel:\n    steps:\n{steps}");
-        steps_on_windows(&workflow, "wheel")
+        steps_on(&workflow, "wheel", "windows-latest")
     };
     let read = |text: &str| steps(text).expect("steps on one line each");
     let linux = "      - name: size\n        if: runner.os == 'Linux'\n        run: ./size.sh\n      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n          manylinux: \"2_28\"\n      - run: ./test.sh\n        env:\n          SERVER: \"1\"\n      - uses: a/keep@v1\n        with:\n          name: wheel-${{ matrix.os }}\n";
@@ -5693,6 +5705,36 @@ fn no_job_takes_a_runner_github_hosts_or_one_the_check_does_not_know_but_a_forks
     let mut breaches = hosted_breaches(&workflows, &listed_off_runs_on(&page));
     breaches.extend(rows_without_issue(&page));
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn only_a_maintainers_start_runs_a_job_on_macos() {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let files: Vec<&str> = workflows.iter().map(|(file, _)| file.as_str()).collect();
+    let mut on_macos = Vec::new();
+    for (file, text) in &workflows {
+        let (legs, unread) = off_runs_on(text, &files);
+        assert!(unread.is_empty(), "{file}: {unread:?}");
+        for (_, check, runner) in legs {
+            if runner.contains("macos") {
+                assert_eq!(
+                    events(text),
+                    Some(vec!["workflow_dispatch"]),
+                    "{file}: `{check}` runs on `{runner}` on more than a maintainer's start"
+                );
+                on_macos.push((file.as_str(), check));
+            }
+        }
+    }
+    assert_eq!(
+        on_macos,
+        [
+            ("macos.yml", "checks (macos-latest)".to_string()),
+            ("macos.yml", "wheel (macos-latest)".to_string()),
+        ]
+    );
 }
 
 #[test]

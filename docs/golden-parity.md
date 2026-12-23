@@ -575,12 +575,12 @@ the command line prints of its own run.
 - in `wheel (ubuntu-latest)`, on SQLite and on PostgreSQL 16, with the
   wheel a release would carry;
 - in `wheel (macos-latest)`, on SQLite, where GitHub gives a job no
-  PostgreSQL server;
+  PostgreSQL server, when a maintainer starts it;
 - in `wheel (windows-latest)`, on SQLite for the same reason, when a
   maintainer starts it.
 
-All of them but the last are required of every pull request. Where a job has
-a server the PostgreSQL legs cannot skip: a leg that could not reach it
+All of them but the last two are required of every pull request. Where a job
+has a server the PostgreSQL legs cannot skip: a leg that could not reach it
 fails. The SQLite-only build opens no PostgreSQL store, so `postgres local`
 is no leg of its run; `postgres cli` and `postgres remote` are, since a
 worker and a client open no store: the binary reads the candles, and hands
@@ -601,7 +601,7 @@ the command line's worker, and a server's.
 <!-- begin: held by -->
 | Test | Runs in | What it holds |
 | --- | --- | --- |
-| `tests/golden/main.rs` | `checks`, on Linux and macOS, and on Windows when it is started | The engine alone: the recorded decisions, played back, give the recorded result, on each Spot product line. And the pinned hash |
+| `tests/golden/main.rs` | `checks`, on Linux, and on macOS and Windows when they are started | The engine alone: the recorded decisions, played back, give the recorded result, on each Spot product line. And the pinned hash |
 | `tests/golden/dataset.rs` | `checks` | The generator to `candles.csv`, and the dataset to what this page says of it |
 | `tests/golden/docs.rs` | `checks` | This page to the files |
 | `tests/workers/frozen.rs` | `checks`, and each `postgres` leg | A server's job over the day, in a real worker, on candles the server read from a SQLite store and from a PostgreSQL one: its summary, its trades and its equity curve, digit for digit, as the job's result files hold them, between the day read back over the history routes and a rerun that comes out the same; and every answer of the two stores alike. Its worker, which needs no Python, plays the recorded decisions back |
@@ -613,14 +613,14 @@ the command line's worker, and a server's.
 | `quantforge-py/tests/test_quickstart.py` | `python`, every `wheel` leg | The strategy of the README's quickstart, `examples/crossover.py`, which trades by the same rule under a name of its own: its run of the day through `run_backtest`, digit for digit |
 <!-- end: held by -->
 
-`checks` on Linux and macOS and `python` are required of every pull request
-([ci.md](ci.md#required-checks)); Windows runs when a maintainer starts it.
-The crate's tests need no Python, so the engine is held to the goldens on
-every platform the crate is tested on; the Python package's run on Linux, on
-the oldest Python it supports and the newest, and again on each `wheel` leg,
-on Linux, macOS and Windows, with the wheel a release would carry. What
-needs a store runs on SQLite everywhere, and on PostgreSQL where the job has
-a server: 18 in `python`, and 16 in the Linux `wheel` leg.
+`checks` on Linux and `python` are required of every pull request
+([ci.md](ci.md#required-checks)); macOS and Windows run when a maintainer
+starts them. The crate's tests need no Python, so the engine is held to the
+goldens on every platform the crate is tested on; the Python package's run
+on Linux, on the oldest Python it supports and the newest, and again on each
+`wheel` leg, on Linux, macOS and Windows, with the wheel a release would
+carry. What needs a store runs on SQLite everywhere, and on PostgreSQL where
+the job has a server: 18 in `python`, and 16 in the Linux `wheel` leg.
 
 ## Running it yourself
 
