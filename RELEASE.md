@@ -10,12 +10,19 @@
   the bundle hashes in `README.md` follow from it, and the failing tests
   print what each has become
 - ensure CI is green
-- run the macOS and the Windows checks, which no pull request starts, on the
-  commit to release, and see them pass: `gh workflow run macos.yml` and
-  `gh workflow run windows.yml` ([docs/ci.md](docs/ci.md#windows-and-macos)).
-  `publish.yml` takes `main` as it is when it is dispatched, so where `main`
-  has moved since, run them again:
-  `gh run list --workflow <file> --commit <sha>` lists the runs of a commit
+- run the macOS and the Windows checks on the commit to release, since no
+  pull request runs them ([docs/ci.md](docs/ci.md#windows-and-macos)). GitHub
+  starts them at the head of a branch or a tag, so name one whose head is
+  that commit, and publish only once a run of each workflow, of that very
+  commit, reads `success`:
+
+  ```bash
+  gh workflow run macos.yml --ref <branch or tag>
+  gh workflow run windows.yml --ref <branch or tag>
+  # from the checkout to release
+  gh run list --workflow macos.yml --commit "$(git rev-parse HEAD)"
+  gh run list --workflow windows.yml --commit "$(git rev-parse HEAD)"
+  ```
 
 ## Local release check
 
@@ -48,6 +55,17 @@ where only a run they approved can read it
 gh workflow run publish.yml
 # the release check, then the crate published
 gh workflow run publish.yml -f dry-run=false
+```
+
+`publish.yml` publishes the commit its branch is at when it is dispatched,
+and `main` may have moved since the macOS and the Windows checks ran. So the
+reviewer of a run that publishes approves it only where both passed on that
+run's own commit:
+
+```bash
+sha=$(gh run view <publish run> --json headSha --jq .headSha)
+gh run list --workflow macos.yml --commit "$sha"
+gh run list --workflow windows.yml --commit "$sha"
 ```
 
 A run that fails once its publish step has started may still have
