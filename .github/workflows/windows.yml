@@ -1,7 +1,7 @@
 name: windows
 
 # `checks` and `wheel` on windows (docs/ci.md, "Windows and macOS"): the steps
-# ci.yml gives the other platforms, but for those that run on linux alone. no
+# ci.yml gives linux, but for those that run on linux alone. no
 # pull request starts it and no merge waits for it: a maintainer runs it when
 # it is wanted, on the branch that --ref names, and before a release
 # (RELEASE.md). so no fork's code reaches its runs-on runners (docs/ci.md,

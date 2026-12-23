@@ -1,0 +1,102 @@
+name: macos
+
+# the macos checks, which no pull request runs: a maintainer starts them on a
+# branch when they want them (docs/ci.md, "Windows and macOS"):
+#   gh workflow run macos.yml --ref <branch>
+# each job runs the steps of ci.yml's job of its name, but for those that run
+# on linux alone, and tests/workflows.rs holds it to them, as windows.yml.
+# no merge requires either check. a run is listed under the repository's
+# actions, by its branch: github shows no pull request a check that a
+# dispatch started
+on:
+  workflow_dispatch:
+
+# the token reads and nothing more, as in ci.yml
+permissions:
+  contents: read
+
+# a second start on a branch takes the place of the first
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks (macos-latest)
+    # github's runner: runs-on has none for macos (docs/ci.md, "Windows and
+    # macOS")
+    runs-on: macos-latest
+    # at most 14 minutes in the 30 days to 2026-12-20
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in ci.yml
+      - name: no exchange keys
+        shell: bash
+        run: ./scripts/no-exchange-keys.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # a run on main leaves an entry that a run on any branch restores
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: clippy (sqlite only)
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+      # macos has no sandbox for the job workers, so the tests of its guards
+      # skip (docs/ci.md, "The workers' sandbox")
+      - name: test
+        run: cargo test --all-features --locked
+      - name: test (sqlite only)
+        run: cargo test --no-default-features --locked
+
+  # the python package's macos wheel (docs/ci.md, "The wheels"): built for
+  # release as it would be published, then installed, tested and kept with
+  # the run
+  wheel:
+    name: wheel (macos-latest)
+    runs-on: macos-latest
+    # at most 18 minutes in the 30 days to 2026-12-20
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the oldest python the package supports and the newest released
+      - uses: actions/setup-python@v7
+        id: oldest
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-python@v7
+        id: newest
+        with:
+          python-version: "3.15"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
+      - name: target directory
+        run: mkdir -p target
+      - name: build
+        uses: PyO3/maturin-action@v1
+        with:
+          args: --release --manifest-path quantforge-py/Cargo.toml --target-dir target/wheel --out dist --compatibility pypi
+      # no postgresql server: github runs service containers on linux alone
+      - name: test
+        run: ./scripts/python-wheel-check.sh dist "$OLDEST" "$NEWEST"
+        env:
+          OLDEST: ${{ steps.oldest.outputs.python-path }}
+          NEWEST: ${{ steps.newest.outputs.python-path }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-macos-latest
+          path: dist/*.whl
+          if-no-files-found: error
+          overwrite: true

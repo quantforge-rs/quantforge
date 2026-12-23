@@ -33,26 +33,26 @@ tries a RunsOn runner with the runner pilot
 
 | Check | Runs on | What it runs |
 | --- | --- | --- |
-| `checks (ubuntu-latest)`, `checks (macos-latest)` | Linux and macOS | The file-size budget (Linux only), `cargo fmt`, then clippy and the tests twice: with every feature, and as the SQLite-only build (`--no-default-features`), which holds no PostgreSQL code. No server is given here, so the PostgreSQL tests skip |
+| `checks (ubuntu-latest)` | Linux | The file-size budget, `cargo fmt`, then clippy and the tests twice: with every feature, and as the SQLite-only build (`--no-default-features`), which holds no PostgreSQL code. No server is given here, so the PostgreSQL tests skip |
 | `package` | Linux | `cargo check` with Rust 1.89, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
 | `storage` | Linux | Passes only when every `postgres` leg passed |
 | `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.89, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
-| `wheel (ubuntu-latest)`, `wheel (macos-latest)` | Linux and macOS | The Python package's wheel for the platform, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite, and on Linux on the job's PostgreSQL server too, version 16, the worker's on a `serve run` and on a `backtest --strategy` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
-| `wheels` | Linux | Passes only when both of these `wheel` legs passed |
-| `checks (windows-latest)`, `wheel (windows-latest)` | Windows, when a maintainer starts them | What `checks` and `wheel` run on macOS, in `windows.yml`: see [Windows and macOS](#windows-and-macos) |
+| `wheel (ubuntu-latest)` | Linux | The Python package's wheel for Linux, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite and on the job's PostgreSQL server, version 16, the worker's on a `serve run` and on a `backtest --strategy` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
+| `wheels` | Linux | Passes only when the `wheel` leg passed |
+| `checks (macos-latest)`, `wheel (macos-latest)` | macOS, when a maintainer starts them | What `checks` and `wheel` run on Linux, but for the file-size budget and the PostgreSQL server, in `macos.yml`: see [Windows and macOS](#windows-and-macos) |
+| `checks (windows-latest)`, `wheel (windows-latest)` | Windows, when a maintainer starts them | The same, in `windows.yml` |
 
-Every check but the two on Windows runs on every pull request; none has a
-path filter. A pull
-request that changes only documentation can still break the PostgreSQL
-legs, which compare the server's catalog to the DDL in
-[storage-schema.md](storage-schema.md).
+Every check but the four on macOS and Windows runs on every pull request;
+none has a path filter. A pull request that changes only documentation can
+still break the PostgreSQL legs, which compare the server's catalog to the
+DDL in [storage-schema.md](storage-schema.md).
 
 A fork's pull request runs every check on GitHub's standard runners. A
 pull request from a branch of this repository runs `checks (ubuntu-latest)`,
 `package`, the `postgres` legs, `storage`, `python`,
 `wheel (ubuntu-latest)`, `wheels`, `analyze` and `scan` on RunsOn's runners
-in AWS, and the macOS legs of `checks` and `wheel` on GitHub's
+in AWS, which is every check it runs
 ([Moving a job to RunsOn](#moving-a-job-to-runson),
 [Windows and macOS](#windows-and-macos)). A copy of
 the repository has no RunsOn runner: there, a pull request between two of
@@ -74,7 +74,6 @@ code scanning and from CodeRabbit.
 | Check | Workflow | Job |
 | --- | --- | --- |
 | `checks (ubuntu-latest)` | `ci.yml` | `checks` |
-| `checks (macos-latest)` | `ci.yml` | `checks` |
 | `package` | `ci.yml` | `package` |
 | `postgres 16` | `ci.yml` | `postgres` |
 | `postgres 17` | `ci.yml` | `postgres` |
@@ -82,7 +81,6 @@ code scanning and from CodeRabbit.
 | `storage` | `ci.yml` | `storage` |
 | `python` | `ci.yml` | `python` |
 | `wheel (ubuntu-latest)` | `ci.yml` | `wheel` |
-| `wheel (macos-latest)` | `ci.yml` | `wheel` |
 | `wheels` | `ci.yml` | `wheels` |
 | `analyze` | `codeql.yml` | `analyze` |
 | `scan` | `gitleaks.yml` | `scan` |
@@ -122,15 +120,15 @@ gh api --method POST \
 SMA cross written in Python has to make the trades, the final equity and
 the drawdown of the Rust one's frozen run, digit for digit
 ([golden-parity.md](golden-parity.md)). The crate's half of the goldens,
-the engine held to the same files by the decisions they record, runs in both
-`checks` legs.
+the engine held to the same files by the decisions they record, runs in
+`checks`.
 
-**`python` and the `wheel` legs on Linux and macOS are required for the
-parity contract too,** which runs in each of them: the goldens, a run made
-in Python and a run a server made are one result, on SQLite and on
-PostgreSQL ([The parity contract](#the-parity-contract)). It brought no
-check of its own. It is one module of the package's suite, which these
-checks already ran whole, so nothing was added to branch protection for it.
+**`python` and the `wheel` leg on Linux are required for the parity contract
+too,** which runs in both of them: the goldens, a run made in Python and a
+run a server made are one result, on SQLite and on PostgreSQL
+([The parity contract](#the-parity-contract)). It brought no check of its
+own. It is one module of the package's suite, which these checks already ran
+whole, so nothing was added to branch protection for it.
 
 **`storage` stands for the `postgres` legs.** It passes only when every leg
 passed, and it runs even when a leg failed or was cancelled
@@ -143,15 +141,17 @@ is waited for forever.
 
 **`wheels` stands for the `wheel` legs** in the same way: it passes only
 when every leg passed, and runs even when one failed or was cancelled.
-Branch protection names the two legs beside it, so a platform dropped
-from the matrix is taken out of branch protection in the same change.
+Branch protection names the one leg there is, Linux's, beside it, so a
+platform added to the matrix or dropped from it changes branch protection
+in the same change.
 
-**No check on Windows is required,** since QUA-702: a maintainer starts them
-when they are wanted ([Windows and macOS](#windows-and-macos)). Until then
-branch protection named `checks (windows-latest)` and
-`wheel (windows-latest)`. As with any check that no pull request starts, it
-has to stop naming them before a merge can pass, which a maintainer does
-once:
+**No check on macOS or Windows is required,** since QUA-703 and QUA-702: a
+maintainer starts them when they are wanted
+([Windows and macOS](#windows-and-macos)), and GitHub counts such a run for
+no pull request, even on its last commit. A required check that no pull
+request starts is waited for forever, so branch protection had to stop
+naming the four, which it did on 2026-12-23. A maintainer takes a check out
+like this:
 
 ```bash
 gh api --method DELETE \
@@ -174,10 +174,10 @@ job ends. Every one of them has moved: `checks (ubuntu-latest)`, `package`,
 the `postgres` legs, `storage`, `python`, `wheel (ubuntu-latest)` and
 `wheels` in `ci.yml`, both jobs of `windows.yml`, `analyze` and `scan`, the
 conformance suite's `testnet` and `publish`, and the runner pilot's
-`fmt (pilot)` ([Moving a job to RunsOn](#moving-a-job-to-runson)). The macOS
-legs of `checks` and `wheel` run on GitHub's runners for as long as RunsOn
-has no macOS runner ([Windows and macOS](#windows-and-macos)). No other job
-joins them: `tests/workflows.rs` fails a leg on a runner GitHub hosts that
+`fmt (pilot)` ([Moving a job to RunsOn](#moving-a-job-to-runson)). The two
+jobs of `macos.yml` run on GitHub's runner, when a maintainer starts them,
+since RunsOn has no macOS runner
+([Windows and macOS](#windows-and-macos)). No other job joins them: `tests/workflows.rs` fails a leg on a runner GitHub hosts that
 the table of [GitHub's runners](#githubs-runners) does not list. A fork's
 pull request brings code that no maintainer has reviewed, so it never runs
 in that account. Every workflow keeps these rules, and `tests/workflows.rs`
@@ -477,13 +477,15 @@ job that asks after it.
 <!-- begin: capacity -->
 | Workflow | Job | RunsOn runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
 | --- | --- | --- | --- | --- | --- |
-| `ci.yml` | `checks` | 1, the `ubuntu-latest` leg | none | 10 min on Linux, 14 on macOS | 60 |
+| `ci.yml` | `checks` | 1, the `ubuntu-latest` leg | none | 10 min | 60 |
 | `ci.yml` | `package` | 1 | none | 4 min | 30 |
 | `ci.yml` | `postgres` | 2 of the 3 legs, and on RunsOn the third's runner, waiting for its leg | 2 | 9 min | 30 |
 | `ci.yml` | `storage` | 1, once the `postgres` legs have ended | none | under a minute | 5 |
 | `ci.yml` | `python` | 1 | none | 34 min | 90 |
-| `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min on Linux, 18 on macOS | 60 |
+| `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min | 60 |
 | `ci.yml` | `wheels` | 1, once the `wheel` legs have ended | none | under a minute | 5 |
+| `macos.yml` | `checks` | none, on a maintainer's dispatch | none | 14 min | 60 |
+| `macos.yml` | `wheel` | none, on a maintainer's dispatch | none | 18 min | 60 |
 | `windows.yml` | `checks` | 1 of four vCPUs, on a maintainer's dispatch | none | 27 min | 60 |
 | `windows.yml` | `wheel` | 1 of four vCPUs, on a maintainer's dispatch | none | 21 min | 60 |
 | `codeql.yml` | `analyze` | 1 | none | 10 min | 30 |
@@ -507,7 +509,8 @@ them.
 
 - **A newer push cancels the run before it** (`cancel-in-progress: true`)
   in `ci.yml`, `codeql.yml` and `gitleaks.yml`, each grouped by its ref, and
-  a newer dispatch the one before it on its branch in `windows.yml`.
+  a newer dispatch the one before it on its branch in `macos.yml` and
+  `windows.yml`.
   RunsOn 3.8 removes a cancelled job's runner at once, so a superseded run
   gives its runners back. A runner idles for up to ten minutes first only
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
@@ -710,8 +713,7 @@ would block every merge.
   `runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64`, which
   `runs-on` reads behind the same condition, as `matrix.runner ||
   matrix.os`. The Linux legs of `checks` and `wheel` are written so. A leg
-  with no `runner`, such as the macOS legs of both, runs on its `os`,
-  GitHub's runner.
+  with no `runner` would run on its `os`, GitHub's runner.
 - **A Windows job asks for its runner by three parts,**
   `image=windows25-full-x64/cpu=4/family=m8i`, since RunsOn has no name for a
   Windows runner as `2cpu-linux-x64` is one. It is the one Windows runner a
@@ -1049,15 +1051,14 @@ that is no fork's pull request, and fails where a leg takes a runner other
 than RunsOn's that the table below does not list: one of GitHub's images,
 such as `ubuntu-latest`, one of the organization's larger runners,
 `ubuntu-latest-m`, `ubuntu-latest-l` and `windows-latest-l`, or a runner
-the test does not know. Both `checks` legs run it, each a required
-check, and `checks (ubuntu-latest)` runs it on RunsOn. So a job added on
-`ubuntu-latest`, a leg that loses its `runner` and a job sent back to
+the test does not know. `checks (ubuntu-latest)`, a required check, runs it
+on RunsOn. So a job added on `ubuntu-latest`, a leg that loses its `runner` and a job sent back to
 GitHub's runner each fail a required check, until the job takes a RunsOn
 runner ([Moving a job to RunsOn](#moving-a-job-to-runson)) or gets a row
 here with the issue that ends it. A row that no leg takes fails the test
 too, so a leg that moves to RunsOn takes its row out in the same change,
 and so does a row whose last cell names no issue, `QUA-` and its number.
-The macOS rows name the issue that decided they stay, and have no end set.
+The macOS rows have no end set: they last until another provider is chosen.
 What a fork's pull request runs on is the fork check's
 ([Runners and untrusted code](#runners-and-untrusted-code)): the test spares
 only the runner that a `runs-on` gives a fork behind that check, word for
@@ -1066,8 +1067,8 @@ word, and reads what follows it as it reads any other.
 <!-- begin: off-runs-on -->
 | Workflow | Job | Check | Runner | Until |
 | --- | --- | --- | --- | --- |
-| `ci.yml` | `checks` | `checks (macos-latest)` | `macos-latest` | QUA-703: RunsOn has no macOS runner ([Windows and macOS](#windows-and-macos)) |
-| `ci.yml` | `wheel` | `wheel (macos-latest)` | `macos-latest` | QUA-703 |
+| `macos.yml` | `checks` | `checks (macos-latest)` | `macos-latest` | QUA-703: a maintainer starts it, until another provider is chosen ([Windows and macOS](#windows-and-macos)) |
+| `macos.yml` | `wheel` | `wheel (macos-latest)` | `macos-latest` | QUA-703 |
 <!-- end: off-runs-on -->
 
 **A runner the test does not know waits for a review.** A label that is
@@ -1152,9 +1153,10 @@ protection. QUA-684 rehearsed them, as the end of this section tells.
    runner where its webhook was lost, until RunsOn's sweep finds it, and as
    long as it takes for room where the On-Demand quota is full
    ([Capacity](#capacity)). RunsOn's alerts of a failed launch go to the
-   stack's SNS topic. It is an outage once a job of the same run on
-   GitHub's runners has started and the RunsOn jobs still read queued ten
-   minutes on:
+   stack's SNS topic. It is an outage once the jobs still read queued ten
+   minutes on, while the quota has room and
+   [GitHub's status](https://www.githubstatus.com) reports no trouble with
+   Actions: no job of the run takes one of GitHub's runners to compare with.
 
    ```bash
    gh run list --branch <branch> --limit 3
@@ -1206,18 +1208,19 @@ which the revert takes away.
 
 ## Windows and macOS
 
-`checks` and `wheel` run on macOS on every pull request, on GitHub's runners,
-and on Windows when a maintainer starts them, on RunsOn's. The wheel of each
-platform is a release artifact, and no target is dropped. Each macOS leg has
-a row in the table of [GitHub's runners](#githubs-runners), with the issue
-that answers for it. QUA-681 read what AWS and RunsOn offer for both on
-2026-12-22, read-only, and QUA-702 tried the Windows runner and moved the
-Windows jobs on 2026-12-23.
+`checks` and `wheel` run on macOS and on Windows when a maintainer starts
+them, on GitHub's runner for macOS and on RunsOn's for Windows. No pull
+request runs them, and no merge requires them. The wheel of each platform is
+a release artifact, and no target is dropped. Each macOS job has a row in the
+table of [GitHub's runners](#githubs-runners), with the issue that answers
+for it. QUA-681 read what AWS and RunsOn offer for both on 2026-12-22,
+read-only. On 2026-12-23 QUA-702 tried the Windows runner and moved the
+Windows jobs, and QUA-703 took the macOS ones off the pull requests.
 
 **Windows runs when it is wanted,** as decided on 2026-12-23. `windows.yml`
 holds `checks (windows-latest)` and `wheel (windows-latest)`, with the steps
-that `ci.yml` gives macOS, which `tests/workflows.rs` holds it to. Only a
-dispatch starts it:
+that `ci.yml` gives Linux, but for those of Linux alone, which
+`tests/workflows.rs` holds it to. Only a dispatch starts it:
 
 ```bash
 # a branch of this repository, such as a pull request's
@@ -1315,19 +1318,42 @@ runner. No job had a cache entry on either side. The times are in minutes:
   either, and saved one, which took 41 and 34 seconds and which the trial had
   left out.
 
-**macOS stays on GitHub's runner (QUA-703).** The maintainer decided so on
-2026-12-23, for `checks (macos-latest)` and `wheel (macos-latest)` alike. Of
-the places that could run them, GitHub's is the one that costs nothing:
+**macOS runs when a maintainer starts it (QUA-703).** The maintainer took
+`checks (macos-latest)` and `wheel (macos-latest)` off every pull request on
+2026-12-23, until a provider they find affordable runs them. `macos.yml`
+holds both, on GitHub's runner:
 
-- **GitHub's runner** is free, without a limit on minutes, for a public
-  repository. From 2026-11-23 to 2026-12-23 the two legs ran 328 jobs on it,
-  3,470 minutes in all. A `checks` leg that passed took 9.5 minutes at the
-  median and a `wheel` leg 12.0, and a job waited 4 seconds. The
-  organization's plan runs five macOS jobs at once, which the legs reached:
-  two pushes hold four.
+```bash
+gh workflow run macos.yml --ref <branch>
+gh run list --workflow macos.yml --branch <branch>
+```
+
+- **What stands above of `windows.yml` is true of it too:** its steps are
+  held to `ci.yml`'s by the same test, its checks are read on the run and
+  not on a pull request, no merge waits for them, and a maintainer who has
+  read a fork's code pushes it to a branch here first.
+- **Nothing else starts a job on macOS:** `tests/workflows.rs` fails one in
+  a workflow that anything but a dispatch starts.
+- **Between two runs nothing tests macOS.** Start one before a release
+  ([RELEASE.md](../RELEASE.md)), whose macOS wheel is `wheel`'s, and for a
+  change to what macOS alone does, such as SQLite's `fullfsync` or the
+  limits of a worker there.
+- **To have them on every pull request again,** `macos-latest` goes back
+  into the `os` of `checks` and `wheel` in `ci.yml`, `macos.yml` and its rows
+  on this page come out, the tests that name it change with them, and the
+  maintainer adds both names to branch protection.
+
+What each place that could run them costs, read on 2026-12-23:
+
+- **GitHub's runner is billed at nothing** for a public repository. GitHub
+  lists a macOS minute at $0.062, so December's 2,827 minutes to that day
+  stand in its usage report at $175.27, with a discount of the same amount.
+  From 2026-11-23 to 2026-12-23, on every push, the two legs ran 328 jobs,
+  3,470 minutes in all: a `checks` leg that passed took 9.5 minutes at the
+  median and a `wheel` leg 12.0.
 - **RunsOn has none.** It runs Linux and Windows, publishes no macOS image,
   and [says of its runners](https://runs-on.com/runners/) that "macOS is not
-  yet supported", as read on 2026-12-23.
+  yet supported".
 - **An EC2 Mac host costs about $770 or $1,080 a month.** `mac2-m2.metal`
   and `mac-m4.metal`, on Apple silicon, and the Intel `mac1.metal` are
   offered in two of eu-central-1's zones, each as a dedicated host, billed
@@ -1335,18 +1361,17 @@ the places that could run them, GitHub's is the one that costs nothing:
   and `mac-m4` $1.48. The account's quota of each was 0 on 2026-12-22, and
   the runner on the host would be the project's to build, update and clean
   after each job.
-- **Another provider's runner costs $210 to $280 a month** at those minutes,
-  less where a leg runs faster there. On 2026-12-23
-  [Namespace](https://namespace.so/pricing) listed $0.06 a minute, prepaid,
-  and [WarpBuild](https://www.warpbuild.com/pricing) $0.08, each for six
-  vCPUs on Apple silicon. It would also need an account there, and access to the
-  repository.
+- **Another provider's runner costs $0.06 to $0.08 a minute.**
+  [Namespace](https://namespace.so/pricing) lists $0.06, prepaid, and
+  [WarpBuild](https://www.warpbuild.com/pricing) $0.08, each for six vCPUs
+  on Apple silicon: $210 to $280 a month at the minutes above, or about
+  $1.30 to $1.70 for one start of both checks at their medians, less where a
+  leg runs faster there. It would also need an account there, and access to
+  the repository.
 
-**Two things open the decision again:** RunsOn offering a macOS runner, or
-GitHub charging a public repository for its own. A move then keeps the rules
-of this page: both checks keep their names, with a `runner` beside the leg's
-`os`, a fork's pull request stays on GitHub's runners, and each job keeps its
-check for exchange keys after the checkout and its timeout.
+A move to another provider keeps the rules of this page: each job keeps its
+check for exchange keys after the checkout and its timeout, and its row in
+the table of [GitHub's runners](#githubs-runners) names the new runner.
 
 ## After the move
 
@@ -1354,11 +1379,13 @@ QUA-685 reads what still runs on GitHub's runners, and what RunsOn's do
 beside them. This is its reading of 2026-12-23; the issue holds the run of
 each job, its EC2 instance and the later readings.
 
-**Four legs were left:** `checks` and `wheel` on macOS (QUA-703) and on
-Windows. QUA-702 has moved the Windows ones since, so a run whose `ci.yml`
-has that change takes GitHub's runners for the two macOS legs alone. Those
-stay an open exception in the table of
-[GitHub's runners](#githubs-runners) until QUA-703 is settled. No job but
+**Four legs were left:** `checks` and `wheel` on macOS and on Windows. Since
+then QUA-702 has moved the Windows ones, and QUA-703 has left the macOS ones
+to [a maintainer's start](#windows-and-macos), so a pull request whose
+`ci.yml` has both changes takes none of GitHub's runners, but for a fork's.
+The macOS jobs stay an open exception in the table of
+[GitHub's runners](#githubs-runners) until another provider is chosen: until
+then, zero GitHub-hosted jobs means none but theirs and a fork's. No job but
 these four legs and a fork's may take one of GitHub's runners in the seven
 days from 2026-12-23 to 2026-12-29, UTC, as decided on 2026-12-23. The last
 that did ran on 2026-12-22, in the rehearsal of the
@@ -1561,14 +1588,15 @@ enforce fails. Every job that runs tests on Linux sets it:
 <!-- begin: sandbox required -->
 | Job | The variable |
 | --- | --- |
-| `checks` | `1` on the Linux leg, empty on macOS |
+| `checks` | `1`, on its Linux leg |
 | `postgres 16`, `postgres 17`, `postgres 18` | `1` |
 | `python` | `1` |
-| `wheel` | `1` on the Linux leg, empty on macOS |
+| `wheel` | `1`, on its Linux leg |
 | `publish` | `1`, for its release check |
 <!-- end: sandbox required -->
 
-An empty value is as if unset, as `windows.yml` leaves it. With it set, a
+An empty value is as if unset, as `macos.yml` and `windows.yml` leave it, and
+as a leg of `ci.yml` on another platform would have it. With it set, a
 Linux runner whose kernel had no Landlock, or a build whose seccomp filter
 the kernel refused, fails the tests of that guard in `tests/workers/` in the
 crate's suite and in `test_hostile_bundles.py` in the package's, where each
@@ -1745,9 +1773,9 @@ test the wheels a release carries.
 | `wheel (windows-latest)` | On the runner | Windows on x86-64 |
 <!-- end: wheels -->
 
-The Linux leg runs on a RunsOn runner and the macOS leg on GitHub's, both on
-every pull request. The Windows leg is a job of `windows.yml`, on a RunsOn
-runner, which a maintainer starts
+The Linux leg runs on a RunsOn runner, on every pull request. The macOS leg
+is a job of `macos.yml`, on GitHub's runner, and the Windows one a job of
+`windows.yml`, on a RunsOn runner: a maintainer starts either
 ([Windows and macOS](#windows-and-macos)).
 
 Each leg runs, in order:
@@ -1784,8 +1812,8 @@ the newest, and sets `QUANTFORGE_TEST_POSTGRES_URL` and
 `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`: there the wheel's reader reads the
 stores the binary wrote on both backends, and a test that could not reach
 the server fails. The macOS and Windows legs have no server, since GitHub
-runs service containers on Linux alone, and both variables are empty or
-unset there: the reader's PostgreSQL tests skip, and the package is imported and
+runs service containers on Linux alone, and both variables are unset
+there: the reader's PostgreSQL tests skip, and the package is imported and
 tested with no database at all.
 
 **A wheel is held to the package as it is published.** The script never
@@ -1824,9 +1852,9 @@ and has no check of its own:
 | `wheel (windows-latest)` | SQLite | none |
 <!-- end: parity runs -->
 
-Every one of them but the Windows leg, which a maintainer starts, is
-[required](#required-checks), so a leg that drifts from the goldens, or from
-the other legs, blocks the merge.
+Every one of them but the macOS and Windows legs, which a maintainer starts,
+is [required](#required-checks), so a leg that drifts from the goldens, or
+from the other legs, blocks the merge.
 
 - **Both scripts run the suite whole.** `scripts/python-package-check.sh`
   and `scripts/python-wheel-check.sh` run `pytest` with no test named and
@@ -1964,7 +1992,7 @@ records in `evidence.jsonl`.
 | `jobs.lifecycle` | From Python, `test_client_jobs.py`, `test_submit_jobs.py` and `test_handle_jobs.py` in `python` and each `wheel` leg, on SQLite and, where the job has a server, on PostgreSQL: a job submitted, queued, running, cancelled, succeeded and failed, listed, got and followed; the parity contract's jobs pass from submitted to succeeded on each store. From the command line, `tests/e2e/remote.rs` |
 | `jobs.results` | From Python, the parity contract and `test_handle_jobs.py`: a job's result, log and provenance read back on each store, each result file held to the hash its job lists and the provenance to the identity taken again of its inputs, and the job run again from its provenance to the same three files. From the command line, `backtest --remote` downloads a job's trades and holds them to their hash (`test_worker_jobs.py`, `tests/e2e/remote.rs`); it has no command for a provenance or a rerun, which the routes give |
 | `release.artifact` (`sqlite-build`) | The SQLite-only lines of `checks` and `package` |
-| `release.artifact` (`wheel`) | The `wheel` legs: each platform's wheel, built as a release would publish it, passes the package's suite on that platform, on Windows when a maintainer starts it, the candle reader's tests on SQLite, and on Linux on PostgreSQL too; a wheel without the `postgres` feature fails it ([The wheels](#the-wheels)) |
+| `release.artifact` (`wheel`) | The `wheel` legs: each platform's wheel, built as a release would publish it, passes the package's suite on that platform, on macOS and Windows when a maintainer starts it, the candle reader's tests on SQLite, and on Linux on PostgreSQL too; a wheel without the `postgres` feature fails it ([The wheels](#the-wheels)) |
 | `release.wheel_surface` | `test_package.py` in the `wheel` legs: each wheel publishes the names `__all__` lists and no other, none of them a webhook or a Telegram API |
 | `jobs.isolation` | `tests/workers/` in every `checks` and `postgres` leg, on each store: workers within their limits, with nothing of the store, alone and through the queue of a server that keeps their jobs and results in it, and every way out refused where the sandbox holds, which on Linux it has to ([The workers' sandbox](#the-workers-sandbox)); and the hostile-bundle suite, `test_hostile_bundles.py`, in `python` and the `wheel` legs, each bundle through a real server on SQLite and on PostgreSQL |
 | `jobs.recovery` | `tests/workers/outages.rs`, in every `checks` leg on SQLite and in each `postgres` leg on the restart server: a server whose store goes away while a job runs and another waits, a SQLite file that cannot be opened and PostgreSQL crashed and held down, answers `503` meanwhile, serves the job that ended before as it was, ends the running one once the store is back and runs the queued one once, and leaves no worker and, on PostgreSQL, no session once it stops; `tests/e2e/outages.rs`, `serve run` through a crash of its PostgreSQL, within its pool; `src/server/tests/outages.rs`, a job waiting out its store past ten tries and asking again after a lost answer; and the restarts of a server itself in `test_server_stores.py`, `tests/backtest_jobs/` and `tests/e2e/jobs.rs` |
@@ -2060,5 +2088,5 @@ interpreter ([architecture.md](architecture.md#tests)), so `backtest` and
 the library's own worker between them and the strategy the tests share,
 and no line of Python runs. A strategy's file runs from the command line
 only in the jobs that test the package, each of them
-[required](#required-checks) but the one on Windows, which a maintainer
-starts.
+[required](#required-checks) but the ones on macOS and Windows, which a
+maintainer starts.

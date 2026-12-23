@@ -40,9 +40,9 @@ scripts/postgres-test-servers.sh stop
 ```
 
 [docs/ci.md](docs/ci.md) lists every check CI runs and which ones a merge
-requires. No pull request runs on Windows by itself: for a change that could
-behave otherwise there, ask a maintainer to start
-[the Windows checks](docs/ci.md#windows-and-macos).
+requires. No pull request runs on macOS or Windows by itself: for a change
+that could behave otherwise there, ask a maintainer to start
+[the checks of that platform](docs/ci.md#windows-and-macos).
 
 A job added to a workflow runs on a RunsOn runner, as
 [Moving a job to RunsOn](docs/ci.md#moving-a-job-to-runson) writes one, and
@@ -71,8 +71,8 @@ scripts/python-package-check.sh
 ```
 
 CI's `wheel` legs build the wheel a release carries for Linux, macOS and
-Windows, and test each on its platform: Linux and macOS on every pull
-request, and Windows when a maintainer starts it. To test this platform's
+Windows, and test each on its platform: Linux on every pull request, and
+macOS and Windows when a maintainer starts them. To test this platform's
 wheel the same way, after `pip install "maturin>=1.16,<2.0"`:
 
 ```bash
