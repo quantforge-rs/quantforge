@@ -992,7 +992,8 @@ check, and `checks (ubuntu-latest)` runs it on RunsOn. So a job added on
 GitHub's runner each fail a required check, until the job takes a RunsOn
 runner ([Moving a job to RunsOn](#moving-a-job-to-runson)) or gets a row
 here with the issue that ends it. A row that no leg takes fails the test
-too, so a leg that moves to RunsOn takes its row out in the same change.
+too, so a leg that moves to RunsOn takes its row out in the same change,
+and so does a row whose last cell names no issue, `QUA-` and its number.
 What a fork's pull request runs on is the fork check's
 ([Runners and untrusted code](#runners-and-untrusted-code)): the test spares
 only the runner that a `runs-on` gives a fork behind that check, word for

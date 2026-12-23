@@ -3626,11 +3626,28 @@ fn include_pairs(head: &str, below: &[&str]) -> Option<Leg> {
 /// makes a leg of each entry. `None` for any other matrix: one written as an
 /// expression or on its key's line, with two variables or more, with an
 /// `exclude`, giving its variable no list or a value from an expression,
-/// which could make any number of legs, or making no leg at all; and one
-/// whose entry gives the variable a value of the text of one it writes out,
-/// but in quotes where that one is bare or bare where it is quoted, which
-/// GitHub does not say it fits ([`LegValue`]).
+/// which could make any number of legs, or making no leg at all.
+///
+/// An entry fits a leg whose value has its text. GitHub does not say
+/// whether one in quotes fits a bare value of the same text, as `'true'`
+/// fits `true` ([`LegValue`]). The names of the other legs are the same
+/// either way, but a runner the entry gives the wrong leg could hide one
+/// GitHub hosts: [`runner_legs`] gives no legs for such a matrix.
 fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
+    legs_fitting(strategy, false)
+}
+
+/// The legs of a job's matrix as [`matrix_legs`] makes them, but `None`
+/// where an entry gives the variable the text of a value it writes out, in
+/// quotes where that one is bare or bare where it is quoted: the legs whose
+/// runners the sixth rule reads.
+fn runner_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
+    legs_fitting(strategy, true)
+}
+
+/// The legs of a job's matrix ([`matrix_legs`]), or `None` where `exact`
+/// and an entry could fit a value of another type ([`runner_legs`]).
+fn legs_fitting(strategy: &[&str], exact: bool) -> Option<Vec<Leg>> {
     let Some((_, line, matrix)) = entries(strategy)
         .into_iter()
         .find(|(key, _, _)| *key == "matrix")
@@ -3679,7 +3696,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
             None => None,
         };
         // GitHub does not say whether a value in quotes fits a bare one of
-        // the same text, as `'true'` fits `true`: the reader does not guess
+        // the same text, as `'true'` fits `true`
         let across_types = given.as_ref().is_some_and(|given| {
             legs[..written].iter().any(|leg| {
                 leg.first().is_some_and(|(_, value)| {
@@ -3687,7 +3704,7 @@ fn matrix_legs(strategy: &[&str]) -> Option<Vec<Leg>> {
                 })
             })
         });
-        if across_types {
+        if exact && across_types {
             return None;
         }
         let fits = |leg: &Leg| {
@@ -4142,6 +4159,10 @@ fn a_job_reports_its_name_for_each_leg_of_its_matrix_or_its_id_or_the_pattern_of
             "checks (windows-latest)",
         ]
     );
+    // an entry in quotes beside a bare value of its text names each leg as
+    // either way of fitting it would: the rule of runners alone refuses it
+    let across = "name: ci\n\non:\n  pull_request:\n\njobs:\n  flags:\n    name: flags (${{ matrix.flag }})\n    strategy:\n      matrix:\n        flag: [true, false]\n        include:\n          - flag: 'true'\n            runner: runs-on/runner=2cpu-linux-x64\n    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}\n";
+    assert_eq!(names(across), ["flags (true)", "flags (false)"]);
     // the reader cannot tell what these report: a matrix's job with no name,
     // whose legs GitHub names after their values; a matrix of two variables,
     // with an exclude, written as an expression, or whose variable or
@@ -5118,7 +5139,7 @@ fn leg_check(job: &str, name: Option<&str>, leg: &Leg) -> String {
 
 /// How one job stands to the sixth rule: the legs it runs off RunsOn
 /// ([`OffLeg`]), and why the check cannot tell of others. Each leg of its
-/// matrix ([`matrix_legs`]) takes what its `runs-on` gives that leg
+/// matrix ([`runner_legs`]) takes what its `runs-on` gives that leg
 /// ([`others_runners`], [`leg_expression_texts`]), and runs off RunsOn where
 /// one outcome does ([`off_runner`]). Where the check cannot work out the
 /// legs, it reads every label any leg could take ([`expression_texts`]), and
@@ -5156,7 +5177,7 @@ fn job_off_runs_on(job: &str, lines: &[&str], workflows: &[&str]) -> (Vec<OffLeg
                 .all(|(_, line, _)| mapping_key(line).is_some())
     });
     let legs = told
-        .then(|| matrix_legs(strategy.map_or(&[][..], |(_, _, below)| below.as_slice())))
+        .then(|| runner_legs(strategy.map_or(&[][..], |(_, _, below)| below.as_slice())))
         .flatten();
     let unread = |part: String| {
         format!(
@@ -5232,8 +5253,8 @@ type Listed = (String, String, String, String);
 
 /// The rows of the table between the page's `off-runs-on` markers
 /// ([`page_rows`]): a workflow, a job, a check and a runner, each in a code
-/// span, then the issue that ends the exception, which the check does not
-/// read. A row it cannot read so fails the test, rather than sparing a leg.
+/// span, then the issue that ends the exception ([`rows_without_issue`]). A
+/// row it cannot read so fails the test, rather than sparing a leg.
 fn listed_off_runs_on(page: &str) -> Vec<Listed> {
     page_rows(page, "off-runs-on")
         .into_iter()
@@ -5249,6 +5270,26 @@ fn listed_off_runs_on(page: &str) -> Vec<Listed> {
                     .unwrap_or_else(|| panic!("`{cell}` of {row:?} is not a code span"))
             };
             (span(workflow), span(job), span(check), span(runner))
+        })
+        .collect()
+}
+
+/// The rows of the page's table of runners off RunsOn whose last cell names
+/// no issue, `QUA-` and its number, that ends the exception: a row that
+/// spares a leg names who answers for it.
+fn rows_without_issue(page: &str) -> Vec<String> {
+    let names_issue = |cell: &str| {
+        cell.match_indices("QUA-")
+            .any(|(at, mark)| cell[at + mark.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    };
+    page_rows(page, "off-runs-on")
+        .into_iter()
+        .filter(|row| !row.last().is_some_and(|until| names_issue(until)))
+        .map(|row| {
+            format!(
+                "docs/ci.md's table of runners off RunsOn names no issue, such as `QUA-684`, in the last cell of | {} |",
+                row.join(" | ")
+            )
         })
         .collect()
 }
@@ -5308,7 +5349,8 @@ fn no_job_takes_a_runner_github_hosts_or_one_the_check_does_not_know_but_a_forks
             .join("ci.md"),
     )
     .expect("docs/ci.md");
-    let breaches = hosted_breaches(&workflows, &listed_off_runs_on(&page));
+    let mut breaches = hosted_breaches(&workflows, &listed_off_runs_on(&page));
+    breaches.extend(rows_without_issue(&page));
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
@@ -5734,4 +5776,33 @@ fn a_leg_off_runs_on_passes_only_with_its_row_and_a_row_no_leg_takes_is_a_breach
             "docs/ci.md lists `checks (macos-latest)` of job `checks` in off.yml on `macos-15`, which no leg takes: its row comes out",
         ]
     );
+}
+
+#[test]
+fn a_row_of_the_table_of_runners_off_runs_on_names_the_issue_that_ends_its_exception() {
+    let page = |until: &str| {
+        format!(
+            "<!-- begin: off-runs-on -->\n| Workflow | Job | Check | Runner | Until |\n| --- | --- | --- | --- | --- |\n| `off.yml` | `fmt` | `fmt (baseline)` | `ubuntu-latest` | {until} |\n<!-- end: off-runs-on -->\n"
+        )
+    };
+    for until in [
+        "QUA-685",
+        "QUA-703: RunsOn has no macOS runner",
+        "the outage of RunsOn's queue, QUA-9",
+    ] {
+        assert_eq!(
+            rows_without_issue(&page(until)),
+            Vec::<String>::new(),
+            "{until}"
+        );
+    }
+    for until in ["", "the outage", "QUA-", "qua-685", "PR #123"] {
+        assert_eq!(
+            rows_without_issue(&page(until)),
+            [format!(
+                "docs/ci.md's table of runners off RunsOn names no issue, such as `QUA-684`, in the last cell of | `off.yml` | `fmt` | `fmt (baseline)` | `ubuntu-latest` | {until} |"
+            )],
+            "{until}"
+        );
+    }
 }
