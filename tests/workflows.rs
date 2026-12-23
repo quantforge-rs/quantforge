@@ -5121,18 +5121,21 @@ fn off_runner(outcome: &[String]) -> Option<String> {
 /// holds, joined by `, `, as the page's table of runners off RunsOn lists it.
 type OffLeg = (String, String, String);
 
-/// The check a leg of a job reports, as GitHub names it: the job's `name`
-/// with the leg's values in it ([`leg_name`]), or as it is written where the
-/// check cannot work that out; the job's id for a job of one leg with no
-/// `name`; and for a matrix's leg with no `name`, the id with the leg's
-/// values after it, as in `build (ubuntu-latest, 16)`.
-fn leg_check(job: &str, name: Option<&str>, leg: &Leg) -> String {
+/// The check a leg of a job reports, as GitHub names it: the job's `name`,
+/// `Some` of what the check decodes of it, with the leg's values in it
+/// ([`leg_name`]); the job's id for a job of one leg with no `name`; and for
+/// a matrix's leg with no `name`, the id with the leg's values after it, as
+/// in `build (ubuntu-latest, 16)`. `None` where the check cannot work out
+/// the name: one it cannot decode, or with an expression in it other than a
+/// variable of the matrix, as `${{ github.ref_name }}`, whose check could be
+/// named anything.
+fn leg_check(job: &str, name: Option<Option<&str>>, leg: &Leg) -> Option<String> {
     match name {
-        Some(name) => leg_name(name, leg).unwrap_or_else(|| name.to_string()),
-        None if leg.is_empty() => job.to_string(),
+        Some(name) => leg_name(name?, leg),
+        None if leg.is_empty() => Some(job.to_string()),
         None => {
             let values: Vec<&str> = leg.iter().map(|(_, value)| value.text.as_str()).collect();
-            format!("{job} ({})", values.join(", "))
+            Some(format!("{job} ({})", values.join(", ")))
         }
     }
 }
@@ -5207,24 +5210,41 @@ fn job_off_runs_on(job: &str, lines: &[&str], workflows: &[&str]) -> (Vec<OffLeg
         };
         return (Vec::new(), breaches);
     };
-    let name = key("name").and_then(|(_, line, below)| scalar_text(line, below));
+    // `Some(None)` is a name the reader cannot decode
+    let name = key("name").map(|(_, line, below)| scalar_text(line, below));
     let mut off = Vec::new();
     let mut breaches = Vec::new();
     for leg in &legs {
-        let check = leg_check(job, name.as_deref(), leg);
+        let check = leg_check(job, name.as_ref().map(Option::as_deref), leg);
+        let job_as = match &check {
+            Some(check) => format!("{job_text}, as `{check}`,"),
+            None => job_text.clone(),
+        };
+        let mut found = Vec::new();
         match others_runners(line, below, lines, &|expression| {
             leg_expression_texts(expression, leg)
         }) {
-            Err(part) => breaches.push(format!("{job_text}, as `{check}`, {}", unread(part))),
+            Err(part) => found.push(format!("{job_as} {}", unread(part))),
             Ok(outcomes) if outcomes.iter().flatten().all(String::is_empty) => {
-                breaches.push(format!("{job_text}, as `{check}`, names no runner"));
+                found.push(format!("{job_as} names no runner"));
             }
-            Ok(outcomes) => off.extend(
-                outcomes
-                    .iter()
-                    .filter_map(|outcome| off_runner(outcome))
-                    .map(|runner| (job.to_string(), check.clone(), runner)),
-            ),
+            Ok(outcomes) => {
+                let runners = outcomes.iter().filter_map(|outcome| off_runner(outcome));
+                match &check {
+                    Some(check) => {
+                        off.extend(runners.map(|runner| (job.to_string(), check.clone(), runner)));
+                    }
+                    // the page could list a check of no leg's name
+                    None => found.extend(runners.map(|runner| {
+                        format!("{job_text} takes `{runner}` off RunsOn on a leg whose name the check cannot work out, and the page could name no check for it: a maintainer reviews it")
+                    })),
+                }
+            }
+        }
+        for breach in found {
+            if !breaches.contains(&breach) {
+                breaches.push(breach);
+            }
         }
     }
     off.sort();
@@ -5646,6 +5666,7 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
     };
     let two_variables =
         "    strategy:\n      matrix:\n        os: [ubuntu-latest]\n        version: [\"16\"]\n";
+    let unnamed = "    name: nightly ${{ github.ref_name }}\n".to_string();
     let across = |flag: &str| {
         format!(
             "    strategy:\n      matrix:\n        flag: [true]\n        include:\n          - flag: {flag}\n            runner: runs-on/runner=2cpu-linux-x64\n"
@@ -5685,6 +5706,12 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
             called("./.github/workflows/gone.yml"),
             "job `nightly` calls `./.github/workflows/gone.yml`, whose runners the check cannot see: a maintainer reviews it".to_string(),
         ),
+        // a leg off RunsOn under a name the check cannot work out, which the
+        // page could not list as GitHub reports it
+        (
+            nightly(&unnamed, "ubuntu-latest"),
+            "job `nightly` takes `ubuntu-latest` off RunsOn on a leg whose name the check cannot work out, and the page could name no check for it: a maintainer reviews it".to_string(),
+        ),
     ] {
         assert_eq!(
             off_runs_on(&workflow, &files),
@@ -5692,6 +5719,11 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
             "{workflow}"
         );
     }
+    // a leg on RunsOn needs no name the check can work out
+    assert_eq!(
+        off_runs_on(&nightly(&unnamed, "runs-on/runner=2cpu-linux-x64"), &files),
+        (Vec::new(), Vec::new())
+    );
     // an entry bare as the value it fits gives that leg its runner
     assert_eq!(
         off_runs_on(&nightly(&across("true"), &or_else("ubuntu-latest")), &files),

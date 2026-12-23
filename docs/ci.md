@@ -1041,7 +1041,9 @@ GitHub matches it, and a list as one runner that holds each of its labels,
 which is RunsOn's where one of them is. A job that calls a workflow of this
 repository runs that workflow's jobs, which the test reads where it reads
 that file. A leg's check in the table is its name as GitHub writes it: the
-job's `name` with the leg's values in it, or the job's id.
+job's `name` with the leg's values in it, or the job's id. A leg off RunsOn
+whose `name` holds another expression, such as `${{ github.ref_name }}`,
+fails for review: the table could name no check for it.
 
 **Dependabot is held too.** It runs each update on GitHub's runners unless
 the repository sends its jobs to its own, and its version updates start
