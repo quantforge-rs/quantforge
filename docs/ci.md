@@ -330,9 +330,13 @@ returned are attached to each issue.
   before. RunsOn's own service runs on Fargate, which neither quota counts.
   The quota of every other family, the GPU ones among them, is 0 there, so
   RunsOn can launch the standard families alone.
-- **No increase has been asked for.** Neither quota has a request in its
-  history, and no request for any quota is open in the region. Asking for
-  one is a change of its own, made only once the maintainer authorizes it.
+- **One increase has been asked for: Spot's, to 128 vCPUs.** The
+  maintainer had it filed on 2026-12-23 at 10:39 UTC, and it read `PENDING`
+  a minute later, with both quotas still as in the table: until AWS applies
+  it, Spot holds 32 vCPUs. Neither quota had a request in its history
+  before, the On-Demand quota has none still, and no other request for a
+  quota is open in the region. Asking for one is a change of its own, made
+  only once the maintainer authorizes it.
 - **The reading of 2026-12-22 found the same,** as QUA-680 moved its
   jobs: both quotas as in the table, no request in the history of either,
   and no instance and no Spot request in the region but RunsOn's runners of
