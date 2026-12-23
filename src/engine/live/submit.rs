@@ -69,7 +69,8 @@ pub(super) struct Sent<'a> {
 /// `None`, with nothing sent, where the run is to be compared with its
 /// exchange first: what makes it due may have come as the order was sized,
 /// or while the store took its request. The row then stands for an order
-/// that was never sent, as the comparison finds.
+/// that was never sent, which `account` keeps, so that the comparison waits
+/// for none.
 pub(super) async fn send<'a>(
     venue: SignedConnectors<'_>,
     orders: &OrderJournal<'_>,
@@ -87,6 +88,7 @@ pub(super) async fn send<'a>(
     let mut watch = account.watch(&subject.client_order_id);
     let mut lifecycle = orders.request(subject).await?;
     if account.is_due() {
+        watch.kept_back();
         return Ok(None);
     }
     match settle(venue, orders, &mut lifecycle, &mut watch, request).await {

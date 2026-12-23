@@ -135,7 +135,8 @@ impl<'a> LiveTradeEngine<'a> {
     /// and the run is recorded as stopped, as when `max_loops` polls have
     /// run: where the store does not take that, the run has failed
     /// ([`LiveTradeEngine::run_with_strategy`]). A run asked before its
-    /// first bar was decided enters nothing and records no bar. The wait
+    /// first bar was decided enters nothing and records no bar, and a live
+    /// one asked before it was compared never starts its strategy. The wait
     /// for a store that cannot take what a filled order left ends on one
     /// asked while it waits, and the run then fails naming the order
     /// ([`FillJournal::with_interrupts`]). A run waiting for its account's
@@ -262,7 +263,8 @@ impl<'a> LiveTradeEngine<'a> {
     /// A live run's journal is then compared with what its exchange holds,
     /// before anything of its strategy runs: a run killed between an order's
     /// request and its record has the order's fill in its position by the
-    /// time it decides on that bar again, and sends no second one.
+    /// time it decides on that bar again, and sends no second one. One
+    /// stopped before it was compared never starts its strategy.
     async fn run_from_rules(
         &self,
         cfg: &LiveTradeConfig,
@@ -292,8 +294,10 @@ impl<'a> LiveTradeEngine<'a> {
         let account = RunAccount::default();
         let follower = self.follower(cfg, run_state, &rules, &account);
         let start = ReconciliationTrigger::Start;
-        self.reconcile(cfg, run_state, &rules, summary, start, &account)
-            .await?;
+        let compared = self.reconcile(cfg, run_state, &rules, summary, start, &account);
+        if !compared.await? {
+            return Ok(());
+        }
         let run = self.run_inner(cfg, run_state, strategy, summary, &account);
         match follower {
             Some(follower) => follower.beside(run).await,

@@ -50,6 +50,8 @@ pub struct StrategyContext {
 /// 3. `on_finish` — exactly once after the final bar, but not when an
 ///    earlier callback returned an error
 ///
+/// A run that ends before it starts its strategy calls none of them.
+///
 /// ## Decision semantics
 ///
 /// `on_bar` returns the desired position after this bar: `Some(target)`

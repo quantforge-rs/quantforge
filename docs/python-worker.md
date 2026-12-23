@@ -573,10 +573,10 @@ strategy ran on_bar, at the bar that opened at …: it was stopped by signal
 
 **Ctrl-C** that comes while no callback waits stops the run at its next
 check, wherever it came: in a sleep, or between a poll's requests
-([configuration.md](configuration.md#stopping-a-command)). The strategy is
-asked to finish, the run is recorded as `stopped`, and the summary is
-printed; where the store does not take that record, the run has failed,
-in the store's words, and a live run says what it holds
+([configuration.md](configuration.md#stopping-a-command)). The strategy,
+once it was started, is asked to finish, the run is recorded as `stopped`,
+and the summary is printed; where the store does not take that record, the
+run has failed, in the store's words, and a live run says what it holds
 ([live mode](#live-mode)). While a callback has not answered, it stops the
 worker, and the run fails: `the run was interrupted while its strategy ran
 on_bar, at the bar that opened at …, and the strategy's worker was

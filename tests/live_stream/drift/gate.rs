@@ -159,7 +159,10 @@ async fn a_stream_that_is_back_as_the_run_sizes_its_exit_has_it_compared_before_
 #[tokio::test(start_paused = true)]
 async fn an_exit_whose_request_the_store_took_late_waits_for_the_comparison_due_by_then() {
     let (_tempdir, store, anchor) = sqlite();
-    let exit = sent_as(SpotOrderLeg::Exit, &bar(anchor, 4));
+    let (entry, exit) = (
+        sent_as(SpotOrderLeg::Entry, &bar(anchor, 3)),
+        sent_as(SpotOrderLeg::Exit, &bar(anchor, 4)),
+    );
     let back = Duration::from_millis(18_500);
     let exchange = two_bars(anchor).opening([Opening::Opens(Duration::ZERO), Opening::Opens(back)]);
     let script = async {
@@ -190,7 +193,12 @@ async fn an_exit_whose_request_the_store_took_late_waits_for_the_comparison_due_
         last(&format!("order {exit}")) > last("open orders"),
         "{asked:?}"
     );
-    assert_eq!(sent(&exchange).len(), 2);
+    // The run knows that it never sent the first one, and waits for no
+    // exchange to list it.
+    assert_eq!(
+        sent(&exchange),
+        [(Duration::ZERO, entry), (seconds(31), exit.clone())]
+    );
     assert_eq!(
         moves(&store, &exit).last().map(String::as_str),
         Some("FILLED 0.009 answer")
@@ -306,6 +314,57 @@ async fn an_entry_on_the_last_bar_of_the_warm_up_waits_for_the_comparison_as_any
             ],
             "stopped: {stopped}"
         );
+    }
+}
+
+// The run is compared, and then waits for its stream, up five seconds later.
+// `trade close` sells what it holds meanwhile, which the stream's first read
+// back finds: the run is compared again before its strategy is told what it
+// holds. Asked to stop while it leaves the close the time to record its
+// sell, it has asked its strategy nothing either, and the next start takes
+// the sell.
+#[tokio::test(start_paused = true)]
+async fn a_close_made_as_the_run_waits_for_its_stream_is_taken_before_its_strategy_starts() {
+    for stopped in [false, true] {
+        let (_tempdir, store, anchor) = sqlite();
+        let close = sent_as(SpotOrderLeg::Close, &bar(anchor, 3));
+        let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))])
+            .opening([Opening::Opens(Duration::ZERO), Opening::Opens(seconds(5))]);
+        killed_holding(&store, &exchange).await;
+        let script = async {
+            sleep(SECOND).await;
+            asked_for_just_now(&store, Side::Sell, &close);
+            exchange.sells(&close, "0.009");
+        };
+        let cfg = config(SECOND, 1);
+        let started = Instant::now();
+        if stopped {
+            let running = stopped_at(&store, &exchange, &cfg, holds(), seconds(7));
+            let (ran, ()) = tokio::join!(running, script);
+            assert_eq!(started.elapsed(), seconds(7));
+            assert_eq!(ran.asked, [""; 0]);
+            assert_eq!(ran.went_on(), (0, 0));
+            let left = state(&store);
+            assert_eq!(left.status, RunStatus::Stopped);
+            assert_eq!(left.position.qty, decimal("0.00999"));
+            assert_eq!(last_compared(&store), "start, holding 0.00999");
+            let ran = start(&store, &exchange, &cfg, holds()).await;
+            assert_eq!(ran.went_on(), (0, 0));
+        } else {
+            let running = start(&store, &exchange, &cfg, holds());
+            let (ran, ()) = tokio::join!(running, script);
+            let halted = ran.halted();
+            assert!(
+                halted.contains(&format!(
+                    "this process did not send SELL order {close} (venue order 101)"
+                )),
+                "{halted}"
+            );
+            assert!(last_compared(&store).starts_with("execution, holding 0\n"));
+        }
+        assert_eq!(state(&store).position, PositionState::flat());
+        assert_eq!(closed_trades(&store).len(), 1, "stopped: {stopped}");
+        assert_eq!(exchange.times_asked("order "), 1, "the entry alone");
     }
 }
 

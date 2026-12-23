@@ -82,6 +82,10 @@ struct State {
     pushes_after: Duration,
     /// Whether no lookup of an order is answered.
     loses_lookups: bool,
+    /// Until when the next lookup of an order is held up, and when the one
+    /// that was came, both by this machine's clock.
+    holds_a_lookup_until: Option<TimestampMs>,
+    held_up_since: Option<TimestampMs>,
     /// How many of the next requests for the open orders fail.
     loses_open_orders: usize,
     /// How often the report of each of the next fills is pushed; once, of
@@ -170,6 +174,19 @@ impl Exchange {
     pub fn losing_lookups(self) -> Self {
         self.state().loses_lookups = true;
         self
+    }
+
+    /// The next lookup of an order finds what is there as it comes, and says
+    /// so only once `until_ms` is past by this machine's clock, by which a
+    /// run dates its orders and which runs on while the test's stands.
+    pub fn holding_a_lookup_until(self, until_ms: TimestampMs) -> Self {
+        self.state().holds_a_lookup_until = Some(until_ms);
+        self
+    }
+
+    /// When the lookup that was held up came, by that clock.
+    pub fn held_up_since(&self) -> TimestampMs {
+        self.state().held_up_since.expect("a lookup held up")
     }
 
     /// The next `times` requests for the open orders fail.
@@ -806,12 +823,19 @@ impl TradingConnector for Exchange {
                 "the connection broke off",
             )));
         }
-        let state = self.state();
+        let mut state = self.state();
         let found = state.orders.iter().rev().find(|order| {
             order.order_id.as_ref().map(ToString::to_string).as_ref() == Some(&by)
                 || order.client_order_id.as_ref() == Some(&by)
         });
-        found.cloned().ok_or_else(|| {
+        let found = found.cloned();
+        if let Some(until_ms) = state.holds_a_lookup_until.take() {
+            state.held_up_since = Some(now_utc_ms());
+            while now_utc_ms() <= until_ms {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        found.ok_or_else(|| {
             ExchangeError::api(
                 ExchangeErrorKind::UnknownOrder,
                 Some(-2013),

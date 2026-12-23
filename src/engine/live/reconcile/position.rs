@@ -5,11 +5,14 @@
 //! A position that is what they left is in step, however it came to be. One
 //! order whose execution alone explains the difference is what the run
 //! never recorded, and nothing else it can be. Whatever else differs is for
-//! an operator.
+//! an operator, at this start and at each one after it until it is settled:
+//! it is judged by what the journal still holds once the comparison is
+//! recorded.
 
 use rust_decimal::Decimal;
 
 use super::Compared;
+use super::orders::order_flag;
 use super::sent::{Own, Record};
 use crate::EngineError;
 use crate::{
@@ -31,8 +34,14 @@ pub(super) enum Judged {
         left: Decimal,
     },
     /// It is something else. `amount` says whether it is by how much it
-    /// holds that they differ, and not by an order.
-    Differs { drifts: Vec<Drift>, amount: bool },
+    /// holds that they differ, and not by an order. `kept` are the orders
+    /// among them that the journal is to have as open still, since nothing
+    /// else would say at the next start that they are not settled.
+    Differs {
+        drifts: Vec<Drift>,
+        amount: bool,
+        kept: Vec<Own>,
+    },
 }
 
 impl Record {
@@ -71,13 +80,23 @@ impl Record {
             {
                 Ok(Judged::Lacks(Box::new(self.own[*at].clone())))
             }
-            unheld => Ok(Judged::Differs {
-                drifts: unheld
-                    .iter()
-                    .map(|at| unheld_drift(run, &self.own[*at]))
-                    .collect(),
-                amount: false,
-            }),
+            unheld => {
+                // From before what the run holds, or sold last: the journal
+                // tells it from one the run knew of by its being open alone.
+                let kept = |at: &&usize| from.is_some_and(|from| **at < from);
+                Ok(Judged::Differs {
+                    drifts: unheld
+                        .iter()
+                        .map(|at| unheld_drift(run, &self.own[*at], kept(&at)))
+                        .collect(),
+                    amount: false,
+                    kept: unheld
+                        .iter()
+                        .filter(kept)
+                        .map(|at| self.own[*at].clone())
+                        .collect(),
+                })
+            }
         }
     }
 
@@ -130,16 +149,17 @@ impl Record {
         let later = &self.own[entry.map_or(0, |at| at + 1)..];
         let sells: Vec<&Own> = later.iter().filter(|own| own.side == Side::Sell).collect();
         let Some(entry) = entry.map(|at| &self.own[at]) else {
-            // Nothing says what the position began as: it stands, unless an
-            // order has sold that the journal had as open.
-            let sold = sells
-                .iter()
-                .find(|own| own.report.is_some() && !self.exited_by(own.venue_order_id.as_ref()));
+            // Nothing says what the position began as: it stands, unless the
+            // order journal has a sell that no closed trade does.
+            let sold = sells.iter().find(|own| {
+                own.requested_at_ms.is_some() && !self.exited_by(own.venue_order_id.as_ref())
+            });
             return Ok(match sold {
                 None => Judged::InStep,
                 Some(own) => Judged::Differs {
                     drifts: vec![unplaced_drift(run, own)],
                     amount: false,
+                    kept: Vec::new(),
                 },
             });
         };
@@ -184,11 +204,23 @@ impl Record {
         Ok(Judged::Differs {
             drifts: vec![amount_drift(run, left)],
             amount: true,
+            kept: Vec::new(),
         })
     }
 }
 
 impl Judged {
+    /// The orders of which it leaves nothing for the comparison to record:
+    /// the one the position takes, which is booked, and those the journal is
+    /// to have as open still.
+    pub(super) fn settles(&self) -> Vec<Own> {
+        match self {
+            Self::Lacks(own) => vec![Own::clone(own)],
+            Self::Differs { kept, .. } => kept.clone(),
+            Self::InStep | Self::Overstates { .. } => Vec::new(),
+        }
+    }
+
     /// What is told of a position that is mended; `None` for one that is not.
     pub(super) fn drift(&self, run: Compared<'_>) -> Option<Drift> {
         let base = &run.rules.base_asset;
@@ -227,22 +259,37 @@ impl Judged {
 }
 
 /// `own` bought what no position of the run holds, and it cannot be told
-/// why.
-fn unheld_drift(run: Compared<'_>, own: &Own) -> Drift {
+/// why. `kept` says that the journal is to have it as open still.
+fn unheld_drift(run: Compared<'_>, own: &Own, kept: bool) -> Drift {
     let (symbol, run_id) = (&run.scope.symbol, &run.state.run_id);
     let base = &run.rules.base_asset;
     let named = own.named();
-    let remedy = match run.state.position.is_open() {
+    let sell_all = format!(
+        "`monitor close-position --symbol {symbol} --yes` sells all the {base} the account has free"
+    );
+    let open = run.state.position.is_open();
+    let remedy = match (own.report.as_ref().filter(|_| kept), open) {
+        // What the run holds, or that it holds nothing, is right without it.
+        (Some(order), _) => {
+            let bought = match open {
+                true => "what it bought stays in the account, beside what the run holds",
+                false => &sell_all,
+            };
+            format!(
+                "have the journal take that it has ended, as one to leave alone, with `monitor \
+                 order-history --symbol {symbol} {}`, after which the run can start again; \
+                 {bought}",
+                order_flag(order)
+            )
+        }
         // Once the run has sold what it does hold, its orders add up again.
-        true => format!(
+        (None, true) => format!(
             "`trade close --symbol {symbol} --run-id {run_id} --yes` sells what the position \
-             holds, after which the run can start again, and `monitor close-position --symbol \
-             {symbol} --yes` sells all the {base} the account has free"
+             holds, after which the run can start again, and {sell_all}"
         ),
-        false => format!(
-            "`monitor close-position --symbol {symbol} --yes` sells all the {base} the account \
-             has free, and a new run, under another --run-id, starts with nothing held"
-        ),
+        (None, false) => {
+            format!("{sell_all}, and a new run, under another --run-id, starts with nothing held")
+        }
     };
     Drift {
         class: DriftClass::PositionMismatch,

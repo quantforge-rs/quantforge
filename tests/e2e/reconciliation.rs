@@ -16,8 +16,9 @@ use crate::offline::{
 };
 use crate::stand_in;
 use quantforge::{
-    BotRunState, ClosedTrade, ExchangeOrder, OrderStatus, RunJournalStore, RunStatus, Side,
-    SpotClientOrderId, SpotOrderLeg, TransitionSource, VenueOrderId, ms_to_rfc3339,
+    BotRunState, ClosedTrade, ExchangeOrder, OrderStatus, PositionState, RunJournalStore,
+    RunStatus, Side, SpotClientOrderId, SpotOrderLeg, TransitionSource, VenueOrderId,
+    ms_to_rfc3339,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -496,6 +497,115 @@ fn a_close_whose_sell_the_run_has_recorded_writes_it_no_second_time(bed: &TestBe
     assert_eq!(trades.expect("the closed trades"), [trade]);
 }
 
+/// Has a close sell the 0.01 BTC the seeded run holds, which by the time the
+/// sell is answered is recorded as `meanwhile` makes of it: the run goes on
+/// beside the close. Answers the run as it recorded itself and as the close
+/// left it, and what the close said.
+fn closed_beside(
+    bed: &TestBed,
+    meanwhile: impl FnOnce(&mut BotRunState),
+) -> (BotRunState, BotRunState, String) {
+    let mut recorded = seed_open_live_run(bed);
+    recorded.updated_at_ms += 1;
+    meanwhile(&mut recorded);
+    let mut scenario = Scenario::new();
+    scenario.exchange_info(exchange_info_btcusdt());
+    scenario.account(account_response("BTC", "0.01000000"));
+    scenario.order_response(order_full_response(
+        "SELL",
+        1_002,
+        "0.01000000",
+        "110.00000000",
+        "11000.00000000",
+        "0.11000000",
+    ));
+    let (store, run) = (bed.store(), recorded.clone());
+    scenario.on_request("POST", "/api/v3/order", move || {
+        store.save_run_state(&run).expect("the run's own record");
+    });
+    let mock = MockBinance::start(scenario);
+
+    let mut command = offline_std_cmd(bed, &mock, "warn");
+    command
+        .args(["trade", "close", "--symbol", "BTCUSDT", "--yes"])
+        .args(["--run-id", CLOSE_RUN_ID]);
+    let closed = command.output().expect("a close");
+    assert_eq!(closed.status.code(), Some(0), "{closed:?}");
+    assert_eq!(orders_sent(&mock), 1);
+    let events = bed.store().list_order_events(CLOSE_RUN_ID, 10);
+    assert_eq!(events.expect("the order events").len(), 1);
+    let left = bed.store().load_run_state(CLOSE_RUN_ID).expect("a read");
+    (
+        recorded,
+        left.expect("the run"),
+        String::from_utf8_lossy(&closed.stdout).into_owned(),
+    )
+}
+
+fn closed_trades(bed: &TestBed) -> usize {
+    let trades = bed.store().list_closed_trades(CLOSE_RUN_ID, 10);
+    trades.expect("the closed trades").len()
+}
+
+// The run was told of the sell before the close had its answer, took it off
+// its position and halted: that, and the bar it decided on last, stand, and
+// what the sell closed is the run's to record, which knows it.
+fn a_close_whose_sell_the_run_has_taken_leaves_the_runs_record_as_it_is(bed: &TestBed) {
+    let (recorded, left, said) = closed_beside(bed, |run| {
+        run.position = PositionState::flat();
+        run.status = RunStatus::Failed;
+        run.stopped_at_ms = Some(run.updated_at_ms);
+        run.last_error = Some("the run's journal and its exchange differ".to_string());
+        run.last_processed_open_time_ms = run.last_processed_open_time_ms.map(|at| at + MINUTE);
+    });
+    assert_eq!(left, recorded);
+    assert_eq!(closed_trades(bed), 0);
+    assert!(
+        said.contains(
+            "the run has recorded another position since this command read it, and that stands"
+        ),
+        "{said}"
+    );
+}
+
+// The run has decided on another bar since the close read it, and does not
+// know of the sell. The close takes that off its position, and leaves it the
+// bar, on which it would otherwise decide once more.
+fn a_close_of_a_run_that_has_gone_on_since_takes_its_sell_off_and_nothing_else(bed: &TestBed) {
+    let (recorded, left, said) = closed_beside(bed, |run| {
+        run.last_processed_open_time_ms = run.last_processed_open_time_ms.map(|at| at + MINUTE);
+    });
+    assert!(left.updated_at_ms > recorded.updated_at_ms);
+    assert_eq!(left.stopped_at_ms, Some(left.updated_at_ms));
+    let expected = BotRunState {
+        position: PositionState::flat(),
+        status: RunStatus::Stopped,
+        stopped_at_ms: left.stopped_at_ms,
+        updated_at_ms: left.updated_at_ms,
+        ..recorded
+    };
+    assert_eq!(left, expected);
+    assert_eq!(closed_trades(bed), 1);
+    assert!(!said.contains("recorded another position"), "{said}");
+}
+
+// The run has failed since, for a reason of its own that is an operator's to
+// read: the sell is off its position, and it has failed all the same.
+fn a_close_of_a_run_that_has_failed_since_keeps_what_the_run_failed_with(bed: &TestBed) {
+    let (recorded, left, _) = closed_beside(bed, |run| {
+        run.status = RunStatus::Failed;
+        run.stopped_at_ms = Some(run.updated_at_ms);
+        run.last_error = Some("the exchange did not answer".to_string());
+    });
+    let expected = BotRunState {
+        position: PositionState::flat(),
+        updated_at_ms: left.updated_at_ms,
+        ..recorded
+    };
+    assert_eq!(left, expected);
+    assert_eq!(closed_trades(bed), 1);
+}
+
 // The account has 0.004 of the seeded run's 0.01 BTC. A close sells that
 // much of it, and the rest stays in the run's record, over which the run
 // would halt again: a report says so, with what is left to do about it.
@@ -630,6 +740,9 @@ on_each_backend!(
     a_live_run_halts_over_an_order_nobody_journaled_until_order_history_records_it,
     a_close_beside_a_run_that_goes_on_is_recorded_once_and_ends_the_run,
     a_close_whose_sell_the_run_has_recorded_writes_it_no_second_time,
+    a_close_whose_sell_the_run_has_taken_leaves_the_runs_record_as_it_is,
+    a_close_of_a_run_that_has_gone_on_since_takes_its_sell_off_and_nothing_else,
+    a_close_of_a_run_that_has_failed_since_keeps_what_the_run_failed_with,
     a_close_sells_what_the_account_has_of_a_position_and_the_run_halts_over_the_rest,
     a_report_says_where_a_live_run_and_its_exchange_stand,
     a_report_compares_no_dry_run_and_no_run_of_another_key,

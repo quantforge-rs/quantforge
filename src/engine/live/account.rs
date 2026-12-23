@@ -20,7 +20,7 @@
 //! Both sides run in one task, and the lock is let go before anything is
 //! waited for.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use rust_decimal::Decimal;
@@ -51,8 +51,9 @@ struct State {
     /// What the run is to be compared with its exchange for, before it acts
     /// on its position again.
     due: Option<ReconciliationTrigger>,
-    /// The client IDs of the orders the run has sent since it started.
-    sent: HashSet<String>,
+    /// The client IDs of the orders whose requests the run has recorded since
+    /// it started, and whether it sent each.
+    asked: HashMap<String, bool>,
     /// The order on its way.
     watched: Option<Watched>,
     /// The fills met while an order was on its way, each with what brought
@@ -100,7 +101,7 @@ impl RunAccount {
     /// the order left.
     pub(super) fn watch(&self, client_order_id: &str) -> OrderWatch<'_> {
         let mut state = self.state();
-        state.sent.insert(client_order_id.to_string());
+        state.asked.insert(client_order_id.to_string(), true);
         state.watched = Some(Watched {
             client_order_id: client_order_id.to_string(),
             reports: VecDeque::new(),
@@ -131,6 +132,12 @@ impl RunAccount {
     /// anything more.
     pub(super) fn is_due(&self) -> bool {
         self.state().due.is_some()
+    }
+
+    /// Whether the run recorded the request of `client_order_id` and did not
+    /// send it ([`OrderWatch::kept_back`]).
+    pub(super) fn has_kept_back(&self, client_order_id: &str) -> bool {
+        self.state().asked.get(client_order_id) == Some(&false)
     }
 
     /// Returns once the account log owes nothing.
@@ -169,7 +176,7 @@ impl RunAccount {
     /// itself since it started, and so does not know of it.
     pub(super) fn executed(&self, client_order_id: &str) {
         let mut state = self.state();
-        if !state.sent.contains(client_order_id) && state.due.is_none() {
+        if state.asked.get(client_order_id) != Some(&true) && state.due.is_none() {
             state.due = Some(ReconciliationTrigger::Execution);
         }
     }
@@ -359,6 +366,15 @@ impl OrderWatch<'_> {
     pub(super) fn settled(&mut self, order: &ExchangeOrder) {
         self.settled = order.order_id.clone().zip(order.executed_qty);
     }
+
+    /// The order was not sent after its request was recorded.
+    pub(super) fn kept_back(self) {
+        let mut state = self.account.state();
+        if let Some(watched) = state.watched.take() {
+            state.asked.insert(watched.client_order_id, false);
+        }
+        drop(state);
+    }
 }
 
 impl Drop for OrderWatch<'_> {
@@ -381,6 +397,32 @@ mod tests {
 
     fn order(id: &str) -> VenueOrderId {
         VenueOrderId::new(id).expect("an order id")
+    }
+
+    // An order the run sent is its own to record. One whose request it
+    // recorded and kept back is not, should one under its ID execute all the
+    // same: somebody else sent that.
+    #[test]
+    fn an_order_kept_back_is_not_the_runs_own_until_it_is_sent() {
+        let account = RunAccount::default();
+        drop(account.watch("sent"));
+        account.watch("kept").kept_back();
+        for (id, kept_back) in [("sent", false), ("kept", true), ("another's", false)] {
+            assert_eq!(account.has_kept_back(id), kept_back, "{id}");
+        }
+        assert!(!account.is_watched("kept"));
+        account.executed("sent");
+        assert_eq!(account.take_due(), None);
+        let execution = Some(ReconciliationTrigger::Execution);
+        account.executed("kept");
+        assert_eq!(account.take_due(), execution);
+        account.executed("another's");
+        assert_eq!(account.take_due(), execution);
+
+        drop(account.watch("kept"));
+        assert!(!account.has_kept_back("kept"));
+        account.executed("kept");
+        assert_eq!(account.take_due(), None);
     }
 
     // One order executed 4 s before a read that listed nothing of it, and

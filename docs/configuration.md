@@ -492,16 +492,18 @@ next check, where nothing it began is under way:
   order that waits for the run to be [compared with its
   exchange](reconciliation.md#when-a-run-is-compared) is not sent, and its
   bar is left for the run to decide on as it starts again.
-  The strategy is then asked to finish, the run is recorded as `stopped`, and
-  the summary is printed, with exit status 0. Where the store does not
-  take the record of a stop, this one or one after `--max-loops`, its
-  refusal is the run's failure: the command exits with status 1 and the
-  store's error, the run is recorded as `failed` where the store takes
-  that, and a live run with a position open says what it holds, as any
-  failed live run does ([below](#python-strategies-in-trade-run)); the
-  run's record holds every fill it made either way. A new run stopped
-  before it decided on its first bar enters nothing and records no bar,
-  and starts as a new run does when it is resumed.
+  The strategy is then asked to finish, the run is recorded as `stopped`,
+  and the summary is printed, with exit status 0. A live run stopped before
+  it was compared with its exchange never starts its strategy, and does not
+  ask it to finish. Where the store does not take the record of a stop, this
+  one or one after `--max-loops`, its refusal is the run's failure: the
+  command exits with status 1 and the store's error, the run is recorded as
+  `failed` where the store takes that, and a live run with a position open
+  says what it holds, as any failed live run does
+  ([below](#python-strategies-in-trade-run)); the run's record holds every
+  fill it made either way. A new run stopped before it decided on its first
+  bar enters nothing and records no bar, and starts as a new run does when
+  it is resumed.
 - **A wait for the store** that cannot take what a filled order left, in
   `trade run` and `trade close`, ends on a signal that comes while it
   waits: the command then fails naming the order, which its journal does

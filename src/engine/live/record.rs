@@ -10,6 +10,11 @@
 //! where that goes on, may both come to record the one sell. One that
 //! another writer, or the PostgreSQL server, commits after the look is
 //! journaled twice.
+//!
+//! A run saves its own state, which nobody else drives. A close reads the
+//! run again before each try to take its sell off it
+//! ([`FillJournal::take_off`]): the run may have gone on meanwhile, and
+//! taken the sell itself.
 
 use std::fmt;
 use std::time::Duration;
@@ -120,23 +125,60 @@ impl<'a> FillJournal<'a> {
         )
         .await;
         saved.map_err(|unrecorded| {
-            let (failure, when) = unrecorded.parts();
             // A live run finds the order by its request as it starts
             // ([`super::reconcile`]); no exchange has a simulated one.
             let then = match state.execution_mode {
-                ExecutionMode::Live => {
-                    ": start the run again, which takes it from the exchange, before a `trade \
-                     close` acts on the record"
-                }
+                ExecutionMode::Live => TAKEN_AT_A_START,
                 ExecutionMode::DryRun => "",
             };
-            EngineError::InvalidState(format!(
-                "order {} executed, but the store did not take the run's new position{when} \
-                 ({failure}); run {} does not record it{then}",
-                named(order),
-                state.run_id
-            ))
+            unsaved(&state.run_id, order, unrecorded, then)
         })
+    }
+
+    /// Takes `order`, a sell that a live run did not send itself, off what
+    /// the store has of run `run_id`, until the store takes that, and says
+    /// whether it did. `left` makes of the run what the sell leaves, or
+    /// answers `false` where what the run has recorded by then stands. The
+    /// run is read again before each try, since it may go on beside whoever
+    /// sold; so is one whose save ended with an unknown outcome, which has
+    /// landed where the run is what that save was to leave. A store that
+    /// does not take it fails as in [`FillJournal::save_state`].
+    pub async fn take_off(
+        &self,
+        run_id: &str,
+        order: &ExchangeOrder,
+        left: impl Fn(&mut BotRunState) -> bool,
+    ) -> Result<bool, EngineError> {
+        let mut taken = false;
+        let mut unknown: Option<BotRunState> = None;
+        let saved = patiently(
+            "the run's position",
+            Waiting::Filled,
+            &self.interrupts,
+            || {
+                let held = self.store.load_run_state(run_id)?;
+                let mut state = held.ok_or_else(|| {
+                    StorageError::InvalidArgument(format!("the store holds no run {run_id}"))
+                })?;
+                if unknown.as_ref() == Some(&state) {
+                    return Ok(());
+                }
+                taken = left(&mut state);
+                if !taken {
+                    return Ok(());
+                }
+                let answer = self.store.save_run_state(&state);
+                if is_unknown(&answer) {
+                    unknown = Some(state);
+                }
+                answer
+            },
+        )
+        .await;
+        match saved {
+            Ok(()) => Ok(taken),
+            Err(unrecorded) => Err(unsaved(run_id, order, unrecorded, TAKEN_AT_A_START)),
+        }
     }
 
     /// Tries once to append `order` to run `run_id`'s order events, unless
@@ -269,6 +311,22 @@ impl<'a> FillJournal<'a> {
             None => held == trade,
         }))
     }
+}
+
+/// What settles an order of a live run whose position the store did not
+/// take.
+const TAKEN_AT_A_START: &str = ": start the run again, which takes it from the exchange, before a \
+                                `trade close` acts on the record";
+
+/// That the store did not take what `order` left of the position of run
+/// `run_id`; `then` is what an operator can do about it.
+fn unsaved(run_id: &str, order: &ExchangeOrder, unrecorded: Unrecorded, then: &str) -> EngineError {
+    let (failure, when) = unrecorded.parts();
+    EngineError::InvalidState(format!(
+        "order {} executed, but the store did not take the run's new position{when} \
+         ({failure}); run {run_id} does not record it{then}",
+        named(order)
+    ))
 }
 
 /// What a filled order's records came to: `first`'s failure, or `then`'s

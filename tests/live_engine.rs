@@ -4272,10 +4272,11 @@ async fn a_new_run_interrupted_before_its_first_bar_enters_nothing_and_resumes_a
         .await
         .expect("a stopped run");
 
-    // Started and asked to finish, and handed no bar: no page was asked
-    // for, nothing was bought and no bar is recorded.
+    // Stopped before it was compared with its exchange, it asked its strategy
+    // nothing: no page was asked for, nothing was bought and no bar is
+    // recorded.
     assert_eq!((summary.processed_bars, summary.submitted_orders), (0, 0));
-    assert_eq!(strategy.asked, ["start", "finish"]);
+    assert_eq!(strategy.asked, [""; 0]);
     assert_eq!(source.scripted.batches.lock().expect("lock").len(), 1);
     let state = store
         .load_run_state("run-new")
@@ -4300,6 +4301,40 @@ async fn a_new_run_interrupted_before_its_first_bar_enters_nothing_and_resumes_a
         .await
         .expect("the resumed run");
     assert_eq!(summary.submitted_orders, 1, "the warm-up's entry");
+}
+
+// No exchange has a dry run's orders to compare it with: interrupted as
+// early, it starts its strategy and asks it to finish, and hands it no bar.
+#[tokio::test]
+async fn a_dry_run_interrupted_before_its_first_bar_starts_its_strategy_and_has_it_finish() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    let (_anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    let stored = [warmup.as_slice(), std::slice::from_ref(&entry_bar)].concat();
+    store.upsert_candles(&market(), &stored).expect("seed bars");
+    let cfg = LiveTradeConfig {
+        bootstrap_enter: true,
+        poll_interval: AN_HOUR,
+        max_loops: None,
+        ..engine_config(ExecutionMode::DryRun, "run-dry")
+    };
+    let interrupts = Interrupts::new();
+    let source = InterruptingMarketData::new(vec![Vec::new()], &interrupts, StopAt::Rules);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).with_interrupts(&interrupts);
+    let mut strategy = Watched::new(&interrupts, None);
+    let summary = until_stopped(&engine, &cfg, &mut strategy)
+        .await
+        .expect("a stopped run");
+
+    assert_eq!((summary.processed_bars, summary.submitted_orders), (0, 0));
+    assert_eq!(strategy.asked, ["start", "finish"]);
+    assert_eq!(source.scripted.batches.lock().expect("lock").len(), 1);
+    let state = store
+        .load_run_state("run-dry")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Stopped);
+    assert_eq!(state.last_processed_open_time_ms, None);
 }
 
 #[tokio::test]

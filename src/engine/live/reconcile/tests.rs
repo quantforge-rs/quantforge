@@ -172,11 +172,22 @@ impl Journal {
             Judged::InStep => "in step".to_string(),
             Judged::Overstates { fee, left, .. } => format!("{left} without a fee of {fee}"),
             Judged::Lacks(own) => format!("lacks {} {}", own.named(), own.executed),
-            Judged::Differs { drifts, amount } => {
+            Judged::Differs {
+                drifts,
+                amount,
+                kept,
+            } => {
                 assert!(drifts.iter().all(Drift::halts), "{drifts:?}");
                 let details: Vec<_> = drifts.into_iter().map(|drift| drift.detail).collect();
                 let by = if amount { "amount" } else { "order" };
-                format!("differs by {by}: {}", details.join("; "))
+                let open = kept
+                    .iter()
+                    .map(|own| format!("; {} stays open", own.named()));
+                format!(
+                    "differs by {by}: {}{}",
+                    details.join("; "),
+                    open.collect::<String>()
+                )
             }
         }
     }
@@ -280,7 +291,16 @@ fn a_position_that_is_what_its_orders_left_is_in_step() {
             Journal::default()
                 .sent("1", Side::Buy, "0.03", "0")
                 .sent("2", Side::Sell, "0.03", "0")
+                .round_trip("1", "2")
+                .event("3", Side::Sell, "0.02")
                 .holding("0.01", "9"),
+        ),
+        (
+            "an order from before what it holds, which the journal has the end of",
+            Journal::default()
+                .streamed("1", Side::Buy, "0.02")
+                .sent("2", Side::Buy, "0.01", "0")
+                .holding("0.01", "2"),
         ),
     ] {
         assert_eq!(judged, "in step", "{case}");
@@ -399,14 +419,25 @@ fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
             "order: BUY order c2 (venue order 2) executed 0.02 BTC, which the run's position does \
              not hold",
         ),
-        // Sold since, or not: it is not the last thing the run did.
+        // Sold since, or not: it is not the last thing the run did. Once the
+        // journal had its end nothing would say so, at the run's next start.
         (
             Journal::default()
                 .unanswered("1", Side::Buy, "0.01")
                 .streamed("2", Side::Sell, "0.01")
                 .flat(),
             "order: BUY order c1 (venue order 1) executed 0.01 BTC, which the run's position does \
-             not hold",
+             not hold; BUY order c1 (venue order 1) stays open",
+        ),
+        (
+            Journal::default()
+                .unanswered("1", Side::Buy, "0.01")
+                .sent("2", Side::Buy, "0.02", "0")
+                .unanswered("3", Side::Buy, "0.03")
+                .holding("0.02", "2"),
+            "order: BUY order c1 (venue order 1) executed 0.01 BTC, which the run's position does \
+             not hold; BUY order c3 (venue order 3) executed 0.03 BTC, which the run's position \
+             does not hold; BUY order c1 (venue order 1) stays open",
         ),
         // The order journal has no row to adopt it by.
         (
@@ -440,9 +471,17 @@ fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
                 .holding("0.00999", "1"),
             "amount: the run's position is 0.00999 BTC, but its orders left 0.00099 BTC",
         ),
+        // Whether the journal had its end by then or not.
         (
             Journal::default()
                 .unanswered("2", Side::Sell, "0.004")
+                .holding("0.01", "9"),
+            "order: SELL order c2 (venue order 2) executed 0.004 BTC, and the run's journal does \
+             not hold its entry, by which to tell whether its position still has that",
+        ),
+        (
+            Journal::default()
+                .streamed("2", Side::Sell, "0.004")
                 .holding("0.01", "9"),
             "order: SELL order c2 (venue order 2) executed 0.004 BTC, and the run's journal does \
              not hold its entry, by which to tell whether its position still has that",

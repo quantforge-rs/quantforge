@@ -6,8 +6,9 @@
 //! A position that takes an order is saved before anything else is written,
 //! as a filled order's is ([`super::super::book`]); one that a fee comes off
 //! is saved after what says so. What became of an order is recorded even
-//! where the run then halts: it is a fact either way. An order is never sent
-//! again, and none is cancelled.
+//! where the run then halts, since it is a fact either way: but for one
+//! whose being open in the journal is all that has the run halt over it at
+//! its next start too. An order is never sent again, and none is cancelled.
 
 use std::time::Duration;
 
@@ -78,12 +79,13 @@ impl LiveTradeEngine<'_> {
     /// holds, and mends the one by the other. It fails with
     /// [`EngineError::Drifted`] where they differ in a way that is an
     /// operator's to settle, and with the exchange's or the store's error
-    /// where either cannot say, and answers whether it compared them. A dry
-    /// run, whose orders no exchange has, is not compared.
+    /// where either cannot say. It answers whether the run may go on by its
+    /// position: a dry run, whose orders no exchange has, may, and is not
+    /// compared.
     ///
-    /// Nor is a run asked to stop, or no further: it hands its strategy no
-    /// bar either, sends no order that waits for this, and is compared as it
-    /// starts again.
+    /// Nor is a run asked to stop, or no further, and that may not: it asks
+    /// its strategy nothing more of what it holds, sends no order that waits
+    /// for this, and is compared as it starts again.
     pub(in crate::engine::live) async fn reconcile(
         &self,
         cfg: &LiveTradeConfig,
@@ -94,9 +96,12 @@ impl LiveTradeEngine<'_> {
         account: &RunAccount,
     ) -> Result<bool, EngineError> {
         let live = cfg.execution_mode == ExecutionMode::Live;
-        let Some(venue) = self.signed.filter(|_| live && !self.interrupts.asked()) else {
-            return Ok(false);
+        let Some(venue) = self.signed.filter(|_| live) else {
+            return Ok(true);
         };
+        if self.interrupts.asked() {
+            return Ok(false);
+        }
         let healed = Healed {
             cfg,
             venue,
@@ -136,6 +141,10 @@ impl LiveTradeEngine<'_> {
         let mut pending = reconciler.pending(scope, &run_state.run_id, &open).await?;
         let mut drifts = Vec::new();
         for order in pending.iter_mut().filter(|order| order.own) {
+            // This process never sent it, so there is none to wait for: one
+            // that is there all the same is another's, and waited for.
+            let id = &order.row.subject.client_order_id;
+            order.due |= order.found.is_none() && healed.account.has_kept_back(id);
             if !reconciler.settle(order, &self.interrupts).await? {
                 return Ok(None);
             }
@@ -161,7 +170,7 @@ impl LiveTradeEngine<'_> {
                 }
                 _ => {}
             }
-            self.record(healed, &run_state.run_id, &pending, found.mend.as_ref())
+            self.record(healed, &run_state.run_id, &pending, &found.settled)
                 .await?;
             if found.mend.is_none() {
                 // Somebody may have placed another while an order was waited
@@ -302,10 +311,11 @@ impl LiveTradeEngine<'_> {
     }
 
     /// Records what became of the orders the journal had as open, but for
-    /// the one the run's position took, which is booked: the order event of
-    /// one of the run's own, where its journal has none, with the fills that
-    /// say what fee it paid, since the account's trades list them for so
-    /// long; and the row it moved by.
+    /// those `settled`, the one the run's position took, which is booked, and
+    /// those an operator is to settle first: the order event of one of the
+    /// run's own, where its journal has none, with the fills that say what
+    /// fee it paid, since the account's trades list them for so long; and the
+    /// row it moved by.
     ///
     /// As a run starts nothing has followed its account yet, so the account
     /// log is owed the fills of an order found executed: the exchange may
@@ -316,16 +326,15 @@ impl LiveTradeEngine<'_> {
         healed: &Healed<'_>,
         run_id: &str,
         pending: &[Pending],
-        mended: Option<&Judged>,
+        settled: &[Own],
     ) -> Result<(), EngineError> {
         let orders = OrderJournal::new(self.journal_store).with_interrupts(&self.interrupts);
         let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
         for order in pending {
-            let booked = matches!(mended, Some(Judged::Lacks(own)) if own.is_of(order));
             let (Some(report), Some(mut lifecycle)) = (&order.found, order.lifecycle()) else {
                 continue;
             };
-            if booked || order.refusal().is_some() {
+            if settled.iter().any(|own| own.is_of(order)) || order.refusal().is_some() {
                 continue;
             }
             let ended = order.own && order.ended().is_some();

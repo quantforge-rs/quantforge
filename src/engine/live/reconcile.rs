@@ -34,7 +34,7 @@ use std::fmt;
 
 use self::orders::Pending;
 use self::position::Judged;
-use self::sent::Record;
+use self::sent::{Own, Record};
 use crate::EngineError;
 use crate::{
     AccountTrade, AssetBalance, BotRunState, Drift, ExchangeOrder, MarketId, OrderScope,
@@ -91,6 +91,9 @@ struct Found {
     /// What the run's position takes, where it lacks something that can mean
     /// one thing only.
     mend: Option<Judged>,
+    /// The orders of which nothing is left to record: the one the position
+    /// takes, and those the journal is to have as open still.
+    settled: Vec<Own>,
     /// Whether the run halts for an amount: one read again a moment later
     /// may be another, since an exchange may list a fill, or the balance it
     /// left, a moment after it reports the order.
@@ -162,17 +165,21 @@ impl<'a> Reconciler<'a> {
             false => Some(record.judge(run, trades)?),
         };
 
-        let mut found = Found::default();
+        let mut found = Found {
+            settled: judged.as_ref().map_or(Vec::new(), Judged::settles),
+            ..Found::default()
+        };
         let stands = !matches!(&judged, None | Some(Judged::Differs { .. }));
         let latest = rows
             .iter()
             .rfind(|row| row.subject.run_id.as_ref() == Some(run_id));
         for order in pending {
-            // A lacked order is told of once, as what the position takes.
-            let lacked = matches!(&judged, Some(Judged::Lacks(own)) if own.is_of(order));
             let last = latest.is_some_and(|row| row.key() == order.row.key());
-            let drift = (!lacked).then(|| order.drift(run, stands, last));
-            found.drifts.extend(drift.flatten());
+            // One is told of once: these are, by what they are to the
+            // position.
+            if !found.settled.iter().any(|own| own.is_of(order)) {
+                found.drifts.extend(order.drift(run, stands, last));
+            }
         }
         match judged {
             None => {}
@@ -185,7 +192,7 @@ impl<'a> Reconciler<'a> {
                     found.unsure = held.unsure;
                 }
             }
-            Some(Judged::Differs { drifts, amount }) => {
+            Some(Judged::Differs { drifts, amount, .. }) => {
                 found.drifts.extend(drifts);
                 found.unsure = amount;
             }

@@ -20,13 +20,15 @@ on SQLite and on PostgreSQL. `tests/live_stream/drift.rs` holds that, and
 ## When a run is compared
 
 - **As it starts** (`start`), new or resumed, once its market's rules are
-  read and before its strategy is handed a bar.
+  read and before its strategy starts.
 - **Once its stream is back** (`reconnect`), where the run went on
   [without it](configuration.md#following-a-live-runs-account): at its next
   poll, or before the next bar or order, whichever comes first. A stream
   that ended in the ordinary way counts, as each does within 24 hours.
 - **Once an order of the run has executed that this process did not send**
-  (`execution`), such as a `trade close` beside a run that goes on.
+  (`execution`), such as a `trade close` beside a run that goes on. One that
+  executed while a run that starts waited for its stream has it compared
+  again before its strategy starts.
 
 An order never goes out ahead of a comparison that is due. One that comes
 due while the run reads the balance for its exit, or while the store takes
@@ -34,10 +36,11 @@ the order's request, is made first, and the order is sized again after it. A
 run asked to stop meanwhile sends nothing: the bar it decided on is not done
 with, and it decides on that again as it starts again.
 
-A dry run is not compared, since no exchange has its orders, and neither is
-a run that was asked to stop. Where the exchange does not answer, or the
-store does not, the run fails as it does on any request or write of its own,
-with nothing sent.
+A dry run is not compared, since no exchange has its orders. Neither is a run
+that was asked to stop: it sends nothing more, and one stopped before it was
+compared never starts its strategy. Where the exchange does not answer, or
+the store does not, the run fails as it does on any request or write of its
+own, with nothing sent.
 
 ## What is compared
 
@@ -113,9 +116,11 @@ An exchange lists an order up to 30 seconds after its request, so a lookup
 that finds nothing before then proves nothing. A run asks every 2 seconds
 for an order of its own that has not ended, until it has, or 30 seconds have
 passed since its request was recorded. One that the exchange does not know
-by then was never placed: the run says so, and may send it again, under the
-same ID, where it decides on that bar again. One that is still open by then
-halts the run.
+when it is asked after that was never placed: the run says so, and may send
+it again, under the same ID, where it decides on that bar again. One that is
+still open by then halts the run. An order whose request this process
+recorded and then [kept back](#when-a-run-is-compared) is not waited for: it
+is looked up once.
 
 What the account holds may lag an order too. A position that differs in an
 amount is compared once more, 2 seconds later, before the run halts for it;
@@ -132,6 +137,13 @@ the record holds already is not written again, by the run or by a `trade
 close` that comes to record the same sell after it. A closed trade adopted
 counts in the run's `closed_trades:`; the order does not count in
 `submitted_orders:`, since this process did not send it.
+
+A `trade close` reads the run again as it takes its sell off the position.
+Where the run has recorded another position since the close read it first,
+that stands, with what the run halted for, and the close says so: the run has
+taken the sell itself, or takes it as it is next compared. Whoever takes a
+sell off the position writes the trade it closed. A bar that the run has
+decided on since, or an error it has ended with, stands in any case.
 
 A fee paid in the base asset comes off the position by the order's fills,
 which are read from the account's trades. Where they cannot be read, the
@@ -150,13 +162,15 @@ for, each with what settles it:
 Error: the run's journal and its exchange differ, and the run sends nothing over that: BUY order web_1 (venue order 42) is open at the exchange, and the order journal does not hold it: cancel it with `monitor cancel-order --symbol BTCUSDT --order-id 42 --yes`, or have the journal hold it, as one to leave alone, with `monitor order-history --symbol BTCUSDT --order-id 42`
 ```
 
-What the run found and could record is recorded all the same. What it holds
-stays held, and a warning beside the error says so. It names neither a close
-nor a restart, since a restart would halt again and a close may sell what is
-not the run's: ``the run halted with a position open, and sends no further
-order: settle first what its journal and the exchange differ in, which
-`monitor status --symbol <symbol> --run-id <run id>` lists as it stands``.
-Settle what differs, and start the same `trade run --run-id` again:
+What the run found and could record is recorded all the same, but for the
+end of an entry from before what it holds, which is an operator's to record,
+as below. What it holds stays held, and a warning beside the error says so.
+It names neither a close nor a restart, since a restart would halt again and
+a close may sell what is not the run's: ``the run halted with a position
+open, and sends no further order: settle first what its journal and the
+exchange differ in, which `monitor status --symbol <symbol> --run-id <run
+id>` lists as it stands``. Settle what differs, and start the same `trade
+run --run-id` again. Until it is settled, each start halts again:
 
 - **An order open that the journal does not hold**: cancel it, or have the
   journal hold it. `monitor order-history` records an order it is asked
@@ -167,9 +181,15 @@ Settle what differs, and start the same `trade run --run-id` again:
   was, the run's position is gone: no command writes it off, so start a new
   run, under another `--run-id`.
 - **An order of the run's that has not ended**: wait for it, or cancel it.
-- **A position that its orders do not add up to**: `monitor trades` shows
-  what moved it. `trade close --run-id` sells what is left of it, after which
-  the run goes on, or a new run starts with nothing held.
+- **An entry from before what the run holds, or sold last, that executed
+  after all**: the run had passed it over, since the exchange did not know
+  it, and what the run holds is right without it. Have the journal take its
+  end, with `monitor order-history`: the journal's having it as open is what
+  each start halts for. What it bought stays in the account.
+- **A position that its orders do not add up to**, or that a sell may have
+  come off whose entry the journal does not hold: `monitor trades` shows what
+  moved it. `trade close --run-id` sells what is left of it, after which the
+  run goes on, or a new run starts with nothing held.
 - **A position that the account does not cover**: `monitor trades` shows what
   moved it. Put back what is missing. Or have `trade close --run-id` sell as
   much of it as the account has free, and start a new run, under another
@@ -206,7 +226,10 @@ what is adopted or halts the run is a warning.
 
 - **One process drives a run.** The store does not keep a second one out. A
   comparison finds what the two did to one another's position by their
-  orders, after the fact.
+  orders, after the fact. Nor does the store keep a run and the `trade
+  close` beside it from writing in the same moment: the one may then undo
+  what the other has just recorded of the run, or the closed trade be there
+  twice.
 - **An account traded by hand halts its runs.** An order that rests on a
   run's market, placed at the exchange's website, or a sell made there while
   the run holds a position, halts the run at its next start or reconnect.

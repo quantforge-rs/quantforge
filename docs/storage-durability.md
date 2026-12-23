@@ -216,21 +216,26 @@ live run also appends, which are looked for first:
   looked for among the run's newest before it is made, the first time as
   much as after an outcome that is unknown, since an append made twice is
   two rows: a `trade close` and the run it closes, where that goes on, may
-  both come to record the one sell. An event with no ID to look for is not
+  both come to record the one sell. A close reads the run again each time it
+  tries to take its sell off the position, and changes nothing of a run that
+  has recorded another position by then: that one has taken the sell, or
+  takes it as it is next compared with its exchange, and whoever takes it
+  off writes the closed trade. An event with no ID to look for is not
   appended again after an unknown outcome, but left to reconcile. The order
-  itself is never part of what is made again. A run stopped before the
-  store took its position fails naming the order. The order journal has
-  held that order's request since before it was sent, so the run finds it
-  at the exchange as it starts again, and takes what it left before its
-  strategy is asked anything ([reconciliation.md](reconciliation.md)). So
-  does a run that was killed while it waited, or before it could. What the
-  store holds of the order by then is looked for, and not written again. No
-  look closes every window: a PostgreSQL client gives up on a call at its
-  deadline without waiting for the server, so a commit the server finishes
-  after the look is written twice, and so is an append that two commands
-  look for at the same moment. That is a duplicate row in the journal,
-  never a second order; appends that land once by their order's ID are
-  QUA-555's.
+  itself is never part of what is made again. A run stopped before the store
+  took its position fails naming the order. The order journal has held that
+  order's request since before it was sent, so the run finds it at the
+  exchange as it starts again, and takes what it left before its strategy is
+  asked anything ([reconciliation.md](reconciliation.md)). So does a run
+  that was killed while it waited, or before it could. What the store holds
+  of the order by then is looked for, and not written again. No look closes
+  every window: a PostgreSQL client gives up on a call at its deadline
+  without waiting for the server, so a commit the server finishes after the
+  look is written twice, and so is an append that two commands look for at
+  the same moment. That is a duplicate row in the journal, never a second
+  order; appends that land once by their order's ID are QUA-555's. Nor does
+  that read keep a run from saving itself before the close's write, which
+  then has the last word.
 - **The order journal** (`trade run`, `trade close`, and the `monitor`
   commands that send or look up an order) writes an order's request before
   the order is sent, waiting for a store that cannot take it as a fill's

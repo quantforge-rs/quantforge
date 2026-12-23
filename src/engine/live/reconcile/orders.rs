@@ -35,22 +35,12 @@ pub(super) struct Pending {
     pub(super) own: bool,
     /// The order as the exchange has it, or `None` where it knows none.
     pub(super) found: Option<ExchangeOrder>,
-    /// Whether it has had the time an order may take to reach the books,
-    /// and a market order to end.
+    /// Whether it had had the time an order may take to reach the books, and
+    /// a market order to end, when it was last asked for.
     pub(super) due: bool,
 }
 
 impl Pending {
-    fn new(row: OrderTransition, own: bool, found: Option<ExchangeOrder>) -> Self {
-        let due = time_left(&row, now_utc_ms()).is_zero();
-        Self {
-            row,
-            own,
-            found,
-            due,
-        }
-    }
-
     /// The order as the exchange has it, once it can fill no more.
     pub(super) fn ended(&self) -> Option<&ExchangeOrder> {
         self.found
@@ -262,11 +252,19 @@ impl Reconciler<'_> {
                 Some(sender) if sender == run_id => true,
                 Some(_) => continue,
             };
+            // Before the lookup, whose answer may take past that time: only
+            // one made after it says that an order was never placed.
+            let due = time_left(&row, now_utc_ms()).is_zero();
             let found = match open.iter().find(|order| is_of(&row, order)) {
                 Some(order) => Some(order.clone()),
                 None => self.look_up(&row).await?,
             };
-            pending.push(Pending::new(row, own, found));
+            pending.push(Pending {
+                row,
+                own,
+                found,
+                due,
+            });
         }
         Ok(pending)
     }
