@@ -82,8 +82,11 @@ struct State {
     pushes_after: Duration,
     /// Whether no lookup of an order is answered.
     loses_lookups: bool,
-    /// How many of the next fills are pushed without their order's report.
-    unreported_fills: usize,
+    /// How often the report of each of the next fills is pushed; once, of
+    /// any after them.
+    reported: VecDeque<usize>,
+    /// What a market order fills in, before what is left of it.
+    parts: Vec<Decimal>,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
@@ -111,6 +114,7 @@ impl Exchange {
     pub fn new(bars: Vec<(Duration, Candle)>) -> Self {
         let state = State {
             bars,
+            parts: vec![decimal("0.004")],
             quote: Balance {
                 free: decimal("1000.00000000"),
                 locked: decimal("0.00000000"),
@@ -173,7 +177,19 @@ impl Exchange {
     /// The stream loses the report of each of the next `fills` fills, and
     /// brings the balances they left.
     pub fn losing_reports_of(self, fills: usize) -> Self {
-        self.state().unreported_fills = fills;
+        self.bringing(vec![0; fills])
+    }
+
+    /// The stream brings the report of each of the next fills as many times
+    /// as `times` says, and the balances it left once.
+    pub fn bringing(self, times: impl IntoIterator<Item = usize>) -> Self {
+        self.state().reported = times.into_iter().collect();
+        self
+    }
+
+    /// A market order fills in `parts`, and then what is left of it.
+    pub fn filling_in(self, parts: &[&str]) -> Self {
+        self.state().parts = parts.iter().map(|part| decimal(part)).collect();
         self
     }
 
@@ -380,15 +396,21 @@ impl State {
     }
 
     /// Fills a market order: of a buy's 100 USDT, 0.004 BTC at 10,000 and
-    /// 0.006 at 10,001, each with a tenth of a percent of it as the fee; a
-    /// sell whole, at the same prices, with its fee in USDT.
+    /// 0.006 at 10,001, unless a test names other parts, each with a tenth
+    /// of a percent of it as the fee; a sell whole, at the same prices, with
+    /// its fee in USDT.
     fn fill_whole(&mut self, id: &VenueOrderId) {
         let order = self.find(id).expect("an order placed").clone();
-        let whole = order.requested_qty.unwrap_or(decimal("0.010"));
-        let first = decimal("0.004").min(whole);
-        self.fill(id, first, decimal("10000"));
-        if whole > first {
-            self.fill(id, whole - first, decimal("10001"));
+        let mut left = order.requested_qty.unwrap_or(decimal("0.010"));
+        let mut price = decimal("10000");
+        for part in self.parts.clone().into_iter().chain([left]) {
+            let part = part.min(left);
+            if part.is_zero() {
+                break;
+            }
+            self.fill(id, part, price);
+            left -= part;
+            price = decimal("10001");
         }
     }
 
@@ -438,9 +460,8 @@ impl State {
         };
         self.trades.push(trade.clone());
         self.traded.push(Instant::now());
-        match self.unreported_fills.checked_sub(1) {
-            Some(left) => self.unreported_fills = left,
-            None => self.report(id, Some(trade)),
+        for _ in 0..self.reported.pop_front().unwrap_or(1) {
+            self.report(id, Some(trade.clone()));
         }
         let balances = self.balances();
         self.push(UserDataEvent::Balances {

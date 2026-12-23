@@ -589,6 +589,11 @@ def resumptions():
     filled = follower.apply(
         report("FILLED", venue_order_id="1500", executed="0.01000000", quote="300.00000000"),
         "stream", 103_020)
+    slower, _ = resumed([sent], "1500")
+    late_partial = slower.apply(
+        report("PARTIALLY_FILLED", venue_order_id="1500", executed="0.00200000",
+               quote="60.00000000"),
+        "answer", 103_040)
     out = []
     for name, rows, venue_order_id in [
         ("a report of an order's venue ID resumes its rows after the request it answered",
@@ -605,6 +610,8 @@ def resumptions():
          [sent, partly, filled, late_answer], "1500"),
         ("an order whose late answer landed after a partial fill is resumed as partly filled",
          [sent, partly, late_answer], "1500"),
+        ("an order whose earlier partial fill landed last is resumed with what the later one had",
+         [sent, partly, late_partial], "1500"),
     ]:
         found = resumed(rows, venue_order_id)
         out.append({
@@ -627,6 +634,7 @@ def resumptions():
                                  "venue_order_id": "1500", "rows": [0, 1, 2, 3]}
     assert out[6]["resumed"] == {"status": "PARTIALLY_FILLED", "executed_qty": "0.00400000",
                                  "venue_order_id": "1500", "rows": [0, 1, 2]}
+    assert out[7]["resumed"] == out[6]["resumed"]
     return out
 
 

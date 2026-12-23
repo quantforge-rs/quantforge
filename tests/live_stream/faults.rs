@@ -51,6 +51,12 @@ impl<'a, S> Faulty<'a, S> {
             kept: Some(Mutex::default()),
         }
     }
+
+    /// The same journal, with its account log kept in memory.
+    pub fn kept_in_memory(mut self) -> Self {
+        self.kept = Some(Mutex::default());
+        self
+    }
 }
 
 impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {

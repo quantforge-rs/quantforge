@@ -147,8 +147,9 @@ async fn with_answer(
 }
 
 /// The order as `report` has it, where it can fill no more, with its fills:
-/// the `trades` of the reports before this one, and this one's. A report
-/// before that is recorded in the order journal, but for a refusal's.
+/// the `trades` of the reports before this one, and this one's, each once
+/// however often it was reported. A report before that is recorded in the
+/// order journal, but for a refusal's.
 fn settled(
     orders: &OrderJournal<'_>,
     lifecycle: &mut OrderLifecycle,
@@ -156,7 +157,11 @@ fn settled(
     report: OrderUpdate,
 ) -> Option<ExchangeOrder> {
     let OrderUpdate { order, trade } = report;
-    trades.extend(trade);
+    if let Some(trade) = trade
+        && trades.iter().all(|held| held.trade_id != trade.trade_id)
+    {
+        trades.push(trade);
+    }
     if order.status == OrderStatus::Rejected {
         return None;
     }

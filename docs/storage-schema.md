@@ -438,9 +438,11 @@ the `journal.order_lifecycles` and `journal.transition*` scenarios).
   does not hold, each as its last row: every order the exchange gave an ID
   that none of its rows has final, and every request nothing has answered,
   which no row of its client ID follows. An order with an end anywhere
-  among its rows has ended, whichever row came last. A live run asks the
-  exchange for these, and for no other, as its [stream](#the-account-log)
-  comes up and at each poll while it has none.
+  among its rows has ended, whichever row came last. As its
+  [stream](#the-account-log) comes up, and at each poll while it has none, a
+  live run asks the exchange for its own orders among these and for the
+  operator's, but not for another run's, for the order it has on its way, or
+  again for one the exchange did not know well after it was sent.
 
 The order events stay beside it as they were, raw and with duplicates
 kept: what the exchange answered to a run's orders or, where the stream

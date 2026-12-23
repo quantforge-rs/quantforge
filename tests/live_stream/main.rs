@@ -900,6 +900,38 @@ async fn an_entry_reported_filled_without_all_its_fills_waits_two_seconds_for_it
     assert_eq!(read, 2);
 }
 
+// Of an entry's three fills the stream brings the first twice and the second
+// never. Those two are of one size, so what it brought adds up to what the
+// order executed, but is not its fills: they are read from the trades.
+#[tokio::test(start_paused = true)]
+async fn an_entrys_fill_reported_twice_does_not_stand_in_for_one_that_was_not() {
+    let (_tempdir, store, anchor) = sqlite();
+    let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))])
+        .answering([Answer::None])
+        .filling_in(&["0.002", "0.002"])
+        .bringing([2, 0]);
+    run(&store, &exchange, &config(SECOND, 1), enters())
+        .await
+        .expect("the run");
+    let events = store.list_order_events(RUN, 10).expect("the order events");
+    let [entry] = events.as_slice() else {
+        panic!("one order: {events:?}");
+    };
+    let fills = entry.fills.as_ref().expect("the entry's fills");
+    let trades: Vec<_> = fills
+        .iter()
+        .map(|fill| {
+            let id = fill.trade_id.as_ref().expect("a trade id");
+            format!("{} of trade {id}", fill.qty)
+        })
+        .collect();
+    assert_eq!(
+        trades,
+        ["0.002 of trade 1", "0.002 of trade 2", "0.006 of trade 3"]
+    );
+    assert_eq!(state(&store).position.qty, decimal("0.00999"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_fills_of_a_runs_last_order_are_waited_for_once_it_has_ended() {
     let (_tempdir, store, anchor) = sqlite();
@@ -1481,6 +1513,40 @@ async fn a_poll_that_does_not_reach_back_to_the_log_leaves_it_incomplete_for_goo
             "live 2 as 1, orders 0, fills 0, incomplete",
             "polling, None None: the exchange announced that it ends the connection",
             "live 3 as 2, orders 0, fills 0, incomplete",
+            "ended",
+        ]
+    );
+}
+
+// The store takes three fills of a page that does not reach back to the log,
+// and refuses the next. The read after it finds those three in the log, which
+// says nothing of what the log held before that page.
+#[tokio::test(start_paused = true)]
+async fn a_gap_stays_where_the_store_refuses_a_fill_of_the_page_that_showed_it() {
+    let (_tempdir, store, _) = sqlite();
+    let journal = Faulty::refusing(&store, AccountEventKind::Fill, 3).kept_in_memory();
+    let exchange =
+        Exchange::new(Vec::new()).opening([Opening::Opens(Duration::ZERO), Opening::Opens(SECOND)]);
+    let id = exchange.rests("somebody-elses", "2.0");
+    let script = async {
+        sleep(SECOND).await;
+        exchange.end_stream(StreamEnd::Shutdown);
+        exchange.asked_times("stream", 2).await;
+        for _ in 0..1_001 {
+            exchange.fills(&id, "0.001", "9000");
+        }
+    };
+    let cfg = config(seconds(60), 2);
+    let (ran, ()) = tokio::join!(run_on(&store, &journal, &exchange, &cfg, holds()), script);
+    ran.expect("the run");
+    assert_eq!(
+        feeds(&journal),
+        [
+            "live 1 as 0, orders 0, fills 0, complete",
+            "polling, None None: the exchange announced that it ends the connection",
+            "polling, None None: the store did not take what it brought: storage unavailable: \
+             the store is away",
+            "live 2 as 2, orders 0, fills 997, incomplete",
             "ended",
         ]
     );

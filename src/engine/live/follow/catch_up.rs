@@ -146,30 +146,18 @@ impl Follower<'_> {
             .into_iter()
             .map(|row| row.key)
             .collect();
-        let mut complete = trades.len() < TRADES;
-        let mut added = 0;
-        for trade in trades {
+        let whole = trades.len() < TRADES;
+        let (known, lacked): (Vec<_>, Vec<_>) = trades.into_iter().partition(|trade| {
             let fill = AccountEvent::Fill {
                 source: TransitionSource::Query,
                 trade: trade.clone(),
             };
-            let key = AccountRecord::new(&self.run_id, fill, None, 0).key;
-            if trade.time_ms < self.since_ms || logged.contains(&key) {
-                complete = true;
-                self.account.met(&trade);
-            } else {
-                let lacked = match self.account.hold(trade) {
-                    Some(trade) => self.log_fill(TransitionSource::Query, trade)?,
-                    None => true,
-                };
-                added += u64::from(lacked);
-                // A page of fills is as many writes: the run goes on
-                // between them.
-                tokio::task::yield_now().await;
-            }
-        }
-        self.unread = false;
-        if !complete {
+            trade.time_ms < self.since_ms
+                || logged.contains(&AccountRecord::new(&self.run_id, fill, None, 0).key)
+        });
+        // Said before any of them is logged: a read cut short leaves some in
+        // the log, where the next one would take them for what it held.
+        if !whole && known.is_empty() {
             self.gap = true;
             warn!(
                 run_id = self.run_id,
@@ -178,6 +166,21 @@ impl Follower<'_> {
                 self.scope.symbol
             );
         }
+        for trade in &known {
+            self.account.met(trade);
+        }
+        let mut added = 0;
+        for trade in lacked {
+            let new = match self.account.hold(trade) {
+                Some(trade) => self.log_fill(TransitionSource::Query, trade)?,
+                None => true,
+            };
+            added += u64::from(new);
+            // A page of fills is as many writes: the run goes on between
+            // them.
+            tokio::task::yield_now().await;
+        }
+        self.unread = false;
         if let Some(read) = asked.checked_sub(LISTED) {
             // A trade may be listed later than this: an order put off is
             // owed from now, and read for as one that has just executed.
