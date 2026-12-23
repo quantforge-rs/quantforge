@@ -89,6 +89,14 @@ code scanning and from CodeRabbit.
 | `CodeRabbit` | None | The CodeRabbit app |
 <!-- end: required checks -->
 
+**No approval is required, and every review thread has to be resolved.** The
+project has one maintainer, whom GitHub does not let approve their own pull
+request, so CodeRabbit comments and neither approves nor blocks
+(`.coderabbit.yaml`). The rules hold for administrators too. The `CodeRabbit`
+check also passes where a review was skipped or rate limited, so before a
+merge, see that it reviewed the last commit, and comment
+`@coderabbitai review` where it did not.
+
 **Each check a job reports is that job's alone.** `tests/workflows.rs`
 holds the table to the workflows: a check the table gives a workflow is
 the name of one leg of the job it names, and of no other leg of any
