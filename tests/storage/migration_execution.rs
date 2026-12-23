@@ -66,7 +66,7 @@ fn a_schema_9_store_gains_the_execution_tables_and_keeps_every_policy() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 3, "three steps logged");
+                assert_eq!(after.len(), rows_before.len() + 4, "four steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -87,7 +87,8 @@ fn a_schema_9_store_gains_the_execution_tables_and_keeps_every_policy() {
             (8, 9),
             (9, 10),
             (10, 11),
-            (11, 12)
+            (11, 12),
+            (12, 13)
         ]
     );
     for table in ADDED {
@@ -179,5 +180,5 @@ fn a_schema_9_store_gains_the_execution_tables_and_keeps_every_policy() {
     );
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 8);
+    assert_eq!(store.migrations().expect("log").len(), 9);
 }

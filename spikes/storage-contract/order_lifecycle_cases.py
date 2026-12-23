@@ -4,15 +4,15 @@ parity matrix's spot_order machine, written independently of the Rust code
 under test.
 
 Each case is an order and the steps it meets: the row recorded before its
-request, the exchange's reports of it (its answers, lookups, duplicates and
-late polls), and its refusal. The reference model below applies the rules
-of docs/storage-schema.md ("The order journal") to each step and records
-the row it leaves, or that it leaves none, or that it is refused; every
-case also states what it expects of the steps that matter, so the model and
-the case's author have to agree before anything is written. The rows a
-case leaves are what each backend must read back after appending them,
-each twice (tests/storage/conformance/transitions.rs), and what the model
-must produce (tests/order_lifecycle.rs).
+request, the exchange's reports of it (its answers, lookups, pushes,
+duplicates and late polls), and its refusal. The reference model below
+applies the rules of docs/storage-schema.md ("The order journal") to each
+step and records the row it leaves, or that it leaves none, or that it is
+refused; every case also states what it expects of the steps that matter,
+so the model and the case's author have to agree before anything is
+written. The rows a case leaves are what each backend must read back after
+appending them, each twice (tests/storage/conformance/transitions.rs), and
+what the model must produce (tests/order_lifecycle.rs).
 
 Run with ``python3 -I spikes/storage-contract/order_lifecycle_cases.py``
 from the repository root; it writes
@@ -193,7 +193,9 @@ class Lifecycle:
 
 def resumed(rows, venue_order_id):
     """The order a report of venue_order_id is about among rows, every row
-    of one client ID, oldest first: its lifecycle and its rows, or None."""
+    of one client ID, oldest first: its lifecycle and its rows, or None. It
+    stands where the row furthest along left it, since two writers' rows may
+    land out of the order of its life."""
     first = next((i for i, row in enumerate(rows)
                   if venue_order_id is not None and row["venue_order_id"] == venue_order_id),
                  None)
@@ -211,7 +213,7 @@ def resumed(rows, venue_order_id):
         if last["venue_order_id"] is not None or last["to"] != INITIAL:
             return None
         held = [last]
-    last = held[-1]
+    last = max(held, key=lambda row: (RANK[row["to"]], Decimal(row["executed_qty"])))
     lifecycle = Lifecycle(last["subject"], last["venue_order_id"],
                           (last["to"], last["executed_qty"]))
     return lifecycle, held
@@ -519,6 +521,42 @@ def cases():
         ],
         {"status": "FILLED", "executed_qty": "0.01000000"},
     ))
+    # The exchange pushes each fill as it happens, one of them twice, and
+    # its answer comes after the last: neither the push that repeats nor the
+    # answer nor a lookup says more than the rows do.
+    out.append(run_case(
+        "a market sell whose fills are pushed before its answer counts each of them once",
+        subject(order_type="MARKET", side="SELL", client_order_id="qf-exit-1a2b3c4d-lmn2",
+                run_id="run-a"),
+        [
+            {"do": "request", "recorded_at_ms": 110_000, "expect_row": True},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_020,
+             "report": report("NEW", venue_order_id="9101", executed="0.00000000",
+                              quote="0.00000000", time=110_010),
+             "expect_row": True},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_021,
+             "report": report("PARTIALLY_FILLED", venue_order_id="9101",
+                              executed="0.00600000", quote="180.00600000", time=110_010),
+             "expect_row": True},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_022,
+             "report": report("PARTIALLY_FILLED", venue_order_id="9101",
+                              executed="0.00600000", quote="180.00600000", time=110_010),
+             "expect_row": False},
+            {"do": "report", "source": "stream", "recorded_at_ms": 110_023,
+             "report": report("FILLED", venue_order_id="9101", executed="0.01000000",
+                              quote="300.01000000", time=110_010),
+             "expect_row": True},
+            {"do": "report", "source": "answer", "recorded_at_ms": 110_030,
+             "report": report("FILLED", venue_order_id="9101", executed="0.01000000",
+                              quote="300.01000000", time=110_010),
+             "expect_row": False},
+            {"do": "report", "source": "query", "recorded_at_ms": 111_000,
+             "report": report("FILLED", venue_order_id="9101", executed="0.01000000",
+                              quote="300.01000000"),
+             "expect_row": False},
+        ],
+        {"status": "FILLED", "executed_qty": "0.01000000", "average_price": "30001"},
+    ))
     return out
 
 
@@ -538,6 +576,24 @@ def resumptions():
         "answer", 101_010)
     pending, pending_row = Lifecycle.requested(reused, 102_000)
     held_rows = [request_row, refusal, before_row, before_answer, pending_row]
+    # Two writers of one order: the command that sent it, whose answer comes
+    # late, and a live run that recorded what the stream brought meanwhile.
+    shared = subject(client_order_id="qf-place-3k9x0b1c-10")
+    sender, sent = Lifecycle.requested(shared, 103_000)
+    late_answer = sender.apply(report("NEW", venue_order_id="1500"), "answer", 103_030)
+    follower, _ = resumed([sent], "1500")
+    partly = follower.apply(
+        report("PARTIALLY_FILLED", venue_order_id="1500", executed="0.00400000",
+               quote="120.00000000"),
+        "stream", 103_010)
+    filled = follower.apply(
+        report("FILLED", venue_order_id="1500", executed="0.01000000", quote="300.00000000"),
+        "stream", 103_020)
+    slower, _ = resumed([sent], "1500")
+    late_partial = slower.apply(
+        report("PARTIALLY_FILLED", venue_order_id="1500", executed="0.00200000",
+               quote="60.00000000"),
+        "answer", 103_040)
     out = []
     for name, rows, venue_order_id in [
         ("a report of an order's venue ID resumes its rows after the request it answered",
@@ -550,6 +606,12 @@ def resumptions():
          held_rows[:4], "1300"),
         ("a report on a client ID the journal holds nothing of starts a journal of its own",
          [], "1400"),
+        ("an order whose late answer landed after its end is resumed as it ended",
+         [sent, partly, filled, late_answer], "1500"),
+        ("an order whose late answer landed after a partial fill is resumed as partly filled",
+         [sent, partly, late_answer], "1500"),
+        ("an order whose earlier partial fill landed last is resumed with what the later one had",
+         [sent, partly, late_partial], "1500"),
     ]:
         found = resumed(rows, venue_order_id)
         out.append({
@@ -568,6 +630,11 @@ def resumptions():
                                  "venue_order_id": None, "rows": [4]}
     assert out[2]["resumed"]["rows"] == [2, 3]
     assert out[3]["resumed"] is None and out[4]["resumed"] is None
+    assert out[5]["resumed"] == {"status": "FILLED", "executed_qty": "0.01000000",
+                                 "venue_order_id": "1500", "rows": [0, 1, 2, 3]}
+    assert out[6]["resumed"] == {"status": "PARTIALLY_FILLED", "executed_qty": "0.00400000",
+                                 "venue_order_id": "1500", "rows": [0, 1, 2]}
+    assert out[7]["resumed"] == out[6]["resumed"]
     return out
 
 

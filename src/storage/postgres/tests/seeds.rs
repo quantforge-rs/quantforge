@@ -146,3 +146,12 @@ VALUES ('bybit_spot|testnet|-|BTCUSDT|order:4242|PARTIALLY_FILLED|0.004', 'bybit
         'PARTIALLY_FILLED', '0.00400000', '120.00172000', '30000.43', NULL, NULL, NULL, 'query',
         NULL, 1792454403000);
 "#;
+
+/// A row of the account log, which schema 13 adds: a live run's fill, as
+/// its JSON.
+pub(super) const SEED_13: &str = r#"
+INSERT INTO account_events(run_id, event_key, kind, event_json, venue_time_ms, recorded_at_ms)
+VALUES ('running', 'fill|BTCUSDT|4242|28457', 'fill',
+        '{"Fill":{"source":"Stream","trade":{"symbol":"BTCUSDT","trade_id":"28457","order_id":"4242","side":"Buy","price":"30000.43","qty":"0.00400000","quote_qty":"120.00172000","commission":"0.00000400","commission_asset":"BTC","time_ms":1792454403100}}}',
+        1792454403100, 1792454403150);
+"#;

@@ -5,6 +5,7 @@
 //! interrupted run stops at its next check, before the next bar it would
 //! hand over or a poll's next request: the bar in hand is finished first.
 
+use super::account::RunAccount;
 use super::state::current_target;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
@@ -19,6 +20,7 @@ impl<'a> LiveTradeEngine<'a> {
         run_state: &mut BotRunState,
         strategy: &mut dyn Strategy,
         summary: &mut LiveTradeSummary,
+        account: &RunAccount,
     ) -> Result<(), EngineError> {
         self.journal_store.save_run_state(run_state)?;
 
@@ -104,6 +106,7 @@ impl<'a> LiveTradeEngine<'a> {
                     last_bootstrap_target,
                     reference_bar,
                     summary,
+                    account,
                 )
                 .await?;
             }
@@ -165,7 +168,7 @@ impl<'a> LiveTradeEngine<'a> {
                     .unwrap_or_else(|| current_target(&run_state.position));
 
                 if desired != current_target(&run_state.position) {
-                    self.execute_target(cfg, run_state, desired, &candle, summary)
+                    self.execute_target(cfg, run_state, desired, &candle, summary, account)
                         .await?;
                 }
 

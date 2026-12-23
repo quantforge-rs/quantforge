@@ -27,7 +27,7 @@ fn a_schema_11_store_gains_the_order_journal_and_keeps_every_row() {
     assert_eq!(everything(&store, "order_events").len(), 2);
     assert_eq!(everything(&store, "job_provenance").len(), 1);
 
-    CandleStore::init(&store).expect("schema 12");
+    CandleStore::init(&store).expect("the chain");
 
     assert_eq!(version(&store), SCHEMA_VERSION);
     assert_eq!(shape(&store), shape(&fresh), "not the fresh schema");
@@ -43,7 +43,7 @@ fn a_schema_11_store_gains_the_order_journal_and_keeps_every_row() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 1, "one step logged");
+                assert_eq!(after.len(), rows_before.len() + 2, "two steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -64,7 +64,8 @@ fn a_schema_11_store_gains_the_order_journal_and_keeps_every_row() {
             (8, 9),
             (9, 10),
             (10, 11),
-            (11, 12)
+            (11, 12),
+            (12, 13)
         ]
     );
     assert_eq!(
@@ -108,5 +109,5 @@ fn a_schema_11_store_gains_the_order_journal_and_keeps_every_row() {
     );
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 8);
+    assert_eq!(store.migrations().expect("log").len(), 9);
 }

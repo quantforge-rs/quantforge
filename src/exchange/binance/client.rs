@@ -51,6 +51,12 @@ impl BinanceSpotClient {
         self.transport.base_url()
     }
 
+    /// The transport every request of this client goes through, for the calls
+    /// it makes on a connection of its own ([`super::user_data::open`]).
+    pub(super) fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
     /// Swaps in a caller-built HTTP client. One built with reqwest's
     /// `connection_verbose(true)` logs raw request bytes at trace level,
     /// including the `X-MBX-APIKEY` header. It keeps its own redirect

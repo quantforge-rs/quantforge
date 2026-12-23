@@ -19,13 +19,14 @@ pub(super) const LOCK_KEY: i64 = 0x5146_5343_4845_4D41;
 
 /// The tables of the current schema. A database holding any of them but no
 /// recorded version is not a QuantForge store, and `init` refuses it.
-pub(super) const TABLES: [&str; 31] = [
+pub(super) const TABLES: [&str; 32] = [
     "meta",
     "candles",
     "bot_runs",
     "order_events",
     "closed_trades",
     "order_transitions",
+    "account_events",
     "segments",
     "segment_index",
     "segment_dirty",
@@ -297,6 +298,23 @@ CREATE TABLE order_transitions (
 );
 CREATE INDEX idx_order_transitions_order
   ON order_transitions(exchange, symbol, client_order_id, seq);
+"#;
+
+/// Schema 13 (QUA-365): the account log, each row kept once in its run by
+/// its key.
+pub(super) const SCHEMA_13: &str = r#"
+CREATE TABLE account_events (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  event_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  event_json TEXT NOT NULL,
+  venue_time_ms BIGINT,
+  recorded_at_ms BIGINT NOT NULL,
+  UNIQUE (run_id, event_key)
+);
+CREATE INDEX idx_account_events_run
+  ON account_events(run_id, kind, seq DESC);
 "#;
 
 /// The store's control record as schema 5 creates it: a fresh ID, no

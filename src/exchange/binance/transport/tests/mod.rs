@@ -5,6 +5,7 @@
 
 mod limits;
 mod wire;
+mod ws_api;
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;

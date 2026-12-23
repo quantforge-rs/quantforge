@@ -17,8 +17,11 @@ use quantforge::{
 };
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
-use tracing::{info, warn};
+use tracing::{Level, Metadata, info, warn};
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 use url::Url;
 
 /// Appended to every missing-credentials error so it names both ways to
@@ -336,12 +339,24 @@ pub(crate) fn init_tracing(level: &str) -> Result<()> {
     let env_filter = EnvFilter::try_new(level)
         .with_context(|| format!("invalid log level/filter expression: {level}"))?;
 
-    tracing_subscriber::fmt()
-        .with_env_filter(env_filter)
-        .with_target(false)
-        .compact()
+    tracing_subscriber::registry()
+        .with(env_filter)
+        .with(filter_fn(|metadata| !shows_a_frame(metadata)))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .compact(),
+        )
         .init();
     Ok(())
+}
+
+/// Whether a record may show what a WebSocket connection carried: its
+/// library logs each frame at trace level, whole, and the request that
+/// subscribes to an account's stream carries the API key and a signature.
+/// No level or filter an operator asks for lets those through.
+fn shows_a_frame(metadata: &Metadata<'_>) -> bool {
+    *metadata.level() == Level::TRACE && metadata.target().starts_with("tungstenite")
 }
 
 /// Both stdin and stdout are terminals: an operator at a shell, as opposed

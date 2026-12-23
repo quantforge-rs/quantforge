@@ -1606,7 +1606,8 @@ tested the guard.
 **No pull request's job places an order.** The package's suite holds a live session of a
 Python strategy on the Binance Spot testnet, and the `trade close` of a
 position one left (`test_cli_trade.py`); the crate's e2e tier holds a
-limit order placed, replaced and cancelled there (`tests/e2e/testnet.rs`).
+limit order placed, replaced and cancelled there, and a live run's market
+order whose fills its account's stream brings (`tests/e2e/testnet.rs`).
 They trade only where
 `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside an account's keys in
 `QF_API_KEY` and `QF_API_SECRET`; no job sets it or holds such keys, so

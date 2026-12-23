@@ -1,7 +1,7 @@
 {
   "format": 1,
   "written_by": "spikes/binance-signing/signing_cases.py",
-  "note": "Binance Spot's signing sequence since 2026-01-15: each name and value percent-encoded as an RFC 3986 component, joined in order with recvWindow and timestamp last, and signed as that string. Regenerate with the script, never from the Rust code.",
+  "note": "Binance Spot's signing sequence since 2026-01-15: each name and value percent-encoded as an RFC 3986 component, joined in order with recvWindow and timestamp last, and signed as that string; and, under calls, its WebSocket API's: the parameters sorted by name, their own text joined and signed. Regenerate with the script, never from the Rust code.",
   "cases": [
     {
       "name": "binance_documented_ascii",
@@ -234,6 +234,178 @@
       "timestamp_ms": 1765000000007,
       "payload": "s%C3%BDmbol=BTCUSDT&recvWindow=5000&timestamp=1765000000007",
       "signature": "335623d2c6dda936c647e2eda118fee2ccb4a48f1e74feeb1215b8fa23077284"
+    }
+  ],
+  "calls": [
+    {
+      "name": "binance_documented_call_ascii",
+      "what": "Binance's worked example, whose every value is ASCII",
+      "source": "Binance Spot API docs, Public WebSocket API for Binance, SIGNED request example (HMAC); read 2026-12-21",
+      "signer": "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "side",
+          "SELL"
+        ],
+        [
+          "type",
+          "LIMIT"
+        ],
+        [
+          "timeInForce",
+          "GTC"
+        ],
+        [
+          "quantity",
+          "0.01000000"
+        ],
+        [
+          "price",
+          "52000.00"
+        ],
+        [
+          "recvWindow",
+          "100"
+        ],
+        [
+          "timestamp",
+          "1645423376532"
+        ],
+        [
+          "apiKey",
+          "vmPUZE6mv9SD5VNHk4HlWFsOr6aKE2zvsw0MuIgwCIPy6utIco14y7Ju91duEh8A"
+        ]
+      ],
+      "payload": "apiKey=vmPUZE6mv9SD5VNHk4HlWFsOr6aKE2zvsw0MuIgwCIPy6utIco14y7Ju91duEh8A&price=52000.00&quantity=0.01000000&recvWindow=100&side=SELL&symbol=BTCUSDT&timeInForce=GTC&timestamp=1645423376532&type=LIMIT",
+      "signature": "aa1b5712c094bc4e57c05a1a5c1fd8d88dcd628338ea863fec7b88e59fe2db24"
+    },
+    {
+      "name": "binance_documented_call_unicode",
+      "what": "Binance's worked example for a symbol of fullwidth digits, U+FF11 to U+FF16: its UTF-8 bytes as they are, not percent-encoded",
+      "source": "Binance Spot API docs, Public WebSocket API for Binance, SIGNED request example (HMAC); read 2026-12-21",
+      "signer": "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j",
+      "params": [
+        [
+          "symbol",
+          "１２３４５６"
+        ],
+        [
+          "side",
+          "BUY"
+        ],
+        [
+          "type",
+          "LIMIT"
+        ],
+        [
+          "timeInForce",
+          "GTC"
+        ],
+        [
+          "quantity",
+          "1.00000000"
+        ],
+        [
+          "price",
+          "0.10000000"
+        ],
+        [
+          "recvWindow",
+          "5000"
+        ],
+        [
+          "timestamp",
+          "1645423376532"
+        ],
+        [
+          "apiKey",
+          "vmPUZE6mv9SD5VNHk4HlWFsOr6aKE2zvsw0MuIgwCIPy6utIco14y7Ju91duEh8A"
+        ]
+      ],
+      "payload": "apiKey=vmPUZE6mv9SD5VNHk4HlWFsOr6aKE2zvsw0MuIgwCIPy6utIco14y7Ju91duEh8A&price=0.10000000&quantity=1.00000000&recvWindow=5000&side=BUY&symbol=１２３４５６&timeInForce=GTC&timestamp=1645423376532&type=LIMIT",
+      "signature": "b33892ae8e687c939f4468c6268ddd4c40ac1af18ad19a064864c47bae0752cd"
+    },
+    {
+      "name": "user_data_subscription",
+      "what": "the parameters of userDataStream.subscribe.signature, given out of order",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "timestamp",
+          "1765000000008"
+        ],
+        [
+          "recvWindow",
+          "5000"
+        ],
+        [
+          "apiKey",
+          "quantforge-signing-caller"
+        ]
+      ],
+      "payload": "apiKey=quantforge-signing-caller&recvWindow=5000&timestamp=1765000000008",
+      "signature": "76d61d45fc1d869d3dc9f4af985cfb12fac8b91e9aff6a8fe5caadbbbd550397"
+    },
+    {
+      "name": "call_raw_text",
+      "what": "reserved characters, a space and a literal % are signed as they are",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "apiKey",
+          "quantforge-signing-caller"
+        ],
+        [
+          "newClientOrderId",
+          ":/?#[]@!$&'()*+,;= %41"
+        ],
+        [
+          "timestamp",
+          "1765000000009"
+        ]
+      ],
+      "payload": "apiKey=quantforge-signing-caller&newClientOrderId=:/?#[]@!$&'()*+,;= %41&timestamp=1765000000009",
+      "signature": "a2d24b7d46977be91032d843416a731efe750c154318fd628afd8bb548cae700"
+    },
+    {
+      "name": "call_sorted_names",
+      "what": "names that share a beginning are sorted letter by letter, a capital first",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "timestamp",
+          "1765000000010"
+        ],
+        [
+          "timeInForce",
+          "GTC"
+        ],
+        [
+          "side",
+          "SELL"
+        ],
+        [
+          "sideEffect",
+          "NONE"
+        ],
+        [
+          "sideB",
+          "x"
+        ],
+        [
+          "apiKey",
+          "quantforge-signing-caller"
+        ]
+      ],
+      "payload": "apiKey=quantforge-signing-caller&side=SELL&sideB=x&sideEffect=NONE&timeInForce=GTC&timestamp=1765000000010",
+      "signature": "012b753c5fe1becfc9988acedf50a52d1df7acc6e9a06bf7103ab9a26ddc0f56"
     }
   ]
 }

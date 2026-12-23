@@ -366,6 +366,83 @@ pages alone and opens no stream.
 - **An exchange that pushes no candles** refuses `--transport ws` before
   the sync's first request, and names `--transport rest`.
 
+## Following a live run's account
+
+`trade run --mode live` follows its account by the stream on which its
+exchange pushes the account's orders, fills and balances, where the
+exchange has one, as Binance does. No flag turns it on or off, and it needs
+nothing beside the run's credentials: the API key and secret a run signs
+its requests by are what it subscribes by. A dry run follows no account.
+
+- **What the stream brings is recorded as it comes.** An order of the run
+  is settled by the stream's report that it filled, or by the answer to its
+  request, whichever comes first; where the reports that came lack one of
+  its fills, the answer, which carries them all, is waited for 2 seconds
+  more. Each report moves its order in the order
+  journal, an operator's order on the market among them, and each fill, and
+  each change of what the account holds of the market's two assets, is a
+  row of the run's
+  [account log](storage-schema.md#the-account-log). `monitor status` says
+  what feeds the run it reports, and what the run knows of its balances.
+- **An exit asks the exchange what the account has free, every time.** The
+  balances the stream reports are for the account log and `monitor status`
+  alone, and size no order: a report may lag a lock, a withdrawal or a sale
+  made since, so each exit costs one request, with the stream up as without
+  it.
+- **Polls stand in for it.** While no stream is up, the run asks the
+  exchange at every `--poll-secs` for the orders whose end the journal does
+  not hold. It reads the account's latest trades once one of them has
+  executed, at the first of these polls, and at the one after a poll that
+  failed. Where they list less than an order executed, as a trade may be
+  listed late, it reads them once more 2 seconds later. The run goes on
+  trading meanwhile, and warns that its stream is down, and why. A
+  connection that has not brought the fills of an order 10 seconds after
+  it executed, as none brings a fill made before it was up, is given up as
+  lost, so that the trades are read for them. What it has ready by then is
+  taken first, since the fills may be among it, and at 20 seconds it is
+  given up whatever it has ready.
+- **The next connection makes up for the gap.** It is opened at once where
+  the last one ended in the ordinary way, as each does before the
+  exchange's limit of 24 hours, and otherwise after the waits of a
+  [market's stream](#following-a-market-by-its-stream). A refusal that the
+  next try would meet again, as of an API key the exchange does not take,
+  is tried again once every 30 to 60 seconds. Before the run goes by the
+  new connection, it reads back the orders that moved meanwhile, the fills
+  made and the balances, and records each once. It reads the fills from the
+  account's latest 1,000 trades on the market: where those do not reach back
+  to what the run has logged, it warns, and `monitor status` says since when
+  fills may be missing, `fill_gap:`. It says so as well once two reads in a
+  row have listed less than an order executed. Only a connection's row in
+  the log says either, so what a poll found is reported once the next
+  connection is up, and a run that ends before that has only warned. That
+  report goes by the newest 10,000 rows of what fed the run: with more of
+  them it says `or earlier` after the time, or `unknown` where none of
+  those says so.
+- **The run waits for it twice.** A run asks for its first bars once its
+  stream is up, or has failed to come up, or after 15 seconds; and it ends
+  once the fills of its last order are recorded, or given up after a second
+  read of the account's trades, or after 5 seconds. Ctrl-C
+  ends either wait, where it comes during that wait.
+- **The stream's host** is the one that serves the WebSocket API of the
+  host `--base-url` names, and the connection goes to it directly, through
+  no proxy ([below](#environment-variables-quantforge-does-not-own)). A run
+  on a machine that does not let it through trades on polls:
+
+  | `--base-url` host | WebSocket API |
+  | --- | --- |
+  | `api.binance.com`, or any other host under `binance.com` | `wss://ws-api.binance.com/ws-api/v3` |
+  | `testnet.binance.vision`, the Spot testnet | `wss://ws-api.testnet.binance.vision/ws-api/v3` |
+  | `demo-api.binance.com`, the demo exchange | `wss://demo-ws-api.binance.com/ws-api/v3` |
+  | any host under `binance.us` | `wss://ws-api.binance.us/ws-api/v3` |
+  | any other host, such as a stand-in of your own | the same host and port, `http` read as `ws` and `https` as `wss`, with `ws-api/v3` added to its path |
+
+- **No log shows a credential.** What subscribes the run carries its API
+  key and a signature, so what goes over a WebSocket connection is printed
+  at no `--log-level`, `trace` included. That is the binary's doing: a
+  program of your own that follows an account through the library has to
+  keep the `trace` records of `tungstenite`, which hold each frame whole,
+  out of its logs.
+
 ## Stopping a command
 
 `trade run`, `data sync`, `monitor watch` and `trade close` listen for
@@ -376,9 +453,10 @@ next check, where nothing it began is under way:
 
 - **`trade run`** checks before the next bar it would hand its strategy,
   the warm-up's among them, before a poll's next request, between two
-  pages of the bars it fetches, and in its sleep, which ends at once. The
-  bar in hand is finished first, with its order and its record. The
-  strategy is then asked to finish, the run is recorded as `stopped`, and
+  pages of the bars it fetches, and in its sleep, which ends at once, as a
+  live run's wait for its [account's stream](#following-a-live-runs-account)
+  does. The bar in hand is finished first, with its order and its record.
+  The strategy is then asked to finish, the run is recorded as `stopped`, and
   the summary is printed, with exit status 0. Where the store does not
   take the record of a stop, this one or one after `--max-loops`, its
   refusal is the run's failure: the command exits with status 1 and the
@@ -701,7 +779,7 @@ with no QuantForge-specific meaning, so they have no flags:
 | --- | --- | --- |
 | `NO_COLOR` | tracing-subscriber, clap | set and non-empty, removes ANSI colors; log lines carry them even when stdout is not a terminal |
 | `CLICOLOR`, `CLICOLOR_FORCE`, `TERM`, `CI` | clap | color choice for help and usage errors |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests and `--remote` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI; the candle stream of `data sync --transport ws` connects directly, through none of them |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests and `--remote` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI; the candle stream of `data sync --transport ws` and the account stream of a live `trade run` connect directly, through none of them |
 | `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` | Rust standard library, anyhow | add backtraces to panics and error reports |
 | `TOKIO_WORKER_THREADS` | tokio | async runtime worker threads; a value that is not a positive integer makes QuantForge panic at startup |
 | `SQLITE_TMPDIR`, `TMPDIR` | SQLite | directory for SQLite's temporary files |

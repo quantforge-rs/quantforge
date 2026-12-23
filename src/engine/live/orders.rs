@@ -13,6 +13,8 @@
 
 use std::fmt;
 
+use tracing::warn;
+
 use super::LiveTradeConfig;
 use super::record::{Unrecorded, Waiting, patiently};
 use crate::engine::{EngineError, Interrupts};
@@ -88,6 +90,36 @@ impl<'a> OrderJournal<'a> {
                 ))
             })?;
         self.record(row).await
+    }
+
+    /// Records what `order`, a report of an order still on its way, says
+    /// that the journal does not hold, trying once: the run waits for the
+    /// order to settle, not for this row, which the order's last one makes
+    /// up for. A row that is not taken is warned of.
+    pub(super) fn note(
+        &self,
+        lifecycle: &mut OrderLifecycle,
+        order: &ExchangeOrder,
+        source: TransitionSource,
+    ) {
+        let mut moved = lifecycle.clone();
+        let noted = match moved.apply(&OrderReport::of(order), source, now_utc_ms()) {
+            Ok(None) => Ok(()),
+            Ok(Some(row)) => self
+                .store
+                .append_order_transition(&row)
+                .map(drop)
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error.to_string()),
+        };
+        match noted {
+            Ok(()) => *lifecycle = moved,
+            Err(error) => warn!(
+                client_order_id = lifecycle.subject().client_order_id,
+                status = %order.status,
+                "the order journal did not take a report of an order on its way: {error}"
+            ),
+        }
     }
 
     /// The error the exchange's answer `error` to the order's request is:

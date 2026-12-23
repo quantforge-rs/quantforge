@@ -50,7 +50,11 @@ connector implementations. One type, or several, implements:
   each time in force it takes (`submit_limit_order`) and a cancel-replace
   in one request (`cancel_replace_order`); the defaults refuse both as an
   invalid request, so an exchange without them declares neither;
-- `AccountConnector`: balances and the account's trades.
+- `AccountConnector`: balances and the account's trades; and, where the
+  exchange pushes an account's orders and balances and declares
+  `streams.user_data`, a `UserDataStream` of them (`stream_user_data`),
+  which a live run follows in the place of its polls. The default refuses
+  it as an invalid request.
 
 The contract asks a few things most exchanges need help with:
 
@@ -75,7 +79,16 @@ The contract asks a few things most exchanges need help with:
   cancel and the new order each done, refused or never tried, as the
   exchange reported it, and a new order never placed where its cancel
   failed. An answer that carries both halves is that outcome even where
-  the exchange sends it as an error, as Binance does with a 400 or a 409.
+  the exchange sends it as an error, as Binance does with a 400 or a 409;
+- an account's stream that says how things stand, not how they changed:
+  each report of an order whole, with the trade that moved it beside it and
+  its fee, and each balance as it is after the change; where the exchange
+  sends a difference alone, the adapter names the asset
+  (`UserDataEvent::Moved`), and the run asks for its balances again. The
+  stream names its end where the exchange ends it in the ordinary way
+  (`StreamEnd`), fails otherwise, and never takes itself up again: the run
+  opens the next one, and reads back what it missed. No error of it, and no
+  event, shows the API key or a signature.
 
 Declare the capabilities as one full struct literal, and pin it in a test as
 `declared_capabilities_are_pinned` does in `src/exchange/binance/venue.rs`,

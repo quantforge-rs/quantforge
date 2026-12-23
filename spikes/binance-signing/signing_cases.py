@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""An independent model of Binance Spot's REST request signing, as it stands
-since 2026-01-15.
+"""An independent model of how Binance Spot's requests are signed: its REST
+requests, as they stand since 2026-01-15, and its WebSocket API's calls.
 
 It writes the shared cases the Rust signer is held to:
 
@@ -22,6 +22,13 @@ against their documented signatures before it writes anything. The rest
 hold the encoder to what the examples leave open: spaces, reserved
 characters, the unreserved ones, a literal `%`, text of every UTF-8 length,
 the testnet's own Unicode symbol, and the order the parameters are given in.
+
+A WebSocket API call is signed otherwise, as the "SIGNED request example
+(HMAC)" of the WebSocket API's page has it: every parameter but `signature`,
+sorted by name, written `name=value` with the value's own text and joined
+with `&`; the signature is the hex HMAC-SHA-256 of that string's UTF-8 bytes,
+which nothing percent-encodes. Its two worked examples are cases as well,
+checked the same way.
 
 Standard library only. Run it with `python3 -I`, from the repository root.
 """
@@ -64,6 +71,47 @@ SOURCE_DOCS = (
     "Binance Spot API docs, General REST API Information, SIGNED Endpoint Examples "
     "for POST /api/v3/order, HMAC; read 2026-12-14"
 )
+
+# The account's public half in the WebSocket API's worked examples, published
+# beside the signing key above; not a key of any account.
+DOCUMENTED_CALLER = "vmPUZE6mv9SD5VNHk4HlWFsOr6aKE2zvsw0MuIgwCIPy6utIco14y7Ju91duEh8A"
+MODEL_CALLER = "quantforge-signing-caller"
+
+# The parameters of the WebSocket API's worked examples, in the order its
+# requests carry them.
+DOCUMENTED_CALLS = {
+    "binance_documented_call_ascii": [
+        ("symbol", "BTCUSDT"),
+        ("side", "SELL"),
+        ("type", "LIMIT"),
+        ("timeInForce", "GTC"),
+        ("quantity", "0.01000000"),
+        ("price", "52000.00"),
+        ("recvWindow", "100"),
+        ("timestamp", "1645423376532"),
+        ("apiKey", DOCUMENTED_CALLER),
+    ],
+    "binance_documented_call_unicode": [
+        ("symbol", "１２３４５６"),
+        ("side", "BUY"),
+        ("type", "LIMIT"),
+        ("timeInForce", "GTC"),
+        ("quantity", "1.00000000"),
+        ("price", "0.10000000"),
+        ("recvWindow", "5000"),
+        ("timestamp", "1645423376532"),
+        ("apiKey", DOCUMENTED_CALLER),
+    ],
+}
+DOCUMENTED_CALL_SIGNATURES = {
+    "binance_documented_call_ascii": "aa1b5712c094bc4e57c05a1a5c1fd8d88dcd628338ea863fec7b88e59fe2db24",
+    "binance_documented_call_unicode": "b33892ae8e687c939f4468c6268ddd4c40ac1af18ad19a064864c47bae0752cd",
+}
+
+SOURCE_CALL_DOCS = (
+    "Binance Spot API docs, Public WebSocket API for Binance, SIGNED request example "
+    "(HMAC); read 2026-12-21"
+)
 SOURCE_MODEL = "this model, from the signing sequence above"
 
 
@@ -81,6 +129,22 @@ def payload(params, recv_window_ms, timestamp_ms):
 
 def signature(signer, signed):
     return hmac.new(signer.encode("utf-8"), signed.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def call_case(name, what, source, signer, params):
+    """A WebSocket API call with `params`, all of its parameters but the
+    signature, as the request carries them."""
+    signed = "&".join(key + "=" + value for key, value in sorted(params))
+    digest = hmac.new(signer.encode("utf-8"), signed.encode("utf-8"), hashlib.sha256)
+    return {
+        "name": name,
+        "what": what,
+        "source": source,
+        "signer": signer,
+        "params": [[key, value] for key, value in params],
+        "payload": signed,
+        "signature": digest.hexdigest(),
+    }
 
 
 def case(name, what, source, signer, params, recv_window_ms, timestamp_ms):
@@ -207,6 +271,73 @@ def cases():
     return documented + modelled
 
 
+def calls():
+    documented = [
+        call_case(
+            "binance_documented_call_ascii",
+            "Binance's worked example, whose every value is ASCII",
+            SOURCE_CALL_DOCS,
+            DOCUMENTED_SIGNER,
+            DOCUMENTED_CALLS["binance_documented_call_ascii"],
+        ),
+        call_case(
+            "binance_documented_call_unicode",
+            "Binance's worked example for a symbol of fullwidth digits, U+FF11 to U+FF16: "
+            "its UTF-8 bytes as they are, not percent-encoded",
+            SOURCE_CALL_DOCS,
+            DOCUMENTED_SIGNER,
+            DOCUMENTED_CALLS["binance_documented_call_unicode"],
+        ),
+    ]
+    for found in documented:
+        expected = DOCUMENTED_CALL_SIGNATURES[found["name"]]
+        if found["signature"] != expected:
+            sys.exit(
+                f"{found['name']}: the model signs {found['signature']}, but Binance documents "
+                f"{expected}; the model is wrong, so no case was written"
+            )
+
+    modelled = [
+        call_case(
+            "user_data_subscription",
+            "the parameters of userDataStream.subscribe.signature, given out of order",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [
+                ("timestamp", "1765000000008"),
+                ("recvWindow", "5000"),
+                ("apiKey", MODEL_CALLER),
+            ],
+        ),
+        call_case(
+            "call_raw_text",
+            "reserved characters, a space and a literal % are signed as they are",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [
+                ("apiKey", MODEL_CALLER),
+                ("newClientOrderId", ":/?#[]@!$&'()*+,;= %41"),
+                ("timestamp", "1765000000009"),
+            ],
+        ),
+        call_case(
+            "call_sorted_names",
+            "names that share a beginning are sorted letter by letter, a capital first",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [
+                ("timestamp", "1765000000010"),
+                ("timeInForce", "GTC"),
+                ("side", "SELL"),
+                ("sideEffect", "NONE"),
+                ("sideB", "x"),
+                ("apiKey", MODEL_CALLER),
+            ],
+        ),
+    ]
+    return documented + modelled
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", metavar="PATH", help="write the cases to PATH")
@@ -217,10 +348,12 @@ def main():
         "note": (
             "Binance Spot's signing sequence since 2026-01-15: each name and value "
             "percent-encoded as an RFC 3986 component, joined in order with recvWindow and "
-            "timestamp last, and signed as that string. Regenerate with the script, never "
-            "from the Rust code."
+            "timestamp last, and signed as that string; and, under calls, its WebSocket "
+            "API's: the parameters sorted by name, their own text joined and signed. "
+            "Regenerate with the script, never from the Rust code."
         ),
         "cases": cases(),
+        "calls": calls(),
     }
     text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
     if arguments.write:

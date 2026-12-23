@@ -8,6 +8,11 @@
 //!   (public)
 //! - `GET  /api/v3/account`, `GET /api/v3/openOrders`, `GET /api/v3/myTrades`
 //! - `POST /api/v3/order`, `DELETE /api/v3/order`, `GET /api/v3/order`
+//! - `GET  /ws-api/v3`, where a scenario gives the mock a WebSocket API
+//!   ([`Scenario::ws_api`]): the upgrade, the request that subscribes the
+//!   connection to the account, and the events pushed on it. Without one
+//!   the upgrade is an unscripted request like any other, and a live run
+//!   goes by its polls.
 //!
 //! Signed endpoints accept any `signature`/`timestamp`/`recvWindow`, so
 //! tests run with fake credentials and zero network.
@@ -51,18 +56,29 @@
 //! // point the CLI at mock.base_url() via --base-url
 //! ```
 
+use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, Mac};
 use http_body_util::Full;
-use hyper::body::Bytes;
+use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
+use hyper::upgrade::Upgraded;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use quantforge::now_utc_ms;
 use serde_json::{Value, json};
 use sha2::Sha256;
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::Role;
+
+/// The path Binance serves its WebSocket API on.
+const WS_API: &str = "/ws-api/v3";
 
 /// One canned HTTP response, served once in FIFO order.
 #[derive(Clone, Debug)]
@@ -144,11 +160,43 @@ impl RecordedRequest {
     }
 }
 
+/// What befalls the connection subscribed last as an order's request is
+/// served.
+pub enum Push {
+    /// An event is pushed on it.
+    Event(Value),
+    /// It is dropped without a close: the network is gone.
+    Cut,
+}
+
+/// What an order's request does to the stream, by the request and the
+/// answer it gets.
+type OnOrder = Box<dyn FnMut(&RecordedRequest, &Value) -> Vec<Push> + Send>;
+
+/// The mock's WebSocket API.
+struct WsApi {
+    /// The refusals the next connections' subscriptions get, as status, code
+    /// and message; once none is left, each is subscribed.
+    refusals: VecDeque<(u16, i64, String)>,
+    on_order: OnOrder,
+    /// The connection subscribed last, until it is cut.
+    subscribed: Option<mpsc::UnboundedSender<Value>>,
+    /// The requests its connections carried.
+    requests: Vec<Value>,
+}
+
+impl std::fmt::Debug for WsApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WsApi").finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug, Default)]
 struct ScenarioState {
     queues: HashMap<(String, String), VecDeque<CannedResponse>>,
     requests: Vec<RecordedRequest>,
     hooks: Hooks,
+    ws_api: Option<WsApi>,
 }
 
 /// What runs as a request of a route is served, before its answer goes,
@@ -191,6 +239,31 @@ impl Scenario {
             .hooks
             .0
             .insert((method.to_string(), path.to_string()), Box::new(hook));
+    }
+
+    /// Gives the mock a WebSocket API, whose connections are each subscribed
+    /// to the account as they ask, and on which `on_order` says what is
+    /// pushed as an order's request is served, before its answer goes.
+    pub fn ws_api(
+        &mut self,
+        on_order: impl FnMut(&RecordedRequest, &Value) -> Vec<Push> + Send + 'static,
+    ) {
+        self.state.ws_api = Some(WsApi {
+            refusals: VecDeque::new(),
+            on_order: Box::new(on_order),
+            subscribed: None,
+            requests: Vec::new(),
+        });
+    }
+
+    /// Gives the mock a WebSocket API that refuses the next `times` requests
+    /// to subscribe with `status`, `code` and `msg`, as Binance refuses one.
+    pub fn ws_api_refusing(&mut self, times: usize, status: u16, code: i64, msg: &str) {
+        self.ws_api(|_, _| Vec::new());
+        let api = self.state.ws_api.as_mut().expect("the api given now");
+        api.refusals = (0..times)
+            .map(|_| (status, code, msg.to_string()))
+            .collect();
     }
 
     /// Queue an `exchangeInfo` payload.
@@ -252,10 +325,7 @@ impl Scenario {
     }
 }
 
-fn respond(
-    state: &Mutex<ScenarioState>,
-    request: &Request<hyper::body::Incoming>,
-) -> (u16, String) {
+fn respond(state: &Mutex<ScenarioState>, request: &Request<Incoming>) -> (u16, String) {
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or_default().to_string();
@@ -266,12 +336,13 @@ fn respond(
         .map(|value| value.to_string());
 
     let mut state = state.lock().expect("lock");
-    state.requests.push(RecordedRequest {
+    let recorded = RecordedRequest {
         method: method.clone(),
         path: path.clone(),
         query,
         api_key,
-    });
+    };
+    state.requests.push(recorded.clone());
     if let Some(hook) = state.hooks.0.get_mut(&(method.clone(), path.clone())) {
         hook();
     }
@@ -281,6 +352,21 @@ fn respond(
         .get_mut(&(method.clone(), path.clone()))
         .and_then(|queue| queue.pop_front())
     {
+        if method == "POST"
+            && path == "/api/v3/order"
+            && let Some(api) = &mut state.ws_api
+        {
+            let answer = serde_json::from_str(&canned.body).unwrap_or_default();
+            for push in (api.on_order)(&recorded, &answer) {
+                match (push, &api.subscribed) {
+                    (Push::Event(event), Some(connection)) => {
+                        let _ = connection.send(event);
+                    }
+                    (Push::Event(_), None) => {}
+                    (Push::Cut, _) => api.subscribed = None,
+                }
+            }
+        }
         return (canned.status, canned.body);
     }
 
@@ -307,6 +393,84 @@ fn respond(
             .to_string(),
         )
     }
+}
+
+/// Accepts the upgrade `request` asks for, where the scenario has a
+/// WebSocket API, and serves the connection beside the others.
+fn upgraded(
+    state: &Arc<Mutex<ScenarioState>>,
+    request: &mut Request<Incoming>,
+) -> Option<Response<Full<Bytes>>> {
+    if request.uri().path() != WS_API || state.lock().expect("lock").ws_api.is_none() {
+        return None;
+    }
+    let key = request.headers().get("Sec-WebSocket-Key").expect("a key");
+    let accepted = derive_accept_key(key.as_bytes());
+    let upgrade = hyper::upgrade::on(request);
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        if let Ok(upgraded) = upgrade.await {
+            let io = TokioIo::new(upgraded);
+            serve_account(
+                WebSocketStream::from_raw_socket(io, Role::Server, None).await,
+                &state,
+            )
+            .await;
+        }
+    });
+    let response = Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Accept", accepted);
+    Some(response.body(Full::default()).expect("response"))
+}
+
+/// Answers the request that subscribes `socket` to the account, and pushes
+/// on it what is sent it until either end goes.
+async fn serve_account(
+    mut socket: WebSocketStream<TokioIo<Upgraded>>,
+    state: &Mutex<ScenarioState>,
+) {
+    let Some(Ok(Message::Text(asked))) = socket.next().await else {
+        return;
+    };
+    let asked: Value = serde_json::from_str(&asked).expect("a request");
+    let (pushes, mut pushed) = mpsc::unbounded_channel();
+    // Held where nothing is pushed, so that the connection stays as it is.
+    let mut unused = None;
+    let mut answer = json!({ "id": asked["id"], "status": 200, "rateLimits": [] });
+    {
+        let mut state = state.lock().expect("lock");
+        let api = state.ws_api.as_mut().expect("a WebSocket API");
+        api.requests.push(asked);
+        if let Some((status, code, msg)) = api.refusals.pop_front() {
+            answer["status"] = json!(status);
+            answer["error"] = json!({ "code": code, "msg": msg });
+            unused = Some(pushes);
+        } else {
+            answer["result"] = json!({ "subscriptionId": 0 });
+            api.subscribed = Some(pushes);
+        }
+    }
+    let _ = socket.send(Message::text(answer.to_string())).await;
+    loop {
+        tokio::select! {
+            event = pushed.recv() => {
+                let Some(event) = event else { break };
+                let frame = json!({ "subscriptionId": 0, "event": event });
+                if socket.send(Message::text(frame.to_string())).await.is_err() {
+                    break;
+                }
+            }
+            read = socket.next() => {
+                if !matches!(read, Some(Ok(_))) {
+                    break;
+                }
+            }
+        }
+    }
+    drop(unused);
 }
 
 /// The running mock server. Shuts down when dropped.
@@ -348,23 +512,24 @@ impl MockBinance {
                             let Ok((stream, _)) = accepted else { break };
                             let connection_state = Arc::clone(&server_state);
                             tokio::spawn(async move {
-                                let service = service_fn(move |request| {
-                                    let (status, body) = respond(&connection_state, &request);
-                                    async move {
-                                        Ok::<_, Infallible>(
-                                            Response::builder()
-                                                .status(
-                                                    StatusCode::from_u16(status)
-                                                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-                                                )
-                                                .header("Content-Type", "application/json")
-                                                .body(Full::new(Bytes::from(body)))
-                                                .expect("response"),
-                                        )
-                                    }
+                                let service = service_fn(move |mut request| {
+                                    let response = upgraded(&connection_state, &mut request);
+                                    let response = response.unwrap_or_else(|| {
+                                        let (status, body) = respond(&connection_state, &request);
+                                        Response::builder()
+                                            .status(
+                                                StatusCode::from_u16(status)
+                                                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                                            )
+                                            .header("Content-Type", "application/json")
+                                            .body(Full::new(Bytes::from(body)))
+                                            .expect("response")
+                                    });
+                                    async move { Ok::<_, Infallible>(response) }
                                 });
                                 let _ = hyper::server::conn::http1::Builder::new()
                                     .serve_connection(TokioIo::new(stream), service)
+                                    .with_upgrades()
                                     .await;
                             });
                         }
@@ -390,6 +555,14 @@ impl MockBinance {
     /// Snapshot of every request served so far, in arrival order.
     pub fn requests(&self) -> Vec<RecordedRequest> {
         self.state.lock().expect("lock").requests.clone()
+    }
+
+    /// Snapshot of every request the WebSocket API's connections carried so
+    /// far, in arrival order.
+    pub fn ws_requests(&self) -> Vec<Value> {
+        let state = self.state.lock().expect("lock");
+        let api = state.ws_api.as_ref();
+        api.map(|api| api.requests.clone()).unwrap_or_default()
     }
 }
 
@@ -631,5 +804,89 @@ pub fn my_trade_row(trade_id: i64, order_id: i64, is_buyer: bool) -> Value {
         "isBuyer": is_buyer,
         "isMaker": false,
         "isBestMatch": true
+    })
+}
+
+/// What Binance pushes of the market order `request` sent, which `answer`
+/// says filled as it arrived: an `executionReport` of the order taken, and
+/// one of each of the answer's fills.
+pub fn execution_reports(request: &RecordedRequest, answer: &Value) -> Vec<Value> {
+    let amount = |value: &Value| -> rust_decimal::Decimal {
+        let text = value.as_str().expect("an amount's text");
+        text.parse().expect("an amount")
+    };
+    let fills = answer["fills"].as_array().expect("the answer's fills");
+    let report = |kind: &str, status: &str, fill: Option<&Value>, qty: String, quote: String| {
+        let field = |name: &str| fill.map_or(json!("0.00000000"), |fill| fill[name].clone());
+        let last_quote = fill.map_or(rust_decimal::Decimal::ZERO, |fill| {
+            amount(&fill["price"]) * amount(&fill["qty"])
+        });
+        json!({
+            "e": "executionReport",
+            "E": now_utc_ms(),
+            "s": answer["symbol"],
+            "c": request.param("newClientOrderId").expect("a client order id"),
+            "S": answer["side"],
+            "o": answer["type"],
+            "f": "GTC",
+            "q": answer["origQty"],
+            "p": "0.00000000",
+            "P": "0.00000000",
+            "F": "0.00000000",
+            "g": -1,
+            "C": "",
+            "x": kind,
+            "X": status,
+            "r": "NONE",
+            "i": answer["orderId"],
+            "l": field("qty"),
+            "z": qty,
+            "L": field("price"),
+            "n": field("commission"),
+            "N": fill.map_or(Value::Null, |fill| fill["commissionAsset"].clone()),
+            "T": now_utc_ms(),
+            "t": fill.map_or(json!(-1), |fill| fill["tradeId"].clone()),
+            "v": 3,
+            "I": 8_641_984,
+            "w": fill.is_none(),
+            "m": false,
+            "M": false,
+            "O": now_utc_ms(),
+            "Z": quote,
+            "Y": last_quote.to_string(),
+            "Q": request.param("quoteOrderQty").unwrap_or("0.00000000"),
+            "W": now_utc_ms(),
+            "V": "EXPIRE_MAKER"
+        })
+    };
+    let zero = || "0.00000000".to_string();
+    let mut reports = vec![report("NEW", "NEW", None, zero(), zero())];
+    let (mut qty, mut quote) = (amount(&json!("0")), amount(&json!("0")));
+    for (index, fill) in fills.iter().enumerate() {
+        qty += amount(&fill["qty"]);
+        quote += amount(&fill["price"]) * amount(&fill["qty"]);
+        let status = if index + 1 == fills.len() {
+            "FILLED"
+        } else {
+            "PARTIALLY_FILLED"
+        };
+        let (qty, quote) = (qty.to_string(), quote.to_string());
+        reports.push(report("TRADE", status, Some(fill), qty, quote));
+    }
+    reports
+}
+
+/// An `outboundAccountPosition` event: what the account holds free of each
+/// asset a change may have touched.
+pub fn account_position(free: &[(&str, &str)]) -> Value {
+    let balances: Vec<Value> = free
+        .iter()
+        .map(|(asset, free)| json!({ "a": asset, "f": free, "l": "0.00000000" }))
+        .collect();
+    json!({
+        "e": "outboundAccountPosition",
+        "E": now_utc_ms(),
+        "u": now_utc_ms(),
+        "B": balances
     })
 }

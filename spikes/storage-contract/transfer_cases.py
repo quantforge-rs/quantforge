@@ -4,7 +4,8 @@ of the Rust code under test.
 
 A store's tables as rows of plain values: candles of three product lines on
 two venues, a run journal with every identity source, an order journal
-with a fill, a cancel, a refusal and a dry run's simulation, segments with
+with a fill, a cancel, a refusal and a dry run's simulation, an account log
+with fills, balances and each change of what fed the run, segments with
 their index and dirty marks, a server's bundles and jobs with their results,
 logs and provenance, automation profiles with every revision of their policies, and an
 execution store's signals, operations, intents, orders, fills, cycles,
@@ -94,6 +95,12 @@ TABLES = [
          "from_status", "status", "executed_qty", "cumulative_quote_qty", "average_price",
          "rejection_kind", "rejection_code", "rejection_reason", "source", "venue_time_ms",
          "recorded_at_ms"],
+        "seq",
+        False,
+    ),
+    (
+        "account_events",
+        ["seq", "run_id", "event_key", "kind", "event_json", "venue_time_ms", "recorded_at_ms"],
         "seq",
         False,
     ),
@@ -531,6 +538,53 @@ ORDER_TRANSITIONS = [
                "0.8", "simulation", None, T + 6_000),
 ]
 
+
+# --- The account log --------------------------------------------------------
+
+
+def account_event(seq, run_id, key, event, venue_time, recorded):
+    """One row of the account log, its event as the compact JSON a store
+    writes, copied as text whatever it holds."""
+    return {"seq": seq, "run_id": run_id, "event_key": f"{next(iter(event)).lower()}|{key}",
+            "kind": next(iter(event)).lower(),
+            "event_json": json.dumps(event, separators=(",", ":"), ensure_ascii=False),
+            "venue_time_ms": venue_time, "recorded_at_ms": recorded}
+
+
+def account_fill(source, trade_id, qty, quote_qty, commission_asset):
+    return {"Fill": {"source": source, "trade": {
+        "symbol": "BTCUSDT", "trade_id": trade_id, "order_id": LIMIT_ID, "side": "Buy",
+        "price": "30000.43", "qty": qty, "quote_qty": quote_qty, "commission": "0.00000400",
+        "commission_asset": commission_asset, "time_ms": T + 200_500}}}
+
+
+# In the order the store numbered them, with a gap a copy keeps. The same
+# trade in two runs' logs is a row in each.
+ACCOUNT_EVENTS = [
+    account_event(1, "run-a", "6f0c5a3e8b1d4c27a9e2f05b7d3c1e48",
+                  {"Feed": {"Live": {"connection": 1, "subscription": "0", "orders": 0,
+                                     "fills": 0, "complete": True}}}, None, T + 199_000),
+    account_event(2, "run-a", "c41d7e90ab5f4d6c8e3b2a1f0d9c8b7a",
+                  {"Balances": {"source": "Query", "balances": [
+                      {"asset": "BTC", "free": "0.00000000", "locked": "0.00000000"},
+                      {"asset": "USDT", "free": "900.10000000", "locked": "0.00000000"}]}},
+                  None, T + 199_010),
+    account_event(3, "run-a", f"BTCUSDT|{LIMIT_ID}|28457",
+                  account_fill("Stream", "28457", "0.00400000", "120.00172000", "BTC"),
+                  T + 200_500, T + 200_510),
+    account_event(5, "run-a", "0b9a8c7d6e5f4a3b2c1d0e9f8a7b6c5d",
+                  {"Feed": {"Polling": {"reason": "the exchange closed the connection",
+                                        "kind": None, "code": None}}}, None, T + 200_700),
+    account_event(6, "run-a", f"BTCUSDT|{LIMIT_ID}|28458",
+                  account_fill("Query", "28458", "0.0030", "90.00345000", "BTCÜ"),
+                  T + 200_800, T + 201_020),
+    account_event(7, "run-ü", f"BTCUSDT|{LIMIT_ID}|28457",
+                  account_fill("Query", "28457", "0.00400000", "120.00172000", None),
+                  T + 200_500, T + 201_030),
+    account_event(8, "run-a", "d2e3f4a5b6c7489d8e9f0a1b2c3d4e5f", {"Feed": "Ended"}, None,
+                  T + 202_020),
+]
+
 # Two bundles: their bytes are copied as they are, NUL bytes and all, and
 # their names compare byte by byte.
 BUNDLE_BYTES = [bytes(range(256)) * 3 + b"\x00end", b"quantforge.toml\x00" + bytes(511) + b"x"]
@@ -758,6 +812,7 @@ ROWS = {
     "order_events": ORDER_EVENTS,
     "closed_trades": CLOSED_TRADES,
     "order_transitions": ORDER_TRANSITIONS,
+    "account_events": ACCOUNT_EVENTS,
     "segments": SEGMENTS,
     "segment_index": SEGMENT_INDEX,
     "segment_dirty": SEGMENT_DIRTY,

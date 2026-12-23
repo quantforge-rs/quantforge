@@ -193,6 +193,7 @@ src/
 │   ├── segment.rs              SegmentHash, SegmentRef, SegmentPlan: what the segment store hands out
 │   ├── store.rs                StoreId, StoreActivation, StoreIdentity, RunIdentity, the migration log
 │   ├── timestamp.rs            TimestampMs, now_utc_ms, RFC 3339 conversions
+│   ├── user_data.rs            UserDataEvent: what an exchange pushes of an account; AccountRecord: a row of a live run's account log, each fill once
 │   ├── execution/              the execution store's records, and the unit that writes them whole
 │   │   ├── mod.rs              what the module holds, the helpers of every stored form, and the re-exports
 │   │   ├── scope.rs            ExecutionScope: the venue, family, environment, account and profile a record is of
@@ -278,7 +279,7 @@ src/
 ├── ports/                      the seams: connector and storage traits, capabilities, error kinds
 │   ├── mod.rs                  Spot connector traits, their capabilities and errors; re-exports the storage ports
 │   ├── klines.rs               KlinePages: a window of candles walked page by page, each candle once
-│   ├── stream.rs               KlineStream: a market's candles pushed as they close, over a connection that ends
+│   ├── stream.rs               KlineStream and UserDataStream: a market's candles as they close, and an account's orders and balances as they move, over a connection that ends
 │   ├── clock.rs                Clock, the injected time source, and SystemClock
 │   ├── trading.rs              CancelReplaceOutcome and ReplaceLeg: each half as answered; Lookup and submit_once: an order sent once, then looked up
 │   ├── storage.rs              CandleStore, SegmentStore, RunJournalStore, StoreControl, StorageError
@@ -305,7 +306,7 @@ src/
 │   │   ├── errors.rs           the error kinds a live exchange can be made to answer with
 │   │   ├── faults.rs           the scripted faults: clock skew, rate limits, pauses and bans, outages, garbled answers
 │   │   └── matrix.rs           the feature matrix: capabilities beside the results
-│   └── binance/                Binance Spot adapter: its REST API and its candle stream
+│   └── binance/                Binance Spot adapter: its REST API, its candle stream and its user data stream
 │       ├── mod.rs              module root and Binance's registry entry
 │       ├── client.rs           BinanceSpotClient: the Spot product the transport serves, production-host check
 │       ├── convert.rs          wire DTOs to domain types
@@ -313,7 +314,8 @@ src/
 │       ├── orders.rs           the trading connector: market and limit orders, cancel-replace half by half, cancels, queries
 │       ├── orders/             its unit tests, beside it for the line budget
 │       │   └── tests.rs        each order's parameters, both halves of a cancel-replace, and a lost answer looked up, never sent again
-│       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed
+│       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed; a WebSocket API call's parameters, sorted and signed as they are
+│       ├── socket.rs           Socket: one WebSocket connection, opened within a limit, read a frame at a time, closed before its day is over, lost where nothing comes
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
 │       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read; no redirect followed
 │       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one; what is left of a wait
@@ -325,11 +327,19 @@ src/
 │       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock; the read of Binance's clock
 │       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again
 │       │   ├── retry.rs        what is sent again: proven unprocessed, but no order after a 429, or a read; at most three sends
+│       │   ├── ws_api.rs       the WebSocket API's calls: where it is served, a call signed and answered by its ID, its weight and its errors those of a REST request
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
-│       │       └── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
-│       ├── types.rs            wire DTOs, the shapes the REST API returns
+│       │       ├── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
+│       │       └── ws_api.rs   each WebSocket API host, an answer matched to its call, a refusal's pause, and no credential in an error
+│       ├── types.rs            wire DTOs, the shapes the REST API returns and the user data stream pushes
+│       ├── user_data.rs        BinanceUserDataStream: an account's orders and balances, pushed on a connection subscribed with one signed call
+│       ├── user_data/          its unit tests, beside it for the line budget
+│       │   ├── tests.rs        the subscription signed, a key refused or revoked, a subscription ended, a connection's day, a shutdown, silence, and no retired call
+│       │   └── tests/          the rest of them, and what they run against
+│       │       ├── events.rs   each event of the account read exactly, and what is not this stream's passed over
+│       │       └── stand_in.rs a server of Binance's WebSocket API, whose connections follow a script
 │       ├── venue.rs            the market-data and account connectors, and the declared capabilities
 │       ├── ws.rs               BinanceKlineStream: one market's closed candles over a combined-stream connection, from the stream host of its REST host
 │       └── ws/                 its unit tests, beside it for the line budget
@@ -349,6 +359,7 @@ src/
 │   ├── common.rs               what both backends share: exact decimal reads, a candle's window
 │   ├── runs.rs                 what both backends' journals share: identity columns, state, adoption
 │   ├── transitions.rs          what both backends' order journals share: a row's columns, and an order's identity as columns
+│   ├── account_events.rs       what both backends' account logs share: a row's columns, and its event read back exactly or refused
 │   ├── jobs.rs                 what both backends' job stores share: a job's columns, outcomes, refusals
 │   ├── policies.rs             what both backends' policy stores share: a profile's columns, a stored policy, refusals
 │   ├── execution/              what both backends' execution stores share: every unit decided in one place
@@ -390,7 +401,8 @@ src/
 │   │   │   ├── engine.rs       the statements: a query, a guarded write, a pool's revision, an operation's number
 │   │   │   └── leases.rs       a position's lease row, the store's standing, and the lock an activation takes
 │   │   ├── journal.rs          RunJournalStore: one statement per call, run IDs in byte order
-│   │   ├── transitions.rs      the order journal: a row appended once by its key, guarded while a copy is unfinished, and an order's rows in order
+│   │   ├── transitions.rs      the order journal: a row appended once by its key, guarded while a copy is unfinished, an order's rows in order, and the orders still open
+│   │   ├── account_events.rs   the account log: a row appended once by its key, guarded alike, and a run's last rows of a kind
 │   │   ├── control.rs          StoreControl: the store's record, its binding and legacy-run adoption
 │   │   ├── activation.rs       the store's activation: its change, one transaction with its log, and the log read back
 │   │   ├── transfer.rs         a transfer's reads in byte order, batches that skip what it holds, the record
@@ -435,7 +447,8 @@ src/
 │       ├── journal/            the journals beside a run's state, and its identity columns
 │       │   ├── identity.rs     a RunIdentity written to and read from its four columns
 │       │   ├── events.rs       order events and closed trades, and the schema-5 rewrite of their ids
-│       │   └── transitions.rs  the order journal: its DDL, a row appended once by its key, and an order's rows in order
+│       │   ├── transitions.rs  the order journal: its DDL, a row appended once by its key, an order's rows in order, and the orders still open
+│       │   └── account_events.rs the account log: its DDL, a row appended once by its key, and a run's last rows of a kind
 │       └── segments/           segment tables and the SegmentStore implementation
 │           ├── mod.rs          the tables, the dirty marks, resolving a range, loading a segment
 │           ├── build.rs        a refresh's reads and writes: a deferred snapshot, a short write-back
@@ -449,6 +462,7 @@ src/
 │   ├── mod.rs                  EngineError, which every engine returns
 │   ├── backtest.rs             BacktestEngine: fills at the next bar's open
 │   ├── interrupts.rs           Interrupts: how many times a run was asked to stop, which the engines check and a strategy's session heeds
+│   ├── backoff.rs              Backoff: the waits before a lost stream is opened again, and which failures pass by themselves
 │   ├── data_sync/              DataSyncEngine: historical and incremental ingestion
 │   │   ├── mod.rs              the engine, its first pass, and how it follows: the pages again, or the stream; the segments kept packed
 │   │   ├── range.rs            fetching one range, settled candles only, or closed by the exchange's word; live trading shares it
@@ -474,8 +488,15 @@ src/
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills on an awkward step, and the entry size and the exit quantity held to the rules
+│       ├── submit.rs           a run's order sent once, and settled by its answer, by the stream's report of it, or by a lookup, whichever says first that it can fill no more; its fills by the answer where the reports lack one
 │       ├── orders.rs           OrderJournal: every order a command sends recorded before its request, and moved by each report of it after
 │       ├── record.rs           FillJournal: what a filled order leaves in the journal, written until the store takes it, never by sending the order again
+│       ├── account.rs          RunAccount: what a live run and the follower of its account tell each other of an order on its way, and the fills the account log is owed
+│       ├── follow.rs           Follower: a live run's account followed beside the run, by the exchange's stream, or by the run's polls while none is up
+│       ├── follow/             what the follower does with what it is told
+│       │   ├── catch_up.rs     what a stream missed, read back: the orders that moved, the fills the log lacks, the balances
+│       │   ├── journal.rs      an order moved by a report, and the account log's rows, each tried once
+│       │   └── loss.rs         Loss: why the stream was lost, as the log and a warning say it
 │       └── state.rs            run identity: create, resume, and resume checks
 ├── automation/                 automation on external signals: the policy service, the signal service and the ledger
 │   ├── mod.rs                  what the module is for, and the re-exports
@@ -634,6 +655,13 @@ callback at a time, each bar's state out and the strategy's decision back,
 through `server::StrategySession`, which is the engine's `Strategy` like
 any other
 ([python-worker.md](python-worker.md#a-trade-run-by-the-command-line)).
+Beside the loop of a live run, `engine::live::follow` follows the account:
+by the stream `AccountConnector::stream_user_data` opens, where the
+exchange's capabilities have one, and by the run's own requests while that
+is down. The reports of the order the loop has on its way go to the loop,
+and the rest to the order journal and the account log; the follower itself
+sends nothing
+([configuration.md](configuration.md#following-a-live-runs-account)).
 What a job writes while it runs reaches the server as frames from its
 worker, is kept in a log bounded per job, followed by clients over a
 WebSocket or a page at a time, and stored with the job at its end. The engines reach the exchange
@@ -700,6 +728,10 @@ code.
   `streams.rs` for `data sync --transport ws` against an exchange of the
   test's own that pushes its candles: a lost network, the daily cut and a
   shutdown taken in turn, and every row held to a REST sync of the window,
+  `account_stream.rs` for a live run on the account stream of the mock's
+  WebSocket API, on each backend: its fills logged as they are pushed, or
+  read back after a cut, a subscription refused, and no log level that
+  shows a credential,
   `migrate.rs` for `data migrate` against its acceptance criteria, and
   `snapshot.rs` and `layout.rs` for the CLI surface and this document
 - `tests/e2e/stand_in/`: what stands in for a Python interpreter, which the
@@ -728,6 +760,13 @@ code.
   the job queue's lifecycle with a scripted worker, a job's log followed,
   replayed and flooded among it (`logs.rs`), run on SQLite and, with
   `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL
+- `tests/live_stream/`: a live run that follows its account by its
+  exchange's stream, at an exchange in memory and on a paused clock, with
+  its journal on SQLite and, with `QUANTFORGE_TEST_POSTGRES_URL`, on
+  PostgreSQL: an order settled by its report before its request is
+  answered, fills logged as they come and after the position, a stream
+  killed part-way, refused, silent or ended, with what it missed polled for
+  and read back once each, and a store that does not take a row
 - `tests/strategy_cases.rs`: the strategy boundary's shared cases, runs of
   a scripted strategy, and one of a strategy that follows a rule over
   generated candles, written to `tests/fixtures/strategy_cases.json` as

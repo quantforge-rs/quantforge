@@ -313,6 +313,9 @@ Never weaken any of these.
    failed journal append is reported only afterwards: reordering this loses
    executed state and doubles exposure on restart. The order itself is never
    sent again to mend a record (`FillJournal`, `src/engine/live/record.rs`).
+   What follows the account beside a live run (`src/engine/live/follow.rs`)
+   sends and cancels nothing, never fails the run, and logs an order's fills
+   only once the run has recorded what the order left, or has failed to.
 6. **Never fabricate PnL**: an exit with an unknown entry or exit price
    updates the position, writes no `closed_trades` row, and errors.
 7. Exchange rules: every amount an order carries is fitted to the market's
@@ -418,7 +421,9 @@ the logic lives in both engines and in `trade close`.
   percent-encoded once, as RFC 3986 (`spikes/binance-signing/`), and the
   signature is computed over that exact query, with `recvWindow` and then
   `timestamp` appended last and `signature` appended after signing, and
-  sent as signed: never reorder, re-encode or re-serialize it.
+  sent as signed: never reorder, re-encode or re-serialize it. A WebSocket
+  API call (`transport/ws_api.rs`) is signed over its parameters sorted by
+  name and not encoded.
 
 ## Tests
 
@@ -433,8 +438,8 @@ the logic lives in both engines and in `trade close`.
   Testnet-tier commands carry real keys: run them through
   `assert_testnet_success`, never `.assert()`, whose failure report prints
   arguments and environment. Exported keys alone never place an order: the
-  e2e limit-order test and the Python suite's testnet session trade only
-  with `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through
+  e2e tier's two order tests and the Python suite's testnet session trade
+  only with `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through
   `skip_unless_testnet_orders!` and `on_the_testnet`.
 - A command of the crate's tests that runs a strategy names
   `stand_in::python()` in `--python`: the example `stand-in-worker`, which

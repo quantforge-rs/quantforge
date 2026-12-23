@@ -2034,19 +2034,25 @@ def test_a_live_session_places_an_order_and_closes_it_journaled_as_the_exchange_
 
     # What the exchange was asked: the entry, the account before the exit,
     # the exit, each under the key and signed with the secret; and, with no
-    # key, what a dry run asks and the exchange's clock, which the first
-    # signed request is timed by. The secret itself is in no request.
+    # key, what a dry run asks, the exchange's clock, which the first signed
+    # request is timed by, and the stream of the account. This exchange has
+    # none, so the run goes by its polls, which read the account's trades
+    # once an order has filled. The secret itself is in no request.
     signed = [call for call in calls if call.key is not None]
+    assert {call.key for call in signed} == {KEY} and account.refused == []
+    trades = [call for call in signed if call.path == "/api/v3/myTrades"]
+    assert trades and {call.method for call in trades} == {"GET"}
+    signed = [call for call in signed if call.path != "/api/v3/myTrades"]
     assert [(call.method, call.path) for call in signed] == [
         ("POST", "/api/v3/order"),
         ("GET", "/api/v3/account"),
         ("POST", "/api/v3/order"),
     ]
-    assert {call.key for call in signed} == {KEY} and account.refused == []
     assert {call.path for call in calls if call.key is None} == {
         "/api/v3/exchangeInfo",
         "/api/v3/klines",
         "/api/v3/time",
+        "/ws-api/v3",
     }
     assert SECRET not in repr(calls)
     entry, _, exit_ = signed
@@ -2181,10 +2187,12 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
 
         # The engine stopped where it stood. The exchange was sent the
         # entry and no order since: none of a strategy that had failed, and
-        # no exit to flatten what the run holds. It read no account either.
+        # no exit to flatten what the run holds. It was asked for no
+        # account either, only for the trades that the entry made.
         (buy,) = account.orders
         signed = [(call.method, call.path) for call in exchange.calls if call.key is not None]
-        assert signed == [("POST", "/api/v3/order")] and account.refused == []
+        assert signed[0] == ("POST", "/api/v3/order") and account.refused == []
+        assert set(signed[1:]) == {("GET", "/api/v3/myTrades")}
         held = Decimal(buy["executedQty"]) - Decimal(buy["fills"][0]["commission"])
         # It says what it holds, once: the run, the market and the quantity,
         # and the command that sells it, which names the run by its ID.
@@ -2657,11 +2665,12 @@ def test_a_testnet_command_that_fails_to_run_shows_nothing_of_its_keys(tmp_path,
 
 def filled(order: dict) -> Decimal:
     """What the exchange says it executed of an order the journal holds,
-    which it filled whole."""
-    answered = order["raw"]["raw"]
-    assert (order["status"], answered["status"]) == ("FILLED", "FILLED"), answered
-    assert order["order_id"] == str(answered["orderId"])
-    return Decimal(answered["executedQty"])
+    which it filled whole: by the answer to its request, or by the report on
+    the account's stream, whichever came first."""
+    reported = order["raw"]
+    assert (order["status"], reported["status"]) == ("FILLED", "Filled"), reported
+    assert order["order_id"] == reported["order_id"]
+    return Decimal(reported["executed_qty"])
 
 
 # A strategy that enters as soon as it is flat, leaves at the next bar, and

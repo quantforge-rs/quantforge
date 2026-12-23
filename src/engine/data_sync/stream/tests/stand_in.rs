@@ -97,7 +97,7 @@ pub(super) fn bar(step_ms: i64, open_ms: i64) -> Candle {
     }
 }
 
-pub(super) fn failure(kind: ExchangeErrorKind) -> ExchangeError {
+fn failure(kind: ExchangeErrorKind) -> ExchangeError {
     match kind {
         ExchangeErrorKind::Transport => {
             ExchangeError::transport(std::io::Error::other("the network is down"))

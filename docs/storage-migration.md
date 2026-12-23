@@ -37,6 +37,7 @@ Each table's columns are those of the [DDL](storage-schema.md#sqlite-ddl).
 - `order_events`: by `seq`, a number the store gave
 - `closed_trades`: by `seq`, a number the store gave
 - `order_transitions`: by `seq`, a number the store gave
+- `account_events`: by `seq`, a number the store gave
 - `segments`: by `hash`, byte by byte
 - `segment_index`: market by market, by `window_start_ms`
 - `segment_dirty`: by `id`, a number the store gave
@@ -63,15 +64,16 @@ Nothing is parsed or rewritten on the way: a decimal keeps its exact text
 and scale (`1.10` stays `1.10`, and text no `Decimal` holds is copied as it
 is and refused alike by both stores when read), IDs and sequence numbers
 keep their values, timestamps their milliseconds, run state, order JSON,
-policy documents, jobs' provenance and the execution store's records their
-bytes, and a segment its bytes, a replaced one too, and one a job's
-provenance names. A provenance keeps the backend and schema version of the
-store that recorded it, so one copied from SQLite still says `sqlite`. A dirty mark keeps its revision,
-and so does every record of the execution store. The target's own
-numbering moves past the numbers copied, so the next event, trade,
-transition, mark, job, policy revision, signal or operation it writes
-takes a new one, and no client order ID it derives from an operation's
-number repeats one the source sent.
+the account log's events, policy documents, jobs' provenance and the
+execution store's records their bytes, and a segment its bytes, a replaced
+one too, and one a job's provenance names. A provenance keeps the backend
+and schema version of the store that recorded it, so one copied from SQLite
+still says `sqlite`. A dirty mark keeps its revision, and so does every
+record of the execution store. The target's own numbering moves past the
+numbers copied, so the next event, trade, transition, account event, mark,
+job, policy revision, signal or operation it writes takes a new one, and no
+client order ID it derives from an operation's number repeats one the
+source sent.
 
 Identities are copied as they are, never guessed: a run keeps the
 environment, account and identity source it recorded; a legacy run stays

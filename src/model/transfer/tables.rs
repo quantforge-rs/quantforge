@@ -231,6 +231,25 @@ pub const ORDER_TRANSITIONS: TransferTable = TransferTable {
     max_batch: None,
 };
 
+/// The account log, by the sequence number the store gave each row: what
+/// each live run was told of its fills and balances, and what fed it.
+pub const ACCOUNT_EVENTS: TransferTable = TransferTable {
+    name: "account_events",
+    columns: &[
+        integer("seq"),
+        text("run_id"),
+        text("event_key"),
+        text("kind"),
+        text("event_json"),
+        integer("venue_time_ms"),
+        integer("recorded_at_ms"),
+    ],
+    key: "seq",
+    by_market: false,
+    numbered: true,
+    max_batch: None,
+};
+
 /// The segments' bytes, by their names: every one stored, a replaced one
 /// too. A batch holds at most 64 of them.
 pub const SEGMENTS: TransferTable = TransferTable {
@@ -327,12 +346,13 @@ pub const POLICY_REVISIONS: TransferTable = TransferTable {
 /// its intent, an operation before its orders, its fills, the cycle it
 /// opened and its reservation, and every record before the events that
 /// tell of it. Each part of a target is whole when read.
-pub const TRANSFER_TABLES: [TransferTable; 25] = [
+pub const TRANSFER_TABLES: [TransferTable; 26] = [
     CANDLES,
     BOT_RUNS,
     ORDER_EVENTS,
     CLOSED_TRADES,
     ORDER_TRANSITIONS,
+    ACCOUNT_EVENTS,
     SEGMENTS,
     SEGMENT_INDEX,
     SEGMENT_DIRTY,

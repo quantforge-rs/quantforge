@@ -6,7 +6,7 @@
 
 use super::migrate::{column, log, reread, scratch, snapshot, tables, version};
 use super::scratch::rows;
-use super::seeds::{SEED, SEED_6, SEED_7, SEED_8, SEED_9, SEED_10, SEED_11, SEED_12};
+use super::seeds::{SEED, SEED_6, SEED_7, SEED_8, SEED_9, SEED_10, SEED_11, SEED_12, SEED_13};
 use super::*;
 use crate::storage::postgres::migrate::{STEPS, Step, ensure_current_with};
 use tokio_postgres::error::SqlState;
@@ -20,6 +20,9 @@ const SCHEMA_9_CHAIN: [Step; 5] = [STEPS[0], STEPS[1], STEPS[2], STEPS[3], STEPS
 const SCHEMA_10_CHAIN: [Step; 6] = [STEPS[0], STEPS[1], STEPS[2], STEPS[3], STEPS[4], STEPS[5]];
 const SCHEMA_11_CHAIN: [Step; 7] = [
     STEPS[0], STEPS[1], STEPS[2], STEPS[3], STEPS[4], STEPS[5], STEPS[6],
+];
+const SCHEMA_12_CHAIN: [Step; 8] = [
+    STEPS[0], STEPS[1], STEPS[2], STEPS[3], STEPS[4], STEPS[5], STEPS[6], STEPS[7],
 ];
 
 /// The collation of `table.column`.
@@ -349,7 +352,7 @@ fn schema_12_keeps_every_row_of_schema_11_and_adds_the_order_journal() {
     assert!(before.iter().all(|(_, found)| !found.is_empty()), "seeded");
     assert!(!tables(&store).contains(&"order_transitions".to_string()));
 
-    store.init().expect("schema 12");
+    ensure_current_with(&store.bridge, &SCHEMA_12_CHAIN, 12, "scratch").expect("schema 12");
     assert_eq!(reread(&store, &before), before);
     assert_eq!(version(&store), ["12"]);
     assert_eq!(log(&store), ["11<-0", "12<-11"]);
@@ -380,6 +383,58 @@ fn schema_12_keeps_every_row_of_schema_11_and_adds_the_order_journal() {
     );
 
     // Run again, it finds the work done.
-    store.init().expect("a repeat");
+    ensure_current_with(&store.bridge, &SCHEMA_12_CHAIN, 12, "scratch").expect("a repeat");
     assert_eq!(log(&store), ["11<-0", "12<-11"]);
+}
+
+#[test]
+fn schema_13_keeps_every_row_of_schema_12_and_adds_the_account_log() {
+    let Some(scratch) = scratch() else {
+        return;
+    };
+    let store = scratch.store();
+    ensure_current_with(&store.bridge, &SCHEMA_12_CHAIN, 12, "scratch").expect("schema 12");
+    for seed in [
+        SEED, SEED_6, SEED_7, SEED_8, SEED_9, SEED_10, SEED_11, SEED_12,
+    ] {
+        rows(&store, seed);
+    }
+    let before = snapshot(&store);
+    assert!(before.iter().all(|(_, found)| !found.is_empty()), "seeded");
+    assert!(!tables(&store).contains(&"account_events".to_string()));
+
+    store.init().expect("schema 13");
+    assert_eq!(reread(&store, &before), before);
+    assert_eq!(version(&store), ["13"]);
+    assert_eq!(log(&store), ["12<-0", "13<-12"]);
+    assert!(tables(&store).contains(&"account_events".to_string()));
+    rows(&store, SEED_13);
+    // A row is kept once in its run by its key, and in another run's log
+    // beside it.
+    let again = |run_id: &str| {
+        let insert = format!(
+            "INSERT INTO account_events(run_id, event_key, kind, event_json, recorded_at_ms) \
+             VALUES ('{run_id}', 'fill|BTCUSDT|4242|28457', 'fill', '{{}}', 1)"
+        );
+        store.bridge.execute(Effect::Write, move |client| {
+            Box::pin(async move { client.batch_execute(&insert).await })
+        })
+    };
+    let failed = again("running").expect_err("a key held");
+    let StorageError::Other(source) = &failed else {
+        panic!("{failed:?}");
+    };
+    let code = source
+        .downcast_ref::<tokio_postgres::Error>()
+        .and_then(tokio_postgres::Error::code);
+    assert_eq!(code, Some(&SqlState::UNIQUE_VIOLATION), "{failed:?}");
+    again("stopped").expect("another run's row");
+    assert_eq!(
+        column(&store, "SELECT run_id FROM account_events ORDER BY seq"),
+        ["running", "stopped"]
+    );
+
+    // Run again, it finds the work done.
+    store.init().expect("a repeat");
+    assert_eq!(log(&store), ["12<-0", "13<-12"]);
 }

@@ -1,14 +1,16 @@
 //! The order journal's steps: rows of every order lifecycle case, as the
 //! lifecycle's own oracle wrote them, appended and read back by the
-//! order's identity, every decimal compared as its text and every key as
-//! the oracle derived it.
+//! order's identity, or as the orders of a market whose end no row holds,
+//! every decimal compared as its text and every key as the oracle derived
+//! it.
 
 use std::str::FromStr;
 
 use quantforge::model::KeyFingerprint;
 use quantforge::{
-    Environment, ExchangeId, OrderIdentity, OrderRejection, OrderStatus, OrderSubject,
-    OrderTransition, RunJournalStore, Side, Symbol, TransitionSource, VenueAccountId, VenueOrderId,
+    Environment, ExchangeId, OrderIdentity, OrderRejection, OrderScope, OrderStatus, OrderSubject,
+    OrderTransition, RunJournalStore, Side, StorageError, Symbol, TransitionSource, VenueAccountId,
+    VenueOrderId,
 };
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -73,6 +75,16 @@ pub struct OrderIdentityText {
     pub client_order_id: String,
 }
 
+/// What the orders of one market that one account placed share.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrderScopeText {
+    pub exchange: String,
+    pub environment: Option<String>,
+    pub account: Option<AccountText>,
+    pub symbol: String,
+}
+
 fn exchange(name: &str) -> ExchangeId {
     ExchangeId::from_storage_name(name).unwrap_or_else(|| panic!("no exchange {name}"))
 }
@@ -123,6 +135,17 @@ impl OrderIdentityText {
             account: account(self.account.as_ref()),
             symbol: Symbol::new(&self.symbol).expect("symbol"),
             client_order_id: self.client_order_id.clone(),
+        }
+    }
+}
+
+impl OrderScopeText {
+    pub fn scope(&self) -> OrderScope {
+        OrderScope {
+            exchange: exchange(&self.exchange),
+            environment: environment(self.environment.as_deref()),
+            account: account(self.account.as_ref()),
+            symbol: Symbol::new(&self.symbol).expect("symbol"),
         }
     }
 }
@@ -213,6 +236,25 @@ impl Cases {
     }
 }
 
+/// Holds the rows a store read to the ones named, compared as their text.
+fn read(
+    cases: &Cases,
+    outcome: Result<Vec<OrderTransition>, StorageError>,
+    expect: &[String],
+    what: &str,
+) {
+    let found: Vec<TransitionText> = outcome
+        .expect("a read of transitions")
+        .iter()
+        .map(TransitionText::of)
+        .collect();
+    let expected: Vec<TransitionText> = expect
+        .iter()
+        .map(|name| cases.transitions[name].clone())
+        .collect();
+    assert_eq!(found, expected, "{what}");
+}
+
 /// Runs an order journal step; `false` for a step of another port.
 pub fn step<S: RunJournalStore + ?Sized>(cases: &Cases, store: &S, step: &Step) -> bool {
     match step {
@@ -230,21 +272,14 @@ pub fn step<S: RunJournalStore + ?Sized>(cases: &Cases, store: &S, step: &Step) 
             let outcome = store.list_order_transitions(&order.identity());
             let what = format!("the rows of {}", order.client_order_id);
             match (expect, refused) {
-                (Some(expect), None) => {
-                    let found: Vec<TransitionText> = outcome
-                        .expect("list transitions")
-                        .iter()
-                        .map(TransitionText::of)
-                        .collect();
-                    let expected: Vec<TransitionText> = expect
-                        .iter()
-                        .map(|name| cases.transitions[name].clone())
-                        .collect();
-                    assert_eq!(found, expected, "{what}");
-                }
+                (Some(expect), None) => read(cases, outcome, expect, &what),
                 (None, Some(refused)) => expect_refused(outcome, refused, &what),
                 _ => panic!("a listing of transitions expects rows or a refusal"),
             }
+        }
+        Step::UnsettledOrders { scope, expect } => {
+            let what = format!("the unsettled orders of {scope:?}");
+            read(cases, store.unsettled_orders(&scope.scope()), expect, &what);
         }
         _ => return false,
     }

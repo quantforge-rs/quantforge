@@ -13,17 +13,17 @@ contract behind it.
 <!-- begin: supported upgrades -->
 | Written by | Schema | Upgrades to |
 | --- | --- | --- |
-| QuantForge 0.1.0 | 1 | 12 |
-| QuantForge 0.2.0 | 2 | 12 |
-| A development build after 0.2.0 | 3, 4, 5, 6, 7, 8, 9, 10 or 11 | 12 |
-| This release | 12 | — |
+| QuantForge 0.1.0 | 1 | 13 |
+| QuantForge 0.2.0 | 2 | 13 |
+| A development build after 0.2.0 | 3, 4, 5, 6, 7, 8, 9, 10, 11 or 12 | 13 |
+| This release | 13 | — |
 <!-- end: supported upgrades -->
 
 Every step of the chain runs forward only. A file a newer release has
 already upgraded is refused by an older one, untouched:
 
 ```text
-database schema version 12 is newer than this build supports (11); use a newer
+database schema version 13 is newer than this build supports (12); use a newer
 quantforge release, and never an older one on this database
 ```
 
@@ -74,6 +74,7 @@ Each step runs in one transaction with its version stamp, and
 | 9 → 10 | Creates the execution store's tables: the signal inbox, the intents, orders, fills and position cycles of automated trading, their reservations and incidents, the event outbox, and the store's own leases and activation log. All start empty, and nothing a store already holds changes: its record stays as it was, bound or not, and no step activates a store. |
 | 10 → 11 | Creates the table `serve run` keeps each job's provenance in: what the job ran on, recorded as it starts. Every job an earlier build recorded stays as it was, without a provenance, so it cannot be rerun. |
 | 11 → 12 | Creates the order journal: each state an order a command sends passes through, as a row of its own, from the request on. Every order an earlier build sent stays as its order events recorded it, with no rows in the journal. |
+| 12 → 13 | Creates the account log: what the exchange told a live run of its fills and balances, and whether its stream or the run's own polls fed it. Every run an earlier build drove stays as it was, with no rows in the log. |
 
 Candles are not rewritten. The journal tables are copied row by row, so the
 upgrade takes seconds for any journal and leaves the sequence numbers as

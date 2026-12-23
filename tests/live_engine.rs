@@ -8,16 +8,17 @@ use quantforge::server::{
     StrategySession, StrategyWorker, WORKER_COMMAND, WorkerMode, WorkerProgram,
 };
 use quantforge::{
-    AccountConnector, AccountTrade, AssetBalance, BotRunState, CancelOrderRequest, Candle,
-    CandleQuery, CandleStore, ClosedTrade, EngineError, Environment, ExchangeCapabilities,
-    ExchangeConnector, ExchangeError, ExchangeErrorKind, ExchangeId, ExchangeOrder, ExecutionMode,
-    Interrupts, Interval, KeyFingerprint, KlineRequest, LiveTradeConfig, LiveTradeEngine,
-    LiveTradeSummary, MarketCoverage, MarketDataConnector, MarketId, MarketOrderRequest,
-    OrderIdentity, OrderQueryRequest, OrderRejection, OrderStatus, OrderSubject, OrderTransition,
-    PositionState, RunIdentity, RunJournalStore, RunStatus, RunStrategy, Side, SignedConnectors,
-    SpotClientOrderId, SpotOrderLeg, SqliteStore, StorageError, Strategy, StrategyContext,
-    StrategyError, Symbol, SymbolRules, TargetPosition, TimestampMs, TradingConnector,
-    TransitionSource, VenueAccountId, VenueOrderId, VenueTradeId, now_utc_ms,
+    AccountConnector, AccountEventKind, AccountRecord, AccountTrade, AssetBalance, BotRunState,
+    CancelOrderRequest, Candle, CandleQuery, CandleStore, ClosedTrade, EngineError, Environment,
+    ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeErrorKind, ExchangeId,
+    ExchangeOrder, ExecutionMode, Interrupts, Interval, KeyFingerprint, KlineRequest,
+    LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, MarketCoverage, MarketDataConnector,
+    MarketId, MarketOrderRequest, OrderIdentity, OrderQueryRequest, OrderRejection, OrderScope,
+    OrderStatus, OrderSubject, OrderTransition, PositionState, RunIdentity, RunJournalStore,
+    RunStatus, RunStrategy, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, SqliteStore,
+    StorageError, Strategy, StrategyContext, StrategyError, Symbol, SymbolRules, TargetPosition,
+    TimestampMs, TradingConnector, TransitionSource, VenueAccountId, VenueOrderId, VenueTradeId,
+    now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::collections::VecDeque;
@@ -285,6 +286,23 @@ impl RunJournalStore for FailingOrderJournal<'_> {
         order: &OrderIdentity,
     ) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.list_order_transitions(order)
+    }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.inner.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.inner.list_account_events(run_id, kind, limit)
     }
 
     fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
@@ -2093,6 +2111,23 @@ impl RunJournalStore for TransitionFaults<'_> {
         self.inner.list_order_transitions(order)
     }
 
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.inner.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.inner.list_account_events(run_id, kind, limit)
+    }
+
     fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
         self.inner.create_run(state, identity)
     }
@@ -3390,6 +3425,23 @@ impl RunJournalStore for RefusingPositions<'_> {
         self.inner.list_order_transitions(order)
     }
 
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.inner.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.inner.list_account_events(run_id, kind, limit)
+    }
+
     fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
         self.inner.create_run(state, identity)
     }
@@ -3638,6 +3690,23 @@ impl RunJournalStore for LosingAnswers<'_> {
         order: &OrderIdentity,
     ) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.list_order_transitions(order)
+    }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.inner.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.inner.list_account_events(run_id, kind, limit)
     }
 
     fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
@@ -4158,6 +4227,23 @@ impl RunJournalStore for UnavailablePositions<'_> {
         self.inner.list_order_transitions(order)
     }
 
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.inner.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.inner.list_account_events(run_id, kind, limit)
+    }
+
     fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {
         self.inner.create_run(state, identity)
     }
@@ -4363,6 +4449,23 @@ impl RunJournalStore for RefusingEnds<'_> {
         order: &OrderIdentity,
     ) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.list_order_transitions(order)
+    }
+
+    fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.unsettled_orders(scope)
+    }
+
+    fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
+        self.inner.append_account_event(record)
+    }
+
+    fn list_account_events(
+        &self,
+        run_id: &str,
+        kind: AccountEventKind,
+        limit: usize,
+    ) -> Result<Vec<AccountRecord>, StorageError> {
+        self.inner.list_account_events(run_id, kind, limit)
     }
 
     fn create_run(&self, state: &BotRunState, identity: &RunIdentity) -> Result<(), StorageError> {

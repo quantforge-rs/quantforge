@@ -1,15 +1,16 @@
 //! The order journal on SQLite (schema 12): every order's lifecycle as
 //! its rows, each appended once by its key, in one statement that leaves
-//! the row there or finds it there already, and read back an order at a
-//! time, by its whole identity, in the order the rows were appended.
+//! the row there or finds it there already, and read back in the order the
+//! rows were appended: an order at a time, by its whole identity, or the
+//! last row of every order of a market whose end no row holds.
 
-use rusqlite::params;
+use rusqlite::{Row, params};
 
 use super::super::SqliteStore;
 use super::super::errors::{commit_failed, failed};
-use crate::model::{OrderIdentity, OrderTransition};
+use crate::model::{OrderIdentity, OrderScope, OrderTransition};
 use crate::ports::StorageError;
-use crate::storage::transitions::{IdentityColumns, TransitionRow, columns};
+use crate::storage::transitions::{ScopeColumns, TransitionRow, columns, final_states};
 
 const APPEND: &str = concat!(
     "INSERT INTO order_transitions(",
@@ -23,6 +24,27 @@ const LIST: &str = concat!(
     columns!(),
     " FROM order_transitions WHERE exchange = ?1 AND symbol = ?2 AND client_order_id = ?3 \
      AND environment IS ?4 AND account_kind IS ?5 AND account_id IS ?6 ORDER BY seq"
+);
+
+// An order's rows may come out of the order of its life, one writer behind
+// another, so an order with an end anywhere among them has ended.
+const UNSETTLED: &str = concat!(
+    "SELECT ",
+    columns!(),
+    " FROM order_transitions AS held WHERE exchange = ?1 AND symbol = ?2 \
+     AND environment IS ?3 AND account_kind IS ?4 AND account_id IS ?5 \
+     AND status NOT IN (",
+    final_states!(),
+    ") AND NOT EXISTS (SELECT 1 FROM order_transitions AS other \
+     WHERE other.exchange = held.exchange AND other.symbol = held.symbol \
+     AND other.client_order_id = held.client_order_id \
+     AND other.environment IS held.environment AND other.account_kind IS held.account_kind \
+     AND other.account_id IS held.account_id \
+     AND CASE WHEN held.venue_order_id IS NULL THEN other.seq > held.seq \
+     ELSE other.venue_order_id = held.venue_order_id \
+     AND (other.seq > held.seq OR other.status IN (",
+    final_states!(),
+    ")) END) ORDER BY seq"
 );
 
 // Indentation inside this literal is load-bearing: SQLite records the exact
@@ -101,50 +123,77 @@ pub(super) fn list(
     store: &SqliteStore,
     order: &OrderIdentity,
 ) -> Result<Vec<OrderTransition>, StorageError> {
-    let order = IdentityColumns::of(order);
+    let scope = ScopeColumns::of(&order.scope());
     let connection = store.open()?;
     let mut statement = connection.prepare(LIST).map_err(failed)?;
     let rows = statement
         .query_map(
             params![
-                order.exchange,
-                order.symbol,
+                scope.exchange,
+                scope.symbol,
                 order.client_order_id,
-                order.environment,
-                order.account_kind,
-                order.account_id
+                scope.environment,
+                scope.account_kind,
+                scope.account_id
             ],
-            |row| {
-                Ok(TransitionRow {
-                    transition_key: row.get(0)?,
-                    exchange: row.get(1)?,
-                    environment: row.get(2)?,
-                    account_kind: row.get(3)?,
-                    account_id: row.get(4)?,
-                    run_id: row.get(5)?,
-                    symbol: row.get(6)?,
-                    side: row.get(7)?,
-                    order_type: row.get(8)?,
-                    client_order_id: row.get(9)?,
-                    venue_order_id: row.get(10)?,
-                    from_status: row.get(11)?,
-                    status: row.get(12)?,
-                    executed_qty: row.get(13)?,
-                    cumulative_quote_qty: row.get(14)?,
-                    average_price: row.get(15)?,
-                    rejection_kind: row.get(16)?,
-                    rejection_code: row.get(17)?,
-                    rejection_reason: row.get(18)?,
-                    source: row.get(19)?,
-                    venue_time_ms: row.get(20)?,
-                    recorded_at_ms: row.get(21)?,
-                })
-            },
+            held,
         )
         .map_err(failed)?;
-    let mut transitions = Vec::new();
-    for row in rows {
-        transitions.push(row.map_err(failed)?.transition()?);
-    }
-    Ok(transitions)
+    transitions(rows)
+}
+
+pub(super) fn unsettled(
+    store: &SqliteStore,
+    scope: &OrderScope,
+) -> Result<Vec<OrderTransition>, StorageError> {
+    let scope = ScopeColumns::of(scope);
+    let connection = store.open()?;
+    let mut statement = connection.prepare(UNSETTLED).map_err(failed)?;
+    let rows = statement
+        .query_map(
+            params![
+                scope.exchange,
+                scope.symbol,
+                scope.environment,
+                scope.account_kind,
+                scope.account_id
+            ],
+            held,
+        )
+        .map_err(failed)?;
+    transitions(rows)
+}
+
+/// A row's columns, in the order of [`columns!`].
+fn held(row: &Row<'_>) -> rusqlite::Result<TransitionRow> {
+    Ok(TransitionRow {
+        transition_key: row.get(0)?,
+        exchange: row.get(1)?,
+        environment: row.get(2)?,
+        account_kind: row.get(3)?,
+        account_id: row.get(4)?,
+        run_id: row.get(5)?,
+        symbol: row.get(6)?,
+        side: row.get(7)?,
+        order_type: row.get(8)?,
+        client_order_id: row.get(9)?,
+        venue_order_id: row.get(10)?,
+        from_status: row.get(11)?,
+        status: row.get(12)?,
+        executed_qty: row.get(13)?,
+        cumulative_quote_qty: row.get(14)?,
+        average_price: row.get(15)?,
+        rejection_kind: row.get(16)?,
+        rejection_code: row.get(17)?,
+        rejection_reason: row.get(18)?,
+        source: row.get(19)?,
+        venue_time_ms: row.get(20)?,
+        recorded_at_ms: row.get(21)?,
+    })
+}
+
+fn transitions(
+    rows: impl Iterator<Item = rusqlite::Result<TransitionRow>>,
+) -> Result<Vec<OrderTransition>, StorageError> {
+    rows.map(|row| row.map_err(failed)?.transition()).collect()
 }

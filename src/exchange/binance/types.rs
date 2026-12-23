@@ -1,7 +1,8 @@
 //! Binance wire DTOs: the exact shapes the REST API returns, and the frames
-//! of its market streams. Field names are camelCase on the wire, single
-//! letters on a stream, and always bridged with `#[serde(rename)]`; the
-//! mapping onto domain types lives in [`super::convert`].
+//! of its market streams and of its WebSocket API. Field names are camelCase
+//! on the wire, single letters in an event, and always bridged with
+//! `#[serde(rename)]`; the mapping onto domain types lives in
+//! [`super::convert`], and an account event's in [`super::user_data`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -196,4 +197,133 @@ pub(super) struct BinanceStreamKline {
     pub(super) trades: u64,
     #[serde(rename = "x")]
     pub(super) closed: bool,
+}
+
+/// A frame of the WebSocket API: the answer to a call, by the `id` the call
+/// carried, with an HTTP status and a result or an error; or an event,
+/// under the subscription that brings it.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceWsApiFrame {
+    pub(super) id: Option<Value>,
+    pub(super) status: Option<u16>,
+    pub(super) result: Option<Value>,
+    pub(super) error: Option<BinanceWsApiError>,
+    #[serde(rename = "rateLimits")]
+    pub(super) rate_limits: Option<Vec<BinanceRateLimit>>,
+    #[serde(rename = "subscriptionId")]
+    pub(super) subscription_id: Option<i64>,
+    pub(super) event: Option<Value>,
+}
+
+/// Why a call of the WebSocket API was refused, with the times a 429 or a
+/// 418 adds.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceWsApiError {
+    pub(super) code: i64,
+    pub(super) msg: String,
+    pub(super) data: Option<BinanceRetryAfter>,
+}
+
+/// When a call may be made again, beside the exchange's time as it answered.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceRetryAfter {
+    #[serde(rename = "serverTime")]
+    pub(super) server_time: Option<i64>,
+    #[serde(rename = "retryAfter")]
+    pub(super) retry_after: Option<i64>,
+}
+
+/// One of the limits an answer of the WebSocket API reports, and how much
+/// of it is used.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceRateLimit {
+    #[serde(rename = "rateLimitType")]
+    pub(super) limit_type: String,
+    pub(super) interval: String,
+    #[serde(rename = "intervalNum")]
+    pub(super) interval_num: u32,
+    pub(super) count: u32,
+}
+
+/// The answer to a user data subscription.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceSubscribed {
+    #[serde(rename = "subscriptionId")]
+    pub(super) subscription_id: i64,
+}
+
+/// An `executionReport`: an order as a change left it, with the trade that
+/// made the change where one did.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceExecutionReport {
+    #[serde(rename = "s")]
+    pub(super) symbol: String,
+    /// The order's client ID, or the cancel's own where the order was
+    /// cancelled: the order's is then `orig_client_order_id`.
+    #[serde(rename = "c")]
+    pub(super) client_order_id: String,
+    #[serde(rename = "C")]
+    pub(super) orig_client_order_id: Option<String>,
+    #[serde(rename = "S")]
+    pub(super) side: String,
+    #[serde(rename = "o")]
+    pub(super) order_type: String,
+    #[serde(rename = "q")]
+    pub(super) qty: String,
+    #[serde(rename = "Q")]
+    pub(super) quote_order_qty: Option<String>,
+    #[serde(rename = "x")]
+    pub(super) execution_type: String,
+    #[serde(rename = "X")]
+    pub(super) status: String,
+    #[serde(rename = "i")]
+    pub(super) order_id: i64,
+    #[serde(rename = "l")]
+    pub(super) last_qty: String,
+    #[serde(rename = "L")]
+    pub(super) last_price: String,
+    #[serde(rename = "Y")]
+    pub(super) last_quote_qty: String,
+    #[serde(rename = "z")]
+    pub(super) executed_qty: String,
+    #[serde(rename = "Z")]
+    pub(super) cumulative_quote_qty: String,
+    #[serde(rename = "n")]
+    pub(super) commission: Option<String>,
+    #[serde(rename = "N")]
+    pub(super) commission_asset: Option<String>,
+    #[serde(rename = "t")]
+    pub(super) trade_id: i64,
+    #[serde(rename = "T")]
+    pub(super) transact_time: i64,
+}
+
+/// An `outboundAccountPosition`: the balances an event may have changed, as
+/// they stand.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceAccountPosition {
+    #[serde(rename = "u")]
+    pub(super) updated: i64,
+    #[serde(rename = "B")]
+    pub(super) balances: Vec<BinanceEventBalance>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceEventBalance {
+    #[serde(rename = "a")]
+    pub(super) asset: String,
+    #[serde(rename = "f")]
+    pub(super) free: String,
+    #[serde(rename = "l")]
+    pub(super) locked: String,
+}
+
+/// A `balanceUpdate` or an `externalLockUpdate`: funds of one asset that
+/// moved outside trading.
+#[derive(Debug, Deserialize)]
+pub(super) struct BinanceFundsMoved {
+    #[serde(rename = "a")]
+    pub(super) asset: String,
+    #[serde(rename = "T")]
+    pub(super) time: i64,
 }

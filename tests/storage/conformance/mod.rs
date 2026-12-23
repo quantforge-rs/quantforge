@@ -12,6 +12,7 @@
 //! scenario and check runs on a fresh, empty store, and a group fails
 //! listing every one that failed.
 
+pub mod account_log;
 pub mod candles;
 pub mod cases;
 pub mod control;
@@ -146,6 +147,7 @@ where
             shared_step(raw, reopen, store, step)
                 || journal::step(cases, store, step)
                 || transitions::step(cases, store, step)
+                || account_log::step(cases, store, step)
         },
     );
 }

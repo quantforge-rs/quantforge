@@ -1,9 +1,10 @@
-//! The HTTP transport Binance's REST products share: the one choke point
-//! every request of a product's connectors goes through. Behind every clone
-//! it holds what the requests of one process share: Binance's clock, read
-//! before the first signed request, and the request weight, pauses and bans
-//! its answers report, and the pause Binance asks of an account's new
-//! orders, kept for the API key that signs them.
+//! The transport Binance's REST products share: the one choke point every
+//! request of a product's connectors goes through, a signed call of the
+//! WebSocket API ([`ws_api`]) among them. Behind every clone it holds what
+//! the requests of one process share: Binance's clock, read before the first
+//! signed request, the request weight, pauses and bans its answers report,
+//! and the pause Binance asks of an account's new orders, kept for the API
+//! key that signs them.
 //!
 //! For each request it waits its turn ([`budget`]), times and signs it by
 //! the exchange's clock when it is signed, or by the local one where the
@@ -25,6 +26,7 @@ mod budget;
 mod clock;
 mod request;
 mod retry;
+mod ws_api;
 
 #[cfg(test)]
 mod tests;
@@ -41,6 +43,7 @@ use self::budget::{Cause, Gate, Scope, WeightBudget};
 use self::clock::{Now, Pause, ServerClock, SystemPause};
 pub(super) use self::request::{Effect, Product, Request, Signing};
 use self::retry::Next;
+pub(super) use self::ws_api::Frame;
 use super::signing;
 use crate::exchange::ApiCredentials;
 use crate::model::KeyFingerprint;
@@ -105,6 +108,11 @@ impl Transport {
 
     pub(super) fn base_url(&self) -> &Url {
         &self.base_url
+    }
+
+    /// Whether it holds the credentials a signed request needs.
+    pub(super) fn is_signed(&self) -> bool {
+        self.credentials.is_some()
     }
 
     /// Signs with `credentials` from now on. Every clone keeps the IP's
@@ -333,7 +341,7 @@ impl Transport {
         }
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
-            Ok(body) => answer::scrub(body, query, api_key),
+            Ok(body) => answer::scrub(body, answer::signature_of(query), api_key),
             // A pause or a ban stands though the body that explains it is
             // lost; any other answer is as good as none.
             Err(err) if answer::announces_limit(status) => answer::lost_body(err),
@@ -351,26 +359,30 @@ impl Transport {
         if let Some(value) = data {
             answer.result = Ok(value);
         }
-        {
-            let mut shared = self.shared();
-            match answer.limit {
-                Some(Limit::Hold {
-                    until_ms,
-                    scope: Scope::All,
-                }) => shared.budget.hold(until_ms),
-                Some(Limit::Hold {
-                    until_ms,
-                    scope: Scope::Orders,
-                }) => {
-                    if let Some(account) = &self.account {
-                        shared.budget.hold_orders(account, until_ms);
-                    }
-                }
-                Some(Limit::Ban { until_ms }) => shared.budget.ban(until_ms),
-                None => {}
-            }
-        }
+        self.keep_limit(answer.limit);
         answer.result
+    }
+
+    /// Keeps the pause or the ban an answer announced, which holds back what
+    /// every clone sends from now on.
+    fn keep_limit(&self, limit: Option<Limit>) {
+        let mut shared = self.shared();
+        match limit {
+            Some(Limit::Hold {
+                until_ms,
+                scope: Scope::All,
+            }) => shared.budget.hold(until_ms),
+            Some(Limit::Hold {
+                until_ms,
+                scope: Scope::Orders,
+            }) => {
+                if let Some(account) = &self.account {
+                    shared.budget.hold_orders(account, until_ms);
+                }
+            }
+            Some(Limit::Ban { until_ms }) => shared.budget.ban(until_ms),
+            None => {}
+        }
     }
 
     fn signed_query(

@@ -244,6 +244,27 @@ live run also appends, which are looked for first:
   keyed by the moment it was recorded, and is made again only by its own
   retry, which keeps that moment. The order itself is never part of what is
   made again.
+- **What follows a live run's account** (`trade run --mode live`, on an
+  exchange that streams it) tries each of its rows once: the moves of the
+  order journal its stream reports, and the
+  [account log](storage-schema.md#the-account-log). It waits for the store
+  no longer than [one call may take](#how-long-a-call-may-take): a lock
+  another writer holds, up to `wait_budget`, 5 s. The run waits with it, as
+  both are one task. A row the store does not take ends the connection, as
+  a network that broke off would. An order's move, and a fill that a read
+  of the account's trades found, are then read back from the exchange, by
+  the next connection or by a poll before it, each landing once by its key
+  like any other. A fill the stream brought is not read back, since the
+  account's trades may not list it yet: it stays kept, as one that was
+  waiting for the run to record its order does with the ones after it, and
+  is tried again by that connection or poll. So does the fill of a report
+  whose order the store did not move, which is the row before it. It then
+  goes in ahead of that row: an order whose end the journal does not hold
+  is looked up by each later connection of the run, and an operator's by a
+  later run's too, while the fill may be held nowhere else. Balances are
+  read as they stand by then, so what the account held in between stays out
+  of the log. The run goes on meanwhile, and what it writes of its own
+  orders waits for the store as above.
 
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other
