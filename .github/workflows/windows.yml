@@ -1,0 +1,102 @@
+name: windows
+
+# `checks` and `wheel` on windows (docs/ci.md, "Windows and macOS"): the steps
+# ci.yml gives the other platforms, but for those that run on linux alone. no
+# pull request starts it and no merge waits for it: a maintainer runs it when
+# it is wanted, on the branch that --ref names, and before a release
+# (RELEASE.md). so no fork's code reaches its runs-on runners (docs/ci.md,
+# "Runners and untrusted code")
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks (windows-latest)
+    # a copy of the repository has no runs-on runner: this runs here alone
+    if: github.repository == 'quantforge-rs/quantforge'
+    # the one windows runner the page counts (docs/ci.md, "Capacity"): four
+    # vcpus, as github's has. its fsync waits for the disk with no part that
+    # asks for it, and its image's volume has room for the test builds
+    runs-on: runs-on=${{ github.run_id }}-checks/image=windows25-full-x64/cpu=4/family=m8i
+    # 12 minutes in the trial of 2026-12-23, on no cache
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in ci.yml
+      - name: no exchange keys
+        shell: bash
+        run: ./scripts/no-exchange-keys.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      # the sqlite-only build, which holds no postgresql code (adr 0001)
+      - name: clippy (sqlite only)
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+      # with no server and no sandbox here, the tests that need one skip
+      - name: test
+        run: cargo test --all-features --locked
+      - name: test (sqlite only)
+        run: cargo test --no-default-features --locked
+
+  # the wheel a release carries for windows (docs/ci.md, the wheels)
+  wheel:
+    name: wheel (windows-latest)
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-wheel/image=windows25-full-x64/cpu=4/family=m8i
+    # 15 minutes in the trial of 2026-12-23, on no cache
+    timeout-minutes: 60
+    # git bash: the scripts are the ones the other platforms run
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in ci.yml
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the oldest python the package supports and the newest released, each
+      # named to the check by its path: windows has no python3.11 to name
+      - uses: actions/setup-python@v7
+        id: oldest
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-python@v7
+        id: newest
+        with:
+          python-version: "3.15"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ runner.environment }}
+      - name: target directory
+        run: mkdir -p target
+      - name: build
+        uses: PyO3/maturin-action@v1
+        with:
+          args: --release --manifest-path quantforge-py/Cargo.toml --target-dir target/wheel --out dist --compatibility pypi
+      # with no postgresql server here, the tests that need one skip
+      - name: test
+        run: ./scripts/python-wheel-check.sh dist "$OLDEST" "$NEWEST"
+        env:
+          OLDEST: ${{ steps.oldest.outputs.python-path }}
+          NEWEST: ${{ steps.newest.outputs.python-path }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-windows-latest
+          path: dist/*.whl
+          if-no-files-found: error
+          overwrite: true

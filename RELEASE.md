@@ -10,6 +10,9 @@
   the bundle hashes in `README.md` follow from it, and the failing tests
   print what each has become
 - ensure CI is green
+- run the Windows checks, which no pull request starts, on the commit to
+  release, and see both pass: `gh workflow run windows.yml`
+  ([docs/ci.md](docs/ci.md#windows-and-macos))
 
 ## Local release check
 
@@ -55,8 +58,9 @@ This publishes the `quantforge` crate alone. `quantforge-py`, the Python
 package's crate, is a workspace member that cargo refuses to publish; its
 wheels go to PyPI, which this guide does not cover yet
 ([docs/python-package.md](docs/python-package.md)). CI's `wheel` legs build
-the wheel of each platform as a release would publish it, test it, and keep
-each that passed with the run ([docs/ci.md](docs/ci.md#the-wheels)).
+the wheel of each platform as a release would publish it, the Windows one in
+the run of `windows.yml`, test it, and keep each that passed with the run
+([docs/ci.md](docs/ci.md#the-wheels)).
 
 ## Smoke test
 

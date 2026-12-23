@@ -192,9 +192,10 @@ def test_the_check_script_builds_the_binary_and_ci_has_the_server_the_readers_te
     assert job.index("run: ./scripts/python-package-check.sh") < job.index(stores.POSTGRES_REQUIRED)
 
 
-def workflow_job(repository, name: str) -> str:
-    """A job of CI's workflow as written: its line and every line under it."""
-    workflow = (repository / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+def workflow_job(repository, name: str, workflow_file: str = "ci.yml") -> str:
+    """A job of CI's workflow, or of another, as written: its line and every
+    line under it."""
+    workflow = (repository / ".github" / "workflows" / workflow_file).read_text(encoding="utf-8")
     (job,) = re.findall(rf"^  {name}:\n(?:(?:    .*)?\n)+", workflow, re.M)
     return job
 
@@ -219,10 +220,12 @@ def test_ci_builds_the_wheel_of_each_platform_as_a_release_would_publish_it(
     repository, page, quoted, crate
 ):
     job = workflow_job(repository, "wheel")
+    windows = workflow_job(repository, "wheel", "windows.yml")
     # A leg for each platform, each a check of its own, as the page lists
-    # them.
+    # them: Windows in a workflow that a maintainer starts.
     (platforms,) = re.findall(r"^        os: \[(.+)\]$", job, re.M)
     legs = [f"wheel ({platform})" for platform in platforms.split(", ")]
+    legs += re.findall(r"^    name: (.+)$", windows, re.M)
     assert legs == ["wheel (ubuntu-latest)", "wheel (macos-latest)", "wheel (windows-latest)"]
     assert "    name: wheel (${{ matrix.os }})\n" in job
     listed = page(CI_PAGE).rows("wheels")
@@ -238,13 +241,18 @@ def test_ci_builds_the_wheel_of_each_platform_as_a_release_would_publish_it(
     assert built[built.index("--compatibility") + 1] == "pypi"
     assert not {"--features", "-F", "--no-default-features", "--all-features"} & set(built)
     assert crate["features"]["default"] == ["postgres"]
+    # On Windows as on the others.
+    assert re.findall(r"^          args: (.+)$", windows, re.M) == [args]
     # The Linux wheel in the manylinux container the page names.
     assert '          manylinux: "2_28"\n' in job
     assert listed[0][1] == "In a `manylinux_2_28` container"
 
 
-def test_ci_tests_each_wheel_where_it_was_built_before_it_keeps_it(repository, pyproject):
-    job = workflow_job(repository, "wheel")
+@pytest.mark.parametrize("workflow_file", ["ci.yml", "windows.yml"])
+def test_ci_tests_each_wheel_where_it_was_built_before_it_keeps_it(
+    repository, pyproject, workflow_file
+):
+    job = workflow_job(repository, "wheel", workflow_file)
     # The oldest Python the package supports and the newest the python job
     # names, each named to the check by the path its setup gives.
     workflow = (repository / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -310,6 +318,12 @@ def test_the_parity_contract_runs_whole_in_required_checks_on_both_stores_and_tw
     runs = {"python": newest}
     for platform in platforms.split(", "):
         runs[f"wheel ({platform})"] = oldest if platform == "ubuntu-latest" else None
+    merged_on = list(runs)
+    # And on Windows, in a workflow of its own, with no server.
+    windows = workflow_job(repository, "wheel", "windows.yml")
+    (started,) = re.findall(r"^    name: (.+)$", windows, re.M)
+    assert "    services:\n" not in windows and stores.POSTGRES_URL not in windows
+    runs[started] = None
     listed = [
         (quoted(check), on, None if major == "none" else quoted(major))
         for check, on, major in page(CI_PAGE).rows("parity runs")
@@ -333,15 +347,17 @@ def test_the_parity_contract_runs_whole_in_required_checks_on_both_stores_and_tw
     )
     majors = [major.strip('"') for major in covered.split(", ")]
     assert (majors[0], majors[-1]) == (oldest, newest)
-    # Each of those checks is one a merge requires.
-    required = page(CI_PAGE).text.split("\n## Required checks\n")[1].split("\n## ")[0]
-    assert all(f"`{check}`" in required for check in runs), runs
+    # Each of those checks is one a merge requires, but the one on Windows,
+    # which a maintainer starts.
+    required = [quoted(check) for check, _, _ in page(CI_PAGE).rows("required checks")]
+    assert [check for check in runs if check in required] == merged_on
     # And the pages that state the contract say where it runs as the
     # workflow has it.
     goldens = " ".join(page(GOLDENS_PAGE).text.split())
     assert f"in `python`, on Linux, on SQLite and on PostgreSQL {newest}," in goldens
     assert f"in `wheel (ubuntu-latest)`, on SQLite and on PostgreSQL {oldest}," in goldens
-    assert "in `wheel (macos-latest)` and `wheel (windows-latest)`, on SQLite," in goldens
+    assert "in `wheel (macos-latest)`, on SQLite," in goldens
+    assert "in `wheel (windows-latest)`, on SQLite for the same reason, when a" in goldens
     readme = " ".join(page("quantforge-py/README.md").text.split())
     assert f"on Linux on both stores, on PostgreSQL {oldest} and on {newest}," in readme
 

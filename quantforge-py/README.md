@@ -295,7 +295,8 @@ the run, has to have the identity its server gave, so that nothing of a
 store or of a connection is any part of it; and the command line's run and
 two submissions of the same file are one bundle, under one code hash.
 It runs on every pull request, in checks a merge requires: on Linux on both
-stores, on PostgreSQL 16 and on 18, and on macOS and Windows on SQLite
+stores, on PostgreSQL 16 and on 18, and on macOS on SQLite. On Windows it
+runs on SQLite when a maintainer starts it
 ([the parity contract](https://github.com/quantforge-rs/quantforge/blob/main/docs/golden-parity.md#the-parity-contract)).
 
 The package installs as `quantforge-py` and imports as `quantforge_py`.
