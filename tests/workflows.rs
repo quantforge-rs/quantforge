@@ -5235,10 +5235,16 @@ fn job_off_runs_on(job: &str, lines: &[&str], workflows: &[&str]) -> (Vec<OffLeg
             leg_expression_texts(expression, leg)
         }) {
             Err(part) => found.push(format!("{job_as} {}", unread(part))),
-            Ok(outcomes) if outcomes.iter().flatten().all(String::is_empty) => {
-                found.push(format!("{job_as} names no runner"));
-            }
             Ok(outcomes) => {
+                // a run that takes no label fails at GitHub, which reads an
+                // empty `runs-on` as an unexpected value
+                if outcomes.is_empty()
+                    || outcomes
+                        .iter()
+                        .any(|outcome| outcome.iter().all(String::is_empty))
+                {
+                    found.push(format!("{job_as} names no runner"));
+                }
                 for runner in outcomes.iter().filter_map(|outcome| off_runner(outcome)) {
                     let number = NUMBERS.iter().find(|number| runner.contains(**number));
                     match (&check, number) {
@@ -5754,6 +5760,17 @@ fn the_hosted_rule_finds_each_leg_off_runs_on_but_a_forks_and_fails_a_runner_it_
         (
             Vec::new(),
             vec!["job `nightly`, as `nightly`, takes `github.run_id-runner` off RunsOn, whose `github.run_id` differs from run to run or from leg to leg, and the page could name no runner for it: a maintainer reviews it".to_string()]
+        )
+    );
+    // a run that takes no label names no runner, though another takes RunsOn's
+    assert_eq!(
+        off_runs_on(
+            &one("${{ github.ref == 'refs/heads/main' && 'runs-on/runner=2cpu-linux-x64' || '' }}"),
+            &files
+        ),
+        (
+            Vec::new(),
+            vec!["job `nightly`, as `nightly`, names no runner".to_string()]
         )
     );
     // a leg on RunsOn needs no name the check can work out
