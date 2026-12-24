@@ -206,8 +206,9 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
             },
             false => PositionState::flat(),
         };
+        let sell = lifecycle.subject().identity();
         let taken = fills
-            .take_off(&run_state.run_id, &order, |run| {
+            .take_off(&run_state.run_id, &sell, &order, |run| {
                 sold_of(run, &run_state, &left)
             })
             .await?;

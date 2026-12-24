@@ -3,11 +3,11 @@
 //! sold of it since ([`Record::judge`]).
 //!
 //! A position that is what they left is in step, however it came to be. One
-//! order whose execution alone explains the difference is what the run
-//! never recorded, and nothing else it can be. Whatever else differs is for
-//! an operator, at this start and at each one after it until it is settled:
-//! it is judged by what the journal still holds once the comparison is
-//! recorded.
+//! order whose execution alone explains the difference, and no other's as
+//! well, is what the run never recorded, and nothing else it can be.
+//! Whatever else differs is for an operator, at this start and at each one
+//! after it until it is settled: it is judged by what the journal still
+//! holds once the comparison is recorded.
 
 use rust_decimal::Decimal;
 
@@ -186,19 +186,24 @@ impl Record {
             });
         }
         // One sell the position still holds, and all the others off it. Where
-        // two of them sold as much, it is the one whose round trip is not
+        // several of them sold as much, it is the one whose round trip is not
         // recorded. One whose is was off the position before that, and a run
-        // that went on with an older one has it still.
-        let lacked = sells
-            .iter()
-            .filter(|own| {
-                let others = sold.checked_sub(own.executed);
-                let explains = |bought| others.is_some_and(|others| is_left_of(bought, others));
-                own.requested_at_ms.is_some() && (net.is_some_and(explains) || explains(gross))
-            })
-            .min_by_key(|own| self.exited_by(own.venue_order_id.as_ref()));
+        // that went on with an older one has it still. Which of two it is
+        // that have none cannot be told.
+        let explaining = sells.into_iter().filter(|own| {
+            let others = sold.checked_sub(own.executed);
+            let explains = |bought| others.is_some_and(|others| is_left_of(bought, others));
+            own.requested_at_ms.is_some() && (net.is_some_and(explains) || explains(gross))
+        });
+        let (closed, unclosed): (Vec<&Own>, Vec<&Own>) =
+            explaining.partition(|own| self.exited_by(own.venue_order_id.as_ref()));
+        let lacked = match unclosed.as_slice() {
+            [] => closed.first(),
+            [own] => Some(own),
+            _ => None,
+        };
         if let Some(own) = lacked {
-            return Ok(Judged::Lacks(Box::new((*own).clone())));
+            return Ok(Judged::Lacks(Box::new(Own::clone(own))));
         }
         let left = net.unwrap_or(gross).checked_sub(sold);
         Ok(Judged::Differs {
@@ -353,11 +358,14 @@ pub(super) fn sent_elsewhere(own: &Own) -> Drift {
 }
 
 /// What an operator can do about a position that is not what its orders left.
+/// A close sells what the account has free of it, and what it lacks stays in
+/// the run's record, over which the run halts again.
 fn sell_or_start_anew(run: Compared<'_>) -> String {
     let (symbol, run_id) = (&run.scope.symbol, &run.state.run_id);
     format!(
-        "see what moved it with `monitor trades --symbol {symbol}`; then sell what is left of it \
-         with `trade close --symbol {symbol} --run-id {run_id} --yes`, or start a new run, under \
-         another --run-id, with nothing held"
+        "see what moved it with `monitor trades --symbol {symbol}`; then sell what the account \
+         still has of it with `trade close --symbol {symbol} --run-id {run_id} --yes`; the run \
+         can start again where that leaves it with nothing, and otherwise start a new run, under \
+         another --run-id, since this one halts again over the rest"
     )
 }

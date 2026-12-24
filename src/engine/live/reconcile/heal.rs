@@ -56,7 +56,7 @@ struct Healed<'h> {
 impl LiveTradeEngine<'_> {
     /// Compares the run of `run_state` again where `account` has something
     /// it is due for, and says whether the run may act on its position: not
-    /// where it was asked to stop before the comparison came to anything.
+    /// where it was asked to stop before that was done.
     pub(in crate::engine::live) async fn reconcile_if_due(
         &self,
         cfg: &LiveTradeConfig,
@@ -83,9 +83,11 @@ impl LiveTradeEngine<'_> {
     /// position: a dry run, whose orders no exchange has, may, and is not
     /// compared.
     ///
-    /// Nor is a run asked to stop, or no further, and that may not: it asks
-    /// its strategy nothing more of what it holds, sends no order that waits
-    /// for this, and is compared as it starts again.
+    /// A run asked to stop before this is done may not: it asks its strategy
+    /// nothing more of what it holds, sends no order that waits for this, and
+    /// is compared as it starts again. One asked by now is not compared, and
+    /// a wait in here ends on one asked meanwhile. A request on its way is not
+    /// cut short: what the comparison comes to after it is booked and logged.
     pub(in crate::engine::live) async fn reconcile(
         &self,
         cfg: &LiveTradeConfig,
@@ -122,12 +124,12 @@ impl LiveTradeEngine<'_> {
         self.log_reconciliation(&run_state.run_id, &made);
         match made.halts() {
             true => Err(EngineError::Drifted(Box::new(made))),
-            false => Ok(true),
+            false => Ok(!self.interrupts.asked()),
         }
     }
 
     /// Where the run and its exchange differed, once what can be mended is;
-    /// `None` where the operator stopped the run meanwhile.
+    /// `None` where the operator stopped the run while it waited.
     async fn mend(
         &self,
         healed: &Healed<'_>,

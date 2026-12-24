@@ -471,6 +471,14 @@ fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
                 .holding("0.00999", "1"),
             "amount: the run's position is 0.00999 BTC, but its orders left 0.00099 BTC",
         ),
+        // Each of two does, and neither's round trip is recorded.
+        (
+            entered()
+                .sent("2", Side::Sell, "0.004", "0")
+                .streamed("3", Side::Sell, "0.004")
+                .holding("0.00599", "1"),
+            "amount: the run's position is 0.00599 BTC, but its orders left 0.00199 BTC",
+        ),
         // Whether the journal had its end by then or not.
         (
             Journal::default()

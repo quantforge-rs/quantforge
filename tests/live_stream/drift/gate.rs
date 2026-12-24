@@ -235,42 +235,83 @@ async fn stopped_at(
     }
 }
 
-// The operator stops the run while its exit is held back. Nothing is sent
-// that was not compared first, so the bar it decided on is not done with,
-// and the next start decides on it again.
+// The operator stops the run while its exit is held back: as it is sized,
+// before the comparison, or as the comparison asks for the balance, which it
+// does from second 33 to 36. Nothing is sent, so the bar it decided on is not
+// done with, and the next start decides on it again.
 #[tokio::test(start_paused = true)]
 async fn a_run_stopped_as_its_exit_is_held_back_leaves_the_bar_to_the_next_start() {
+    let before = vec!["start, holding 0"];
+    let during = vec!["start, holding 0", "reconnect, holding 0.00999"];
+    for (asked_at, ended_at, made) in [(32, 33, before), (34, 36, during)] {
+        let (_tempdir, store, anchor) = sqlite();
+        let exchange =
+            two_bars(anchor).opening([Opening::Opens(Duration::ZERO), Opening::Opens(seconds(16))]);
+        let script = async {
+            sleep(seconds(12)).await;
+            exchange.answers_balances_after(seconds(3));
+            exchange.end_stream(StreamEnd::Shutdown);
+        };
+        let started = Instant::now();
+        let cfg = config(seconds(30), 4);
+        let asked_at = seconds(asked_at);
+        let running = stopped_at(&store, &exchange, &cfg, enters_and_leaves(), asked_at);
+        let (ran, ()) = tokio::join!(running, script);
+        assert_eq!(started.elapsed(), seconds(ended_at));
+        assert_eq!(
+            ran.asked,
+            ["start", "bar", "bar", "bar", "bar", "finish"],
+            "the bar it decided on, and none after it"
+        );
+        assert_eq!(ran.went_on(), (1, 1));
+        let left = state(&store);
+        assert_eq!(left.status, RunStatus::Stopped);
+        assert_eq!(left.position.qty, decimal("0.00999"));
+        let decided = Some(bar(anchor, 3).open_time_ms);
+        assert_eq!(left.last_processed_open_time_ms, decided);
+        assert_eq!(compared(&store), made);
+
+        let ran = start(&store, &exchange, &config(SECOND, 1), enters_and_leaves()).await;
+        assert_eq!(ran.went_on(), (1, 1));
+        assert_eq!(state(&store).position, PositionState::flat());
+        assert_eq!(exchange.times_asked("order "), 2);
+        assert_eq!(last_compared(&store), "start, holding 0.00999");
+    }
+}
+
+// The stop comes as a run that starts asks what the account has free, once
+// it has taken its entry: nothing cuts the request short. What the
+// comparison came to is recorded, and the strategy is asked nothing.
+#[tokio::test(start_paused = true)]
+async fn a_run_stopped_as_it_is_compared_keeps_what_that_came_to_and_starts_no_strategy() {
     let (_tempdir, store, anchor) = sqlite();
-    let exchange =
-        two_bars(anchor).opening([Opening::Opens(Duration::ZERO), Opening::Opens(seconds(16))]);
-    let script = async {
-        sleep(seconds(12)).await;
-        exchange.answers_balances_after(seconds(3));
-        exchange.end_stream(StreamEnd::Shutdown);
-    };
+    let entry = sent_as(SpotOrderLeg::Entry, &bar(anchor, 3));
+    let cfg = config(SECOND, 1);
+    killed_flat(&store, &cfg, anchor);
+    asked_for(&store, Some(RUN), Side::Buy, &entry, seconds(60));
+    let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]);
+    exchange.takes(&entry, Side::Buy, "100");
+    exchange.answers_balances_after(seconds(3));
     let started = Instant::now();
-    let cfg = config(seconds(30), 4);
-    let running = stopped_at(&store, &exchange, &cfg, enters_and_leaves(), seconds(32));
-    let (ran, ()) = tokio::join!(running, script);
-    assert_eq!(started.elapsed(), seconds(33));
-    assert_eq!(
-        ran.asked,
-        ["start", "bar", "bar", "bar", "bar", "finish"],
-        "the bar it decided on, and none after it"
-    );
-    assert_eq!(ran.went_on(), (1, 1));
+    let ran = stopped_at(&store, &exchange, &cfg, enters(), SECOND).await;
+    assert_eq!(started.elapsed(), seconds(3));
+    assert_eq!(ran.asked, [""; 0]);
+    assert_eq!(ran.went_on(), (0, 0));
     let left = state(&store);
     assert_eq!(left.status, RunStatus::Stopped);
     assert_eq!(left.position.qty, decimal("0.00999"));
-    let decided = Some(bar(anchor, 3).open_time_ms);
-    assert_eq!(left.last_processed_open_time_ms, decided);
-    assert_eq!(compared(&store), ["start, holding 0"]);
+    assert_eq!(
+        compared(&store),
+        [format!(
+            "start, holding 0.00999\norder_missing adopt: BUY order {entry} (venue order 100) \
+             executed 0.010 BTC, which the run's position lacked"
+        )]
+    );
 
-    let ran = start(&store, &exchange, &config(SECOND, 1), enters_and_leaves()).await;
-    assert_eq!(ran.went_on(), (1, 1));
-    assert_eq!(state(&store).position, PositionState::flat());
-    assert_eq!(exchange.times_asked("order "), 2);
+    let ran = start(&store, &exchange, &cfg, enters()).await;
+    assert_eq!(ran.went_on(), (1, 0));
     assert_eq!(last_compared(&store), "start, holding 0.00999");
+    assert_eq!(exchange.times_asked("order "), 0, "an order was sent");
 }
 
 // The same of the entry a new run makes on the last bar it is warmed up on:

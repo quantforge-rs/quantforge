@@ -217,9 +217,10 @@ fn order_events(store: &impl RunJournalStore) -> Vec<ExchangeOrder> {
     store.list_order_events(RUN, 10).expect("order events")
 }
 
-/// Records what `sold`, a sell of all the run holds, left: the position,
-/// the order event and the round trip, as a run and `trade close` do and in
-/// their order. The answer's row comes after them.
+/// Records what `sold`, a sell of what the run holds, left: the position,
+/// but for less than the market sells, the order event and the round trip, as
+/// a run and `trade close` do and in their order. The answer's row comes after
+/// them.
 fn sale_recorded(store: &impl RunJournalStore, sold: &ExchangeOrder) {
     let held = state(store);
     let (entry_price, exit_price) = (
@@ -238,11 +239,16 @@ fn sale_recorded(store: &impl RunJournalStore, sold: &ExchangeOrder) {
         entry_order_id: held.position.entry_order_id.clone(),
         exit_order_id: sold.order_id.clone(),
     };
-    let flat = BotRunState {
-        position: PositionState::flat(),
-        ..held
+    let rest = held.position.qty - qty;
+    let position = match rest < decimal("0.001") {
+        true => PositionState::flat(),
+        false => PositionState {
+            qty: rest,
+            ..held.position.clone()
+        },
     };
-    store.save_run_state(&flat).expect("the position");
+    let left = BotRunState { position, ..held };
+    store.save_run_state(&left).expect("the position");
     store.append_order_event(RUN, sold).expect("the event");
     store.append_closed_trade(RUN, &trade).expect("the trade");
 }
@@ -1452,8 +1458,77 @@ async fn a_sell_of_a_position_whose_entry_is_not_known_halts_each_start_until_a_
     );
 }
 
+// Two closes sold as much as each other: the first was killed once it had
+// saved the position, and the second once it had asked for its order. Which
+// of them the position still holds cannot be told, so neither is booked, at
+// this start or at the next. A close then sells what the account still has,
+// and the run halts over the rest: a new one goes on.
+async fn two_sells_of_one_size_that_no_closed_trade_holds_halt_each_start<
+    S: CandleStore + RunJournalStore,
+>(
+    store: &S,
+    anchor: TimestampMs,
+) {
+    let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]);
+    killed_holding(store, &exchange).await;
+    let mut held = state(store);
+    held.position.qty = decimal("0.00599");
+    store.save_run_state(&held).expect("the first close's save");
+    let closes = [3, 4].map(|n| sent_as(SpotOrderLeg::Close, &bar(anchor, n)));
+    for close in &closes {
+        asked_for(store, Some(RUN), Side::Sell, close, seconds(60));
+        exchange.sells(close, "0.004");
+    }
+
+    let differs = "the run's position is 0.00599 BTC, but its orders left 0.001990 BTC";
+    for _ in 0..2 {
+        let ran = start(store, &exchange, &config(SECOND, 1), holds()).await;
+        let halted = ran.halted();
+        assert!(halted.contains(differs), "{halted}");
+        assert_eq!(state(store).position, held.position);
+        assert_eq!(closed_trades(store).len(), 0);
+    }
+    let halt = format!("position_mismatch halt: {differs}");
+    let recorded = closes.iter().zip([101, 102]).map(|(close, id)| {
+        format!(
+            "order_missing record: SELL order {close} (venue order {id}) is FILLED at the \
+             exchange with 0.004 BTC executed, and the order journal had it PENDING_NEW"
+        )
+    });
+    let recorded: Vec<String> = recorded.collect();
+    assert_eq!(
+        compared(store)[1..],
+        [
+            format!("start, holding 0.00599\n{}\n{halt}", recorded.join("\n")),
+            format!("start, holding 0.00599\n{halt}"),
+        ]
+    );
+
+    let last = sent_as(SpotOrderLeg::Close, &bar(anchor, 5));
+    let mut lifecycle = asked_for(store, Some(RUN), Side::Sell, &last, seconds(60));
+    let sold = exchange.order(&exchange.sells(&last, "0.001"));
+    sale_recorded(store, &sold);
+    answered(store, &mut lifecycle, &sold);
+    let ran = start(store, &exchange, &config(SECOND, 1), holds()).await;
+    assert_eq!(
+        ran.halted(),
+        "the run's journal and its exchange differ, and the run sends nothing over that: the \
+         run's position is 0.00499 BTC, but its orders left 0.000990 BTC: see what moved it with \
+         `monitor trades --symbol BTCUSDT`; then sell what the account still has of it with \
+         `trade close --symbol BTCUSDT --run-id run-live --yes`; the run can start again where \
+         that leaves it with nothing, and otherwise start a new run, under another --run-id, \
+         since this one halts again over the rest"
+    );
+    let anew = LiveTradeConfig {
+        run_id: Some("run-anew".to_string()),
+        ..config(SECOND, 1)
+    };
+    let ran = start(store, &exchange, &anew, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+}
+
 // The recorded quantity is no sum of what the run's orders did, and the
-// account covers it.
+// account covers it: a close sells all of it, and the run goes on.
 async fn a_position_its_orders_do_not_add_up_to_halts_the_run<S: CandleStore + RunJournalStore>(
     store: &S,
     anchor: TimestampMs,
@@ -1473,6 +1548,15 @@ async fn a_position_its_orders_do_not_add_up_to_halts_the_run<S: CandleStore + R
          orders left 0.009990 BTC"
     );
     assert_eq!(state(store).position.qty, decimal("0.02"));
+
+    let close = sent_as(SpotOrderLeg::Close, &bar(anchor, 4));
+    let mut lifecycle = asked_for(store, Some(RUN), Side::Sell, &close, seconds(60));
+    let sold = exchange.order(&exchange.sells(&close, "0.02"));
+    sale_recorded(store, &sold);
+    answered(store, &mut lifecycle, &sold);
+    let ran = start(store, &exchange, &config(SECOND, 1), holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(last_compared(store), "start, holding 0");
 }
 
 // Another run, whose store is another, trades on the account. What it sold
@@ -1761,10 +1845,13 @@ async fn closed_while_it_goes_on<S: CandleStore + RunJournalStore>(
     );
 }
 
-// The store takes what a close leaves of a run, and its answer is lost. The
-// close reads the run again: it is as the close left it, and is not written
-// twice; or the run has gone on beside the close, and has halted over the
-// sell, which stands, and the close says that it took nothing off.
+// The store takes what a close leaves of the run, and the answer is lost. At
+// its second try the close finds it there and writes nothing again. Where
+// the run has recorded something else by then, that stands. Either way the
+// close records what its sell closed, but for a run that has sold since its
+// entry by another order, or may have: that may be what moved it. A sell from
+// before the entry is no such order, nor is one that the exchange refused, or
+// an operator's.
 async fn a_close_whose_answer_is_lost_finds_its_sell_and_leaves_what_the_run_wrote_since<
     S: CandleStore + RunJournalStore,
 >(
@@ -1772,8 +1859,26 @@ async fn a_close_whose_answer_is_lost_finds_its_sell_and_leaves_what_the_run_wro
     anchor: TimestampMs,
 ) {
     let close = sent_as(SpotOrderLeg::Close, &bar(anchor, 3));
+    let [earlier, refused, exit] = [1, 2, 4].map(|n| sent_as(SpotOrderLeg::Exit, &bar(anchor, n)));
+    let asked = |id: &str| asked_for(store, Some(RUN), Side::Sell, id, Duration::ZERO);
+    let elsewhere = Exchange::new(Vec::new());
+    let sold_before = ExchangeOrder {
+        order_id: Some(order_id("7")),
+        ..elsewhere.order(&elsewhere.sells(&earlier, "0.009"))
+    };
+    answered(store, &mut asked(&earlier), &sold_before);
     let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]);
     killed_holding(store, &exchange).await;
+    let refusal = ExchangeError::api(
+        ExchangeErrorKind::InsufficientBalance,
+        Some(-2010),
+        "Account has insufficient balance for requested action.",
+    );
+    let orders = OrderJournal::new(store);
+    orders.refused(&mut asked(&refused), refusal).await;
+    asked_for(store, None, Side::Sell, "by_hand", Duration::ZERO);
+
+    asked(&close);
     let sold = exchange.order(&exchange.sells(&close, "0.009"));
     let held = state(store);
     let of_the_run = BotRunState {
@@ -1782,12 +1887,13 @@ async fn a_close_whose_answer_is_lost_finds_its_sell_and_leaves_what_the_run_wro
         position: PositionState::flat(),
         ..held.clone()
     };
-    for went_on in [false, true] {
+    let taken_off = async |went_on: bool| {
         store.save_run_state(&held).expect("the run's state");
         let journal = Faulty::losing_answers(store);
         let writes = std::sync::Mutex::new(0);
         let fills = FillJournal::new(&journal);
-        let taking = fills.take_off(RUN, &sold, |run| {
+        let identity = order(&close);
+        let taking = fills.take_off(RUN, &identity, &sold, |run| {
             if run.position != held.position {
                 return false;
             }
@@ -1803,7 +1909,6 @@ async fn a_close_whose_answer_is_lost_finds_its_sell_and_leaves_what_the_run_wro
             }
         };
         let (taken, ()) = tokio::join!(taking, beside);
-        assert_eq!(taken.expect("an answer"), !went_on);
         assert_eq!(*writes.lock().expect("the writes"), 1, "went on: {went_on}");
         let left = state(store);
         if went_on {
@@ -1812,7 +1917,71 @@ async fn a_close_whose_answer_is_lost_finds_its_sell_and_leaves_what_the_run_wro
             assert_eq!(left.position, PositionState::flat());
             assert_eq!(left.status, RunStatus::Stopped);
         }
-    }
+        taken.expect("an answer")
+    };
+    assert!(taken_off(false).await, "it is as the close saved it");
+    assert!(taken_off(true).await, "no other sell moved it");
+    let mut asked_too = asked(&exit);
+    assert!(!taken_off(true).await, "its own exit may have moved it");
+    let sold_too = exchange.order(&exchange.sells(&exit, "0.009"));
+    answered(store, &mut asked_too, &sold_too);
+    assert!(!taken_off(true).await, "its own exit moved it");
+    assert!(taken_off(false).await, "it is as the close saved it");
+}
+
+// The run is started again before the close tries once more: from what the
+// close saved, and halts at once over an order somebody placed by hand. That
+// stands. The run says that no closed trade holds what the sell closed, and
+// writes none: that is still the close's to do.
+async fn a_close_whose_answer_is_lost_records_its_sell_though_the_run_was_started_again<
+    S: CandleStore + RunJournalStore,
+>(
+    store: &S,
+    anchor: TimestampMs,
+) {
+    let close = sent_as(SpotOrderLeg::Close, &bar(anchor, 3));
+    let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]);
+    killed_holding(store, &exchange).await;
+    asked_for(store, Some(RUN), Side::Sell, &close, seconds(60));
+    let sold = exchange.order(&exchange.sells(&close, "0.009"));
+    exchange.rests("web_1", "1.0");
+    let held = state(store);
+
+    let journal = Faulty::losing_answers(store);
+    let fills = FillJournal::new(&journal);
+    let identity = order(&close);
+    let taking = fills.take_off(RUN, &identity, &sold, |run| {
+        let as_read = run.position == held.position;
+        if as_read {
+            run.position = PositionState::flat();
+        }
+        as_read
+    });
+    let started_again = async {
+        sleep(Duration::from_millis(500)).await;
+        let ran = start(store, &exchange, &config(SECOND, 1), holds()).await;
+        (ran, state(store))
+    };
+    let started = Instant::now();
+    let (taken, (ran, left)) = tokio::join!(taking, started_again);
+    assert!(taken.expect("an answer"), "nobody records what it closed");
+    assert_eq!(started.elapsed(), SECOND, "when the close tried once more");
+    assert!(ran.halted().contains("BUY order web_1 (venue order 102)"));
+    assert_eq!(left.status, RunStatus::Failed);
+    assert_eq!(left.position, PositionState::flat());
+    assert_eq!(state(store), left);
+    assert_eq!(
+        last_compared(store),
+        format!(
+            "start, holding 0\norder_unknown halt: BUY order web_1 (venue order 102) is open at \
+             the exchange, and the order journal does not hold it\norder_missing record: SELL \
+             order {close} (venue order 101) is FILLED at the exchange with 0.009 BTC executed, \
+             as the run's position has it, and the order journal had it PENDING_NEW\n\
+             order_missing note: the run's closed trades do not hold what SELL order {close} \
+             (venue order 101) closed"
+        )
+    );
+    assert_eq!(closed_trades(store).len(), 0);
 }
 
 // ── What cuts a comparison short ─────────────────────────────────────
@@ -1959,12 +2128,14 @@ on_each_store!(
     an_entry_from_before_the_position_halts_each_start_until_its_end_is_recorded,
     an_entry_from_before_the_last_sell_halts_each_start_until_its_end_is_recorded,
     a_sell_of_a_position_whose_entry_is_not_known_halts_each_start_until_a_close,
+    two_sells_of_one_size_that_no_closed_trade_holds_halt_each_start,
     a_position_its_orders_do_not_add_up_to_halts_the_run,
     an_order_that_came_while_the_stream_was_down_halts_the_run_once_it_is_back,
     a_run_compared_after_its_stream_is_back_goes_on_where_the_two_agree,
     a_close_of_a_run_that_goes_on_is_recorded_once_and_halts_it,
     a_close_recorded_while_the_run_goes_on_stands_and_halts_it,
     a_close_whose_answer_is_lost_finds_its_sell_and_leaves_what_the_run_wrote_since,
+    a_close_whose_answer_is_lost_records_its_sell_though_the_run_was_started_again,
     a_start_that_cannot_be_compared_fails_before_the_strategy_and_the_next_one_is,
     a_balance_the_exchange_is_behind_on_is_read_again_before_it_halts_the_run,
 );

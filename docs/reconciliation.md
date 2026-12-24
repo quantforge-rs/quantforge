@@ -37,8 +37,10 @@ run asked to stop meanwhile sends nothing: the bar it decided on is not done
 with, and it decides on that again as it starts again.
 
 A dry run is not compared, since no exchange has its orders. Neither is a run
-that was asked to stop: it sends nothing more, and one stopped before it was
-compared never starts its strategy. Where the exchange does not answer, or
+that was asked to stop: it sends nothing more, and one stopped before its
+first comparison is done never starts its strategy. A stop ends a comparison
+where it waits. A request on its way is not cut short, and what the
+comparison then comes to is recorded. Where the exchange does not answer, or
 the store does not, the run fails as it does on any request or write of its
 own, with nothing sent.
 
@@ -101,7 +103,9 @@ being its side and its IDs, as `BUY order qf-entry-… (venue order 1001)`:
   is `order_missing` where the journal had the order as open, and
   `position_mismatch` where it had its end and only the position lacked it.
   Two that a position lacks, or a buy beside a position, can mean more than
-  one thing, and halt the run.
+  one thing, and halt the run. So do two sells of one size where the position
+  still holds one of them and neither is in a closed trade: which one it is
+  cannot be told.
 - **An operator's order never moves a position.** What became of one that
   `monitor place-order` left resting is recorded, and the run goes on.
 - **A run that goes on is halted by an order it did not send**, though its
@@ -144,6 +148,13 @@ that stands, with what the run halted for, and the close says so: the run has
 taken the sell itself, or takes it as it is next compared. Whoever takes a
 sell off the position writes the trade it closed. A bar that the run has
 decided on since, or an error it has ended with, stands in any case.
+
+Where the store did not say whether it took what the close saved, and the run
+has recorded something else since, the run may have been started again from
+that. It has the sell off its position then, and writes no trade for it, so
+the close does. It writes none where another sell of the run since its entry,
+or one that may have filled, can be what moved the position: a comparison
+then says that the run's closed trades do not hold what the close sold.
 
 A fee paid in the base asset comes off the position by the order's fills,
 which are read from the account's trades. Where they cannot be read, the
@@ -188,8 +199,10 @@ run --run-id` again. Until it is settled, each start halts again:
   each start halts for. What it bought stays in the account.
 - **A position that its orders do not add up to**, or that a sell may have
   come off whose entry the journal does not hold: `monitor trades` shows what
-  moved it. `trade close --run-id` sells what is left of it, after which the
-  run goes on, or a new run starts with nothing held.
+  moved it. `trade close --run-id` sells what the account still has of it.
+  Where that leaves the run with nothing, it can start again. Otherwise start
+  a new run, under another `--run-id`: the rest stays in the old run's
+  record, over which that one halts again.
 - **A position that the account does not cover**: `monitor trades` shows what
   moved it. Put back what is missing. Or have `trade close --run-id` sell as
   much of it as the account has free, and start a new run, under another

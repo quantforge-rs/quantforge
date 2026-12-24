@@ -136,12 +136,12 @@ impl<'a> LiveTradeEngine<'a> {
     /// run: where the store does not take that, the run has failed
     /// ([`LiveTradeEngine::run_with_strategy`]). A run asked before its
     /// first bar was decided enters nothing and records no bar, and a live
-    /// one asked before it was compared never starts its strategy. The wait
-    /// for a store that cannot take what a filled order left ends on one
-    /// asked while it waits, and the run then fails naming the order
-    /// ([`FillJournal::with_interrupts`]). A run waiting for its account's
-    /// stream to open, or for the fills of its last order once it ended,
-    /// waits no longer once asked. Without them a run stops only after
+    /// one asked before its first comparison is done never starts its
+    /// strategy. The wait for a store that cannot take what a filled order
+    /// left ends on one asked while it waits, and the run then fails naming
+    /// the order ([`FillJournal::with_interrupts`]). A run waiting for its
+    /// account's stream to open, or for the fills of its last order once it
+    /// ended, waits no longer once asked. Without them a run stops only after
     /// `max_loops` polls, or on a failure.
     pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
         self.interrupts = interrupts.clone();
@@ -264,7 +264,7 @@ impl<'a> LiveTradeEngine<'a> {
     /// before anything of its strategy runs: a run killed between an order's
     /// request and its record has the order's fill in its position by the
     /// time it decides on that bar again, and sends no second one. One
-    /// stopped before it was compared never starts its strategy.
+    /// stopped before that is done never starts its strategy.
     async fn run_from_rules(
         &self,
         cfg: &LiveTradeConfig,

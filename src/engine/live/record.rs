@@ -23,8 +23,8 @@ use tracing::warn;
 
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, RunJournalStore, Side, StorageError,
-    StorageErrorKind,
+    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, OrderIdentity, RunJournalStore, Side,
+    StorageError, StorageErrorKind, VenueOrderId,
 };
 
 /// How long the first wait before a write is made again lasts; each wait
@@ -137,20 +137,27 @@ impl<'a> FillJournal<'a> {
 
     /// Takes `order`, a sell that a live run did not send itself, off what
     /// the store has of run `run_id`, until the store takes that, and says
-    /// whether it did. `left` makes of the run what the sell leaves, or
-    /// answers `false` where what the run has recorded by then stands. The
-    /// run is read again before each try, since it may go on beside whoever
-    /// sold; so is one whose save ended with an unknown outcome, which has
-    /// landed where the run is what that save was to leave. A store that
-    /// does not take it fails as in [`FillJournal::save_state`].
+    /// whether it did: what the sell closed is then the caller's to record.
+    /// `identity` names the order in the order journal. `left` makes of the
+    /// run what the sell leaves, or answers `false` where what the run has
+    /// recorded by then stands. The run is read again before each try, since
+    /// it may go on beside whoever sold; so is one whose save ended with an
+    /// unknown outcome, which has landed where the run is what that save was
+    /// to leave. One that has recorded something else by then may have been
+    /// started again from that save, and does not record what the sell
+    /// closed. The sell counts as taken there too, where the run has no other
+    /// since its entry that could have moved the position. A store that does
+    /// not take it fails as in [`FillJournal::save_state`].
     pub async fn take_off(
         &self,
         run_id: &str,
+        identity: &OrderIdentity,
         order: &ExchangeOrder,
         left: impl Fn(&mut BotRunState) -> bool,
     ) -> Result<bool, EngineError> {
         let mut taken = false;
-        let mut unknown: Option<BotRunState> = None;
+        // What the save was to leave, and what had entered the position.
+        let mut unknown: Option<(BotRunState, Option<VenueOrderId>)> = None;
         let saved = patiently(
             "the run's position",
             Waiting::Filled,
@@ -160,16 +167,20 @@ impl<'a> FillJournal<'a> {
                 let mut state = held.ok_or_else(|| {
                     StorageError::InvalidArgument(format!("the store holds no run {run_id}"))
                 })?;
-                if unknown.as_ref() == Some(&state) {
+                if unknown.as_ref().is_some_and(|(saved, _)| *saved == state) {
                     return Ok(());
                 }
+                let entry = state.position.entry_order_id.clone();
                 taken = left(&mut state);
                 if !taken {
+                    if let Some((_, entry)) = &unknown {
+                        taken = !self.sold_otherwise(run_id, identity, entry.as_ref())?;
+                    }
                     return Ok(());
                 }
                 let answer = self.store.save_run_state(&state);
                 if is_unknown(&answer) {
-                    unknown = Some(state);
+                    unknown = Some((state, entry));
                 }
                 answer
             },
@@ -179,6 +190,38 @@ impl<'a> FillJournal<'a> {
             Ok(()) => Ok(taken),
             Err(unrecorded) => Err(unsaved(run_id, order, unrecorded, TAKEN_AT_A_START)),
         }
+    }
+
+    /// Whether run `run_id` has sold by another order than `sell` since
+    /// `entry` was asked for, or may have: the order journal holds an order's
+    /// request before the order is sent, and one whose end it lacks may have
+    /// filled. Where it does not hold the entry, every sell in it counts.
+    fn sold_otherwise(
+        &self,
+        run_id: &str,
+        sell: &OrderIdentity,
+        entry: Option<&VenueOrderId>,
+    ) -> Result<bool, StorageError> {
+        let scope = sell.scope();
+        // Before the rows: one that ends between the two reads has its end
+        // among them.
+        let unsettled = self.store.unsettled_orders(&scope)?;
+        let rows = self.store.list_order_transitions_since(&scope, 0)?;
+        let entered = rows
+            .iter()
+            .find(|row| entry.is_some() && row.venue_order_id.as_ref() == entry)
+            .map(|row| &row.subject.client_order_id);
+        let mut others = rows
+            .iter()
+            .skip_while(|row| entered.is_some_and(|entry| row.subject.client_order_id != *entry))
+            .filter(|row| {
+                row.subject.run_id.as_deref() == Some(run_id)
+                    && row.subject.side == Side::Sell
+                    && row.subject.client_order_id != sell.client_order_id
+            });
+        Ok(others.any(|row| {
+            !row.executed_qty.is_zero() || unsettled.iter().any(|open| open.key() == row.key())
+        }))
     }
 
     /// Tries once to append `order` to run `run_id`'s order events, unless

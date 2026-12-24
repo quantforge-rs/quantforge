@@ -38,8 +38,8 @@ use tracing::{info, warn};
 impl<'a> LiveTradeEngine<'a> {
     /// Trades the run of `run_state` to `target`, which it decided on
     /// `reference_bar`, and says whether that bar is done with. It is not
-    /// where the run was asked to stop before it could be compared with its
-    /// exchange, which its order waited for: nothing was sent, and the run
+    /// where the run was asked to stop before a comparison with its exchange
+    /// was done, which its order waited for: nothing was sent, and the run
     /// decides on the bar again as it starts again.
     pub(super) async fn execute_target(
         &self,
