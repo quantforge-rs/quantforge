@@ -222,11 +222,12 @@ live run also appends, which are looked for first:
   takes it as it is next compared with its exchange, and whoever takes it
   off writes the closed trade. Where the outcome of the close's own save is
   unknown, the run may have been started again from it, and the close writes
-  the trade then too, unless another sell of the run since its entry may be
-  what moved the position. An event with no ID to look for is not appended
-  again after an unknown outcome, but left to reconcile. The order itself is
-  never part of what is made again. A run stopped before the store
-  took its position fails naming the order. The order journal has held that
+  the trade then too, unless another sell of the run since its entry, whose
+  closed trade was not there before that save, may be what moved the
+  position. An event with no ID to look for is not appended again after an
+  unknown outcome, but left to reconcile. The order itself is never part of
+  what is made again. A run stopped before the store took its position fails
+  naming the order. The order journal has held that
   order's request since before it was sent, so the run finds it at the
   exchange as it starts again, and takes what it left before its strategy is
   asked anything ([reconciliation.md](reconciliation.md)). So does a run

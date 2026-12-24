@@ -174,17 +174,6 @@ impl Record {
         if net.is_some_and(|net| is_left_of(net, sold)) {
             return Ok(Judged::InStep);
         }
-        if is_left_of(gross, sold) {
-            let left = net.and_then(|net| net.checked_sub(sold));
-            return Ok(match (left, entry.with_fills(trades)) {
-                (Some(left), Some(order)) if left > Decimal::ZERO => Judged::Overstates {
-                    entry: Box::new(order),
-                    fee: qty - left,
-                    left,
-                },
-                _ => Judged::InStep,
-            });
-        }
         // One sell the position still holds, and all the others off it. Where
         // several of them sold as much, it is the one whose round trip is not
         // recorded. One whose is was off the position before that, and a run
@@ -197,6 +186,23 @@ impl Record {
         });
         let (closed, unclosed): (Vec<&Own>, Vec<&Own>) =
             explaining.partition(|own| self.exited_by(own.venue_order_id.as_ref()));
+        // Or every sell is off it, and what it holds too much is the fee of
+        // its entry, which could not be read then. Where the run's own record
+        // has that, a sell of just as much, whose round trip is not recorded,
+        // is what it holds.
+        let event = entry.event.as_ref();
+        let fee_recorded = event.is_some_and(|event| event.fills.is_some());
+        if is_left_of(gross, sold) && (unclosed.is_empty() || !fee_recorded) {
+            let left = net.and_then(|net| net.checked_sub(sold));
+            return Ok(match (left, entry.with_fills(trades)) {
+                (Some(left), Some(order)) if left > Decimal::ZERO => Judged::Overstates {
+                    entry: Box::new(order),
+                    fee: qty - left,
+                    left,
+                },
+                _ => Judged::InStep,
+            });
+        }
         let lacked = match unclosed.as_slice() {
             [] => closed.first(),
             [own] => Some(own),

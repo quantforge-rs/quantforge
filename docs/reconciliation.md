@@ -154,14 +154,19 @@ has recorded something else since, the run may have been started again from
 that. It has the sell off its position then, and writes no trade for it, so
 the close does. It writes none where another sell of the run since its entry,
 or one that may have filled, can be what moved the position: a comparison
-then says that the run's closed trades do not hold what the close sold.
+then says that the run's closed trades do not hold what the close sold. One
+whose closed trade the run held before the close saved is no such sell, since
+it was off the position by then.
 
 A fee paid in the base asset comes off the position by the order's fills,
 which are read from the account's trades. Where they cannot be read, the
 position takes all the order executed and the run stops, as it does for an
 order of its own; the next start that can read them takes the fee off. It
 keeps them as an order event before it does, since the exchange lists an
-account's trades for so long only.
+account's trades for so long only. A position can be too large by just the
+fee for another reason: a sell of that amount, which the run never recorded.
+Where the run recorded the fee with its entry, and no closed trade holds such
+a sell, that is what the position takes.
 
 ## When a run halts
 

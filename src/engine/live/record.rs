@@ -23,8 +23,8 @@ use tracing::warn;
 
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, OrderIdentity, RunJournalStore, Side,
-    StorageError, StorageErrorKind, VenueOrderId,
+    BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, OrderIdentity, OrderTransition,
+    RunJournalStore, Side, StorageError, StorageErrorKind, VenueOrderId,
 };
 
 /// How long the first wait before a write is made again lasts; each wait
@@ -53,6 +53,17 @@ impl fmt::Debug for FillJournal<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FillJournal").finish_non_exhaustive()
     }
+}
+
+/// A run as a sell that came off its position was to leave it, and what says
+/// later whether that moved the position.
+struct TakenOff {
+    state: BotRunState,
+    /// What had entered the position.
+    entry: Option<VenueOrderId>,
+    /// The run's newest closed trades before that: what they sold was off the
+    /// position by then.
+    closed: Vec<ClosedTrade>,
 }
 
 /// Why a write was not taken.
@@ -145,9 +156,10 @@ impl<'a> FillJournal<'a> {
     /// unknown outcome, which has landed where the run is what that save was
     /// to leave. One that has recorded something else by then may have been
     /// started again from that save, and does not record what the sell
-    /// closed. The sell counts as taken there too, where the run has no other
-    /// since its entry that could have moved the position. A store that does
-    /// not take it fails as in [`FillJournal::save_state`].
+    /// closed. The sell counts as taken there too, unless the run has another
+    /// since its entry that could have moved the position: one that executed or
+    /// may have, and that none of its closed trades held before that save. A
+    /// store that does not take it fails as in [`FillJournal::save_state`].
     pub async fn take_off(
         &self,
         run_id: &str,
@@ -156,31 +168,39 @@ impl<'a> FillJournal<'a> {
         left: impl Fn(&mut BotRunState) -> bool,
     ) -> Result<bool, EngineError> {
         let mut taken = false;
-        // What the save was to leave, and what had entered the position.
-        let mut unknown: Option<(BotRunState, Option<VenueOrderId>)> = None;
+        // What the last save whose outcome is unknown was to leave.
+        let mut unknown: Option<TakenOff> = None;
         let saved = patiently(
             "the run's position",
             Waiting::Filled,
             &self.interrupts,
             || {
+                // Before the run, since a position is saved before the trade
+                // that closed it. Where they cannot be read, no sell is known
+                // to be off it, and the position is saved all the same.
+                let closed = self.store.list_closed_trades(run_id, NEWEST);
                 let held = self.store.load_run_state(run_id)?;
                 let mut state = held.ok_or_else(|| {
                     StorageError::InvalidArgument(format!("the store holds no run {run_id}"))
                 })?;
-                if unknown.as_ref().is_some_and(|(saved, _)| *saved == state) {
+                if unknown.as_ref().is_some_and(|saved| saved.state == state) {
                     return Ok(());
                 }
                 let entry = state.position.entry_order_id.clone();
                 taken = left(&mut state);
                 if !taken {
-                    if let Some((_, entry)) = &unknown {
-                        taken = !self.sold_otherwise(run_id, identity, entry.as_ref())?;
+                    if let Some(saved) = &unknown {
+                        taken = !self.sold_otherwise(identity, saved)?;
                     }
                     return Ok(());
                 }
                 let answer = self.store.save_run_state(&state);
                 if is_unknown(&answer) {
-                    unknown = Some((state, entry));
+                    unknown = Some(TakenOff {
+                        state,
+                        entry,
+                        closed: closed.unwrap_or_default(),
+                    });
                 }
                 answer
             },
@@ -192,16 +212,13 @@ impl<'a> FillJournal<'a> {
         }
     }
 
-    /// Whether run `run_id` has sold by another order than `sell` since
-    /// `entry` was asked for, or may have: the order journal holds an order's
-    /// request before the order is sent, and one whose end it lacks may have
-    /// filled. Where it does not hold the entry, every sell in it counts.
-    fn sold_otherwise(
-        &self,
-        run_id: &str,
-        sell: &OrderIdentity,
-        entry: Option<&VenueOrderId>,
-    ) -> Result<bool, StorageError> {
+    /// Whether another order than `sell` can have moved the position of the
+    /// run of `saved` since: a sell of the run from after its entry was asked
+    /// for, that none of its closed trades held by then. The order journal
+    /// holds an order's request before the order is sent, and one whose end it
+    /// lacks may have filled. Where it does not hold the entry, every sell in
+    /// it is taken to be from after that.
+    fn sold_otherwise(&self, sell: &OrderIdentity, saved: &TakenOff) -> Result<bool, StorageError> {
         let scope = sell.scope();
         // Before the rows: one that ends between the two reads has its end
         // among them.
@@ -209,15 +226,21 @@ impl<'a> FillJournal<'a> {
         let rows = self.store.list_order_transitions_since(&scope, 0)?;
         let entered = rows
             .iter()
-            .find(|row| entry.is_some() && row.venue_order_id.as_ref() == entry)
+            .find(|row| saved.entry.is_some() && row.venue_order_id == saved.entry)
             .map(|row| &row.subject.client_order_id);
+        let was_off = |row: &OrderTransition| {
+            let mut closed = saved.closed.iter();
+            row.venue_order_id.is_some()
+                && closed.any(|trade| trade.exit_order_id == row.venue_order_id)
+        };
         let mut others = rows
             .iter()
             .skip_while(|row| entered.is_some_and(|entry| row.subject.client_order_id != *entry))
             .filter(|row| {
-                row.subject.run_id.as_deref() == Some(run_id)
+                row.subject.run_id.as_ref() == Some(&saved.state.run_id)
                     && row.subject.side == Side::Sell
                     && row.subject.client_order_id != sell.client_order_id
+                    && !was_off(row)
             });
         Ok(others.any(|row| {
             !row.executed_qty.is_zero() || unsettled.iter().any(|open| open.key() == row.key())

@@ -353,6 +353,13 @@ fn an_order_that_alone_explains_a_difference_is_lacked_whatever_was_recorded_of_
                 .holding("0.00599", "1"),
             "SELL order c3 (venue order 3) 0.004",
         ),
+        // It sold just as much as the fee, which was off the position.
+        (
+            entered()
+                .unanswered("2", Side::Sell, "0.00001")
+                .holding("0.00999", "1"),
+            "SELL order c2 (venue order 2) 0.00001",
+        ),
         // A close recorded in full, over which the run saved an older
         // position.
         (
@@ -385,16 +392,15 @@ fn a_position_that_holds_its_entrys_fee_too_is_overstated_by_it() {
             .unread("1", Side::Buy, "0.01")
             .traded("1", "0.01", "0.00001")
     };
-    assert_eq!(
-        listed().holding("0.01", "1"),
-        "0.00999 without a fee of 0.00001"
-    );
-    assert_eq!(
-        listed()
-            .sent("2", Side::Sell, "0.004", "0")
-            .holding("0.006", "1"),
-        "0.00599 without a fee of 0.00001"
-    );
+    let sold = |qty| listed().sent("2", Side::Sell, qty, "0");
+    for (judged, left) in [
+        (listed().holding("0.01", "1"), "0.00999"),
+        (sold("0.004").holding("0.006", "1"), "0.00599"),
+        // Whatever was sold, the fee is on it still.
+        (sold("0.00001").holding("0.00999", "1"), "0.00998"),
+    ] {
+        assert_eq!(judged, format!("{left} without a fee of 0.00001"));
+    }
     let unlisted = Journal::default().unread("1", Side::Buy, "0.01");
     assert_eq!(unlisted.holding("0.01", "1"), "in step");
 }
@@ -544,14 +550,7 @@ fn a_runs_orders_are_in_the_order_it_asked_for_them() {
     // The first row, of order 2's request, is older than what is read.
     journal.rows.remove(0);
     journal.events.rotate_right(1);
-    let newest_first = journal.events.into_iter().rev().collect();
-    let record = Record::of(
-        RUN,
-        &journal.rows,
-        &journal.pending,
-        newest_first,
-        journal.closed,
-    );
+    let record = journal.record();
     let own = record.own.iter();
     let ids: Vec<_> = own
         .map(|own| own.venue_order_id.as_ref().expect("an ID").as_str())

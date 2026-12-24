@@ -1,9 +1,10 @@
 //! A journal that is the store behind it but for its account log, which
 //! refuses a row when a test says so, or is kept in memory, for a test that
 //! writes more rows than it would wait for a disk to take; for a row of its
-//! order journal, where a test has it refuse one; for the answers of its
-//! writes, where a test has it lose the first of each; and for whatever a
-//! process killed between two writes would have written after them.
+//! order journal, where a test has it refuse one; for its closed trades, where
+//! a test has it unable to read them; for the answers of its writes, where a
+//! test has it lose the first of each; and for whatever a process killed
+//! between two writes would have written after them.
 
 use quantforge::{
     AccountEventKind, AccountRecord, BotRunState, ClosedTrade, ExchangeOrder, MarketId,
@@ -20,6 +21,8 @@ pub struct Faulty<'a, S> {
     refuses_a_move: Mutex<Option<usize>>,
     /// The account log, oldest first, where it is kept here.
     kept: Option<Mutex<Vec<AccountRecord>>>,
+    /// Whether its closed trades can be read.
+    reads_trades: bool,
     /// The writes whose next answer it loses, once they have landed.
     loses: Mutex<Vec<Write>>,
     /// How many more writes of what an order left it takes before the
@@ -44,6 +47,7 @@ impl<'a, S> Faulty<'a, S> {
             refuses: Mutex::default(),
             refuses_a_move: Mutex::default(),
             kept: None,
+            reads_trades: true,
             loses: Mutex::default(),
             dies_after: Mutex::default(),
         }
@@ -63,6 +67,14 @@ impl<'a, S> Faulty<'a, S> {
     pub fn refusing_a_move(inner: &'a S, first: usize) -> Self {
         Self {
             refuses_a_move: Mutex::new(Some(first)),
+            ..Self::over(inner)
+        }
+    }
+
+    /// Takes everything, and can read none of its closed trades.
+    pub fn losing_its_closed_trades(inner: &'a S) -> Self {
+        Self {
+            reads_trades: false,
             ..Self::over(inner)
         }
     }
@@ -237,6 +249,11 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
         run_id: &str,
         limit: usize,
     ) -> Result<Vec<ClosedTrade>, StorageError> {
+        if !self.reads_trades {
+            return Err(StorageError::InvalidArgument(
+                "a closed trade's price is no decimal".to_string(),
+            ));
+        }
         self.inner.list_closed_trades(run_id, limit)
     }
 
