@@ -408,16 +408,18 @@ its requests by are what it subscribes by. A dry run follows no account.
   next try would meet again, as of an API key the exchange does not take,
   is tried again once every 30 to 60 seconds. Before the run goes by the
   new connection, it reads back the orders that moved meanwhile, the fills
-  made and the balances, and records each once. It reads the fills from the
-  account's latest 1,000 trades on the market: where those do not reach back
-  to what the run has logged, it warns, and `monitor status` says since when
-  fills may be missing, `fill_gap:`. It says so as well once two reads in a
-  row have listed less than an order executed. Only a connection's row in
-  the log says either, so what a poll found is reported once the next
-  connection is up, and a run that ends before that has only warned. That
-  report goes by the newest 10,000 rows of what fed the run: with more of
-  them it says `or earlier` after the time, or `unknown` where none of
-  those says so.
+  made and the balances, and records each once; and before it acts on its
+  position again, it is
+  [compared with its exchange](#comparing-a-live-run-with-its-exchange). It
+  reads the fills from the account's latest 1,000 trades on the market:
+  where those do not reach back to what the run has logged, it warns, and
+  `monitor status` says since when fills may be missing, `fill_gap:`. It
+  says so as well once two reads in a row have listed less than an order
+  executed. Only a connection's row in the log says either, so what a poll
+  found is reported once the next connection is up, and a run that ends
+  before that has only warned. That report goes by the newest 10,000 rows of
+  what fed the run: with more of them it says `or earlier` after the time,
+  or `unknown` where none of those says so.
 - **The run waits for it twice.** A run asks for its first bars once its
   stream is up, or has failed to come up, or after 15 seconds; and it ends
   once the fills of its last order are recorded, or given up after a second
@@ -443,6 +445,37 @@ its requests by are what it subscribes by. A dry run follows no account.
   keep the `trace` records of `tungstenite`, which hold each frame whole,
   out of its logs.
 
+## Comparing a live run with its exchange
+
+`trade run --mode live` compares what its journal holds with what the
+exchange has before its strategy is asked anything, and again where the two
+may have parted since: once its stream is back after the run went on
+without it, and once an order of the run has executed that this process did
+not send, such as a `trade close` beside it. No flag turns that on or off,
+and it sends no order and cancels none. A dry run is not compared.
+
+- **What can mean one thing only is mended.** A run killed between an order
+  and the record of it finds the order by its client ID as it starts again:
+  it holds what the order bought, or records what it sold and the trade it
+  closed, and sends no second one. What became of an operator's order that
+  the journal still has as open is recorded, and the run goes on.
+- **Anything else ends the run**, with exit status 1 and nothing sent. The
+  error says what differs and what settles it: an order open at the
+  exchange that the journal does not hold, one of the run's own that does
+  not end, a sell since the run's entry that the journal does not hold, or a
+  position that the run's orders do not add up to or the account does not
+  cover. Trading by hand on the market of a live run, in its account, ends
+  the run in this way at its next start or reconnect.
+- **An order still on its way is waited for** until 30 seconds after its
+  request, which is how long an exchange may take to list it. Ctrl-C ends
+  the wait, where it comes during it.
+- **`monitor status` and `monitor watch` say where the two stand now**, as
+  `reconciliation:`, and what the run itself last came to, as
+  `last_reconciliation:`. They wait for nothing and change nothing.
+
+[reconciliation.md](reconciliation.md) lists each difference, what comes of
+it and what settles it.
+
 ## Stopping a command
 
 `trade run`, `data sync`, `monitor watch` and `trade close` listen for
@@ -455,17 +488,22 @@ next check, where nothing it began is under way:
   the warm-up's among them, before a poll's next request, between two
   pages of the bars it fetches, and in its sleep, which ends at once, as a
   live run's wait for its [account's stream](#following-a-live-runs-account)
-  does. The bar in hand is finished first, with its order and its record.
-  The strategy is then asked to finish, the run is recorded as `stopped`, and
-  the summary is printed, with exit status 0. Where the store does not
-  take the record of a stop, this one or one after `--max-loops`, its
-  refusal is the run's failure: the command exits with status 1 and the
-  store's error, the run is recorded as `failed` where the store takes
-  that, and a live run with a position open says what it holds, as any
-  failed live run does ([below](#python-strategies-in-trade-run)); the
-  run's record holds every fill it made either way. A new run stopped
-  before it decided on its first bar enters nothing and records no bar,
-  and starts as a new run does when it is resumed.
+  does. The bar in hand is finished first, with its order and its record; an
+  order that waits for the run to be [compared with its
+  exchange](reconciliation.md#when-a-run-is-compared) is not sent, and its
+  bar is left for the run to decide on as it starts again.
+  The strategy is then asked to finish, the run is recorded as `stopped`,
+  and the summary is printed, with exit status 0. A live run stopped before
+  its first comparison is done never starts its strategy, and does not
+  ask it to finish. Where the store does not take the record of a stop, this
+  one or one after `--max-loops`, its refusal is the run's failure: the
+  command exits with status 1 and the store's error, the run is recorded as
+  `failed` where the store takes that, and a live run with a position open
+  says what it holds, as any failed live run does
+  ([below](#python-strategies-in-trade-run)); the run's record holds every
+  fill it made either way. A new run stopped before it decided on its first
+  bar enters nothing and records no bar, and starts as a new run does when
+  it is resumed.
 - **A wait for the store** that cannot take what a filled order left, in
   `trade run` and `trade close`, ends on a signal that comes while it
   waits: the command then fails naming the order, which its journal does
@@ -684,9 +722,14 @@ the engine's position, and answers what the strategy decided
   the store did not take the run as it failed: its record may not hold
   this position, so reconcile the two with `monitor status --symbol
   <symbol> --run-id <run id>` before `trade close` or a resume acts on the
-  record``. The command, as the first warning writes it out, shows what it
+  record``. Nor does a run that ended because it and its exchange
+  [differ](#comparing-a-live-run-with-its-exchange) name either, since it
+  would end so again: ``the run halted with a position open, and sends no
+  further order: settle first what its journal and the exchange differ in,
+  which `monitor status --symbol <symbol> --run-id <run id>` lists as it
+  stands``. The command, as the first warning writes it out, shows what it
   would sell, and with `--yes` sells it and records the trade. It names the
-  run by its ID on purpose, as the status the second writes out does:
+  run by its ID on purpose, as the status the other two write out does:
   `--entry <entry>` finds the latest run of the strategy on the
   market, which a run started since, a dry run among them, would be.
   `trade run --run-id` takes the run up again under the bundle that

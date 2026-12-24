@@ -438,11 +438,18 @@ the `journal.order_lifecycles` and `journal.transition*` scenarios).
   does not hold, each as its last row: every order the exchange gave an ID
   that none of its rows has final, and every request nothing has answered,
   which no row of its client ID follows. An order with an end anywhere
-  among its rows has ended, whichever row came last. As its
+  among its rows has ended, whichever row came last. As it starts, as its
   [stream](#the-account-log) comes up, and at each poll while it has none, a
   live run asks the exchange for its own orders among these and for the
   operator's, but not for another run's, for the order it has on its way, or
   again for one the exchange did not know well after it was sent.
+- **What was recorded since.** `RunJournalStore::list_order_transitions_since`
+  answers every row of the orders of one market and account recorded at a
+  moment or later, in the order they were appended. A live run is
+  [compared with its exchange](reconciliation.md) by those from a day
+  before the entry of what it holds, or, holding nothing, before the last
+  round trip it closed or its start: the day covers a clock that differs
+  from the exchange's.
 
 The order events stay beside it as they were, raw and with duplicates
 kept: what the exchange answered to a run's orders or, where the stream
@@ -453,9 +460,11 @@ settled one first, the report it pushed.
 `account_events` (schema 13, ALG-691) holds what an exchange told a live
 run of its account while the run went on: the fills on its market, the
 balances of the two assets it trades, and what fed it, which is the
-exchange's stream or, while that is down, the run's own polls. A dry run
-has no rows, nor has a run on an exchange that pushes nothing. Each row is
-one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
+exchange's stream or, while that is down, the run's own polls. Beside them
+it holds what each comparison of the run's journal with the exchange came to
+(QUA-364). A dry run has no rows, and a run on an exchange that pushes
+nothing has those of its comparisons alone. Each row is one `AccountEvent`
+(`src/model/user_data.rs`), of four kinds:
 
 ```json
 {"Fill":{"source":"Stream","trade":{"symbol":"BTCUSDT","trade_id":"28457","order_id":"99","side":"Buy","price":"9990.00000000","qty":"0.01000000","quote_qty":"99.90000000","commission":"0.00001000","commission_asset":"BTC","time_ms":1767225600123}}}
@@ -463,14 +472,16 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
 {"Feed":{"Live":{"connection":2,"subscription":"0","orders":1,"fills":3,"complete":true}}}
 {"Feed":{"Polling":{"reason":"the exchange closed the connection","kind":null,"code":null}}}
 {"Feed":"Ended"}
+{"Reconciliation":{"trigger":"Start","position_qty":"0.00999000","drifts":[{"class":"OrderMissing","action":"Adopt","order":{"client_order_id":"qf-entry-1a2b3c4d-mjuohs00","venue_order_id":"99","side":"Buy","status":"Filled","executed_qty":"0.01000000"},"detail":"BUY order qf-entry-1a2b3c4d-mjuohs00 (venue order 99) executed 0.01000000 BTC, which the run's position lacked","remedy":null}]}}
 ```
 
 - **The JSON is the row.** `event_json` is what a read answers, exactly:
   amounts are decimal text with their scale, and a row whose JSON does not
   read back as it is written is refused, never rounded. `kind` (`fill`,
-  `balances` or `feed`) is the copy a read selects by, `venue_time_ms` when
-  the exchange says it happened, and empty for a row that is the run's own,
-  and `recorded_at_ms` when the run recorded it.
+  `balances`, `feed` or `reconciliation`) is the copy a read selects by,
+  `venue_time_ms` when the exchange says it happened, and empty for a row
+  that is the run's own, and `recorded_at_ms` when the run recorded it. No
+  schema step came with the fourth kind: the column takes it as text.
 - **Each fill once.** A fill's `event_key` is
   `fill|<symbol>|<order id>|<trade id>`, in the exchange's own IDs, so a
   fill the stream pushed, pushed again, or that was read back from the
@@ -499,6 +510,16 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   lost, or never opened, and why, with the exchange error's kind and code
   where one said so. `Ended` is the run's end; a run that was killed has
   none.
+- **Each comparison, whatever it came to.** `trigger` says what the run was
+  compared for: its `Start`, its stream back (`Reconnect`), or an order of
+  its own that it had not sent (`Execution`). `position_qty` is what it held
+  once that was done, and `drifts` each place where the two differed, none
+  where they agree: its `class`, the `action` taken, the `order` it is about
+  where it is about one, and in `detail` and `remedy` the words the run and
+  `monitor status` say it in. [reconciliation.md](reconciliation.md) lists
+  them. The row is a record alone: a run that starts again compares anew,
+  and one whose store does not take the row goes on, or halts, all the
+  same.
 - **No credential.** The adapter takes the API key and the signature out of
   an error before anything reads it, so a `reason` never holds one, though
   the exchange's answer may.
@@ -510,10 +531,10 @@ one `AccountEvent` (`src/model/user_data.rs`), of three kinds:
   waiting for its order, and read back from the exchange otherwise
   ([storage-durability.md](storage-durability.md#retrying)).
 
-`monitor status` shows the newest `Feed` and `Balances` of the run it
-reports, and when the first `Live` row that is not `complete` was recorded,
-of the newest 10,000 `Feed` rows: where the run has more, an older one may
-have said so first, and the report says that.
+`monitor status` shows the newest `Feed`, `Balances` and `Reconciliation` of
+the run it reports, and when the first `Live` row that is not `complete` was
+recorded, of the newest 10,000 `Feed` rows: where the run has more, an older
+one may have said so first, and the report says that.
 The scenarios `journal.account_*` hold both backends to one answer
 ([storage-conformance.md](storage-conformance.md#the-run-journal)).
 

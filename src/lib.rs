@@ -186,13 +186,14 @@ pub mod storage;
 pub use model::{
     AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AccountTrade, Asset, AssetBalance,
     BotRunState, BundleHash, CancelOrderRequest, CancelReplaceRequest, Candle, CandleBatch,
-    CandleColumns, Category, ClosedTrade, ControlEvent, DurabilityReport, DurabilitySetting,
-    Environment, ExchangeId, ExchangeOrder, ExecutionMode, Fill, IdentitySource, InputsIdentity,
-    InstrumentId, Interval, JobId, JobOutcome, JobPhase, JobRecord, KeyFingerprint, KlineRequest,
-    LegacyRun, LimitOrderRequest, MarketCoverage, MarketId, MarketOrderRequest, ModelError, NewJob,
-    NewProvenance, OrderIdentity, OrderLifecycle, OrderQueryRequest, OrderRejection, OrderReport,
-    OrderScope, OrderStatus, OrderSubject, OrderTransition, OrderUpdate, PackedSegment,
-    PositionState, ProvenanceRecord, ResultHash, RuleBreach, RunIdentity, RunStatus, RunStrategy,
+    CandleColumns, Category, ClosedTrade, ControlEvent, Drift, DriftAction, DriftClass, DriftOrder,
+    DurabilityReport, DurabilitySetting, Environment, ExchangeId, ExchangeOrder, ExecutionMode,
+    Fill, IdentitySource, InputsIdentity, InstrumentId, Interval, JobId, JobOutcome, JobPhase,
+    JobRecord, KeyFingerprint, KlineRequest, LegacyRun, LimitOrderRequest, MarketCoverage,
+    MarketId, MarketOrderRequest, ModelError, NewJob, NewProvenance, OrderIdentity, OrderLifecycle,
+    OrderQueryRequest, OrderRejection, OrderReport, OrderScope, OrderStatus, OrderSubject,
+    OrderTransition, OrderUpdate, PackedSegment, PositionState, ProvenanceRecord, Reconciliation,
+    ReconciliationTrigger, ResultHash, RuleBreach, RunIdentity, RunStatus, RunStrategy,
     SchemaMigration, SegmentHash, SegmentPlan, SegmentRef, SegmentRefresh, SegmentTip, Shortfall,
     Side, SpotClientOrderId, SpotOrderLeg, StoreActivation, StoreId, StoreIdentity, StoredResult,
     Symbol, SymbolRule, SymbolRules, TargetPosition, TimeInForce, TimestampMs, TopOfBook,
@@ -262,7 +263,8 @@ pub use engine::Interrupts;
 pub use engine::backtest::{BacktestConfig, BacktestEngine, BacktestResult, EquityPoint};
 pub use engine::data_sync::{DataSyncConfig, DataSyncEngine, DataSyncSummary, SyncTransport};
 pub use engine::live::{
-    FillJournal, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, OrderJournal,
+    AccountView, FillJournal, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, OrderJournal,
+    Reconciler,
 };
 pub use engine::transfer::{
     CopyStart, DEFAULT_BATCH_ROWS, Difference, DifferenceKind, Digest, ScopeReport, TableCopy,

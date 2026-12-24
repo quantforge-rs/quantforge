@@ -1173,7 +1173,10 @@ def test_the_worker_of_a_run_holds_nothing_of_the_store_or_of_a_credential(tmp_p
 
     def run(place):
         stored(place, 60)
-        with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+        # The account of those credentials, which a live run asks at its
+        # start how it stands.
+        account = stores.Account(*credentials.values())
+        with stores.Exchange({MARKET: DAY[:62]}, rules=True, account=account) as exchange:
             return jobs.traded(place, scratch(tmp_path), exchange, *arguments, variables=credentials)
 
     if server is None:
@@ -1847,7 +1850,8 @@ def test_a_terminal_is_asked_to_confirm_a_live_run_which_a_typed_yes_alone_start
     place = stored(stores.Place.sqlite(tmp_path), 60)
     python = [*written(tmp_path, HOLD), "--python", sys.executable]
     asks = "type 'yes' to confirm, anything else aborts: "
-    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+    account = stores.Account(KEY, SECRET)
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True, account=account) as exchange:
         # The strategy is named by its file and class; where its worker has
         # no sandbox, the question says so before it asks.
         asked = [
@@ -1930,7 +1934,8 @@ def test_a_live_run_says_where_its_workers_sandbox_does_not_hold_and_a_dry_run_d
 ):
     place = stored(stores.Place.sqlite(tmp_path), 60)
     flags = [*written(tmp_path, HOLD), "--max-loops", "1"]
-    with stores.Exchange({MARKET: DAY[:62]}, rules=True) as exchange:
+    account = stores.Account(KEY, SECRET)
+    with stores.Exchange({MARKET: DAY[:62]}, rules=True, account=account) as exchange:
         dry = jobs.traded(place, scratch(tmp_path), exchange, *flags, log="warn")
         live = jobs.traded(
             place, scratch(tmp_path), exchange, *flags, *LIVE, variables=CREDENTIALS, log="warn"
@@ -2032,18 +2037,21 @@ def test_a_live_session_places_an_order_and_closes_it_journaled_as_the_exchange_
         f"held {opened(63)} 0",
     ]
 
-    # What the exchange was asked: the entry, the account before the exit,
-    # the exit, each under the key and signed with the secret; and, with no
-    # key, what a dry run asks, the exchange's clock, which the first signed
-    # request is timed by, and the stream of the account. This exchange has
-    # none, so the run goes by its polls, which read the account's trades
-    # once an order has filled. The secret itself is in no request.
+    # What the exchange was asked: the orders it has open, by which the run
+    # compares itself with it as it starts, the entry, the account before
+    # the exit, the exit, each under the key and signed with the secret;
+    # and, with no key, what a dry run asks, the exchange's clock, which the
+    # first signed request is timed by, and the stream of the account. This
+    # exchange has none, so the run goes by its polls, which read the
+    # account's trades once an order has filled. The secret itself is in no
+    # request.
     signed = [call for call in calls if call.key is not None]
     assert {call.key for call in signed} == {KEY} and account.refused == []
     trades = [call for call in signed if call.path == "/api/v3/myTrades"]
     assert trades and {call.method for call in trades} == {"GET"}
     signed = [call for call in signed if call.path != "/api/v3/myTrades"]
     assert [(call.method, call.path) for call in signed] == [
+        ("GET", "/api/v3/openOrders"),
         ("POST", "/api/v3/order"),
         ("GET", "/api/v3/account"),
         ("POST", "/api/v3/order"),
@@ -2055,7 +2063,7 @@ def test_a_live_session_places_an_order_and_closes_it_journaled_as_the_exchange_
         "/ws-api/v3",
     }
     assert SECRET not in repr(calls)
-    entry, _, exit_ = signed
+    _, entry, _, exit_ = signed
     # An entry is sized by its quote amount, and an exit sells what the
     # entry left, in whole steps of the exchange's rules.
     asked = ("symbol", "side", "type", "newOrderRespType", "quoteOrderQty")
@@ -2188,11 +2196,12 @@ def test_a_strategy_that_raises_with_a_position_open_halts_its_live_run_and_trad
         # The engine stopped where it stood. The exchange was sent the
         # entry and no order since: none of a strategy that had failed, and
         # no exit to flatten what the run holds. It was asked for no
-        # account either, only for the trades that the entry made.
+        # account either, only for its open orders as the run started, and
+        # for the trades that the entry made.
         (buy,) = account.orders
         signed = [(call.method, call.path) for call in exchange.calls if call.key is not None]
-        assert signed[0] == ("POST", "/api/v3/order") and account.refused == []
-        assert set(signed[1:]) == {("GET", "/api/v3/myTrades")}
+        assert signed[:2] == [("GET", "/api/v3/openOrders"), ("POST", "/api/v3/order")]
+        assert set(signed[2:]) == {("GET", "/api/v3/myTrades")} and account.refused == []
         held = Decimal(buy["executedQty"]) - Decimal(buy["fills"][0]["commission"])
         # It says what it holds, once: the run, the market and the quantity,
         # and the command that sells it, which names the run by its ID.
@@ -2459,6 +2468,110 @@ def test_a_live_run_of_a_python_strategy_is_resumed_only_as_what_recorded_it(pla
     assert kept.run["state"]["position"] == recorded.run["state"]["position"]
     assert kept.run["state"]["last_processed_open_time_ms"] == opened(62)
     assert kept.strategy == recorded.strategy and kept.orders == recorded.orders
+
+
+# A strategy that enters at the first bar its run decides on, holds, and
+# says each callback it is asked.
+ENTERS_AND_SAYS = f"""
+import quantforge_py as qf
+
+
+class Says(qf.Strategy):
+    def on_start(self, ctx):
+        print("asked to start")
+
+    def on_bar(self, ctx, bar):
+        if bar.open_time_ms >= {opened(60)}:
+            print("asked at", bar.open_time_ms)
+        if bar.open_time_ms == {opened(60)}:
+            return qf.TargetPosition.LONG_ALL_IN
+        return None
+"""
+
+
+def test_a_live_run_whose_position_was_sold_by_hand_halts_before_its_strategy_is_asked_anything(
+    place, tmp_path
+):
+    stored(place, 60)
+    account = stores.Account(KEY, SECRET)
+    flags = written(tmp_path, ENTERS_AND_SAYS, entry="Says")
+    with stores.Exchange({MARKET: DAY[:64]}, rules=True, account=account) as exchange:
+        exchange.shows = 62
+
+        def run():
+            return jobs.traded(
+                place,
+                scratch(tmp_path),
+                exchange,
+                *flags,
+                *LIVE,
+                "--run-id",
+                "kept",
+                "--max-loops",
+                "1",
+                variables=CREDENTIALS,
+                log="warn",
+            )
+
+        # A live run that entered and stopped, holding what it bought.
+        began = run()
+        assert began.returncode == 0, began.stderr
+        assert logged(began) == ["asked to start", *(f"asked at {opened(n)}" for n in (60, 61))]
+        recorded = journal(place, "kept", made=("qf-entry-",))
+        (buy,) = account.orders
+        held = Decimal(buy["executedQty"]) - Decimal(buy["fills"][0]["commission"])
+
+        # A bar has closed since, and what the run holds was sold by hand,
+        # as at the exchange's website.
+        exchange.shows = 63
+        sold = (held / STEP).to_integral_value(rounding=ROUND_DOWN) * STEP
+        by_hand = dict(symbol="BTCUSDT", side="SELL", quantity=text(sold), newClientOrderId="web_1")
+        assert account.fill(by_hand, exchange.newest("BTCUSDT"))[0] == 200
+        asked = len(exchange.calls)
+
+        # The run compares what it recorded with the exchange as it starts,
+        # and halts: the error names each difference, and what settles it.
+        halted = run()
+        assert halted.returncode == 1, halted.stdout
+        (line,) = halted.stderr.splitlines()
+        assert line.startswith(
+            "Error: the run's journal and its exchange differ, and the run sends nothing over "
+            "that: "
+        )
+        differences = [
+            f"the run's position is {text(held)} BTC, but the account holds {text(held - sold)} "
+            "BTC free and 0.00000000 locked",
+            f"SELL order web_1 (venue order 2) sold {stores.eight(sold)} BTC at ",
+        ]
+        for each in (*differences, "`trade close --symbol BTCUSDT --run-id kept --yes`"):
+            assert each in line, (each, line)
+        # Its strategy was asked nothing, and the exchange was sent nothing.
+        assert logged(halted) == [] and "run_id" not in said(halted)
+        signed = [call for call in exchange.calls[asked:] if call.key is not None]
+        assert signed and {call.method for call in signed} == {"GET"}
+        assert len(account.orders) == 2 and account.refused == []
+        # What it holds by its record stays recorded, and the warning beside
+        # the error names the report of what differs, and no close.
+        (line,) = warned(halted, "position open")
+        assert "`monitor status --symbol BTCUSDT --run-id kept`" in line, line
+        assert "trade close" not in line and f"position_qty={text(held)}" in line, line
+
+        # That report has both, as they stand now.
+        status = jobs.commanded(
+            place,
+            exchange,
+            *("monitor", "status", "--symbol", "BTCUSDT", "--run-id", "kept"),
+            variables=CREDENTIALS,
+        )
+        assert status.returncode == 0, status.stderr
+        assert said(status)["reconciliation"] == "drifts=2 halts=2"
+        for each in differences:
+            assert each in status.stdout, (each, status.stdout)
+    kept = journal(place, "kept", made=("qf-entry-",))
+    assert kept.run["state"]["status"] == "Failed"
+    assert kept.run["state"]["position"] == recorded.run["state"]["position"]
+    assert kept.run["state"]["last_processed_open_time_ms"] == opened(61)
+    assert kept.orders == recorded.orders and kept.trades == []
 
 
 # The same session on the Binance Spot testnet: real requests and real

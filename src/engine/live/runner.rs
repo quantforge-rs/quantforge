@@ -4,6 +4,11 @@
 //! before, or would have, and the loop every bar after them. An
 //! interrupted run stops at its next check, before the next bar it would
 //! hand over or a poll's next request: the bar in hand is finished first.
+//! A live run that may have missed something of its account is compared
+//! with its exchange again before its strategy starts, before the next bar
+//! or order, and at each poll ([`super::reconcile`]). Where it is asked to
+//! stop while its order waits for that, the bar in hand is left as one it
+//! was never handed, for the run to decide on as it starts again.
 
 use super::account::RunAccount;
 use super::state::current_target;
@@ -63,6 +68,14 @@ impl<'a> LiveTradeEngine<'a> {
             .await?;
         }
 
+        // What follows the account has come up since the run was compared as
+        // it started, and may have found an order of the run that executed.
+        if !self
+            .reconcile_if_due(cfg, run_state, summary, account)
+            .await?
+        {
+            return Ok(());
+        }
         let mut ctx = StrategyContext {
             market: cfg.market.clone(),
             now_ms: now_utc_ms(),
@@ -99,16 +112,18 @@ impl<'a> LiveTradeEngine<'a> {
             if cfg.bootstrap_enter
                 && last_bootstrap_target != current_target(&run_state.position)
                 && let Some(reference_bar) = closed_bootstrap.last()
+                && !self
+                    .execute_target(
+                        cfg,
+                        run_state,
+                        last_bootstrap_target,
+                        reference_bar,
+                        summary,
+                        account,
+                    )
+                    .await?
             {
-                self.execute_target(
-                    cfg,
-                    run_state,
-                    last_bootstrap_target,
-                    reference_bar,
-                    summary,
-                    account,
-                )
-                .await?;
+                run_state.last_processed_open_time_ms = None;
             }
             self.journal_store.save_run_state(run_state)?;
         }
@@ -148,6 +163,10 @@ impl<'a> LiveTradeEngine<'a> {
             )?;
             let closed_new_candles = filter_closed_candles(new_candles);
 
+            // At a poll with no new bar too: what came of an outage is said
+            // when it is over, and not when the next bar closes.
+            self.reconcile_if_due(cfg, run_state, summary, account)
+                .await?;
             for candle in closed_new_candles {
                 if run_state
                     .last_processed_open_time_ms
@@ -156,6 +175,10 @@ impl<'a> LiveTradeEngine<'a> {
                 {
                     continue;
                 }
+                // The bar before it may have taken a while, its order above
+                // all.
+                self.reconcile_if_due(cfg, run_state, summary, account)
+                    .await?;
                 if self.interrupts.asked() {
                     break;
                 }
@@ -167,9 +190,12 @@ impl<'a> LiveTradeEngine<'a> {
                     .on_bar(&ctx, &candle)?
                     .unwrap_or_else(|| current_target(&run_state.position));
 
-                if desired != current_target(&run_state.position) {
-                    self.execute_target(cfg, run_state, desired, &candle, summary, account)
-                        .await?;
+                if desired != current_target(&run_state.position)
+                    && !self
+                        .execute_target(cfg, run_state, desired, &candle, summary, account)
+                        .await?
+                {
+                    break;
                 }
 
                 run_state.last_processed_open_time_ms = Some(candle.open_time_ms);

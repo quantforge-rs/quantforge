@@ -16,7 +16,7 @@ use tokio_postgres::types::Type;
 
 use super::bridge::Effect;
 use super::{PostgresStore, copying, limit};
-use crate::model::{AccountEventKind, AccountRecord, OrderScope, RunIdentity};
+use crate::model::{AccountEventKind, AccountRecord, OrderScope, RunIdentity, TimestampMs};
 use crate::storage::common::read_decimal;
 use crate::storage::runs::{
     already_exists, decode_state, identity_columns, identity_from_columns, never_created,
@@ -411,6 +411,14 @@ impl RunJournalStore for PostgresStore {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         super::transitions::unsettled(self, scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        super::transitions::since(self, scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {

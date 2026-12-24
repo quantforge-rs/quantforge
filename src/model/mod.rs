@@ -3,9 +3,10 @@
 //! validation, the columnar candle batch, the candle segments a store packs,
 //! exchange orders, the exchange-agnostic requests that produce them and
 //! the client IDs a Spot order is sent and looked up by, bot-run state, what
-//! an exchange pushes of an account and a run keeps of it, and the
-//! timestamp and decimal helpers they are built from, including the
-//! decimal ↔ float64 conversions. Execution identity,
+//! an exchange pushes of an account and a run keeps of it, what comparing a
+//! run's journal with its exchange found, and the timestamp and decimal
+//! helpers they are built from, including the decimal ↔ float64
+//! conversions. Execution identity,
 //! units and refusals are shared too; the futures contract of ADR 0002
 //! lives in [`futures`], and the records an execution store keeps of it,
 //! with the unit every write to one is made in, in [`execution`].
@@ -27,6 +28,7 @@ pub mod market;
 pub mod money;
 pub mod order;
 pub mod provenance;
+pub mod reconciliation;
 pub mod refusal;
 pub mod request;
 pub mod rules;
@@ -62,6 +64,9 @@ pub use order::lifecycle::{
 };
 pub use order::{AccountTrade, ExchangeOrder, Fill, OrderStatus, Side, TimeInForce};
 pub use provenance::{InputsIdentity, NewProvenance, PackedSegment, ProvenanceRecord};
+pub use reconciliation::{
+    Drift, DriftAction, DriftClass, DriftOrder, Reconciliation, ReconciliationTrigger,
+};
 pub use refusal::Refusal;
 pub use request::{
     CancelOrderRequest, CancelReplaceRequest, KlineRequest, LimitOrderRequest, MarketOrderRequest,

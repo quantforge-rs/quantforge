@@ -342,9 +342,12 @@ Never weaken any of these.
     holds stays recorded, from the run's first request on, with a warning
     that names the run, the quantity and the `trade close --run-id` that
     sells it, or for a resumed run to take up. A stop the store does not
-    record is such a failure. Where the store did not take the failure,
-    the warning names no close and no resume: the record may not hold the
-    position, and the run's `monitor status --run-id` comes first.
+    record is such a failure. The warning names the run's `monitor status
+    --run-id` alone where the store did not take the failure, as the record
+    may lack the position, and where rail 13 halted it, as a resume would.
+13. **A live run never trades over a difference between its journal and its
+    exchange** (`docs/reconciliation.md`): it adopts what its own order
+    left, or halts, and sends nothing to settle one.
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:
@@ -440,7 +443,7 @@ the logic lives in both engines and in `trade close`.
   Testnet-tier commands carry real keys: run them through
   `assert_testnet_success`, never `.assert()`, whose failure report prints
   arguments and environment. Exported keys alone never place an order: the
-  e2e tier's two order tests and the Python suite's testnet session trade
+  e2e tier's three order tests and the Python suite's testnet session trade
   only with `QUANTFORGE_TEST_TESTNET_ORDERS=1`, through
   `skip_unless_testnet_orders!` and `on_the_testnet`.
 - A command of the crate's tests that runs a strategy names

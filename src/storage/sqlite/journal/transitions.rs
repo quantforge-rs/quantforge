@@ -1,14 +1,15 @@
 //! The order journal on SQLite (schema 12): every order's lifecycle as
 //! its rows, each appended once by its key, in one statement that leaves
 //! the row there or finds it there already, and read back in the order the
-//! rows were appended: an order at a time, by its whole identity, or the
-//! last row of every order of a market whose end no row holds.
+//! rows were appended: an order at a time, by its whole identity, the last
+//! row of every order of a market whose end no row holds, or every row of
+//! a market's orders since a time.
 
 use rusqlite::{Row, params};
 
 use super::super::SqliteStore;
 use super::super::errors::{commit_failed, failed};
-use crate::model::{OrderIdentity, OrderScope, OrderTransition};
+use crate::model::{OrderIdentity, OrderScope, OrderTransition, TimestampMs};
 use crate::ports::StorageError;
 use crate::storage::transitions::{ScopeColumns, TransitionRow, columns, final_states};
 
@@ -45,6 +46,14 @@ const UNSETTLED: &str = concat!(
      AND (other.seq > held.seq OR other.status IN (",
     final_states!(),
     ")) END) ORDER BY seq"
+);
+
+const SINCE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    " FROM order_transitions WHERE exchange = ?1 AND symbol = ?2 \
+     AND environment IS ?3 AND account_kind IS ?4 AND account_id IS ?5 \
+     AND recorded_at_ms >= ?6 ORDER BY seq"
 );
 
 // Indentation inside this literal is load-bearing: SQLite records the exact
@@ -157,6 +166,30 @@ pub(super) fn unsettled(
                 scope.environment,
                 scope.account_kind,
                 scope.account_id
+            ],
+            held,
+        )
+        .map_err(failed)?;
+    transitions(rows)
+}
+
+pub(super) fn since(
+    store: &SqliteStore,
+    scope: &OrderScope,
+    since_ms: TimestampMs,
+) -> Result<Vec<OrderTransition>, StorageError> {
+    let scope = ScopeColumns::of(scope);
+    let connection = store.open()?;
+    let mut statement = connection.prepare(SINCE).map_err(failed)?;
+    let rows = statement
+        .query_map(
+            params![
+                scope.exchange,
+                scope.symbol,
+                scope.environment,
+                scope.account_kind,
+                scope.account_id,
+                since_ms
             ],
             held,
         )

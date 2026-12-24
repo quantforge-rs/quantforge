@@ -477,7 +477,8 @@ An engine drives it bar by bar, through three callbacks:
 
 `ctx` is a `StrategyContext`, the engine's state at that moment, and `bar`
 a `Candle`. A class defines `on_bar` and, where it has a use for them, the
-other two, which otherwise do nothing.
+other two, which otherwise do nothing. A run that ends before it starts its
+strategy calls none of them.
 
 ```python
 >>> class EnterThenExit(qf.Strategy):

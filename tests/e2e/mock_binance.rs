@@ -23,10 +23,10 @@
 //! [`Scenario::enqueue`] (or the typed conveniences that wrap it): each
 //! request to an endpoint pops the next canned response. When a queue runs
 //! dry, `klines` falls back to `[]` (the sync loop's termination signal),
-//! `time` answers the local clock, which the client reads before its first
-//! signed request, and every other endpoint answers HTTP 500 with an
-//! "unscripted" marker so a test that under-scripts fails loudly instead of
-//! hanging.
+//! and so does `openOrders`, which a live run asks for as it starts; `time`
+//! answers the local clock, which the client reads before its first signed
+//! request, and every other endpoint answers HTTP 500 with an "unscripted"
+//! marker so a test that under-scripts fails loudly instead of hanging.
 //!
 //! Error scenarios are plain responses: [`CannedResponse::api_error`]
 //! produces a Binance `{code, msg}` body with the HTTP status of your
@@ -371,11 +371,12 @@ fn respond(state: &Mutex<ScenarioState>, request: &Request<Incoming>) -> (u16, S
     }
 
     // Defaults for drained queues: klines terminates the sync loop with an
-    // empty page; the clock reads the local one, so that signed requests go
-    // without a script and without a drift warning; everything else fails
-    // loudly so an under-scripted test surfaces immediately instead of
-    // hanging or passing by accident.
-    if method == "GET" && path == "/api/v3/klines" {
+    // empty page; no order is open, as a live run asks when it starts; the
+    // clock reads the local one, so that signed requests go without a script
+    // and without a drift warning; everything else fails loudly so an
+    // under-scripted test surfaces immediately instead of hanging or passing
+    // by accident.
+    if method == "GET" && matches!(path.as_str(), "/api/v3/klines" | "/api/v3/openOrders") {
         (200, "[]".to_string())
     } else if method == "GET" && path == "/api/v3/time" {
         let now_ms = std::time::SystemTime::now()

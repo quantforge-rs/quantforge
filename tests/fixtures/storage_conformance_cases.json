@@ -1966,6 +1966,38 @@
    "event": "{\"Feed\":\"Ended\"}",
    "venue_time_ms": null,
    "recorded_at_ms": 1792454460000
+  },
+  "in_step": {
+   "run_id": "run-1",
+   "key": "reconciliation|c1",
+   "kind": "reconciliation",
+   "event": "{\"Reconciliation\":{\"trigger\":\"Start\",\"position_qty\":\"0\",\"drifts\":[]}}",
+   "venue_time_ms": null,
+   "recorded_at_ms": 1792454400005
+  },
+  "adopted": {
+   "run_id": "run-1",
+   "key": "reconciliation|c2",
+   "kind": "reconciliation",
+   "event": "{\"Reconciliation\":{\"trigger\":\"Start\",\"position_qty\":\"0.00399600\",\"drifts\":[{\"class\":\"OrderMissing\",\"action\":\"Adopt\",\"order\":{\"client_order_id\":\"qf-entry-1a2b3c4d-lmn1\",\"venue_order_id\":\"4242\",\"side\":\"Buy\",\"status\":\"Filled\",\"executed_qty\":\"0.00400000\"},\"detail\":\"BUY order qf-entry-1a2b3c4d-lmn1 (venue order 4242) executed 0.00400000 BTC, which the run's position lacked\",\"remedy\":null}]}}",
+   "venue_time_ms": null,
+   "recorded_at_ms": 1792454470000
+  },
+  "halted": {
+   "run_id": "run-1",
+   "key": "reconciliation|c3",
+   "kind": "reconciliation",
+   "event": "{\"Reconciliation\":{\"trigger\":\"Reconnect\",\"position_qty\":\"0.00399600\",\"drifts\":[{\"class\":\"OrderUnknown\",\"action\":\"Halt\",\"order\":{\"client_order_id\":null,\"venue_order_id\":\"4300\",\"side\":\"Sell\",\"status\":null,\"executed_qty\":null},\"detail\":\"SELL venue order 4300 is open at the exchange\",\"remedy\":\"cancel it\"},{\"class\":\"PositionMismatch\",\"action\":\"Halt\",\"order\":null,\"detail\":\"the run's position is 0.00399600 BTC, but its orders left 0.10 BTC\",\"remedy\":\"see what moved it\"}]}}",
+   "venue_time_ms": null,
+   "recorded_at_ms": 1792454480000
+  },
+  "elsewhere": {
+   "run_id": "run-2",
+   "key": "reconciliation|c4",
+   "kind": "reconciliation",
+   "event": "{\"Reconciliation\":{\"trigger\":\"Execution\",\"position_qty\":\"0.010\",\"drifts\":[]}}",
+   "venue_time_ms": null,
+   "recorded_at_ms": 1792454470000
   }
  },
  "candles": [
@@ -7022,6 +7054,37 @@
       "kind": "invalid_argument",
       "contains": "1.00000000000000000000000000001"
      }
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 2000,
+     "refused": {
+      "kind": "invalid_argument",
+      "contains": "1.00000000000000000000000000001"
+     }
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 2001,
+     "expect": []
     }
    ]
   },
@@ -7167,6 +7230,476 @@
      "expect": [
       "text"
      ]
+    }
+   ]
+  },
+  {
+   "id": "journal.transitions_since",
+   "doc": "the rows of a market's orders recorded at a moment or later are answered in the order they were appended, whichever order they are of and whenever it began",
+   "steps": [
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": []
+    },
+    {
+     "op": "append_transition",
+     "transition": "c1.1",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "c1.2",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "c9.1",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "c1.4",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "c1.5",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "c1.3",
+     "expect": true
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 1000,
+     "expect": [
+      "c1.1",
+      "c1.2",
+      "c9.1",
+      "c1.4",
+      "c1.5",
+      "c1.3"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 1001,
+     "expect": [
+      "c1.2",
+      "c9.1",
+      "c1.4",
+      "c1.5",
+      "c1.3"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 1100,
+     "expect": [
+      "c1.2",
+      "c9.1",
+      "c1.4",
+      "c1.5",
+      "c1.3"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 1101,
+     "expect": [
+      "c9.1",
+      "c1.4",
+      "c1.5",
+      "c1.3"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 2000,
+     "expect": [
+      "c9.1",
+      "c1.4",
+      "c1.5",
+      "c1.3"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 2001,
+     "expect": [
+      "c9.1",
+      "c1.4",
+      "c1.5"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 3000,
+     "expect": [
+      "c9.1",
+      "c1.4",
+      "c1.5"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 3001,
+     "expect": [
+      "c9.1",
+      "c1.5"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 4000,
+     "expect": [
+      "c9.1",
+      "c1.5"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 4001,
+     "expect": [
+      "c9.1"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 50000,
+     "expect": [
+      "c9.1"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 50001,
+     "expect": []
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": -9223372036854775808,
+     "expect": [
+      "c1.1",
+      "c1.2",
+      "c9.1",
+      "c1.4",
+      "c1.5",
+      "c1.3"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 9223372036854775807,
+     "expect": []
+    }
+   ]
+  },
+  {
+   "id": "journal.transitions_since_apart",
+   "doc": "a row of another symbol, exchange, environment or account is never answered among a market's own, whenever it was recorded",
+   "steps": [
+    {
+     "op": "append_transition",
+     "transition": "c1.1",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "elsewhere.symbol",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "elsewhere.exchange",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "elsewhere.environment",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "elsewhere.account",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "elsewhere.venue_account",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "elsewhere.nowhere",
+     "expect": true
+    },
+    {
+     "op": "append_transition",
+     "transition": "c1.2",
+     "expect": true
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "c1.1",
+      "c1.2"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "ETHUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "elsewhere.symbol"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "bybit_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "elsewhere.exchange"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "mainnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "elsewhere.environment"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "3e23e8160039594a"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "elsewhere.account"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "venue",
+       "id": "71002233"
+      },
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "elsewhere.venue_account"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": null,
+      "account": null,
+      "symbol": "BTCUSDT"
+     },
+     "since_ms": 0,
+     "expect": [
+      "elsewhere.nowhere"
+     ]
+    },
+    {
+     "op": "transitions_since",
+     "scope": {
+      "exchange": "binance_spot",
+      "environment": "testnet",
+      "account": {
+       "kind": "key_fingerprint",
+       "id": "5f2b8c0a9d1e3f47"
+      },
+      "symbol": "BTCUSDC"
+     },
+     "since_ms": 0,
+     "expect": []
     }
    ]
   },
@@ -8026,7 +8559,7 @@
   },
   {
    "id": "journal.account_log",
-   "doc": "what a run was told of its fills and balances, and what fed it, reads back a kind at a time, the newest first, every amount as its text",
+   "doc": "a run's fills, balances, feeds and comparisons with its exchange read back a kind at a time, the newest first, every amount as its text",
    "steps": [
     {
      "op": "list_account_events",
@@ -8048,6 +8581,18 @@
      "kind": "feed",
      "limit": 10,
      "expect": []
+    },
+    {
+     "op": "list_account_events",
+     "run_id": "run-1",
+     "kind": "reconciliation",
+     "limit": 10,
+     "expect": []
+    },
+    {
+     "op": "append_account_event",
+     "event": "in_step",
+     "expect": true
     },
     {
      "op": "append_account_event",
@@ -8100,6 +8645,21 @@
      "expect": true
     },
     {
+     "op": "append_account_event",
+     "event": "adopted",
+     "expect": true
+    },
+    {
+     "op": "append_account_event",
+     "event": "elsewhere",
+     "expect": true
+    },
+    {
+     "op": "append_account_event",
+     "event": "halted",
+     "expect": true
+    },
+    {
      "op": "list_account_events",
      "run_id": "run-1",
      "kind": "fill",
@@ -8134,6 +8694,17 @@
     },
     {
      "op": "list_account_events",
+     "run_id": "run-1",
+     "kind": "reconciliation",
+     "limit": 10,
+     "expect": [
+      "halted",
+      "adopted",
+      "in_step"
+     ]
+    },
+    {
+     "op": "list_account_events",
      "run_id": "run-2",
      "kind": "fill",
      "limit": 10,
@@ -8157,6 +8728,15 @@
     },
     {
      "op": "list_account_events",
+     "run_id": "run-2",
+     "kind": "reconciliation",
+     "limit": 10,
+     "expect": [
+      "elsewhere"
+     ]
+    },
+    {
+     "op": "list_account_events",
      "run_id": "run-3",
      "kind": "fill",
      "limit": 10,
@@ -8173,6 +8753,13 @@
      "op": "list_account_events",
      "run_id": "run-3",
      "kind": "feed",
+     "limit": 10,
+     "expect": []
+    },
+    {
+     "op": "list_account_events",
+     "run_id": "run-3",
+     "kind": "reconciliation",
      "limit": 10,
      "expect": []
     },
@@ -8220,6 +8807,15 @@
      "limit": 1,
      "expect": [
       "ended"
+     ]
+    },
+    {
+     "op": "list_account_events",
+     "run_id": "run-1",
+     "kind": "reconciliation",
+     "limit": 1,
+     "expect": [
+      "halted"
      ]
     }
    ]
@@ -8299,6 +8895,11 @@
    "steps": [
     {
      "op": "append_account_event",
+     "event": "adopted",
+     "expect": true
+    },
+    {
+     "op": "append_account_event",
      "event": "live",
      "expect": true
     },
@@ -8327,7 +8928,17 @@
     },
     {
      "op": "append_account_event",
+     "event": "adopted",
+     "expect": false
+    },
+    {
+     "op": "append_account_event",
      "event": "second",
+     "expect": true
+    },
+    {
+     "op": "append_account_event",
+     "event": "halted",
      "expect": true
     },
     {
@@ -8357,6 +8968,16 @@
      "expect": [
       "live"
      ]
+    },
+    {
+     "op": "list_account_events",
+     "run_id": "run-1",
+     "kind": "reconciliation",
+     "limit": 10,
+     "expect": [
+      "halted",
+      "adopted"
+     ]
     }
    ]
   },
@@ -8385,6 +9006,11 @@
      "expect": true
     },
     {
+     "op": "append_account_event",
+     "event": "adopted",
+     "expect": true
+    },
+    {
      "op": "raw_execute",
      "sql": "UPDATE account_events SET event_json = '{\"Fill\":{\"source\":\"Stream\",\"trade\":{\"symbol\":\"BTCUSDT\",\"trade_id\":\"28457\",\"order_id\":\"4242\",\"side\":\"Buy\",\"price\":\"1.00000000000000000000000000001\",\"qty\":\"0.00400000\",\"quote_qty\":\"120.00172000\",\"commission\":\"0.00000400\",\"commission_asset\":\"BTC\",\"time_ms\":1792454400100}}}' WHERE event_key = 'fill|BTCUSDT|4242|28457'"
     },
@@ -8410,6 +9036,20 @@
      "refused": {
       "kind": "invalid_argument",
       "contains": "balances|b2"
+     }
+    },
+    {
+     "op": "raw_execute",
+     "sql": "UPDATE account_events SET event_json = '{\"Reconciliation\":{\"trigger\":\"Start\",\"drifts\":[{\"class\":\"OrderMissing\",\"action\":\"Adopt\",\"order\":{\"client_order_id\":\"qf-entry-1a2b3c4d-lmn1\",\"venue_order_id\":\"4242\",\"side\":\"Buy\",\"status\":\"Filled\",\"executed_qty\":\"0.00400000\"},\"detail\":\"BUY order qf-entry-1a2b3c4d-lmn1 (venue order 4242) executed 0.00400000 BTC, which the run''s position lacked\",\"remedy\":null}]}}' WHERE event_key = 'reconciliation|c2'"
+    },
+    {
+     "op": "list_account_events",
+     "run_id": "run-1",
+     "kind": "reconciliation",
+     "limit": 10,
+     "refused": {
+      "kind": "invalid_argument",
+      "contains": "reconciliation|c2"
      }
     },
     {
@@ -8464,6 +9104,11 @@
      "expect": true
     },
     {
+     "op": "append_account_event",
+     "event": "in_step",
+     "expect": true
+    },
+    {
      "op": "raw_select",
      "sql": "SELECT run_id, event_key, kind, event_json, CAST(venue_time_ms AS TEXT), CAST(recorded_at_ms AS TEXT) FROM account_events ORDER BY seq",
      "expect": [
@@ -8482,6 +9127,14 @@
        "{\"Feed\":{\"Polling\":{\"reason\":\"exchange request failed: signature: status 401, code -1022: Signature for this request is not valid.\",\"kind\":\"signature\",\"code\":-1022}}}",
        null,
        "1792454405000"
+      ],
+      [
+       "run-1",
+       "reconciliation|c1",
+       "reconciliation",
+       "{\"Reconciliation\":{\"trigger\":\"Start\",\"position_qty\":\"0\",\"drifts\":[]}}",
+       null,
+       "1792454400005"
       ]
      ]
     }

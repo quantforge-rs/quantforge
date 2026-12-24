@@ -2,13 +2,15 @@
 //! lifecycle. The work is split across private sibling modules — `runner`
 //! owns the poll loop, `execution` places orders and `submit` sends each
 //! live one, `follow` follows a live run's account beside the loop and
-//! `account` is what the two tell each other, `record` writes what a
-//! filled order leaves in the journal until the store takes it, `orders`
-//! writes each order's lifecycle into the order journal, `state` owns
-//! run-state identity and resume checks. Only [`LiveTradeConfig`],
-//! [`LiveTradeEngine`], [`LiveTradeSummary`], and [`FillJournal`] and
+//! `account` is what the two tell each other, `reconcile` compares a run's
+//! journal with what its exchange holds, `book` turns a filled order into
+//! the run's record and `record` writes that until the store takes it,
+//! `orders` writes each order's lifecycle into the order journal, `state`
+//! owns run-state identity and resume checks. Only [`LiveTradeConfig`],
+//! [`LiveTradeEngine`], [`LiveTradeSummary`], [`FillJournal`] and
 //! [`OrderJournal`], which `trade close` and the `monitor` commands that
-//! send orders write through too, leave this namespace.
+//! send orders write through too, and [`Reconciler`], by which `monitor
+//! status` says where a run stands, leave this namespace.
 //!
 //! A live run polls for its bars, and is told of its orders. Where the
 //! exchange pushes an account's orders and balances
@@ -18,6 +20,13 @@
 //! at the next poll. A stream that is lost is made up for by the run's own
 //! requests until it is back. A dry run, whose orders no exchange sees,
 //! follows none.
+//!
+//! A live run acts on a position its exchange agrees with. Its journal is
+//! compared with what the exchange holds as it starts, and again once the
+//! stream is back after the run went on without it, or an order of the run
+//! executed that it did not send: always before its strategy is asked
+//! anything more. What can mean one thing only is mended, and anything else
+//! ends the run ([`EngineError::Drifted`]).
 //!
 //! The engine drives whatever [`Strategy`] its caller hands it
 //! ([`LiveTradeEngine::run_with_strategy`]), such as the one that answers
@@ -32,22 +41,25 @@
 //! `trade run` hands it the Ctrl-C and SIGTERM it hears.
 
 mod account;
+mod book;
 mod execution;
 mod follow;
 mod orders;
+mod reconcile;
 mod record;
 mod runner;
 mod state;
 mod submit;
 
 pub use orders::OrderJournal;
+pub use reconcile::{AccountView, Reconciler};
 pub use record::FillJournal;
 
 use self::account::RunAccount;
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    BotRunState, CandleStore, ExecutionMode, MarketDataConnector, MarketId, RunIdentity,
-    RunJournalStore, RunStatus, RunStrategy, SignedConnectors, Strategy, now_utc_ms,
+    BotRunState, CandleStore, ExecutionMode, MarketDataConnector, MarketId, ReconciliationTrigger,
+    RunIdentity, RunJournalStore, RunStatus, RunStrategy, SignedConnectors, Strategy, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
@@ -117,16 +129,19 @@ impl<'a> LiveTradeEngine<'a> {
     /// the next bar it would hand its strategy, the warm-up's among them,
     /// before a poll's next request, and in its sleep, which they cut
     /// short. The bar in hand is finished first, with its order and its
-    /// record; the strategy is then asked to finish, and the run is
-    /// recorded as stopped, as when `max_loops` polls have run: where the
-    /// store does not take that, the run has failed
+    /// record, but for an order that waits for the run to be compared with
+    /// its exchange: it is not sent, and its bar is left for the run to
+    /// decide on as it starts again. The strategy is then asked to finish,
+    /// and the run is recorded as stopped, as when `max_loops` polls have
+    /// run: where the store does not take that, the run has failed
     /// ([`LiveTradeEngine::run_with_strategy`]). A run asked before its
-    /// first bar was decided enters nothing and records no bar. The wait
-    /// for a store that cannot take what a filled order left ends on one
-    /// asked while it waits, and the run then fails naming the order
-    /// ([`FillJournal::with_interrupts`]). A run waiting for its account's
-    /// stream to open, or for the fills of its last order once it ended,
-    /// waits no longer once asked. Without them a run stops only after
+    /// first bar was decided enters nothing and records no bar, and a live
+    /// one asked before its first comparison is done never starts its
+    /// strategy. The wait for a store that cannot take what a filled order
+    /// left ends on one asked while it waits, and the run then fails naming
+    /// the order ([`FillJournal::with_interrupts`]). A run waiting for its
+    /// account's stream to open, or for the fills of its last order once it
+    /// ended, waits no longer once asked. Without them a run stops only after
     /// `max_loops` polls, or on a failure.
     pub fn with_interrupts(mut self, interrupts: &Interrupts) -> Self {
         self.interrupts = interrupts.clone();
@@ -155,12 +170,15 @@ impl<'a> LiveTradeEngine<'a> {
     /// says so in a warning that names the run, the quantity and the
     /// command that sells it, and the position stays, at the venue and in
     /// the run's record, until it is sold (`trade close`) or the run is
-    /// resumed. Where the store does not take the failure, the record is
-    /// the one of before it, and of before a fill the store did not take:
-    /// the warning then names neither a close nor a resume, and sends the
-    /// operator to the run's own `monitor status --run-id` to reconcile the
-    /// record first. A run that is refused before it is created or taken
-    /// up, by a resume check, is left as it was.
+    /// resumed. A run that halted because its journal and its exchange
+    /// differ ([`EngineError::Drifted`]) names the difference and what
+    /// settles it, and the warning points to `monitor status` instead, since
+    /// a resume would halt again. Where the store does not take the failure,
+    /// the record is the one of before it, and of before a fill the store
+    /// did not take: the warning then names neither a close nor a resume,
+    /// and sends the operator to the run's own `monitor status --run-id` to
+    /// reconcile the record first. A run that is refused before it is
+    /// created or taken up, by a resume check, is left as it was.
     ///
     /// An entry size the market's rules refuse is the run's failure too. A
     /// run that holds nothing is refused one right after it reads the
@@ -222,36 +240,7 @@ impl<'a> LiveTradeEngine<'a> {
                 // A failed run sends nothing more, an exit least of all:
                 // what it holds is the operator's to sell or to keep.
                 if cfg.execution_mode == ExecutionMode::Live && run_state.position.is_open() {
-                    if recorded {
-                        warn!(
-                            run_id = %run_state.run_id,
-                            symbol = %cfg.market.symbol,
-                            position_qty = %run_state.position.qty,
-                            "the run failed with a position open, and sends no further order: \
-                             the position stays as it is until `trade close --symbol {} \
-                             --run-id {}` sells it or the run is resumed",
-                            cfg.market.symbol,
-                            run_state.run_id
-                        );
-                    } else {
-                        // `trade close` and a resume act on the record, which
-                        // is the one of before the failure, and of before a
-                        // fill the store did not take: neither is named. The
-                        // status is, by the run's ID, which a run of the
-                        // strategy started since does not hide.
-                        warn!(
-                            run_id = %run_state.run_id,
-                            symbol = %cfg.market.symbol,
-                            position_qty = %run_state.position.qty,
-                            "the run failed with a position open, and sends no further order, \
-                             but the store did not take the run as it failed: its record may \
-                             not hold this position, so reconcile the two with `monitor status \
-                             --symbol {} --run-id {}` before `trade close` or a resume acts on \
-                             the record",
-                            cfg.market.symbol,
-                            run_state.run_id
-                        );
-                    }
+                    warn_of_held(&run_state, &err, recorded);
                 }
                 Err(err)
             }
@@ -270,6 +259,12 @@ impl<'a> LiveTradeEngine<'a> {
     /// and not at the bar it would first have entered on. A run that holds
     /// a position meets the check at its next entry, so that the rules
     /// never keep it from selling what it holds.
+    ///
+    /// A live run's journal is then compared with what its exchange holds,
+    /// before anything of its strategy runs: a run killed between an order's
+    /// request and its record has the order's fill in its position by the
+    /// time it decides on that bar again, and sends no second one. One
+    /// stopped before that is done never starts its strategy.
     async fn run_from_rules(
         &self,
         cfg: &LiveTradeConfig,
@@ -298,10 +293,58 @@ impl<'a> LiveTradeEngine<'a> {
         }
         let account = RunAccount::default();
         let follower = self.follower(cfg, run_state, &rules, &account);
+        let start = ReconciliationTrigger::Start;
+        let compared = self.reconcile(cfg, run_state, &rules, summary, start, &account);
+        if !compared.await? {
+            return Ok(());
+        }
         let run = self.run_inner(cfg, run_state, strategy, summary, &account);
         match follower {
             Some(follower) => follower.beside(run).await,
             None => run.await,
         }
+    }
+}
+
+/// Warns of the position the live run of `state` holds as it ends with
+/// `failure`, and of what sells it. `recorded` says whether the store took
+/// the run as it failed.
+fn warn_of_held(state: &BotRunState, failure: &EngineError, recorded: bool) {
+    let (run_id, symbol) = (&state.run_id, &state.market.symbol);
+    let position_qty = state.position.qty;
+    if !recorded {
+        // `trade close` and a resume act on the record, which is the one of
+        // before the failure, and of before a fill the store did not take:
+        // neither is named. The status is, by the run's ID, which a run of
+        // the strategy started since does not hide.
+        warn!(
+            %run_id,
+            %symbol,
+            %position_qty,
+            "the run failed with a position open, and sends no further order, but the store did \
+             not take the run as it failed: its record may not hold this position, so reconcile \
+             the two with `monitor status --symbol {symbol} --run-id {run_id}` before `trade \
+             close` or a resume acts on the record"
+        );
+    } else if matches!(failure, EngineError::Drifted(_)) {
+        // Resumed as things stand, the run would halt again; and what a
+        // close sells may not be the run's.
+        warn!(
+            %run_id,
+            %symbol,
+            %position_qty,
+            "the run halted with a position open, and sends no further order: settle first what \
+             its journal and the exchange differ in, which `monitor status --symbol {symbol} \
+             --run-id {run_id}` lists as it stands"
+        );
+    } else {
+        warn!(
+            %run_id,
+            %symbol,
+            %position_qty,
+            "the run failed with a position open, and sends no further order: the position stays \
+             as it is until `trade close --symbol {symbol} --run-id {run_id}` sells it or the \
+             run is resumed"
+        );
     }
 }

@@ -14,7 +14,7 @@ use identity::decode_identity;
 
 use super::SqliteStore;
 use super::errors::{commit_failed, failed};
-use crate::model::{AccountEventKind, AccountRecord, OrderScope, RunIdentity};
+use crate::model::{AccountEventKind, AccountRecord, OrderScope, RunIdentity, TimestampMs};
 use crate::storage::runs::{
     already_exists, decode_state, identity_columns, never_created, refuse_legacy_creation,
 };
@@ -332,6 +332,14 @@ impl RunJournalStore for SqliteStore {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         transitions::unsettled(self, scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        transitions::since(self, scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {

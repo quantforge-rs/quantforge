@@ -15,7 +15,7 @@ use std::time::Duration;
 use quantforge::{
     AccountEventKind, AccountRecord, AnyStore, BotRunState, ClosedTrade, EngineError,
     ExchangeOrder, MarketId, OrderIdentity, OrderScope, OrderTransition, RunIdentity,
-    RunJournalStore, StorageError, Symbol,
+    RunJournalStore, StorageError, Symbol, TimestampMs,
 };
 use tokio::time::Instant;
 
@@ -189,6 +189,14 @@ impl<S: Bounded> RunJournalStore for AnswerWindow<'_, S> {
         self.left()?.unsettled_orders(scope)
     }
 
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.left()?.list_order_transitions_since(scope, since_ms)
+    }
+
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
         self.left()?.append_account_event(record)
     }
@@ -289,6 +297,14 @@ mod tests {
         }
 
         fn unsettled_orders(&self, _: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
+            unreachable!("only the answer's row is written")
+        }
+
+        fn list_order_transitions_since(
+            &self,
+            _: &OrderScope,
+            _: TimestampMs,
+        ) -> Result<Vec<OrderTransition>, StorageError> {
             unreachable!("only the answer's row is written")
         }
 

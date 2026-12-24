@@ -123,6 +123,7 @@ fn raised(error: EngineError) -> PyErr {
         | EngineError::InvalidState(_)
         | EngineError::Exchange(_)
         | EngineError::OrderRefused { .. }
+        | EngineError::Drifted(_)
         | EngineError::Storage(_)
         | EngineError::TransferRefused(_)
         | EngineError::CopyStopped { .. } => PyRuntimeError::new_err(said),

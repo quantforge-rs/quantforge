@@ -119,6 +119,7 @@ test_exchange!(
     ScriptedMarketData,
     InterruptingMarketData,
     RefusingVenue,
+    IdleVenue,
     ScriptedVenue,
     LostAnswerVenue,
     FaultingVenue,
@@ -158,7 +159,7 @@ impl MarketDataConnector for ScriptedMarketData {
 
 // A venue whose every method panics: passed as the signed connectors to
 // prove the DryRun arm of execute_target structurally never reaches the
-// venue, and that live mode leaves it untouched while no order is due.
+// venue, and that a live run refused before it starts leaves it untouched.
 struct RefusingVenue;
 
 #[async_trait::async_trait]
@@ -207,6 +208,85 @@ impl TradingConnector for RefusingVenue {
     }
 }
 
+/// A venue with no order open, whose account holds `held` BTC and never
+/// sold any: what a live run compares its journal with as it starts
+/// (QUA-364). It notes each request, and any for an order's sake panics.
+struct IdleVenue {
+    held: Decimal,
+    asked: Mutex<Vec<&'static str>>,
+}
+
+impl IdleVenue {
+    fn holding(held: Decimal) -> Self {
+        Self {
+            held,
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn note(&self, what: &'static str) {
+        self.asked.lock().expect("lock").push(what);
+    }
+
+    /// What it was asked for, in the order asked.
+    fn asked(&self) -> Vec<&'static str> {
+        self.asked.lock().expect("lock").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl AccountConnector for IdleVenue {
+    async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
+        self.note("balances");
+        Ok(vec![AssetBalance {
+            asset: "BTC".to_string(),
+            free: self.held,
+            locked: Decimal::ZERO,
+        }])
+    }
+
+    async fn recent_trades(
+        &self,
+        _symbol: &Symbol,
+        _limit: usize,
+    ) -> Result<Vec<AccountTrade>, ExchangeError> {
+        self.note("trades");
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait::async_trait]
+impl TradingConnector for IdleVenue {
+    async fn open_orders(
+        &self,
+        _symbol: Option<&Symbol>,
+    ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
+        self.note("open orders");
+        Ok(Vec::new())
+    }
+
+    async fn submit_market_order(
+        &self,
+        _request: &MarketOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        unreachable!("no order is due")
+    }
+
+    async fn cancel_order(
+        &self,
+        _request: &CancelOrderRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        unreachable!("the trade engine never cancels")
+    }
+
+    async fn query_order(
+        &self,
+        _request: &OrderQueryRequest,
+    ) -> Result<ExchangeOrder, ExchangeError> {
+        unreachable!("the journal holds no order to look up")
+    }
+}
+
 // Records every submitted market order and answers with one canned
 // fill. account_balances is unreachable on purpose: live entries size
 // by quote_order_qty and must not read balances.
@@ -232,11 +312,12 @@ impl AccountConnector for ScriptedVenue {
 
 #[async_trait::async_trait]
 impl TradingConnector for ScriptedVenue {
+    // Asked as a run starts, which its journal is compared with (QUA-364).
     async fn open_orders(
         &self,
         _symbol: Option<&Symbol>,
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 
     async fn submit_market_order(
@@ -290,6 +371,14 @@ impl RunJournalStore for FailingOrderJournal<'_> {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.unsettled_orders(scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
@@ -2016,11 +2105,12 @@ impl AccountConnector for SeenAtSubmit<'_> {
 
 #[async_trait::async_trait]
 impl TradingConnector for SeenAtSubmit<'_> {
+    // Asked as a run starts, which its journal is compared with (QUA-364).
     async fn open_orders(
         &self,
         _symbol: Option<&Symbol>,
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 
     async fn submit_market_order(
@@ -2113,6 +2203,14 @@ impl RunJournalStore for TransitionFaults<'_> {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.unsettled_orders(scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
@@ -2642,12 +2740,12 @@ async fn a_live_entry_whose_fills_cannot_be_read_says_so_when_its_journal_row_is
 }
 
 #[tokio::test]
-async fn live_mode_with_no_target_change_never_touches_the_venue() {
+async fn live_mode_with_no_target_change_asks_the_venue_for_its_open_orders_alone() {
     let (_anchor, warmup, poll_bar) = timeline(Decimal::from(10_000));
     let tempdir = tempdir().expect("tempdir");
     let store = seeded_store(&tempdir, &warmup);
     let source = ScriptedMarketData::new(vec![Vec::new(), vec![poll_bar.clone()]]);
-    let venue = RefusingVenue;
+    let venue = IdleVenue::holding(Decimal::ZERO);
 
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
     let summary = run(
@@ -2673,6 +2771,9 @@ async fn live_mode_with_no_target_change_never_touches_the_venue() {
         .load_run_state("run-live-idle")
         .expect("load state")
         .expect("state");
+    // Read once, as the run starts: a run that holds nothing has nothing
+    // for the account to cover.
+    assert_eq!(venue.asked(), ["open orders"]);
     assert_eq!(state.status, RunStatus::Stopped);
     assert_eq!(state.position, PositionState::flat());
     assert!(
@@ -3135,7 +3236,7 @@ async fn a_live_exit_writes_off_a_position_a_risen_minimum_makes_dust_and_asks_t
         ..rules()
     };
     let source = ReadRules::new(vec![Vec::new(), vec![poll_bar.clone()]], rules(), risen);
-    let venue = RefusingVenue;
+    let venue = IdleVenue::holding(decimal("0.010"));
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
 
     let summary = run(&engine, &cfg, exits()).await.expect("the exit");
@@ -3143,6 +3244,8 @@ async fn a_live_exit_writes_off_a_position_a_risen_minimum_makes_dust_and_asks_t
     // The copy kept finds the position dust, and so do the rules read
     // afresh before it is written off.
     assert_eq!(source.reads(), ["refresh", "fetch", "refresh"]);
+    // The venue is asked what the run's start compares, and nothing since.
+    assert_eq!(venue.asked(), ["open orders", "balances", "trades"]);
     let state = store
         .load_run_state("run-dust-exit")
         .expect("load state")
@@ -3208,9 +3311,11 @@ async fn a_live_exit_keeps_the_position_where_only_the_free_balance_is_too_small
     let cfg = engine_config(ExecutionMode::Live, "run-short-balance");
     let held = seeded_open_run_state(&cfg, anchor);
     store.create_run(&held, &cfg.identity).expect("the run");
-    // The account holds less of the 0.010 than one step of the market.
+    // The account holds all of the 0.010, but less of it free than one step
+    // of the market.
     let venue = FillingVenue::at(&[]);
     *venue.held.lock().expect("lock") = decimal("0.0005");
+    *venue.locked.lock().expect("lock") = decimal("0.0095");
     let source = ReadRules::new(vec![Vec::new(), vec![poll_bar]], rules(), rules());
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
 
@@ -3243,8 +3348,14 @@ struct FaultingVenue {
 
 #[async_trait::async_trait]
 impl AccountConnector for FaultingVenue {
+    // Both are asked as the run is resumed with what the entry bought.
     async fn account_balances(&self) -> Result<Vec<AssetBalance>, ExchangeError> {
-        unreachable!("live entries size by quote_order_qty and never read balances")
+        let bought = self.submitted.lock().expect("lock").len();
+        Ok(vec![AssetBalance {
+            asset: "BTC".to_string(),
+            free: self.fill.executed_qty.expect("a filled order") * Decimal::from(bought),
+            locked: Decimal::ZERO,
+        }])
     }
 
     async fn recent_trades(
@@ -3252,17 +3363,18 @@ impl AccountConnector for FaultingVenue {
         _symbol: &Symbol,
         _limit: usize,
     ) -> Result<Vec<AccountTrade>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 }
 
 #[async_trait::async_trait]
 impl TradingConnector for FaultingVenue {
+    // Asked as a run starts, which its journal is compared with (QUA-364).
     async fn open_orders(
         &self,
         _symbol: Option<&Symbol>,
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 
     async fn submit_market_order(
@@ -3429,6 +3541,14 @@ impl RunJournalStore for RefusingPositions<'_> {
         self.inner.unsettled_orders(scope)
     }
 
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
+    }
+
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
         self.inner.append_account_event(record)
     }
@@ -3519,7 +3639,8 @@ async fn a_live_order_whose_position_the_store_refuses_fails_the_run_naming_the_
         error.to_string(),
         "invalid state: order BUY venue-echo (venue order 42) executed, but the store did not \
          take the run's new position (invalid argument: refused for good); run run-refused \
-         does not record it: reconcile manually with `monitor status` before resuming the run"
+         does not record it: start the run again, which takes it from the exchange, before a \
+         `trade close` acts on the record"
     );
     assert_eq!(
         venue.submitted.lock().expect("lock").len(),
@@ -3655,6 +3776,51 @@ async fn a_failed_live_run_whose_failure_the_store_refuses_names_its_status_by_i
     assert!(!logged.contains("sells it"), "{logged}");
 }
 
+#[tokio::test]
+async fn a_halted_live_run_names_the_report_of_what_differs_and_no_close_of_what_it_holds() {
+    let (anchor, warmup, _poll_bar) = timeline(Decimal::from(12_500));
+    let tempdir = tempdir().expect("tempdir");
+    let store = seeded_store(&tempdir, &warmup);
+    let cfg = engine_config(ExecutionMode::Live, "run-halted");
+    let held = seeded_open_run_state(&cfg, anchor);
+    store.create_run(&held, &cfg.identity).expect("the run");
+    // Most of the 0.010 it holds left the account while it was down.
+    let venue = IdleVenue::holding(decimal("0.004"));
+    let source = ScriptedMarketData::new(vec![Vec::new()]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)));
+    let logged = Logged::start();
+    let error = run(&engine, &cfg, exits())
+        .await
+        .expect_err("a position the account does not hold");
+    let logged = logged.text();
+
+    assert!(matches!(error, EngineError::Drifted(_)), "{error}");
+    let state = store
+        .load_run_state("run-halted")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Failed);
+    assert_eq!(state.position, held.position);
+    // A resume would halt again, and a close may sell what is not the run's:
+    // the report that says how the two stand comes first.
+    let warned: Vec<_> = logged
+        .lines()
+        .filter(|line| line.contains("with a position open"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{logged}");
+    for said in [
+        "the run halted with a position open, and sends no further order: settle first what its \
+         journal and the exchange differ in, which `monitor status --symbol BTCUSDT --run-id \
+         run-halted` lists as it stands",
+        "run_id=run-halted",
+        "symbol=BTCUSDT",
+        "position_qty=0.010",
+    ] {
+        assert!(warned[0].contains(said), "{said} is not in {logged}");
+    }
+    assert!(!warned[0].contains("trade close"), "{logged}");
+}
+
 /// The journal of a store whose first append of the kind named lands and
 /// loses its answer, as a connection lost at the commit leaves it.
 struct LosingAnswers<'a> {
@@ -3694,6 +3860,14 @@ impl RunJournalStore for LosingAnswers<'_> {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.unsettled_orders(scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
@@ -4042,7 +4216,7 @@ async fn an_interrupt_during_a_polls_requests_stops_the_run_before_its_next_bar(
         &interrupts,
         StopAt::Page(2),
     );
-    let venue = RefusingVenue;
+    let venue = IdleVenue::holding(Decimal::ZERO);
     let engine = LiveTradeEngine::new(&source, &store, &store, Some(signed(&venue)))
         .with_interrupts(&interrupts);
     let mut strategy = Watched::new(&interrupts, None);
@@ -4098,10 +4272,11 @@ async fn a_new_run_interrupted_before_its_first_bar_enters_nothing_and_resumes_a
         .await
         .expect("a stopped run");
 
-    // Started and asked to finish, and handed no bar: no page was asked
-    // for, nothing was bought and no bar is recorded.
+    // Stopped before it was compared with its exchange, it asked its strategy
+    // nothing: no page was asked for, nothing was bought and no bar is
+    // recorded.
     assert_eq!((summary.processed_bars, summary.submitted_orders), (0, 0));
-    assert_eq!(strategy.asked, ["start", "finish"]);
+    assert_eq!(strategy.asked, [""; 0]);
     assert_eq!(source.scripted.batches.lock().expect("lock").len(), 1);
     let state = store
         .load_run_state("run-new")
@@ -4126,6 +4301,40 @@ async fn a_new_run_interrupted_before_its_first_bar_enters_nothing_and_resumes_a
         .await
         .expect("the resumed run");
     assert_eq!(summary.submitted_orders, 1, "the warm-up's entry");
+}
+
+// No exchange has a dry run's orders to compare it with: interrupted as
+// early, it starts its strategy and asks it to finish, and hands it no bar.
+#[tokio::test]
+async fn a_dry_run_interrupted_before_its_first_bar_starts_its_strategy_and_has_it_finish() {
+    let tempdir = tempdir().expect("tempdir");
+    let store = sqlite_store(&tempdir);
+    let (_anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    let stored = [warmup.as_slice(), std::slice::from_ref(&entry_bar)].concat();
+    store.upsert_candles(&market(), &stored).expect("seed bars");
+    let cfg = LiveTradeConfig {
+        bootstrap_enter: true,
+        poll_interval: AN_HOUR,
+        max_loops: None,
+        ..engine_config(ExecutionMode::DryRun, "run-dry")
+    };
+    let interrupts = Interrupts::new();
+    let source = InterruptingMarketData::new(vec![Vec::new()], &interrupts, StopAt::Rules);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).with_interrupts(&interrupts);
+    let mut strategy = Watched::new(&interrupts, None);
+    let summary = until_stopped(&engine, &cfg, &mut strategy)
+        .await
+        .expect("a stopped run");
+
+    assert_eq!((summary.processed_bars, summary.submitted_orders), (0, 0));
+    assert_eq!(strategy.asked, ["start", "finish"]);
+    assert_eq!(source.scripted.batches.lock().expect("lock").len(), 1);
+    let state = store
+        .load_run_state("run-dry")
+        .expect("load state")
+        .expect("state");
+    assert_eq!(state.status, RunStatus::Stopped);
+    assert_eq!(state.last_processed_open_time_ms, None);
 }
 
 #[tokio::test]
@@ -4229,6 +4438,14 @@ impl RunJournalStore for UnavailablePositions<'_> {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.unsettled_orders(scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
@@ -4453,6 +4670,14 @@ impl RunJournalStore for RefusingEnds<'_> {
 
     fn unsettled_orders(&self, scope: &OrderScope) -> Result<Vec<OrderTransition>, StorageError> {
         self.inner.unsettled_orders(scope)
+    }
+
+    fn list_order_transitions_since(
+        &self,
+        scope: &OrderScope,
+        since_ms: TimestampMs,
+    ) -> Result<Vec<OrderTransition>, StorageError> {
+        self.inner.list_order_transitions_since(scope, since_ms)
     }
 
     fn append_account_event(&self, record: &AccountRecord) -> Result<bool, StorageError> {
@@ -4686,10 +4911,12 @@ async fn a_stopped_live_run_whose_stop_the_store_cannot_take_is_recorded_as_fail
 /// A venue that fills every market order whole and without a fee, at the
 /// next of the prices a test gave it, and keeps what it was sent: a buy of
 /// the quote amount asked, in whole steps of the market's rules, and a
-/// sell of the quantity asked. Its account holds what its buys left.
+/// sell of the quantity asked. Its account holds what its buys left, and
+/// what a test has it lock, as an order on another market would.
 struct FillingVenue {
     prices: Mutex<VecDeque<Decimal>>,
     held: Mutex<Decimal>,
+    locked: Mutex<Decimal>,
     submitted: Mutex<Vec<MarketOrderRequest>>,
 }
 
@@ -4698,6 +4925,7 @@ impl FillingVenue {
         Self {
             prices: Mutex::new(prices.iter().copied().map(Decimal::from).collect()),
             held: Mutex::new(Decimal::ZERO),
+            locked: Mutex::new(Decimal::ZERO),
             submitted: Mutex::new(Vec::new()),
         }
     }
@@ -4719,26 +4947,29 @@ impl AccountConnector for FillingVenue {
         Ok(vec![AssetBalance {
             asset: "BTC".to_string(),
             free: *self.held.lock().expect("lock"),
-            locked: Decimal::ZERO,
+            locked: *self.locked.lock().expect("lock"),
         }])
     }
 
+    // Asked as a run that holds a position starts: nobody sells here but
+    // the run.
     async fn recent_trades(
         &self,
         _symbol: &Symbol,
         _limit: usize,
     ) -> Result<Vec<AccountTrade>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 }
 
 #[async_trait::async_trait]
 impl TradingConnector for FillingVenue {
+    // Asked as a run starts, which its journal is compared with (QUA-364).
     async fn open_orders(
         &self,
         _symbol: Option<&Symbol>,
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 
     async fn submit_market_order(
@@ -5251,11 +5482,12 @@ fn entry_trade(poll_bar: &Candle, id: &str, order_id: &str, qty: &str, fee: &str
 
 #[async_trait::async_trait]
 impl TradingConnector for LostAnswerVenue {
+    // Asked as a run starts, which its journal is compared with (QUA-364).
     async fn open_orders(
         &self,
         _symbol: Option<&Symbol>,
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
-        unreachable!("the trade engine submits market orders only")
+        Ok(Vec::new())
     }
 
     async fn submit_market_order(

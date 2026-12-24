@@ -111,7 +111,7 @@ on_each_backend!(trade_close_whose_sell_fills_as_its_store_fails_waits_and_recor
 mod signals {
     use std::any::Any;
     use std::io::{BufRead, BufReader, Read};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -119,9 +119,7 @@ mod signals {
     use rust_decimal::Decimal;
 
     use super::BedPlace;
-    use crate::harness::{
-        FAKE_API_KEY, FAKE_API_SECRET, TestBed, isolated_std_cmd, on_each_backend,
-    };
+    use crate::harness::{TestBed, offline_std_cmd, on_each_backend};
     use crate::mock_binance::{
         MockBinance, Scenario, account_response, exchange_info_btcusdt, kline_row,
         order_full_response,
@@ -139,29 +137,9 @@ mod signals {
     /// How long a step may take before the test fails instead of hanging.
     const PATIENCE: Duration = Duration::from_secs(30);
 
-    /// The binary on the bed's store against `mock`, with the fake
-    /// credentials, saying what it waits for, its output piped.
-    fn command(bed: &TestBed, mock: &MockBinance) -> Command {
-        let mut cmd = isolated_std_cmd();
-        cmd.current_dir(bed.dir());
-        match bed.postgres_url() {
-            Some(url) => cmd
-                .args(["--storage", "postgres"])
-                .env("QF_POSTGRES_URL", url),
-            None => cmd.arg("--db").arg(bed.db_path()),
-        };
-        cmd.args(["--log-level", "warn", "--base-url", &mock.base_url()])
-            .env("QF_API_KEY", FAKE_API_KEY)
-            .env("QF_API_SECRET", FAKE_API_SECRET)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        cmd
-    }
-
     /// `trade run --mode live` on the bed's store against `mock`.
     fn live_run(bed: &TestBed, mock: &MockBinance) -> Command {
-        let mut cmd = command(bed, mock);
+        let mut cmd = offline_std_cmd(bed, mock, "warn");
         cmd.args(["trade", "run", "--symbol", "BTCUSDT", "--interval", "1m"])
             .args(["--mode", "live", "--yes", "--bootstrap-bars", "5"])
             .args(["--poll-secs", "1", "--max-loops", "2"])
@@ -250,8 +228,8 @@ mod signals {
         for part in [
             "order BUY mock-7 (venue order 7) executed, but the store did not take the run's new \
              position before the run was stopped (",
-            "run e2e-live-outage does not record it: reconcile manually with `monitor status` \
-             before resuming the run",
+            "run e2e-live-outage does not record it: start the run again, which takes it from \
+             the exchange, before a `trade close` acts on the record",
         ] {
             assert!(said.contains(part), "{part:?} is not in {said}");
         }
@@ -292,7 +270,7 @@ mod signals {
         let mock = MockBinance::start(scenario);
         seed_open_live_run(bed);
 
-        let mut close = command(bed, &mock);
+        let mut close = offline_std_cmd(bed, &mock, "warn");
         close
             .args(["trade", "close", "--symbol", "BTCUSDT", "--run-id"])
             .args([CLOSE_RUN_ID, "--yes"]);
@@ -301,8 +279,8 @@ mod signals {
         for part in [
             "order SELL mock-1002 (venue order 1002) executed, but the store did not take the \
              run's new position before the run was stopped (",
-            "run e2e-close-guard does not record it: reconcile manually with `monitor status` \
-             before resuming the run",
+            "run e2e-close-guard does not record it: start the run again, which takes it from \
+             the exchange, before a `trade close` acts on the record",
         ] {
             assert!(said.contains(part), "{part:?} is not in {said}");
         }

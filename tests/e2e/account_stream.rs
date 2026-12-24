@@ -67,7 +67,7 @@ fn an_entry(answer: Value) -> Scenario {
 }
 
 /// The entry filled at once: 0.01 BTC for 100 USDT, less a fee of 0.00001.
-fn filled() -> Value {
+pub(crate) fn filled() -> Value {
     order_full_response(
         "BUY",
         1_001,
@@ -99,7 +99,7 @@ fn filled_in_two() -> Value {
 
 /// The account's trades as `myTrades` lists the fills of `answer`, made
 /// now.
-fn trades_of(answer: &Value) -> Value {
+pub(crate) fn trades_of(answer: &Value) -> Value {
     let fills = answer["fills"].as_array().expect("the fills");
     fills
         .iter()
@@ -117,7 +117,7 @@ fn trades_of(answer: &Value) -> Value {
                 "commission": fill["commission"],
                 "commissionAsset": fill["commissionAsset"],
                 "time": now_utc_ms(),
-                "isBuyer": true,
+                "isBuyer": answer["side"] == "BUY",
                 "isMaker": false,
                 "isBestMatch": true
             })

@@ -1,7 +1,7 @@
-//! Order execution: the dry-run vs live branch, exchange interaction,
-//! exchange-rule gates, and the journal/position writes that follow a
-//! filled order. Every amount an order carries is fitted to the market's
-//! rules ([`SymbolRules`]) before it is sent or simulated.
+//! Order execution: the dry-run vs live branch, exchange interaction and
+//! exchange-rule gates. What a filled order leaves in the run's record is
+//! written by [`super::book`]. Every amount an order carries is fitted to
+//! the market's rules ([`SymbolRules`]) before it is sent or simulated.
 //!
 //! An order's client ID comes from the run, what the order is, and the bar
 //! the run decided on ([`SpotClientOrderId`]), so the same decision asks
@@ -9,6 +9,8 @@
 //! its answer, by the stream's report of it, or, where its request ended
 //! with no answer, by a lookup of that ID for as long as an order may take
 //! to reach the books; one still not found fails the run, which names it.
+//! A run that comes to be due a comparison with its exchange meanwhile makes
+//! that first ([`super::reconcile`]), and sizes the order again after it.
 //! An entry reported without its fills reads them from the account's
 //! trades; where they never add up to what it executed, it records the
 //! gross quantity and stops the run.
@@ -20,20 +22,25 @@
 //! exchange's reason.
 
 use super::account::RunAccount;
+use super::book::{Settled, Undated};
 use super::orders::{OrderJournal, run_order};
-use super::record::{FillJournal, together};
 use super::submit::{self, Sent, with_fills};
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
 use crate::{
-    BotRunState, Candle, ClosedTrade, ExchangeOrder, ExecutionMode, MarketOrderRequest,
-    OrderStatus, PositionState, RunStatus, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg,
-    SymbolRules, TargetPosition, TransitionSource, VenueOrderId, now_utc_ms,
+    BotRunState, Candle, ExchangeOrder, ExecutionMode, MarketOrderRequest, OrderStatus,
+    PositionState, Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, SymbolRules,
+    TargetPosition, TransitionSource,
 };
 use rust_decimal::Decimal;
 use tracing::{info, warn};
 
 impl<'a> LiveTradeEngine<'a> {
+    /// Trades the run of `run_state` to `target`, which it decided on
+    /// `reference_bar`, and says whether that bar is done with. It is not
+    /// where the run was asked to stop before a comparison with its exchange
+    /// was done, which its order waited for: nothing was sent, and the run
+    /// decides on the bar again as it starts again.
     pub(super) async fn execute_target(
         &self,
         cfg: &LiveTradeConfig,
@@ -42,7 +49,7 @@ impl<'a> LiveTradeEngine<'a> {
         reference_bar: &Candle,
         summary: &mut LiveTradeSummary,
         account: &RunAccount,
-    ) -> Result<(), EngineError> {
+    ) -> Result<bool, EngineError> {
         // The rules as they stand for this order: the connector keeps them
         // a while and reads them again once they are old, so a long run
         // meets a market's changed rules without a request per order. A
@@ -99,28 +106,41 @@ impl<'a> LiveTradeEngine<'a> {
                     TargetPosition::LongAllIn => (SpotOrderLeg::Entry, Side::Buy),
                     TargetPosition::Flat => (SpotOrderLeg::Exit, Side::Sell),
                 };
-                let quantity = match target {
-                    TargetPosition::LongAllIn => None,
-                    TargetPosition::Flat => match exit_quantity(venue, rules, run_state).await? {
-                        Some(quantity) => Some(quantity),
-                        None => return Ok(()),
-                    },
-                };
                 let id = client_order_id(leg, run_state, reference_bar);
-                let request = MarketOrderRequest {
-                    symbol: cfg.market.symbol.clone(),
-                    side,
-                    quantity,
-                    quote_order_qty: quantity.is_none().then_some(quote_order_qty),
-                    new_client_order_id: Some(id.to_string()),
+                // Until nothing came due between a comparison and the order.
+                let sent = loop {
+                    let compared = self.reconcile_if_due(cfg, run_state, summary, account);
+                    if !compared.await? {
+                        return Ok(false);
+                    }
+                    let quantity = match target {
+                        TargetPosition::LongAllIn => None,
+                        TargetPosition::Flat => {
+                            match exit_quantity(venue, rules, run_state).await? {
+                                Some(quantity) => Some(quantity),
+                                None => return Ok(true),
+                            }
+                        }
+                    };
+                    let request = MarketOrderRequest {
+                        symbol: cfg.market.symbol.clone(),
+                        side,
+                        quantity,
+                        quote_order_qty: quantity.is_none().then_some(quote_order_qty),
+                        new_client_order_id: Some(id.to_string()),
+                    };
+                    let subject = run_order(cfg, &run_id, side, id.as_str());
+                    let sent = submit::send(venue, &orders, account, subject, &request).await?;
+                    if let Some(sent) = sent {
+                        break sent;
+                    }
                 };
-                let subject = run_order(cfg, &run_id, side, id.as_str());
                 let Sent {
                     mut order,
                     source,
                     lifecycle,
                     watch,
-                } = submit::send(venue, &orders, account, subject, &request).await?;
+                } = sent;
                 if side == Side::Buy {
                     order = with_fills(venue.account, order).await;
                 }
@@ -138,192 +158,17 @@ impl<'a> LiveTradeEngine<'a> {
             "order submitted"
         );
 
-        // Journal the order event, but defer any journaling failure until the
-        // position mutation below is persisted: an executed order must be
-        // reflected in local state even when the journal write fails,
-        // otherwise a restart sees a flat position and doubles the exposure.
-        // Both are written until the store takes them, and the answer's row
-        // in the order journal after them; the order is never sent again.
-        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
-        let appended = self.journal_store.append_order_event(&run_id, &order);
         summary.submitted_orders += 1;
-
-        match target {
-            TargetPosition::LongAllIn => {
-                let executed_qty = order.executed_qty.ok_or_else(|| {
-                    EngineError::InvalidState(format!(
-                        "exchange did not report an executed quantity for entry order {}; \
-                         reconcile the position manually with `monitor status`",
-                        id_text(&order.order_id)
-                    ))
-                })?;
-                if executed_qty <= Decimal::ZERO {
-                    warn!("entry order had zero executed quantity");
-                    fills.append_order_event(&run_id, &order, appended).await?;
-                    orders.report(&mut lifecycle, &order, source).await?;
-                    return Ok(());
-                }
-
-                // The buy has executed: the position must be recorded even
-                // when parts of the response are missing. Fills neither
-                // answered nor read from the account's trades mean the gross
-                // quantity is recorded, since no fee deduction can be
-                // computed, and the run then stops (below) rather than trade
-                // on a quantity a fee may not have come off. A missing price
-                // is recorded as None and will fail the exit explicitly
-                // instead of fabricating PnL.
-                let net = order.net_base_qty_after_base_fees(&rules.base_asset);
-                let qty = match net {
-                    Some(net) => net,
-                    None => executed_qty,
-                };
-                if qty <= Decimal::ZERO {
-                    warn!("entry order netted zero quantity after fees");
-                    fills.append_order_event(&run_id, &order, appended).await?;
-                    orders.report(&mut lifecycle, &order, source).await?;
-                    return Ok(());
-                }
-                if order.average_price().is_none() {
-                    warn!(
-                        order_id = id_text(&order.order_id),
-                        "exchange did not report a fill price for the entry; closing \
-                         this position will not produce a trade record"
-                    );
-                }
-
-                run_state.position = PositionState {
-                    qty,
-                    entry_price: order.average_price(),
-                    entry_time_ms: order.transact_time_ms.or(Some(reference_bar.close_time_ms)),
-                    entry_order_id: order.order_id.clone(),
-                };
-
-                run_state.updated_at_ms = now_utc_ms();
-                run_state.status = RunStatus::Running;
-                run_state.last_error = None;
-                fills.save_state(run_state, &order).await?;
-                fills.append_order_event(&run_id, &order, appended).await?;
-                // A row the order journal does not take never hides why the
-                // run stops before it trades on the position.
-                let reported = orders
-                    .report(&mut lifecycle, &order, source)
-                    .await
-                    .map(drop);
-                let netted = match net {
-                    Some(_) => Ok(()),
-                    None => Err(EngineError::InvalidState(format!(
-                        "the fills of entry order {}, which executed {executed_qty} {base}, \
-                         could not be read, so the position records all {executed_qty}, though \
-                         a fee paid in {base} would have come off it: the run stops before it \
-                         trades on that; see what the order paid with `monitor trades --symbol \
-                         {symbol}`",
-                        id_text(&order.order_id),
-                        base = rules.base_asset,
-                        symbol = cfg.market.symbol,
-                    ))),
-                };
-                together(netted, reported)
-            }
-            TargetPosition::Flat => {
-                let executed_qty = order.executed_qty.ok_or_else(|| {
-                    EngineError::InvalidState(format!(
-                        "exchange did not report an executed quantity for exit order {}; \
-                         run state left unchanged — reconcile manually with `monitor status`",
-                        id_text(&order.order_id)
-                    ))
-                })?;
-                let closed_qty = executed_qty.min(run_state.position.qty);
-                if closed_qty <= Decimal::ZERO {
-                    warn!("exit order had zero executed quantity");
-                    fills.append_order_event(&run_id, &order, appended).await?;
-                    orders.report(&mut lifecycle, &order, source).await?;
-                    return Ok(());
-                }
-
-                // The sell has executed on the exchange, so the local
-                // position is updated and persisted before anything below
-                // can fail. A missing price then aborts with a clear error
-                // instead of writing a closed-trade row with fabricated PnL.
-                let position_before = run_state.position.clone();
-                let remaining_qty = (position_before.qty - closed_qty).max(Decimal::ZERO);
-                // A remnant too small to sell is dust: kept as an open
-                // position it would wedge the run, whose exits skip it as
-                // unsellable while its entries are no-ops on a position
-                // that reads as open.
-                if remaining_qty > Decimal::ZERO && !rules.is_dust(remaining_qty) {
-                    run_state.position.qty = remaining_qty;
-                } else {
-                    if remaining_qty > Decimal::ZERO {
-                        warn!(
-                            written_off_qty = %remaining_qty,
-                            "position remnant after exit is below the tradeable minimum; \
-                             writing it off so the run does not wedge on unsellable dust"
-                        );
-                    }
-                    run_state.position = PositionState::flat();
-                }
-                run_state.updated_at_ms = now_utc_ms();
-                run_state.status = RunStatus::Running;
-                run_state.last_error = None;
-                fills.save_state(run_state, &order).await?;
-                fills.append_order_event(&run_id, &order, appended).await?;
-                // The closed trade is written before the order journal's
-                // row, which never stands in its way, not even while the
-                // store keeps it waiting; the row's failure is reported
-                // after it.
-                let closed = async {
-                    let entry_price = position_before.entry_price.ok_or_else(|| {
-                        EngineError::InvalidState(
-                            "position had no recorded entry price; the exit was executed and \
-                             position state updated, but no closed-trade row was written \
-                             because its PnL would be fabricated"
-                                .to_string(),
-                        )
-                    })?;
-                    let exit_price = order.average_price().ok_or_else(|| {
-                        EngineError::InvalidState(format!(
-                            "exchange did not report a fill price for exit order {}; the exit \
-                             was executed and position state updated, but no closed-trade row \
-                             was written because its PnL would be fabricated",
-                            id_text(&order.order_id)
-                        ))
-                    })?;
-
-                    let closed_trade = ClosedTrade {
-                        symbol: cfg.market.symbol.clone(),
-                        entry_time_ms: position_before
-                            .entry_time_ms
-                            .unwrap_or(reference_bar.open_time_ms),
-                        exit_time_ms: order
-                            .transact_time_ms
-                            .unwrap_or(reference_bar.close_time_ms),
-                        entry_price,
-                        exit_price,
-                        qty: closed_qty,
-                        gross_quote_pnl: (exit_price - entry_price) * closed_qty,
-                        entry_order_id: position_before.entry_order_id.clone(),
-                        exit_order_id: order.order_id.clone(),
-                    };
-                    fills
-                        .append_closed_trade(&run_id, &order, &closed_trade)
-                        .await?;
-                    summary.closed_trades += 1;
-                    Ok::<(), EngineError>(())
-                }
-                .await;
-                let reported = orders
-                    .report(&mut lifecycle, &order, source)
-                    .await
-                    .map(drop);
-                together(closed, reported)
-            }
-        }
+        let settled = Settled {
+            order: &order,
+            source,
+            lifecycle: &mut lifecycle,
+            undated: Undated::by(reference_bar),
+            found: false,
+        };
+        self.book(cfg, run_state, rules, settled, summary).await?;
+        Ok(true)
     }
-}
-
-/// The venue's order ID for a message, or `none` where it reported none.
-fn id_text(id: &Option<VenueOrderId>) -> &str {
-    id.as_ref().map_or("none", |id| id.as_str())
 }
 
 /// The quote amount an entry spends: `quote_order_qty`, refused where the

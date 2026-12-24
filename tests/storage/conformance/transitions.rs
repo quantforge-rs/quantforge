@@ -1,8 +1,8 @@
 //! The order journal's steps: rows of every order lifecycle case, as the
 //! lifecycle's own oracle wrote them, appended and read back by the
-//! order's identity, or as the orders of a market whose end no row holds,
-//! every decimal compared as its text and every key as the oracle derived
-//! it.
+//! order's identity, by a market and the moment they were recorded since,
+//! or as the orders of a market whose end no row holds, every decimal
+//! compared as its text and every key as the oracle derived it.
 
 use std::str::FromStr;
 
@@ -271,6 +271,20 @@ pub fn step<S: RunJournalStore + ?Sized>(cases: &Cases, store: &S, step: &Step) 
         } => {
             let outcome = store.list_order_transitions(&order.identity());
             let what = format!("the rows of {}", order.client_order_id);
+            match (expect, refused) {
+                (Some(expect), None) => read(cases, outcome, expect, &what),
+                (None, Some(refused)) => expect_refused(outcome, refused, &what),
+                _ => panic!("a listing of transitions expects rows or a refusal"),
+            }
+        }
+        Step::TransitionsSince {
+            scope,
+            since_ms,
+            expect,
+            refused,
+        } => {
+            let outcome = store.list_order_transitions_since(&scope.scope(), *since_ms);
+            let what = format!("the rows of {scope:?} since {since_ms}");
             match (expect, refused) {
                 (Some(expect), None) => read(cases, outcome, expect, &what),
                 (None, Some(refused)) => expect_refused(outcome, refused, &what),

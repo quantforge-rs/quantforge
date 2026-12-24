@@ -1,18 +1,19 @@
 //! The order journal on PostgreSQL (schema 12), with SQLite's rules: a row
 //! is appended in one guarded statement that leaves it there or finds it
 //! there already by its key, and rows are read back in the order they were
-//! appended: an order's, by its whole identity, or the last row of every
-//! order of a market whose end no row holds. A guarded append that wrote
-//! nothing is told apart: a copy unfinished refuses it, a row with its key
-//! answers that the journal held it, and neither means the copy finished
-//! in between, so the append can be made again.
+//! appended: an order's, by its whole identity, the last row of every order
+//! of a market whose end no row holds, or every row of a market's orders
+//! since a time. A guarded append that wrote nothing is told apart: a copy
+//! unfinished refuses it, a row with its key answers that the journal held
+//! it, and neither means the copy finished in between, so the append can be
+//! made again.
 
 use tokio_postgres::Row;
 use tokio_postgres::types::Type;
 
 use super::bridge::Effect;
 use super::{PostgresStore, copying};
-use crate::model::{OrderIdentity, OrderScope, OrderTransition};
+use crate::model::{OrderIdentity, OrderScope, OrderTransition, TimestampMs};
 use crate::ports::StorageError;
 use crate::storage::transitions::{ScopeColumns, TransitionRow, columns, final_states};
 
@@ -55,6 +56,14 @@ const UNSETTLED: &str = concat!(
      AND (other.seq > held.seq OR other.status IN (",
     final_states!(),
     ")) END) ORDER BY seq"
+);
+
+const SINCE: &str = concat!(
+    "SELECT ",
+    columns!(),
+    " FROM order_transitions WHERE exchange = $1 AND symbol = $2 \
+     AND environment IS NOT DISTINCT FROM $3 AND account_kind IS NOT DISTINCT FROM $4 \
+     AND account_id IS NOT DISTINCT FROM $5 AND recorded_at_ms >= $6 ORDER BY seq"
 );
 
 pub(super) fn append(
@@ -157,6 +166,35 @@ pub(super) fn unsettled(
                         (&scope.environment, Type::TEXT),
                         (&scope.account_kind, Type::TEXT),
                         (&scope.account_id, Type::TEXT),
+                    ],
+                )
+                .await?
+                .iter()
+                .map(held)
+                .collect()
+        })
+    })?;
+    rows.into_iter().map(TransitionRow::transition).collect()
+}
+
+pub(super) fn since(
+    store: &PostgresStore,
+    scope: &OrderScope,
+    since_ms: TimestampMs,
+) -> Result<Vec<OrderTransition>, StorageError> {
+    let scope = ScopeColumns::of(scope);
+    let rows: Vec<TransitionRow> = store.bridge.execute(Effect::Read, move |client| {
+        Box::pin(async move {
+            client
+                .query_typed(
+                    SINCE,
+                    &[
+                        (&scope.exchange, Type::TEXT),
+                        (&scope.symbol, Type::TEXT),
+                        (&scope.environment, Type::TEXT),
+                        (&scope.account_kind, Type::TEXT),
+                        (&scope.account_id, Type::TEXT),
+                        (&since_ms, Type::INT8),
                     ],
                 )
                 .await?

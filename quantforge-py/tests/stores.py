@@ -271,6 +271,20 @@ class Account:
         ]
         return trades[-int(asked.get("limit", 500)) :]
 
+    def order(self, asked: dict):
+        """One of the orders it filled, by the ID a request names or by the
+        client's, as the status and the body Binance answers a lookup with,
+        which holds none of the order's fills; or that it knows no such
+        order."""
+        order_id, client_id = asked.get("orderId"), asked.get("origClientOrderId")
+        for order in self.orders:
+            if str(order["orderId"]) == order_id or order["clientOrderId"] == client_id:
+                at = order["transactTime"]
+                found = {**order, "time": at, "updateTime": at, "isWorking": True}
+                del found["transactTime"], found["fills"]
+                return 200, found
+        return 400, {"code": -2013, "msg": "Order does not exist."}
+
     def fill(self, asked: dict, kline: list):
         """Fills the market order a request asks for at the close of
         `kline`, and answers the status and the body Binance answers it
@@ -344,9 +358,10 @@ class Exchange:
     machine's clock, which a client reads before its first signed request,
     and, where it was made with an `account`, the signed requests a live
     run and the commands beside it send: `GET /api/v3/account`,
-    `POST /api/v3/order` for a market order, `GET /api/v3/openOrders` and
-    `GET /api/v3/myTrades`. Nothing else: it has no WebSocket API, so a live
-    run that asks to follow its account there goes by its polls.
+    `POST /api/v3/order` for a market order, `GET /api/v3/order` for one it
+    filled, `GET /api/v3/openOrders` and `GET /api/v3/myTrades`. Nothing
+    else: it has no WebSocket API, so a live run that asks to follow its
+    account there goes by its polls.
 
     It shows every kline it has, unless `shows` says how many of a market's
     oldest it shows: an exchange in whose time the rest have not closed yet.
@@ -416,6 +431,11 @@ class Exchange:
                 if url.path in exchange.SIGNED_READS and exchange.account is not None:
                     if self.own(url):
                         self.answer(exchange.account.read(url.path, asked))
+                    return
+                if url.path == "/api/v3/order" and exchange.account is not None:
+                    if self.own(url):
+                        status, body = exchange.account.order(asked)
+                        self.answer(body, status)
                     return
                 if url.path != "/api/v3/klines":
                     self.send_error(404)

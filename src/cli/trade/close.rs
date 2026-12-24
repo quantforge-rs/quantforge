@@ -4,9 +4,10 @@
 //! `--run-id` does, and one of the two is always given. The sell is in the
 //! order journal before it is sent, and is not sent where the store cannot
 //! take it; once the sell and what it closed are recorded, a journal row
-//! of its answer the store does not take is a warning. Ctrl-C or SIGTERM
-//! before the sell is sent stops it with nothing sent; one after it waits
-//! until the sell is recorded.
+//! of its answer the store does not take is a warning. A run that goes on
+//! beside the command may take the sell first: what that recorded stands.
+//! Ctrl-C or SIGTERM before the sell is sent stops it with nothing sent; one
+//! after it waits until the sell is recorded.
 
 use crate::cli::answer::warn_unjournaled;
 use crate::cli::common::{ConfirmArgs, MarketArgs, parse_market, print_order, sell_quantity};
@@ -16,7 +17,7 @@ use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use quantforge::{
     AnyStore, BotRunState, ClosedTrade, ExecutionMode, FillJournal, Lookup, MarketId, OrderJournal,
-    PositionState, RunJournalStore, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms,
+    PositionState, RunJournalStore, RunStatus, Side, SpotClientOrderId, SpotOrderLeg, now_utc_ms,
     submit_once_reported,
 };
 use rust_decimal::Decimal;
@@ -54,7 +55,7 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
     let market = parse_market(ctx.exchange_id(), args.market.symbol, args.market.interval)?;
     // The run is settled before the first request, so every refusal below
     // leaves the exchange untouched.
-    let mut run_state = closed_run(store, &market, &args.run)?;
+    let run_state = closed_run(store, &market, &args.run)?;
 
     // A run picked by --run-id may belong to another market, and selling
     // this command's symbol would then rewrite that run's position. The
@@ -176,9 +177,11 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
     // Journal the order event, but defer any journaling failure until the
     // position mutation below is persisted: the executed sell must be
     // reflected in run state even when the journal write fails. Both are
-    // written until the store takes them; the sell is never sent again.
+    // written until the store takes them; the sell is never sent again. A
+    // run that goes on beside this command records a sell it finds
+    // unrecorded, so what it left is looked for before it is written.
     let fills = FillJournal::new(store).with_interrupts(&interrupts);
-    let appended = store.append_order_event(&run_state.run_id, &order);
+    let appended = fills.try_order_event(&run_state.run_id, &order);
 
     let executed_qty = order.executed_qty.ok_or_else(|| {
         anyhow!(
@@ -196,34 +199,45 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
         let closed_qty = executed_qty.min(position_before.qty);
         let remaining_qty = (position_before.qty - closed_qty).max(Decimal::ZERO);
         let remnant_is_dust = rules.is_dust(remaining_qty);
-        run_state.updated_at_ms = now_utc_ms();
-        run_state.last_error = None;
-
-        if remaining_qty > Decimal::ZERO && !remnant_is_dust {
-            run_state.position.qty = remaining_qty;
-            run_state.status = quantforge::RunStatus::Running;
-            run_state.stopped_at_ms = None;
-        } else {
-            if remnant_is_dust {
-                warn!(
-                    written_off_qty = %remaining_qty,
-                    "position remnant after close is below the tradeable minimum; \
-                     writing it off so the run does not wedge on unsellable dust"
-                );
-            }
-            run_state.position = PositionState::flat();
-            run_state.status = quantforge::RunStatus::Stopped;
-            run_state.stopped_at_ms = Some(run_state.updated_at_ms);
+        let left = match remaining_qty > Decimal::ZERO && !remnant_is_dust {
+            true => PositionState {
+                qty: remaining_qty,
+                ..position_before.clone()
+            },
+            false => PositionState::flat(),
+        };
+        let sell = lifecycle.subject().identity();
+        let taken = fills
+            .take_off(&run_state.run_id, &sell, &order, |run| {
+                sold_of(run, &run_state, &left)
+            })
+            .await?;
+        if !taken {
+            warn!(
+                run_id = %run_state.run_id,
+                "the run has recorded another position since this command read it, and that \
+                 stands: the run has taken this sell itself, or takes it as it is next compared \
+                 with its exchange, and records what it closed"
+            );
+        } else if remnant_is_dust {
+            warn!(
+                written_off_qty = %remaining_qty,
+                "position remnant after close is below the tradeable minimum; \
+                 writing it off so the run does not wedge on unsellable dust"
+            );
         }
-        fills.save_state(&run_state, &order).await?;
         fills
             .append_order_event(&run_state.run_id, &order, appended)
             .await?;
         // The closed trade is written before the order journal's row, which
         // never stands in its way, not even while the store keeps it
         // waiting; once the trade is written, a row the store does not take
-        // is a warning: the sell and what it closed stand.
+        // is a warning: the sell and what it closed stand. It is written by
+        // whoever took the sell off the position, who knows what it closed.
         let closed = async {
+            if !taken {
+                return Ok(());
+            }
             let entry_price = position_before.entry_price.ok_or_else(|| {
                 anyhow!(
                     "run {} lost its recorded entry price; position state was updated but no \
@@ -278,6 +292,30 @@ pub(crate) async fn handle_trade_close(ctx: &AppContext, args: TradeCloseArgs) -
 
     print_order(&order);
     Ok(())
+}
+
+/// Makes of `run`, as the store has it now, what the sell leaves, `left`
+/// being its position then; `read` is the run as the command read it before
+/// it sold. It answers `false` where the run has recorded another position
+/// since: it goes on beside the command, and has taken the sell, or takes it
+/// once it is compared with its exchange. How the run ended is the
+/// command's to say only where the run has not said so since.
+fn sold_of(run: &mut BotRunState, read: &BotRunState, left: &PositionState) -> bool {
+    if run.position != read.position {
+        return false;
+    }
+    let ends = |run: &BotRunState| (run.status, run.stopped_at_ms, run.last_error.clone());
+    let as_read = ends(run) == ends(read);
+    run.position = left.clone();
+    run.updated_at_ms = now_utc_ms();
+    if as_read {
+        run.last_error = None;
+        (run.status, run.stopped_at_ms) = match left.is_open() {
+            true => (RunStatus::Running, None),
+            false => (RunStatus::Stopped, Some(run.updated_at_ms)),
+        };
+    }
+    true
 }
 
 /// The run the command closes: the one `--run-id` names, or the latest run

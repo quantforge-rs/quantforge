@@ -431,8 +431,17 @@ re-run with --yes to confirm, or use --mode dry-run
 An order that fills is recorded before the run goes on. If the store cannot
 take what the fill left, the run waits for it, trying again with longer pauses,
 and never sends the order a second time. Stopped with Ctrl-C meanwhile, it
-fails naming the order, which its journal then does not hold: reconcile it with
-`monitor status` before resuming the run.
+fails naming the order, which it finds at the exchange as it starts again.
+
+A live run compares its journal with the exchange before its strategy is
+asked anything, as it starts and once its stream is back after an outage.
+What can mean one thing only it mends: an order it was killed over is found
+by its ID, and what it left is recorded, so nothing is bought twice. Anything
+else ends the run with what differs and what settles it, and it trades over
+none of it: an order or a sell that somebody placed by hand, say, or a
+position that the account does not cover. Such a comparison sends no order
+and cancels none
+([reconciliation.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/reconciliation.md)).
 
 A live run follows its account by the stream on which the exchange pushes its
 orders, fills and balances, so a fill is in the store as the exchange reports
@@ -451,8 +460,10 @@ refuses or the store does not take the record of the run's stop. Where
 the store does not take the failure either, the run's record may not hold
 the position: the warning then names `monitor status --run-id` in place of
 the close, to reconcile the two before a close or a resume acts on the
-record. A strategy that was mended is another bundle, which its old run
-refuses: close that run, and start a new one.
+record. It does so too where a difference from its exchange ended the run:
+settle that first, or the run taken up again ends over it as well. A
+strategy that was mended is another bundle, which its old run refuses: close
+that run, and start a new one.
 
 A strategy is read once, as the command starts: what a live run's
 confirmation names is what runs. Its worker is sandboxed on Linux. Where it
@@ -521,7 +532,10 @@ lost; since when fills may be missing from what the run logged, `fill_gap:`,
 after an outage in which the account made more than 1,000 trades on the
 market, `or earlier` or `unknown` where the run has more than 10,000 rows of
 what fed it; and what the run last knew of the market's two assets,
-`run_balances:`, beside the balances the exchange reports.
+`run_balances:`, beside the balances the exchange reports. It also says how
+the run's journal and the exchange stand, `reconciliation:`, naming each
+difference and what settles it, and what the run itself last found,
+`last_reconciliation:`.
 
 `trade close` sells what a run holds and records the trade in its journal;
 `monitor close-position` sells the account's whole free balance of the base
@@ -1139,6 +1153,7 @@ annotates every source file and maps each command to its file.
 | The source tree, command by command | [architecture.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/architecture.md) |
 | Upgrading a database | [upgrading.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/upgrading.md) |
 | Moving a store to PostgreSQL | [storage-migration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-migration.md) |
+| Where a live run and its exchange differ, and what settles it | [reconciliation.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/reconciliation.md) |
 | What a commit survives | [storage-durability.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-durability.md) |
 | Tables and migrations | [storage-schema.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-schema.md) |
 | Candle segments | [segment-spec.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/segment-spec.md) |
@@ -1189,7 +1204,6 @@ the CLI snapshots, and how to add a command or an exchange.
 ## 🧭 Roadmap
 
 - Bybit, in a release after 0.3, and further exchanges
-- restart reconciliation between local bot state and exchange state
 - richer indicators
 - TradingView alerts executed as risk-sized trades in USDT-settled linear
   and coin-settled inverse futures on Binance, with stop losses held by the

@@ -11,15 +11,15 @@ mod exchange;
 mod faults;
 
 use exchange::{Answer, Exchange, Opening, decimal, symbol};
-use faults::Faulty;
+use faults::{Faulty, Since};
 use quantforge::{
     AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AssetBalance, BotRunState, Candle,
     CandleStore, EngineError, ExchangeError, ExchangeErrorKind, ExchangeId, ExchangeOrder,
     ExecutionMode, Interrupts, Interval, KeyFingerprint, LiveTradeConfig, LiveTradeEngine,
-    LiveTradeSummary, MarketId, OrderIdentity, OrderJournal, OrderStatus, OrderSubject,
-    PositionState, RunIdentity, RunJournalStore, RunStatus, RunStrategy, Side, SignedConnectors,
-    SpotClientOrderId, SpotOrderLeg, SqliteStore, StreamEnd, TimestampMs, TransitionSource,
-    UserDataEvent, VenueAccountId, now_utc_ms,
+    LiveTradeSummary, MarketId, OrderIdentity, OrderJournal, OrderLifecycle, OrderReport,
+    OrderStatus, OrderSubject, PositionState, RunIdentity, RunJournalStore, RunStatus, RunStrategy,
+    Side, SignedConnectors, SpotClientOrderId, SpotOrderLeg, SqliteStore, StreamEnd, TimestampMs,
+    TransitionSource, UserDataEvent, VenueAccountId, now_utc_ms,
 };
 use rust_decimal::Decimal;
 use std::time::Duration;
@@ -263,6 +263,34 @@ fn stopped(cfg: &LiveTradeConfig, decided: &Candle) -> BotRunState {
 
 fn broke_off() -> ExchangeError {
     ExchangeError::transport(std::io::Error::other("the connection broke off"))
+}
+
+/// Records in `store` that a market order was asked for as
+/// `client_order_id`, `ago`, for run `run_id`, or for an operator, and
+/// nothing since: what a process killed before its answer came leaves.
+fn asked_for(
+    store: &impl RunJournalStore,
+    run_id: Option<&str>,
+    side: Side,
+    client_order_id: &str,
+    ago: Duration,
+) -> OrderLifecycle {
+    let ago_ms = TimestampMs::try_from(ago.as_millis()).expect("a time ago");
+    let order = subject(run_id, side, "MARKET", client_order_id);
+    let (lifecycle, row) = OrderLifecycle::requested(order, now_utc_ms() - ago_ms);
+    assert!(store.append_order_transition(&row).expect("a row"));
+    lifecycle
+}
+
+/// Records in `store` that `lifecycle` was answered with `order`, as the
+/// process that sent it does.
+fn answered(store: &impl RunJournalStore, lifecycle: &mut OrderLifecycle, order: &ExchangeOrder) {
+    let report = OrderReport::of(order);
+    let row = lifecycle
+        .apply(&report, TransitionSource::Answer, now_utc_ms())
+        .expect("a report the order can take")
+        .expect("a move");
+    assert!(store.append_order_transition(&row).expect("a row"));
 }
 
 /// Records the operator's limit order `client_order_id` in `store`, as
@@ -587,10 +615,7 @@ async fn an_order_whose_answer_was_lost_is_found_by_the_run_that_resumes<
         .create_run(&stopped(&cfg, &decided), &cfg.identity)
         .expect("the run");
     // What the run left as it stopped: its order requested, and no answer.
-    OrderJournal::new(store)
-        .request(subject(Some(RUN), Side::Buy, "MARKET", &entry))
-        .await
-        .expect("the request recorded");
+    asked_for(store, Some(RUN), Side::Buy, &entry, seconds(60));
     let exchange = Exchange::new(Vec::new());
     exchange.takes(&entry, Side::Buy, "100");
 
@@ -606,15 +631,17 @@ async fn an_order_whose_answer_was_lost_is_found_by_the_run_that_resumes<
             "query BUY 0.006 at 10001 of 100",
         ]
     );
+    // The run settled the order before its stream was up, and left the
+    // account log's fills to it.
     assert_eq!(
         feeds(store),
-        ["live 1 as 0, orders 1, fills 2, complete", "ended"]
+        ["live 1 as 0, orders 0, fills 2, complete", "ended"]
     );
     // Asked for by the ID it was sent as, and never sent again.
     assert_eq!(exchange.times_asked(&format!("query {entry}")), 1);
     assert_eq!(exchange.times_asked("order "), 0);
-    // The run is told to compare, and adopts nothing by itself.
-    assert_eq!(state(store).position, PositionState::flat());
+    // The run holds what it bought.
+    assert_eq!(state(store).position.qty, decimal("0.00999"));
 }
 
 async fn credentials_the_stream_refuses_leave_the_run_polling_and_say_why<
@@ -745,6 +772,9 @@ macro_rules! on_each_store {
         }
     };
 }
+
+// What the run is compared with its exchange for, on a store of each.
+mod drift;
 
 /// Makes `store` a store that holds the first two of a test's bars.
 fn seeded<S: CandleStore + RunJournalStore>(store: &S) -> TimestampMs {
@@ -1005,8 +1035,9 @@ async fn a_stream_that_never_runs_dry_is_given_up_as_well_for_the_fills_it_does_
     let cfg = config(seconds(60), 2);
     let (ran, ()) = tokio::join!(run(&store, &exchange, &cfg, enters()), script);
     ran.expect("the run");
-    // As each connection opened, and after seven of the ten reports.
-    assert_eq!(exchange.times_asked("balances"), 9);
+    // As each connection opened, after seven of the ten reports, and as the
+    // run was compared with the exchange once the second was up.
+    assert_eq!(exchange.times_asked("balances"), 10);
     assert_eq!(
         fills(&store),
         [
@@ -1360,19 +1391,20 @@ async fn a_fill_from_before_the_stream_listed(
     )
 }
 
-// The connection finds the order filled and reads the trades 2 s on, which
-// list its trade from 8 s. No stream brings a fill made before it, so the
-// connection is given up 10 s later, and the trades read once more.
+// The run finds the order filled as it starts, and its connection reads the
+// trades as it comes up, at 2 s, which list the order's from 8 s. No stream
+// brings a fill made before it, so the connection is given up 10 s later,
+// and the trades read once more.
 #[tokio::test(start_paused = true)]
 async fn a_connection_that_read_less_than_an_order_executed_is_given_up_for_the_trades_to_be_read()
 {
     let (read, fills, feeds) = a_fill_from_before_the_stream_listed(seconds(8)).await;
-    assert_eq!(read[..2], [4, 14].map(seconds));
+    assert_eq!(read[..2], [2, 12].map(seconds));
     assert_eq!(fills, ["query BUY 1.0 at 9000 of 100"]);
     assert_eq!(
         feeds,
         [
-            "live 1 as 0, orders 1, fills 0, complete",
+            "live 1 as 0, orders 0, fills 0, complete",
             "polling, None None: it brought no fills of order 100 within 10 s of its execution",
             "live 2 as 1, orders 0, fills 0, complete",
             "ended",
@@ -1385,12 +1417,12 @@ async fn a_connection_that_read_less_than_an_order_executed_is_given_up_for_the_
 #[tokio::test(start_paused = true)]
 async fn a_connection_after_two_reads_that_list_less_than_an_order_executed_says_so() {
     let (read, fills, feeds) = a_fill_from_before_the_stream_listed(HOUR).await;
-    assert_eq!(read[..2], [4, 14].map(seconds));
+    assert_eq!(read[..2], [2, 12].map(seconds));
     assert_eq!(fills, [""; 0]);
     assert_eq!(
         feeds,
         [
-            "live 1 as 0, orders 1, fills 0, complete",
+            "live 1 as 0, orders 0, fills 0, complete",
             "polling, None None: it brought no fills of order 100 within 10 s of its execution",
             "live 2 as 1, orders 0, fills 0, incomplete",
             "ended",
@@ -1452,12 +1484,12 @@ async fn a_read_that_does_not_reach_back_to_the_log_is_said_to_be_incomplete() {
     let journal = Faulty::in_memory(&store);
     let exchange =
         Exchange::new(Vec::new()).opening([Opening::Opens(Duration::ZERO), Opening::Opens(SECOND)]);
-    let id = exchange.rests("somebody-elses", "2.0");
     let script = async {
         sleep(SECOND).await;
         exchange.end_stream(StreamEnd::Shutdown);
         exchange.asked_times("stream", 2).await;
-        // One more than a read returns.
+        // One more than a read returns, of an order that ends with them.
+        let id = exchange.rests("somebody-elses", "1.001");
         for _ in 0..1_001 {
             exchange.fills(&id, "0.001", "9000");
         }
@@ -1527,11 +1559,11 @@ async fn a_gap_stays_where_the_store_refuses_a_fill_of_the_page_that_showed_it()
     let journal = Faulty::refusing(&store, AccountEventKind::Fill, 3).kept_in_memory();
     let exchange =
         Exchange::new(Vec::new()).opening([Opening::Opens(Duration::ZERO), Opening::Opens(SECOND)]);
-    let id = exchange.rests("somebody-elses", "2.0");
     let script = async {
         sleep(SECOND).await;
         exchange.end_stream(StreamEnd::Shutdown);
         exchange.asked_times("stream", 2).await;
+        let id = exchange.rests("somebody-elses", "1.001");
         for _ in 0..1_001 {
             exchange.fills(&id, "0.001", "9000");
         }
@@ -1565,15 +1597,8 @@ async fn the_first_poll_of_a_resumed_run_reads_the_fills_its_log_lacks() {
         .expect("the run");
     let exchange = Exchange::new(Vec::new()).opening((0..100).map(|_| Opening::Fails(broke_off())));
     let id = exchange.takes(&entry, Side::Buy, "100");
-    let orders = OrderJournal::new(&store);
-    let mut sent = orders
-        .request(subject(Some(RUN), Side::Buy, "MARKET", &entry))
-        .await
-        .expect("the request recorded");
-    orders
-        .report(&mut sent, &exchange.order(&id), TransitionSource::Answer)
-        .await
-        .expect("the answer recorded");
+    let mut sent = asked_for(&store, Some(RUN), Side::Buy, &entry, seconds(60));
+    answered(&store, &mut sent, &exchange.order(&id));
 
     run(&store, &exchange, &cfg, holds())
         .await
@@ -1585,14 +1610,16 @@ async fn the_first_poll_of_a_resumed_run_reads_the_fills_its_log_lacks() {
             "query BUY 0.006 at 10001 of 100",
         ]
     );
-    // Read once: nothing was made since.
+    // Read as the run started, for the fees of the entry its position
+    // lacked and then beside that position; and once more by the first poll,
+    // since nothing was made after it.
     let read: Vec<Duration> = exchange
         .asked()
         .into_iter()
         .filter(|(_, asked)| asked == "trades")
         .map(|(at, _)| at)
         .collect();
-    assert_eq!(read, [seconds(5)]);
+    assert_eq!(read, [0, 0, 5].map(seconds));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1674,13 +1701,15 @@ async fn an_order_of_another_run_or_one_the_exchange_does_not_know_is_not_asked_
         moves(&store, "another-runs"),
         ["PENDING_NEW 0 request", "NEW 0 answer"]
     );
-    assert_eq!(exchange.times_asked("query"), 1);
-    assert_eq!(exchange.times_asked("query never-taken"), 1);
-    assert_eq!(exchange.times_asked("open orders"), 1);
+    // Asked for as the run was compared with the exchange, and by the first
+    // of the ten looks of what follows its account.
+    assert_eq!(exchange.times_asked("query"), 2);
+    assert_eq!(exchange.times_asked("query never-taken"), 2);
+    assert_eq!(exchange.times_asked("open orders"), 2);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_run_on_an_exchange_that_pushes_nothing_asks_for_nothing_more_and_logs_nothing() {
+async fn a_run_on_an_exchange_that_pushes_nothing_asks_for_its_open_orders_once_and_logs_no_fill() {
     let (_tempdir, store, anchor) = sqlite();
     let exchange = Exchange::new(vec![(Duration::ZERO, bar(anchor, 3))]).without_streams();
     run(&store, &exchange, &config(SECOND, 3), enters())
@@ -1691,9 +1720,12 @@ async fn a_run_on_an_exchange_that_pushes_nothing_asks_for_nothing_more_and_logs
         .into_iter()
         .map(|(_, asked)| asked)
         .collect();
+    // Compared as it started, before its bars were asked for, and by nothing
+    // since: no stream of its account can break off.
+    let (first, rest) = asked.split_first().expect("a request");
+    assert_eq!(first, "open orders");
     assert!(
-        asked
-            .iter()
+        rest.iter()
             .all(|asked| asked == "klines" || asked.starts_with("order")),
         "{asked:?}"
     );

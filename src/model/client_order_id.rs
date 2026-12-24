@@ -48,6 +48,15 @@ pub enum SpotOrderLeg {
 }
 
 impl SpotOrderLeg {
+    pub const ALL: [Self; 6] = [
+        Self::Entry,
+        Self::Exit,
+        Self::Dry,
+        Self::Close,
+        Self::Replacement,
+        Self::Placement,
+    ];
+
     /// The ID's first part.
     pub const fn prefix(self) -> &'static str {
         match self {
@@ -115,6 +124,19 @@ impl SpotClientOrderId {
         Ok(Self(raw.to_string()))
     }
 
+    /// Whether `id`, an order's as an exchange reports it, is one QuantForge
+    /// gave to an order of another owner than `owner`: another run's, or an
+    /// operator's. An ID that names no owner, as those of 0.2.0 do not
+    /// (`manual-close-<ms>`), is nobody's that is known.
+    pub fn is_anothers(id: &str, owner: &str) -> bool {
+        SpotOrderLeg::ALL.iter().any(|leg| {
+            id.strip_prefix(leg.prefix())
+                .and_then(|rest| rest.strip_prefix('-'))
+                .and_then(|rest| rest.split_once('-'))
+                .is_some_and(|(tag, _)| tag.len() == TAG_DIGITS && tag != owner_tag(owner))
+        })
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -160,15 +182,6 @@ fn to_base36(mut value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const LEGS: [SpotOrderLeg; 6] = [
-        SpotOrderLeg::Entry,
-        SpotOrderLeg::Exit,
-        SpotOrderLeg::Dry,
-        SpotOrderLeg::Close,
-        SpotOrderLeg::Replacement,
-        SpotOrderLeg::Placement,
-    ];
 
     #[test]
     fn the_same_owner_leg_and_sequence_give_the_same_id_and_any_other_another() {
@@ -224,7 +237,7 @@ mod tests {
 
     #[test]
     fn an_operators_id_never_begins_as_the_ids_of_runs_closes_and_replacements_do() {
-        for leg in LEGS {
+        for leg in SpotOrderLeg::ALL {
             let generated = SpotClientOrderId::new(leg, "any owner", 7);
             let chosen = SpotClientOrderId::parse(generated.as_str());
             if leg == SpotOrderLeg::Placement {
@@ -250,8 +263,31 @@ mod tests {
     }
 
     #[test]
+    fn an_order_of_another_owner_is_told_by_its_id_and_one_that_names_none_is_not() {
+        let owner = "run-1";
+        for leg in SpotOrderLeg::ALL {
+            let own = SpotClientOrderId::new(leg, owner, 7);
+            assert!(!SpotClientOrderId::is_anothers(own.as_str(), owner));
+            let other = SpotClientOrderId::new(leg, "run-2", 7);
+            assert!(SpotClientOrderId::is_anothers(other.as_str(), owner));
+        }
+        for raw in [
+            "",
+            "web_1a2b3c4d",
+            "qf-exit",
+            "qf-exits-0123abcd-7",
+            "my-qf-exit-0123abcd-7",
+            // As 0.2.0 named a run's order and an operator's close.
+            "qf-1a2b3c-exit-1786066000000-9f",
+            "manual-close-1786066000000",
+        ] {
+            assert!(!SpotClientOrderId::is_anothers(raw, owner), "{raw:?}");
+        }
+    }
+
+    #[test]
     fn the_longest_id_fits_the_36_characters_an_exchange_takes() {
-        for leg in LEGS {
+        for leg in SpotOrderLeg::ALL {
             let id = SpotClientOrderId::new(leg, "any owner", u64::MAX);
             assert!(
                 id.as_str().len() <= MAX_LEN,

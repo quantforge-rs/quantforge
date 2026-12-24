@@ -82,19 +82,29 @@ struct State {
     pushes_after: Duration,
     /// Whether no lookup of an order is answered.
     loses_lookups: bool,
+    /// Until when the next lookup of an order is held up, and when the one
+    /// that was came, both by this machine's clock.
+    holds_a_lookup_until: Option<TimestampMs>,
+    held_up_since: Option<TimestampMs>,
+    /// How many of the next requests for the open orders fail.
+    loses_open_orders: usize,
     /// How often the report of each of the next fills is pushed; once, of
     /// any after them.
     reported: VecDeque<usize>,
     /// What a market order fills in, before what is left of it.
     parts: Vec<Decimal>,
+    /// Whether the fee of a buy is taken from the account's BNB.
+    charges_bnb: bool,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
     /// When each of `trades` was made, and how long after that it is listed.
     traded: Vec<Instant>,
     lists_after: Duration,
-    /// How long a request for the balances takes.
+    /// How long a request for the balances takes, and one for the market's
+    /// rules.
     balances_after: Duration,
+    rules_after: Duration,
     base: Balance,
     quote: Balance,
     asked: Vec<Asked>,
@@ -168,6 +178,25 @@ impl Exchange {
         self
     }
 
+    /// The next lookup of an order finds what is there as it comes, and says
+    /// so only once `until_ms` is past by this machine's clock, by which a
+    /// run dates its orders and which runs on while the test's stands.
+    pub fn holding_a_lookup_until(self, until_ms: TimestampMs) -> Self {
+        self.state().holds_a_lookup_until = Some(until_ms);
+        self
+    }
+
+    /// When the lookup that was held up came, by that clock.
+    pub fn held_up_since(&self) -> TimestampMs {
+        self.state().held_up_since.expect("a lookup held up")
+    }
+
+    /// The next `times` requests for the open orders fail.
+    pub fn losing_open_orders(self, times: usize) -> Self {
+        self.state().loses_open_orders = times;
+        self
+    }
+
     /// A trade is listed among the account's `after` it was made.
     pub fn listing_trades_after(self, after: Duration) -> Self {
         self.state().lists_after = after;
@@ -187,6 +216,13 @@ impl Exchange {
         self
     }
 
+    /// The fee of a buy comes off nothing it bought: the account pays it in
+    /// BNB.
+    pub fn charging_bnb(self) -> Self {
+        self.state().charges_bnb = true;
+        self
+    }
+
     /// A market order fills in `parts`, and then what is left of it.
     pub fn filling_in(self, parts: &[&str]) -> Self {
         self.state().parts = parts.iter().map(|part| decimal(part)).collect();
@@ -203,9 +239,27 @@ impl Exchange {
         self.state().balances_after = after;
     }
 
+    /// A request for the market's rules is answered `after` it came, from
+    /// here on.
+    pub fn answers_rules_after(&self, after: Duration) {
+        self.state().rules_after = after;
+    }
+
+    /// Lists none of the account's trades from here on, as an exchange that
+    /// lists the latest does of one that has traded much since.
+    pub fn lists_no_trades(&self) {
+        self.state().lists_after = Duration::from_secs(365 * 86_400);
+    }
+
     /// The account holds `free` BTC from here on, and is told of nothing.
     pub fn holds_base(&self, free: &str) {
         self.state().base.free = decimal(free);
+    }
+
+    /// `locked` BTC of the account's is locked from here on, and it is told
+    /// of nothing.
+    pub fn locks_base(&self, locked: &str) {
+        self.state().base.locked = decimal(locked);
     }
 
     /// Every request so far.
@@ -281,6 +335,26 @@ impl Exchange {
         self.shared.changed.notify_waiters();
     }
 
+    /// Cancels the order `id`, as whoever sent it does.
+    pub fn cancels(&self, id: &VenueOrderId) {
+        let mut state = self.state();
+        let mut orders = state.orders.iter_mut();
+        let order = orders.find(|order| order.order_id.as_ref() == Some(id));
+        order.expect("an order placed").status = OrderStatus::Canceled;
+        state.report(id, None);
+        drop(state);
+        self.shared.changed.notify_waiters();
+    }
+
+    /// Has the exchange say from now on that the order `id` is `status`,
+    /// whatever has executed of it.
+    pub fn says(&self, id: &VenueOrderId, status: OrderStatus) {
+        let mut state = self.state();
+        let mut orders = state.orders.iter_mut();
+        let order = orders.find(|order| order.order_id.as_ref() == Some(id));
+        order.expect("an order placed").status = status;
+    }
+
     /// The order `id`, as it stands.
     pub fn order(&self, id: &VenueOrderId) -> ExchangeOrder {
         let state = self.state();
@@ -293,6 +367,18 @@ impl Exchange {
     pub fn takes(&self, client_id: &str, side: Side, quote: &str) -> VenueOrderId {
         let mut state = self.state();
         let id = state.place(client_id, side, "MARKET", None, Some(decimal(quote)));
+        state.fill_whole(&id);
+        drop(state);
+        self.shared.changed.notify_waiters();
+        id
+    }
+
+    /// Sells `qty` BTC at once as `client_id`, which somebody sent, and
+    /// returns its ID.
+    pub fn sells(&self, client_id: &str, qty: &str) -> VenueOrderId {
+        let mut state = self.state();
+        let qty = Some(decimal(qty));
+        let id = state.place(client_id, Side::Sell, "MARKET", qty, None);
         state.fill_whole(&id);
         drop(state);
         self.shared.changed.notify_waiters();
@@ -435,6 +521,11 @@ impl State {
         };
         let rate = decimal("0.001");
         let (fee, asset) = match order.side {
+            Side::Buy if self.charges_bnb => {
+                self.base.free += qty;
+                self.quote.free -= quote;
+                (quote * decimal("0.00001"), "BNB")
+            }
             Side::Buy => {
                 self.base.free += qty * (Decimal::ONE - rate);
                 self.quote.free -= quote;
@@ -567,6 +658,10 @@ impl MarketDataConnector for Exchange {
     }
 
     async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        let after = self.state().rules_after;
+        if !after.is_zero() {
+            tokio::time::sleep(after).await;
+        }
         let step = Some(decimal("0.001"));
         Ok(SymbolRules {
             symbol: symbol.clone(),
@@ -647,7 +742,13 @@ impl TradingConnector for Exchange {
     ) -> Result<Vec<ExchangeOrder>, ExchangeError> {
         assert_eq!(symbol.map(Symbol::as_str), Some("BTCUSDT"));
         self.note("open orders");
-        let state = self.state();
+        let mut state = self.state();
+        if let Some(left) = state.loses_open_orders.checked_sub(1) {
+            state.loses_open_orders = left;
+            return Err(ExchangeError::transport(std::io::Error::other(
+                "the connection broke off",
+            )));
+        }
         let orders = state.orders.iter();
         Ok(orders
             .filter(|order| !order.status.is_terminal())
@@ -736,12 +837,19 @@ impl TradingConnector for Exchange {
                 "the connection broke off",
             )));
         }
-        let state = self.state();
+        let mut state = self.state();
         let found = state.orders.iter().rev().find(|order| {
             order.order_id.as_ref().map(ToString::to_string).as_ref() == Some(&by)
                 || order.client_order_id.as_ref() == Some(&by)
         });
-        found.cloned().ok_or_else(|| {
+        let found = found.cloned();
+        if let Some(until_ms) = state.holds_a_lookup_until.take() {
+            state.held_up_since = Some(now_utc_ms());
+            while now_utc_ms() <= until_ms {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        found.ok_or_else(|| {
             ExchangeError::api(
                 ExchangeErrorKind::UnknownOrder,
                 Some(-2013),

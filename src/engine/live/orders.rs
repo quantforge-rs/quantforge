@@ -19,8 +19,8 @@ use super::LiveTradeConfig;
 use super::record::{Unrecorded, Waiting, patiently};
 use crate::engine::{EngineError, Interrupts};
 use crate::{
-    ExchangeError, ExchangeOrder, OrderLifecycle, OrderReport, OrderSubject, OrderTransition,
-    RunJournalStore, Side, TransitionSource, now_utc_ms,
+    ExchangeError, ExchangeOrder, OrderLifecycle, OrderQueryRequest, OrderReport, OrderSubject,
+    OrderTransition, RunJournalStore, Side, TransitionSource, now_utc_ms,
 };
 
 /// Writes orders' lifecycles into a store's order journal.
@@ -225,6 +225,27 @@ pub(super) fn run_order(
         side,
         order_type: "MARKET".to_string(),
         client_order_id: client_order_id.to_string(),
+    }
+}
+
+/// Whether `order` is the one `row` is of: by the exchange's ID for it,
+/// where the row has one, or else by its client ID.
+pub(super) fn is_of(row: &OrderTransition, order: &ExchangeOrder) -> bool {
+    match &row.venue_order_id {
+        Some(id) => order.order_id.as_ref() == Some(id),
+        None => order.client_order_id.as_ref() == Some(&row.subject.client_order_id),
+    }
+}
+
+/// The lookup that finds the order `row` is of.
+pub(super) fn lookup(row: &OrderTransition) -> OrderQueryRequest {
+    OrderQueryRequest {
+        symbol: row.subject.symbol.clone(),
+        order_id: row.venue_order_id.clone(),
+        client_order_id: match &row.venue_order_id {
+            Some(_) => None,
+            None => Some(row.subject.client_order_id.clone()),
+        },
     }
 }
 

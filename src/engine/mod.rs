@@ -14,7 +14,9 @@ pub use interrupts::Interrupts;
 
 use thiserror::Error;
 
-use crate::{ExchangeError, ExchangeId, OrderRejection, StorageError, StrategyError};
+use crate::{
+    Drift, ExchangeError, ExchangeId, OrderRejection, Reconciliation, StorageError, StrategyError,
+};
 
 /// The version of the engine this build is: the crate's own, as
 /// `MAJOR.MINOR.PATCH`. A strategy bundle's `engine` requirement is held to
@@ -71,6 +73,16 @@ pub enum EngineError {
         unrecorded: Option<String>,
     },
 
+    /// A live run's journal and its exchange differ in a way that is an
+    /// operator's to settle: the run sends nothing over it. The message
+    /// names the first few of the differences it halted for, each with what
+    /// can be done about it, and says how many more there are.
+    #[error(
+        "the run's journal and its exchange differ, and the run sends nothing over that: {}",
+        halting(.0)
+    )]
+    Drifted(Box<Reconciliation>),
+
     #[error(transparent)]
     Storage(#[from] StorageError),
 
@@ -89,6 +101,28 @@ pub enum EngineError {
         #[source]
         source: StorageError,
     },
+}
+
+/// How many of the differences a run halted for its error names.
+const DRIFTS_NAMED: usize = 3;
+
+/// The first of the differences a run halted for, each with its remedy, and
+/// how many more there are.
+fn halting(made: &Reconciliation) -> String {
+    let mut halting: Vec<String> = made
+        .drifts
+        .iter()
+        .filter(|drift| drift.halts())
+        .map(Drift::to_string)
+        .collect();
+    let more = halting.len().saturating_sub(DRIFTS_NAMED);
+    halting.truncate(DRIFTS_NAMED);
+    if more > 0 {
+        halting.push(format!(
+            "and {more} more, which `monitor status --run-id` lists"
+        ));
+    }
+    halting.join("; ")
 }
 
 /// What an order refusal's message adds where the journal does not hold

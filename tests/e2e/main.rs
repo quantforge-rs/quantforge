@@ -55,6 +55,12 @@
 //! dropped connection made up for by the next one, credentials that are
 //! refused, and none of it printed at any log level.
 //!
+//! [`reconciliation`] compares a live `trade run` with the mock exchange,
+//! on each backend: a run killed as its entry fills takes the fill as it
+//! starts again and sends no second order, one that finds an order nobody
+//! journaled halts, and one closed beside itself ends; and `monitor status`
+//! says where the two stand.
+//!
 //! [`streams`] follows a market with `data sync --transport ws` against a
 //! stand-in that serves the klines pages and the kline stream on one
 //! loopback port: a lost network, a daily cut and a shutdown waited out,
@@ -116,6 +122,7 @@ mod offline;
 mod outages;
 mod precedence;
 mod python_run;
+mod reconciliation;
 mod remote;
 mod serve;
 #[cfg(feature = "postgres")]

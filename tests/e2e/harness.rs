@@ -284,6 +284,37 @@ pub fn offline_cmd_with_log(
     cmd
 }
 
+/// [`offline_cmd_with_log`] as a [`std::process::Command`]: for a command
+/// that keeps running while the test talks to it, or that the test kills.
+pub fn offline_std_cmd(
+    bed: &TestBed,
+    mock: &crate::mock_binance::MockBinance,
+    log_level: &str,
+) -> std::process::Command {
+    let mut cmd = std_cmd(bed, log_level, &mock.base_url());
+    cmd.env("QF_API_KEY", FAKE_API_KEY)
+        .env("QF_API_SECRET", FAKE_API_SECRET);
+    cmd
+}
+
+/// A [`std::process::Command`] on the bed's store and the exchange at
+/// `base_url`, whose output the test can read as it runs.
+fn std_cmd(bed: &TestBed, log_level: &str, base_url: &str) -> std::process::Command {
+    let mut cmd = isolated_std_cmd();
+    cmd.current_dir(bed.dir());
+    match bed.postgres_url() {
+        Some(url) => cmd
+            .args(["--storage", "postgres"])
+            .env("QF_POSTGRES_URL", url),
+        None => cmd.arg("--db").arg(bed.db_path()),
+    };
+    cmd.args(["--log-level", log_level, "--base-url", base_url])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    cmd
+}
+
 /// Level 2, offline tier without credentials: bed + mock base URL, for
 /// tests that supply credentials through flags or env vars themselves.
 pub fn mock_cmd(
@@ -314,6 +345,15 @@ pub fn testnet_flag_cmd(bed: &TestBed, testnet: &TestnetEnv) -> Command {
         .arg(&testnet.api_key)
         .arg("--api-secret")
         .arg(&testnet.api_secret);
+    cmd
+}
+
+/// [`testnet_cmd`] as a [`std::process::Command`], which nothing ends but
+/// the test, for one it kills. Never print it: it holds the keys.
+pub fn testnet_std_cmd(bed: &TestBed, testnet: &TestnetEnv) -> std::process::Command {
+    let mut cmd = std_cmd(bed, "error", TESTNET_BASE_URL);
+    cmd.env("QF_API_KEY", &testnet.api_key)
+        .env("QF_API_SECRET", &testnet.api_secret);
     cmd
 }
 

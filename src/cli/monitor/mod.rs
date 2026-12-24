@@ -12,6 +12,7 @@ mod close_position;
 mod order_history;
 mod orders;
 mod place_order;
+mod reconciliation;
 mod replace_order;
 mod status;
 mod trades;

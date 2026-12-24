@@ -249,9 +249,11 @@ into an empty database starts over cleanly.
 4. Before trading again, reconcile with the exchange: `monitor status`
    shows a run's position, the run named by `--run-id` or by its strategy's
    `--entry`, beside the account's balances, open orders and
-   recent trades. A run resumes only under the identity it recorded, so a run
-   recorded on the source resumes on the target unchanged, and a legacy run
-   stays refused until it is adopted.
+   recent trades, and under `reconciliation:` where the two differ. A live
+   run [compares them itself](reconciliation.md) as it starts, and trades
+   over no difference. A run resumes only under the identity it recorded, so
+   a run recorded on the source resumes on the target unchanged, and a
+   legacy run stays refused until it is adopted.
 5. Keep the SQLite file as an archive of the store as it was.
 
 ## Going back
