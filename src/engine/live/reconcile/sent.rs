@@ -28,6 +28,9 @@ pub(super) struct Own {
     pub(super) report: Option<ExchangeOrder>,
     /// Its order event, with its fills where one has them.
     pub(super) event: Option<ExchangeOrder>,
+    /// Whether an event of it was recorded without them, as where the
+    /// position it entered took all that it executed.
+    pub(super) unread: bool,
     /// The last row the order journal has under the exchange's ID for it.
     row: Option<OrderTransition>,
 }
@@ -49,6 +52,7 @@ impl Own {
             requested_at_ms: Some(requested_at_ms),
             report: None,
             event: None,
+            unread: false,
             row: Some(row.clone()),
         }
     }
@@ -62,6 +66,7 @@ impl Own {
             requested_at_ms: Some(pending.recorded_at_ms),
             report: Some(order.clone()),
             event: None,
+            unread: false,
             row: None,
         }
     }
@@ -74,6 +79,7 @@ impl Own {
             executed: event.executed_qty.unwrap_or(Decimal::ZERO),
             requested_at_ms: None,
             report: None,
+            unread: event.fills.is_none(),
             event: Some(event),
             row: None,
         }
@@ -97,6 +103,7 @@ impl Own {
     /// Takes `event`, unless it holds one that says as much.
     fn take(&mut self, event: ExchangeOrder) {
         let fills = |order: &ExchangeOrder| order.fills.is_some();
+        self.unread |= !fills(&event);
         if self
             .event
             .as_ref()

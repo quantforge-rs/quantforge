@@ -3,12 +3,14 @@
 //! with a difference for an operator to settle fails, before its strategy is
 //! asked anything more and with nothing sent.
 //!
-//! A position that takes an order is saved before anything else is written,
-//! as a filled order's is ([`super::super::book`]); one that a fee comes off
-//! is saved after what says so. What became of an order is recorded even
-//! where the run then halts, since it is a fact either way: but for one
-//! whose being open in the journal is all that has the run halt over it at
-//! its next start too. An order is never sent again, and none is cancelled.
+//! The fills of the entry of what the run holds are kept first, where its
+//! record lacks them: they say what fee comes off the position. One that
+//! takes an order is saved before anything else of that is written, as a
+//! filled order's is ([`super::super::book`]). What became of an order is
+//! recorded even where the run then halts, since it is a fact either way:
+//! but for one whose being open in the journal is all that has the run halt
+//! over it at its next start too. An order is never sent again, and none is
+//! cancelled.
 
 use std::time::Duration;
 
@@ -157,6 +159,15 @@ impl LiveTradeEngine<'_> {
                 return Ok(None);
             };
             drifts.extend(found.drifts);
+            // Before the position changes, since the account's trades list
+            // them for so long only: a run killed after them is mended as it
+            // starts again, where one that had saved its position alone would
+            // be left with a quantity that nothing explains. Should the store
+            // not take them, no order that the position lacks is lost by it:
+            // the next start finds that as this one did.
+            if let Some(entry) = &found.newly_read {
+                self.keep_fills(&run_state.run_id, entry).await?;
+            }
             match &found.mend {
                 Some(Judged::Lacks(own)) => {
                     if !self.adopt(healed, run_state, summary, own).await? {
@@ -171,9 +182,6 @@ impl LiveTradeEngine<'_> {
                     self.take_fee(run_state, entry, *left).await?;
                 }
                 _ => {}
-            }
-            if let Some(entry) = &found.newly_read {
-                self.keep_fills(&run_state.run_id, entry).await?;
             }
             self.record(healed, &run_state.run_id, &pending, &found.settled)
                 .await?;
@@ -300,17 +308,13 @@ impl LiveTradeEngine<'_> {
     }
 
     /// Takes the fee off the position that `entry`, its entry, paid in what
-    /// it bought: `left` is what it is then. The fills that say so are kept
-    /// first: a run killed after them takes the fee off as it starts again,
-    /// where one that had saved the position alone would be left with a
-    /// quantity that nothing explains.
+    /// it bought: `left` is what it is then.
     async fn take_fee(
         &self,
         run_state: &mut BotRunState,
         entry: &ExchangeOrder,
         left: Decimal,
     ) -> Result<(), EngineError> {
-        self.keep_fills(&run_state.run_id, entry).await?;
         run_state.position = match left.is_zero() {
             true => PositionState::flat(),
             false => PositionState {

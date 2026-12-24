@@ -28,30 +28,22 @@ struct Journal {
 impl Journal {
     /// An order that executed `qty`, recorded in full but for a round trip:
     /// its request, its order event with a fee of `fee` BTC, and its end.
-    fn sent(mut self, id: &str, side: Side, qty: &str, fee: &str) -> Self {
-        let order = filled(id, side, qty, Some(fee));
-        self.events.push(order.clone());
-        self.ended(&order)
+    fn sent(self, id: &str, side: Side, qty: &str, fee: &str) -> Self {
+        self.event(id, side, qty, Some(fee)).streamed(id, side, qty)
     }
 
     /// The same of an order whose fills could not be read.
-    fn unread(mut self, id: &str, side: Side, qty: &str) -> Self {
-        let order = filled(id, side, qty, None);
-        self.events.push(order.clone());
-        self.ended(&order)
+    fn unread(self, id: &str, side: Side, qty: &str) -> Self {
+        self.event(id, side, qty, None).streamed(id, side, qty)
     }
 
     /// An order whose request and end the order journal has, and nothing
     /// else does: what the stream reported of one its sender never
     /// recorded.
-    fn streamed(self, id: &str, side: Side, qty: &str) -> Self {
+    fn streamed(mut self, id: &str, side: Side, qty: &str) -> Self {
         let order = filled(id, side, qty, None);
-        self.ended(&order)
-    }
-
-    fn ended(mut self, order: &ExchangeOrder) -> Self {
-        let mut lifecycle = self.asked(order);
-        let report = OrderReport::of(order);
+        let mut lifecycle = self.asked(&order);
+        let report = OrderReport::of(&order);
         let row = lifecycle.apply(&report, TransitionSource::Answer, 0);
         self.rows.push(row.expect("a report").expect("a move"));
         self
@@ -87,9 +79,10 @@ impl Journal {
         lifecycle
     }
 
-    /// An order the run recorded before there was an order journal.
-    fn event(mut self, id: &str, side: Side, qty: &str) -> Self {
-        self.events.push(filled(id, side, qty, Some("0")));
+    /// The order event alone of an order, with a fee of `fee` BTC where its
+    /// fills were read, as of one from before there was an order journal.
+    fn event(mut self, id: &str, side: Side, qty: &str, fee: Option<&str>) -> Self {
+        self.events.push(filled(id, side, qty, fee));
         self
     }
 
@@ -289,7 +282,7 @@ fn a_position_that_is_what_its_orders_left_is_in_step() {
         (
             "bought before there was an order journal",
             Journal::default()
-                .event("1", Side::Buy, "0.01")
+                .event("1", Side::Buy, "0.01", Some("0"))
                 .holding("0.01", "1"),
         ),
         (
@@ -298,7 +291,7 @@ fn a_position_that_is_what_its_orders_left_is_in_step() {
                 .sent("1", Side::Buy, "0.03", "0")
                 .sent("2", Side::Sell, "0.03", "0")
                 .round_trip("1", "2")
-                .event("3", Side::Sell, "0.02")
+                .event("3", Side::Sell, "0.02", Some("0"))
                 .holding("0.01", "9"),
         ),
         (
@@ -359,22 +352,6 @@ fn an_order_that_alone_explains_a_difference_is_lacked_whatever_was_recorded_of_
                 .holding("0.00599", "1"),
             "SELL order c3 (venue order 3) 0.004",
         ),
-        // It sold just as much as the fee, which was off the position.
-        (
-            entered()
-                .unanswered("2", Side::Sell, "0.00001")
-                .holding("0.00999", "1"),
-            "SELL order c2 (venue order 2) 0.00001",
-        ),
-        // Nor does an event of the entry say that the fee was not read.
-        (
-            Journal::default()
-                .streamed("1", Side::Buy, "0.01")
-                .traded("1", "0.01", "0.00001")
-                .unanswered("2", Side::Sell, "0.00001")
-                .holding("0.00999", "1"),
-            "SELL order c2 (venue order 2) 0.00001",
-        ),
         // A close recorded in full, over which the run saved an older
         // position.
         (
@@ -411,14 +388,41 @@ fn a_position_that_holds_its_entrys_fee_too_is_overstated_by_it() {
         (unread().holding("0.01", "1"), "0.00999"),
         (unrecorded.holding("0.01", "1"), "0.00999"),
         (sold("0.004").holding("0.006", "1"), "0.00599"),
-        // Whatever was sold, the fee is on it still.
-        (sold("0.00001").holding("0.00999", "1"), "0.00998"),
         (sold("0.00999").holding("0.00001", "1"), "0.00000"),
     ] {
         assert_eq!(judged, format!("{left} without a fee of 0.00001"));
     }
     let more = sold("0.009995").holding("0.000005", "1");
     assert_eq!(more, "0 without a fee of 0.000010");
+}
+
+// The position is too large by the entry's fee, or by a sell of as much that
+// no closed trade holds, and is the same without either: so one such sell is
+// booked, however the entry is recorded. Of two, it is the fee where an event
+// of the entry says that its fills were not read.
+#[test]
+fn a_sell_of_as_much_as_the_entrys_fee_is_lacked_unless_there_are_two() {
+    let listed = || Journal::default().traded("1", "0.01", "0.00001");
+    let read = || listed().sent("1", Side::Buy, "0.01", "0.00001");
+    let streamed = || listed().streamed("1", Side::Buy, "0.01");
+    let unread = || listed().unread("1", Side::Buy, "0.01");
+    let read_since = || unread().event("1", Side::Buy, "0.01", Some("0.00001"));
+    let unjournaled = || listed().event("1", Side::Buy, "0.01", None);
+    let sold = |entered: Journal| entered.unanswered("2", Side::Sell, "0.00001");
+    for entered in [read(), streamed(), unread(), read_since(), unjournaled()] {
+        let judged = sold(entered).holding("0.00999", "1");
+        assert_eq!(judged, "lacks SELL order c2 (venue order 2) 0.00001");
+    }
+    let twice = |entered| sold(entered).streamed("3", Side::Sell, "0.00001");
+    for entered in [unread(), read_since(), unjournaled()] {
+        let judged = twice(entered).holding("0.00998", "1");
+        assert_eq!(judged, "0.00997 without a fee of 0.00001");
+    }
+    for entered in [read(), streamed()] {
+        let judged = twice(entered).holding("0.00998", "1");
+        let differs = "the run's position is 0.00998 BTC, but its orders left 0.00997 BTC";
+        assert_eq!(judged, format!("differs by amount: {differs}"));
+    }
 }
 
 #[test]
@@ -463,14 +467,16 @@ fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
         ),
         // The order journal has no row to adopt it by.
         (
-            Journal::default().event("1", Side::Buy, "0.01").flat(),
+            Journal::default()
+                .event("1", Side::Buy, "0.01", Some("0"))
+                .flat(),
             "order: BUY order c1 (venue order 1) executed 0.01 BTC, which the run's position does \
              not hold",
         ),
         (
             Journal::default()
-                .event("1", Side::Buy, "0.01")
-                .event("2", Side::Sell, "0.004")
+                .event("1", Side::Buy, "0.01", Some("0"))
+                .event("2", Side::Sell, "0.004", Some("0"))
                 .holding("0.01", "1"),
             "amount: the run's position is 0.01 BTC, but its orders left 0.006 BTC",
         ),
@@ -544,6 +550,7 @@ fn a_difference_that_can_mean_more_than_one_thing_is_an_operators() {
 #[test]
 fn a_sell_since_the_last_entry_that_no_closed_trade_holds_is_told_of() {
     let entered = || Journal::default().sent("1", Side::Buy, "0.03", "0");
+    let older = Journal::default().event("2", Side::Sell, "1", Some("0"));
     let sold = || {
         entered()
             .sent("2", Side::Sell, "0.01", "0")
@@ -558,14 +565,12 @@ fn a_sell_since_the_last_entry_that_no_closed_trade_holds_is_told_of() {
         (sold().sent("4", Side::Buy, "0.01", "0"), vec![]),
         // Which the journal has as open, and which it had no rows of yet.
         (entered().unanswered("2", Side::Sell, "0.01"), vec!["2"]),
-        (Journal::default().event("2", Side::Sell, "1"), vec!["2"]),
+        (older, vec!["2"]),
     ] {
         let told: Vec<String> = journal.record().unclosed().map(|it| it.detail).collect();
         let missing = missing.into_iter().map(|id| {
-            format!(
-                "the run's closed trades do not hold what SELL order c{id} (venue order {id}) \
-                 closed"
-            )
+            let sell = format!("SELL order c{id} (venue order {id})");
+            format!("the run's closed trades do not hold what {sell} closed")
         });
         assert_eq!(told, missing.collect::<Vec<_>>());
     }
@@ -579,14 +584,11 @@ fn a_runs_orders_are_in_the_order_it_asked_for_them() {
         .unanswered("2", Side::Buy, "0.01")
         .sent("3", Side::Buy, "0.02", "0")
         .streamed("4", Side::Sell, "0.02")
-        .event("1", Side::Buy, "0.03");
+        .event("1", Side::Buy, "0.03", Some("0"));
     // The first row, of order 2's request, is older than what is read.
     journal.rows.remove(0);
     journal.events.rotate_right(1);
-    let record = journal.record();
-    let own = record.own.iter();
-    let ids: Vec<_> = own
-        .map(|own| own.venue_order_id.as_ref().expect("an ID").as_str())
-        .collect();
-    assert_eq!(ids, ["1", "2", "3", "4"]);
+    let own = journal.record().own.into_iter();
+    let ids: Vec<_> = own.map(|own| own.venue_order_id).collect();
+    assert_eq!(ids, ["1", "2", "3", "4"].map(|id| Some(order_id(id))));
 }

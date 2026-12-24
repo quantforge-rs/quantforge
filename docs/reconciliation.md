@@ -165,14 +165,17 @@ which are read from the account's latest 1,000 trades on the market. Where
 they cannot be read, the position takes all the order executed and the run
 stops, as it does for an order of its own. Each start that cannot read them
 either halts, since the run may hold less than its position says, and the
-first that can takes the fee off. It keeps them as an order event first, and
-where no fee came off as well, since the exchange lists an account's trades
-for so long only.
+first that can takes the fee off. Whatever else it finds, a comparison that
+can read them keeps them as an order event before it changes the position,
+and where no fee came off as well, since the exchange lists an account's
+trades for so long only.
 
 A position can be too large by just the fee for another reason: a sell of
-that amount, which the run never recorded. Where no closed trade holds such a
-sell, that is what the position takes, unless the entry's order event says
-that its fills were not read.
+that amount, which the run never recorded. What is left is the same either
+way. So where no closed trade holds one such sell, the position takes that,
+and the trade it closed is written. Of several, which one it is cannot be
+told: the fee comes off where an order event of the entry says that its fills
+were not read, and each of the sells is told of; otherwise the run halts.
 
 ## When a run halts
 

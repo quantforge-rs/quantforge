@@ -92,7 +92,8 @@ struct Found {
     /// one thing only.
     mend: Option<Judged>,
     /// The entry of what the run holds, with its fills, where the run's
-    /// record lacks those: they are to be kept while they can be read.
+    /// record lacks those: whatever else is found, they are to be kept while
+    /// they can be read.
     newly_read: Option<ExchangeOrder>,
     /// The orders of which nothing is left to record: the one the position
     /// takes, and those the journal is to have as open still.
@@ -163,6 +164,7 @@ impl<'a> Reconciler<'a> {
         };
 
         let mut found = Found {
+            newly_read: record.newly_read(&run.state.position, trades),
             settled: judged.as_ref().map_or(Vec::new(), Judged::settles),
             ..Found::default()
         };
@@ -183,7 +185,6 @@ impl<'a> Reconciler<'a> {
             Some(Judged::InStep) => {
                 found.drifts.extend(record.unclosed());
                 if run.state.position.is_open() {
-                    found.newly_read = record.newly_read(&run.state.position, trades);
                     let known = record.venue_ids(&rows, pending);
                     let held = self.holdings(run, &known, balances, trades).await?;
                     found.drifts.extend(held.drifts);

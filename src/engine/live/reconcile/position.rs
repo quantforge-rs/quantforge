@@ -201,12 +201,13 @@ impl Record {
         let (closed, unclosed): (Vec<&Own>, Vec<&Own>) =
             explaining.partition(|own| self.exited_by(own.venue_order_id.as_ref()));
         // Or every sell is off it, and what it holds too much is the fee of
-        // its entry, which could not be read then. A sell of just as much,
-        // whose round trip is not recorded, is what it holds instead, unless
-        // the entry's event says that its fills were not read.
-        let event = entry.event.as_ref();
-        let unread = event.is_some_and(|event| event.fills.is_none());
-        if is_left_of(gross, sold) && (unclosed.is_empty() || unread) {
+        // its entry, which could not be read then. A sell of just as much as
+        // that fee explains it as well, and what is left is the same either
+        // way: one whose round trip is not recorded is booked, which records
+        // that too. Of several none can be: it is the fee then, where an
+        // event of the entry says that its fills were not read.
+        let is_fee = unclosed.is_empty() || (unclosed.len() > 1 && entry.unread);
+        if is_left_of(gross, sold) && is_fee {
             let left = net.and_then(|net| net.checked_sub(sold));
             return Ok(match (left, entry.with_fills(trades)) {
                 (Some(left), Some(order)) => Judged::Overstates {
