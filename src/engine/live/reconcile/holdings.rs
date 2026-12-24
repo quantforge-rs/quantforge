@@ -236,3 +236,45 @@ fn cut_short(run: Compared<'_>, entered_ms: TimestampMs) -> Drift {
         remedy: None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::VenueTradeId;
+    use crate::engine::live::reconcile::tests::{decimal, order_id, symbol};
+
+    // Each trade is a fill, and what it is of may have several.
+    #[test]
+    fn what_sold_since_an_entry_is_each_order_once_the_newest_first() {
+        let trade = |id: &str, side, qty: &str, time_ms| AccountTrade {
+            symbol: symbol(),
+            trade_id: VenueTradeId::new("1").expect("a trade ID"),
+            order_id: order_id(id),
+            side,
+            price: Decimal::from(10_000),
+            qty: decimal(qty),
+            quote_qty: Decimal::from(100),
+            commission: Decimal::ZERO,
+            commission_asset: None,
+            time_ms,
+        };
+        let trades = [
+            trade("before", Side::Sell, "9", 999),
+            trade("1", Side::Sell, "0.1", 1_000),
+            trade("bought", Side::Buy, "9", 1_500),
+            trade("2", Side::Sell, "0.2", 2_000),
+            trade("known", Side::Sell, "9", 2_500),
+            trade("1", Side::Sell, "0.3", 3_000),
+        ];
+        let known = order_id("known");
+        let sold = |id: &str, qty: &str, time_ms| Sold {
+            order_id: order_id(id),
+            qty: decimal(qty),
+            time_ms,
+        };
+        assert_eq!(
+            sold_since(1_000, &trades, &[&known].into()),
+            [sold("1", "0.4", 3_000), sold("2", "0.2", 2_000)]
+        );
+    }
+}

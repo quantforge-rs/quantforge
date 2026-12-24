@@ -28,6 +28,8 @@ pub(super) struct Own {
     pub(super) report: Option<ExchangeOrder>,
     /// Its order event, with its fills where one has them.
     pub(super) event: Option<ExchangeOrder>,
+    /// The last row the order journal has under the exchange's ID for it.
+    row: Option<OrderTransition>,
 }
 
 /// What a run's journal holds of the orders it sent.
@@ -47,6 +49,7 @@ impl Own {
             requested_at_ms: Some(requested_at_ms),
             report: None,
             event: None,
+            row: Some(row.clone()),
         }
     }
 
@@ -59,6 +62,7 @@ impl Own {
             requested_at_ms: Some(pending.recorded_at_ms),
             report: Some(order.clone()),
             event: None,
+            row: None,
         }
     }
 
@@ -71,6 +75,7 @@ impl Own {
             requested_at_ms: None,
             report: None,
             event: Some(event),
+            row: None,
         }
     }
 
@@ -119,14 +124,13 @@ impl Own {
             .net_base_qty_after_base_fees(&rules.base_asset)
     }
 
-    /// The order as its event or the exchange has it, with its fills, where
-    /// both are known.
+    /// The order as its event has it, or the exchange, or else the order
+    /// journal, with its fills where those are known.
     pub(super) fn with_fills(&self, trades: &[AccountTrade]) -> Option<ExchangeOrder> {
-        let order = self.event.as_ref().or(self.report.as_ref())?;
-        Some(ExchangeOrder {
-            fills: Some(self.fills(trades)?),
-            ..order.clone()
-        })
+        let fills = Some(self.fills(trades)?);
+        let told = self.event.as_ref().or(self.report.as_ref()).cloned();
+        let order = told.or_else(|| self.row.as_ref().map(as_journaled))?;
+        Some(ExchangeOrder { fills, ..order })
     }
 
     pub(super) fn named(&self) -> DriftOrder {
@@ -169,6 +173,7 @@ impl Record {
                 .find(|(_, held)| held.venue_order_id.as_ref() == Some(id));
             if let Some((_, held)) = held {
                 held.executed = held.executed.max(row.executed_qty);
+                held.row = Some(OrderTransition::clone(row));
                 continue;
             }
             let asked = rows[..at].iter().rposition(|asked| {
@@ -248,5 +253,25 @@ impl Record {
                 .closed
                 .iter()
                 .any(|trade| trade.exit_order_id.as_ref() == id)
+    }
+}
+
+/// The order `row` is of, as far as the order journal has it.
+fn as_journaled(row: &OrderTransition) -> ExchangeOrder {
+    ExchangeOrder {
+        symbol: row.subject.symbol.clone(),
+        side: row.subject.side,
+        order_type: row.subject.order_type.clone(),
+        status: row.to,
+        order_id: row.venue_order_id.clone(),
+        client_order_id: Some(row.subject.client_order_id.clone()),
+        requested_qty: None,
+        requested_quote_qty: None,
+        executed_qty: Some(row.executed_qty),
+        cumulative_quote_qty: row.cumulative_quote_qty,
+        avg_price: row.average_price,
+        transact_time_ms: row.venue_time_ms,
+        fills: None,
+        raw: serde_json::Value::Null,
     }
 }

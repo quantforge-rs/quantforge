@@ -93,6 +93,8 @@ struct State {
     reported: VecDeque<usize>,
     /// What a market order fills in, before what is left of it.
     parts: Vec<Decimal>,
+    /// Whether the fee of a buy is taken from the account's BNB.
+    charges_bnb: bool,
     pushed: VecDeque<(Instant, Result<UserDataUpdate, ExchangeError>)>,
     orders: Vec<ExchangeOrder>,
     trades: Vec<AccountTrade>,
@@ -211,6 +213,13 @@ impl Exchange {
     /// as `times` says, and the balances it left once.
     pub fn bringing(self, times: impl IntoIterator<Item = usize>) -> Self {
         self.state().reported = times.into_iter().collect();
+        self
+    }
+
+    /// The fee of a buy comes off nothing it bought: the account pays it in
+    /// BNB.
+    pub fn charging_bnb(self) -> Self {
+        self.state().charges_bnb = true;
         self
     }
 
@@ -512,6 +521,11 @@ impl State {
         };
         let rate = decimal("0.001");
         let (fee, asset) = match order.side {
+            Side::Buy if self.charges_bnb => {
+                self.base.free += qty;
+                self.quote.free -= quote;
+                (quote * decimal("0.00001"), "BNB")
+            }
             Side::Buy => {
                 self.base.free += qty * (Decimal::ONE - rate);
                 self.quote.free -= quote;

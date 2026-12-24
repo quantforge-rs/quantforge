@@ -172,6 +172,9 @@ impl LiveTradeEngine<'_> {
                 }
                 _ => {}
             }
+            if let Some(entry) = &found.newly_read {
+                self.keep_fills(&run_state.run_id, entry).await?;
+            }
             self.record(healed, &run_state.run_id, &pending, &found.settled)
                 .await?;
             if found.mend.is_none() {
@@ -287,10 +290,18 @@ impl LiveTradeEngine<'_> {
         Ok(true)
     }
 
+    /// Keeps the fills of `entry`, the entry of what run `run_id` holds, as an
+    /// order event: they say what fee came off the position, and the
+    /// account's trades list them for so long only.
+    async fn keep_fills(&self, run_id: &str, entry: &ExchangeOrder) -> Result<(), EngineError> {
+        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
+        let first = fills.try_order_event(run_id, entry);
+        fills.append_order_event(run_id, entry, first).await
+    }
+
     /// Takes the fee off the position that `entry`, its entry, paid in what
     /// it bought: `left` is what it is then. The fills that say so are kept
-    /// first, as an order event, since the account's trades list them for so
-    /// long: a run killed after them takes the fee off as it starts again,
+    /// first: a run killed after them takes the fee off as it starts again,
     /// where one that had saved the position alone would be left with a
     /// quantity that nothing explains.
     async fn take_fee(
@@ -299,16 +310,16 @@ impl LiveTradeEngine<'_> {
         entry: &ExchangeOrder,
         left: Decimal,
     ) -> Result<(), EngineError> {
-        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
-        let first = fills.try_order_event(&run_state.run_id, entry);
-        fills
-            .append_order_event(&run_state.run_id, entry, first)
-            .await?;
-        run_state.position = PositionState {
-            qty: left,
-            ..run_state.position.clone()
+        self.keep_fills(&run_state.run_id, entry).await?;
+        run_state.position = match left.is_zero() {
+            true => PositionState::flat(),
+            false => PositionState {
+                qty: left,
+                ..run_state.position.clone()
+            },
         };
         run_state.updated_at_ms = now_utc_ms();
+        let fills = FillJournal::new(self.journal_store).with_interrupts(&self.interrupts);
         fills.save_state(run_state, entry).await
     }
 

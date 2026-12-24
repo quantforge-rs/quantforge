@@ -577,9 +577,9 @@ async fn an_entry_cancelled_after_part_of_it_filled_leaves_the_run_that_part<
 }
 
 // The exchange lists the entry's trades an hour late: the run records all it
-// executed, and stops rather than trade on that. Started once they are
-// listed, it takes the fee off.
-async fn a_fee_that_could_not_be_read_comes_off_the_position_at_the_next_start<
+// executed, and stops rather than trade on that. So does each start before
+// they are listed, and the next one takes the fee off.
+async fn a_fee_that_cannot_be_read_halts_each_start_until_it_comes_off_the_position<
     S: CandleStore + RunJournalStore,
 >(
     store: &S,
@@ -603,6 +603,30 @@ async fn a_fee_that_could_not_be_read_comes_off_the_position_at_the_next_start<
     assert_eq!(ran.asked, [""; 0], "the strategy was asked");
     assert_eq!(state(store).position.qty, decimal("0.010"));
 
+    let unread = format!(
+        "the run's position holds all that BUY order {entry} (venue order 100) executed, and what \
+         fee came off it cannot be read"
+    );
+    for _ in 0..2 {
+        let ran = start(store, &exchange, &cfg, holds()).await;
+        assert_eq!(
+            ran.halted(),
+            format!(
+                "the run's journal and its exchange differ, and the run sends nothing over that: \
+                 {unread}: start the run again once `monitor trades --symbol BTCUSDT --limit \
+                 1000` lists that order, by which it reads the fee; or sell what the account has \
+                 of it with `trade close --symbol BTCUSDT --run-id run-live --yes`; the run can \
+                 start again where that leaves it with nothing, and otherwise start a new run, \
+                 under another --run-id"
+            )
+        );
+        assert_eq!(
+            last_compared(store),
+            format!("start, holding 0.01\nposition_mismatch halt: {unread}")
+        );
+        assert_eq!(state(store).position.qty, decimal("0.010"));
+    }
+
     sleep(HOUR).await;
     let ran = start(store, &exchange, &cfg, holds()).await;
     assert_eq!(ran.went_on(), (0, 0));
@@ -623,6 +647,27 @@ async fn a_fee_that_could_not_be_read_comes_off_the_position_at_the_next_start<
     let ran = start(store, &exchange, &cfg, holds()).await;
     assert_eq!(ran.went_on(), (0, 0));
     assert_eq!(last_compared(store), "start, holding 0.00999");
+}
+
+// The exchange lists the entry's trades a moment after a start has looked for
+// them: it looks again before it halts, and takes the fee off.
+#[tokio::test(start_paused = true)]
+async fn trades_listed_a_moment_after_a_start_looked_for_them_say_what_fee_came_off() {
+    let (_tempdir, store, anchor) = sqlite();
+    let entry = sent_as(SpotOrderLeg::Entry, &bar(anchor, 3));
+    let cfg = config(SECOND, 1);
+    killed_flat(&store, &cfg, anchor);
+    asked_for(&store, Some(RUN), Side::Buy, &entry, seconds(60));
+    let exchange = Exchange::new(Vec::new()).listing_trades_after(seconds(5));
+    exchange.takes(&entry, Side::Buy, "100");
+    let made = Instant::now();
+    let ran = start(&store, &exchange, &cfg, holds()).await;
+    ran.ended.expect_err("fills that could not be read");
+    assert!(made.elapsed() < seconds(5), "listed too soon");
+
+    let ran = start(&store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(state(&store).position.qty, decimal("0.00999"));
 }
 
 // The start that takes the fee off is killed between the fills that say what
@@ -670,6 +715,89 @@ async fn a_fee_a_killed_start_had_read_comes_off_though_the_trades_are_gone<
     assert_eq!(last_compared(store), "start, holding 0.00999");
 }
 
+// A `trade close` sold all that the account had of a position with the
+// entry's fee on it: what the run's record holds since is that fee, over
+// which each start halts until the exchange lists the entry's trades. Then
+// the run holds nothing.
+async fn what_a_close_leaves_of_a_position_is_nothing_where_it_is_the_entrys_fee<
+    S: CandleStore + RunJournalStore,
+>(
+    store: &S,
+    anchor: TimestampMs,
+) {
+    let (entry, close) = (
+        sent_as(SpotOrderLeg::Entry, &bar(anchor, 3)),
+        sent_as(SpotOrderLeg::Close, &bar(anchor, 3)),
+    );
+    let cfg = config(SECOND, 1);
+    killed_flat(store, &cfg, anchor);
+    asked_for(store, Some(RUN), Side::Buy, &entry, seconds(60));
+    let exchange = Exchange::new(Vec::new()).listing_trades_after(HOUR);
+    let id = exchange.rests(&entry, "1.000");
+    exchange.fills(&id, "1.000", "1000");
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    ran.ended.expect_err("fills that could not be read");
+    assert_eq!(state(store).position.qty, decimal("1.000"));
+
+    let mut lifecycle = asked_for(store, Some(RUN), Side::Sell, &close, seconds(60));
+    let sold = exchange.order(&exchange.sells(&close, "0.999"));
+    sale_recorded(store, &sold);
+    answered(store, &mut lifecycle, &sold);
+    let halted = start(store, &exchange, &cfg, holds()).await.halted();
+    assert!(halted.contains("what fee came off it cannot be read"));
+    assert_eq!(state(store).position.qty, decimal("0.001"));
+
+    sleep(HOUR).await;
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(state(store).position, PositionState::flat());
+    assert_eq!(
+        last_compared(store),
+        format!(
+            "start, holding 0\nposition_mismatch adopt: the run's position held all that BUY \
+             order {entry} (venue order 100) executed, though a fee of 0.001 BTC came off it"
+        )
+    );
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(last_compared(store), "start, holding 0");
+}
+
+// The account pays its fees in BNB, so that all the entry executed is what
+// the run holds. That is known once a start has read its fills, and from
+// there on, though the exchange lists them no more.
+async fn the_fills_of_an_entry_are_kept_once_they_are_read_though_no_fee_came_off_it<
+    S: CandleStore + RunJournalStore,
+>(
+    store: &S,
+    anchor: TimestampMs,
+) {
+    let entry = sent_as(SpotOrderLeg::Entry, &bar(anchor, 3));
+    let cfg = config(SECOND, 1);
+    killed_flat(store, &cfg, anchor);
+    asked_for(store, Some(RUN), Side::Buy, &entry, seconds(60));
+    let exchange = Exchange::new(Vec::new()).listing_trades_after(HOUR);
+    let exchange = exchange.charging_bnb();
+    exchange.takes(&entry, Side::Buy, "100");
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    ran.ended.expect_err("fills that could not be read");
+    start(store, &exchange, &cfg, holds()).await.halted();
+
+    sleep(HOUR).await;
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(last_compared(store), "start, holding 0.01");
+    exchange.lists_no_trades();
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(last_compared(store), "start, holding 0.01");
+    assert_eq!(state(store).position.qty, decimal("0.010"));
+    // The one it was recorded with, and the one with its fills, once.
+    let events = order_events(store);
+    let fills: Vec<bool> = events.iter().map(|event| event.fills.is_some()).collect();
+    assert_eq!(fills, [true, false]);
+}
+
 // A `trade close` sold just as much as the entry's fee, and was killed before
 // it recorded that. The position holds all that the entry executed, less what
 // was sold, as one does whose fee is on it still. But the run took the fee off
@@ -705,6 +833,98 @@ async fn a_sell_of_as_much_as_the_entrys_fee_is_not_taken_for_the_fee<
     let ran = start(store, &exchange, &cfg, holds()).await;
     assert_eq!(ran.went_on(), (0, 0));
     assert_eq!(last_compared(store), "start, holding 0.998");
+}
+
+// The same where the run was killed as well, between the position its entry
+// left and the order event that says what fee came off that: the exchange's
+// trades say it.
+async fn a_sell_of_as_much_as_a_fee_that_no_event_has_is_booked<
+    S: CandleStore + RunJournalStore,
+>(
+    store: &S,
+    anchor: TimestampMs,
+) {
+    booked_without_the_entrys_event(store, anchor, false).await;
+}
+
+// The order journal has the entry's end by then, from the run's stream, so
+// that no lookup says what the entry was.
+async fn a_sell_of_as_much_as_a_fee_that_no_event_has_is_booked_though_the_entry_is_not_open<
+    S: CandleStore + RunJournalStore,
+>(
+    store: &S,
+    anchor: TimestampMs,
+) {
+    booked_without_the_entrys_event(store, anchor, true).await;
+}
+
+/// `ended` says whether the order journal has the entry's end.
+async fn booked_without_the_entrys_event<S: CandleStore + RunJournalStore>(
+    store: &S,
+    anchor: TimestampMs,
+    ended: bool,
+) {
+    let (entry, close) = (
+        sent_as(SpotOrderLeg::Entry, &bar(anchor, 3)),
+        sent_as(SpotOrderLeg::Close, &bar(anchor, 3)),
+    );
+    let cfg = config(SECOND, 1);
+    killed_flat(store, &cfg, anchor);
+    let mut lifecycle = asked_for(store, Some(RUN), Side::Buy, &entry, seconds(60));
+    let exchange = Exchange::new(Vec::new());
+    let id = exchange.rests(&entry, "1.000");
+    for part in ["0.400", "0.600"] {
+        exchange.fills(&id, part, "1000");
+        if ended {
+            answered(store, &mut lifecycle, &exchange.order(&id));
+        }
+    }
+    let bought = BotRunState {
+        position: PositionState {
+            qty: decimal("0.999"),
+            entry_price: Some(decimal("1000")),
+            entry_time_ms: Some(now_utc_ms()),
+            entry_order_id: Some(id.clone()),
+        },
+        ..state(store)
+    };
+    store.save_run_state(&bought).expect("the position");
+    asked_for(store, Some(RUN), Side::Sell, &close, seconds(60));
+    let sold = exchange.order(&exchange.sells(&close, "0.001"));
+
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(state(store).position.qty, decimal("0.998"));
+    let closed = ClosedTrade {
+        exit_time_ms: sold.transact_time_ms.expect("when it sold"),
+        ..round_trip(&bought, &sold)
+    };
+    assert_eq!(closed_trades(store), [closed]);
+    let recorded = format!(
+        "order_missing record: BUY order {entry} (venue order 100) is FILLED at the exchange with \
+         1.000 BTC executed, as the run's position has it, and the order journal had it \
+         PENDING_NEW\n"
+    );
+    let recorded = if ended { "" } else { &recorded };
+    assert_eq!(
+        last_compared(store),
+        format!(
+            "start, holding 0.998\n{recorded}order_missing adopt: SELL order {close} (venue \
+             order 101) executed 0.001 BTC, which the run's position still held"
+        )
+    );
+    // What the fee was is kept, whatever the exchange lists from here on.
+    exchange.lists_no_trades();
+    let ran = start(store, &exchange, &cfg, holds()).await;
+    assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(last_compared(store), "start, holding 0.998");
+    let events = order_events(store);
+    assert_eq!(events.len(), 2);
+    let kept = events.iter().find(|event| event.side == Side::Buy);
+    let kept = kept.expect("the entry's event");
+    assert_eq!(kept.status, OrderStatus::Filled);
+    let net = kept.net_base_qty_after_base_fees("BTC");
+    assert_eq!(net, Some(decimal("0.999")));
 }
 
 // ── A record cut short ───────────────────────────────────────────────
@@ -1721,6 +1941,7 @@ async fn a_run_is_compared_back_to_its_entry_however_many_orders_came_after_it()
     let journal = Faulty::going_on(&store, since.clone());
     let ran = start_on(&store, &journal, &exchange, &cfg, holds()).await;
     assert_eq!(ran.went_on(), (0, 0));
+    assert_eq!(order_events(&store).len(), 1, "its entry's event, once");
     let entered_ms = held.position.entry_time_ms.expect("an entry");
     assert_eq!(
         last_compared(&store),
@@ -2308,9 +2529,13 @@ on_each_store!(
     an_order_the_exchange_never_got_is_noted_and_sent_by_the_run_that_resumes,
     an_order_sent_moments_before_the_kill_is_waited_for_and_adopted,
     an_entry_cancelled_after_part_of_it_filled_leaves_the_run_that_part,
-    a_fee_that_could_not_be_read_comes_off_the_position_at_the_next_start,
+    a_fee_that_cannot_be_read_halts_each_start_until_it_comes_off_the_position,
     a_fee_a_killed_start_had_read_comes_off_though_the_trades_are_gone,
+    what_a_close_leaves_of_a_position_is_nothing_where_it_is_the_entrys_fee,
+    the_fills_of_an_entry_are_kept_once_they_are_read_though_no_fee_came_off_it,
     a_sell_of_as_much_as_the_entrys_fee_is_not_taken_for_the_fee,
+    a_sell_of_as_much_as_a_fee_that_no_event_has_is_booked,
+    a_sell_of_as_much_as_a_fee_that_no_event_has_is_booked_though_the_entry_is_not_open,
     a_record_cut_short_after_the_position_is_finished_and_nothing_taken_twice,
     a_sell_without_its_closed_trade_is_told_of_until_the_run_enters_again,
     a_record_that_lacks_its_last_row_alone_takes_that_and_nothing_twice,

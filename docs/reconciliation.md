@@ -94,6 +94,7 @@ being its side and its IDs, as `BUY order qf-entry-… (venue order 1001)`:
 | `position_mismatch` | `adopt` | `the run's position held all that <order> executed, though a fee of <qty> came off it` |
 | `position_mismatch` | `halt` | `<order> executed <qty>, which the run's position does not hold` |
 | `position_mismatch` | `halt` | `<order> executed <qty>, and the run's journal does not hold its entry, by which to tell whether its position still has that` |
+| `position_mismatch` | `halt` | `the run's position holds all that <order> executed, and what fee came off it cannot be read` |
 | `position_mismatch` | `halt` | `the run's position is <qty>, but its orders left <qty>` |
 | `position_mismatch` | `halt` | `the run's position is <qty>, but the account holds <qty> free and <qty> locked` |
 <!-- end: drifts -->
@@ -126,10 +127,11 @@ still open by then halts the run. An order whose request this process
 recorded and then [kept back](#when-a-run-is-compared) is not waited for: it
 is looked up once.
 
-What the account holds may lag an order too. A position that differs in an
-amount is compared once more, 2 seconds later, before the run halts for it;
-and an order sent less than 5 seconds ago is left to whoever sent it to
-record, a `trade close` above all, before the run takes it.
+What the account holds may lag an order too, and so may its trades. A
+position that differs in an amount, or whose entry's fee cannot be read, is
+compared once more, 2 seconds later, before the run halts for it; and an
+order sent less than 5 seconds ago is left to whoever sent it to record, a
+`trade close` above all, before the run takes it.
 
 ### What an adoption writes
 
@@ -159,14 +161,18 @@ whose closed trade the run held before the close saved is no such sell, since
 it was off the position by then.
 
 A fee paid in the base asset comes off the position by the order's fills,
-which are read from the account's trades. Where they cannot be read, the
-position takes all the order executed and the run stops, as it does for an
-order of its own; the next start that can read them takes the fee off. It
-keeps them as an order event before it does, since the exchange lists an
-account's trades for so long only. A position can be too large by just the
-fee for another reason: a sell of that amount, which the run never recorded.
-Where the run recorded the fee with its entry, and no closed trade holds such
-a sell, that is what the position takes.
+which are read from the account's latest 1,000 trades on the market. Where
+they cannot be read, the position takes all the order executed and the run
+stops, as it does for an order of its own. Each start that cannot read them
+either halts, since the run may hold less than its position says, and the
+first that can takes the fee off. It keeps them as an order event first, and
+where no fee came off as well, since the exchange lists an account's trades
+for so long only.
+
+A position can be too large by just the fee for another reason: a sell of
+that amount, which the run never recorded. Where no closed trade holds such a
+sell, that is what the position takes, unless the entry's order event says
+that its fills were not read.
 
 ## When a run halts
 
@@ -202,6 +208,14 @@ run --run-id` again. Until it is settled, each start halts again:
   it, and what the run holds is right without it. Have the journal take its
   end, with `monitor order-history`: the journal's having it as open is what
   each start halts for. What it bought stays in the account.
+- **A position whose entry's fee cannot be read**: start the run again once
+  `monitor trades --limit 1000` lists the entry, and it takes the fee off.
+  Where the entry is further back than that, `trade close --run-id` sells all
+  that the run recorded, or what the account has free where that is less. On
+  an account that holds more of the asset than the run, that is up to the
+  fee's worth too much. The run can start again where the close leaves it with
+  nothing. Otherwise its record still holds the fee, over which it halts
+  again: start a new run, under another `--run-id`.
 - **A position that its orders do not add up to**, or that a sell may have
   come off whose entry the journal does not hold: `monitor trades` shows what
   moved it. `trade close --run-id` sells what the account still has of it.
