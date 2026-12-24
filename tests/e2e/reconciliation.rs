@@ -39,8 +39,15 @@ fn decimal(text: &str) -> Decimal {
 
 /// The flags of a live run of a strategy that buys on the bars `long`
 /// numbers, the third of which is the first after its warm-up, and which
-/// polls once a second, `loops` times.
+/// polls once a second, `loops` times. One that polls once alone would come
+/// to its next poll in an hour: while no stream is up its account is asked
+/// for at that interval too, and a run slower than a second would then take
+/// an answer scripted for what comes after it.
 fn live_run(long: &[usize], loops: &str) -> Vec<String> {
+    let poll_secs = match loops {
+        "1" => "3600",
+        _ => "1",
+    };
     let mut flags: Vec<String> = [
         "trade",
         "run",
@@ -58,7 +65,7 @@ fn live_run(long: &[usize], loops: &str) -> Vec<String> {
         "--run-id",
         RUN,
         "--poll-secs",
-        "1",
+        poll_secs,
         "--max-loops",
         loops,
     ]
@@ -202,7 +209,7 @@ fn a_run_killed_as_its_entry_fills_is_resumed_holding_it_and_sends_no_second_ord
     let mock = MockBinance::start(scenario);
 
     let mut command = offline_std_cmd(bed, &mock, "error");
-    command.args(live_run(&[3], "5"));
+    command.args(live_run(&[3], "1"));
     {
         // Held before the run starts: its order waits here for the run it
         // is to kill, however late this thread puts it there.

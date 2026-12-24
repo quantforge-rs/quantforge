@@ -3,8 +3,9 @@
 //! writes more rows than it would wait for a disk to take; for a row of its
 //! order journal, where a test has it refuse one; for its closed trades, where
 //! a test has it unable to read them; for the answers of its writes, where a
-//! test has it lose the first of each; and for whatever a process killed
-//! between two writes would have written after them.
+//! test has it lose the first of each; for whatever a process killed between
+//! two writes would have written after them; and for what a run has recorded
+//! since, where a test has it hold more of that than a disk would take soon.
 
 use quantforge::{
     AccountEventKind, AccountRecord, BotRunState, ClosedTrade, ExchangeOrder, MarketId,
@@ -28,6 +29,28 @@ pub struct Faulty<'a, S> {
     /// How many more writes of what an order left it takes before the
     /// process that makes them is killed.
     dies_after: Mutex<Option<usize>>,
+    since: Since,
+}
+
+/// What a run has recorded of its orders since the store behind a journal
+/// did, each the oldest first. All of the orders have ended.
+#[derive(Clone, Default)]
+pub struct Since {
+    pub rows: Vec<OrderTransition>,
+    pub events: Vec<ExchangeOrder>,
+    pub trades: Vec<ClosedTrade>,
+}
+
+/// The newest `limit` of `since` and of what came before that, which `before`
+/// reads so many of, the newest first.
+fn newest<T: Clone>(
+    since: &[T],
+    limit: usize,
+    before: impl FnOnce(usize) -> Result<Vec<T>, StorageError>,
+) -> Result<Vec<T>, StorageError> {
+    let mut listed: Vec<T> = since.iter().rev().take(limit).cloned().collect();
+    listed.extend(before(limit - listed.len())?);
+    Ok(listed)
 }
 
 /// A write of what an order left.
@@ -50,6 +73,15 @@ impl<'a, S> Faulty<'a, S> {
             reads_trades: true,
             loses: Mutex::default(),
             dies_after: Mutex::default(),
+            since: Since::default(),
+        }
+    }
+
+    /// Takes everything, and holds `since` too.
+    pub fn going_on(inner: &'a S, since: Since) -> Self {
+        Self {
+            since,
+            ..Self::over(inner)
         }
     }
 
@@ -241,7 +273,9 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
         run_id: &str,
         limit: usize,
     ) -> Result<Vec<ExchangeOrder>, StorageError> {
-        self.inner.list_order_events(run_id, limit)
+        newest(&self.since.events, limit, |left| {
+            self.inner.list_order_events(run_id, left)
+        })
     }
 
     fn list_closed_trades(
@@ -254,7 +288,9 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
                 "a closed trade's price is no decimal".to_string(),
             ));
         }
-        self.inner.list_closed_trades(run_id, limit)
+        newest(&self.since.trades, limit, |left| {
+            self.inner.list_closed_trades(run_id, left)
+        })
     }
 
     fn append_order_transition(&self, transition: &OrderTransition) -> Result<bool, StorageError> {
@@ -289,6 +325,8 @@ impl<S: RunJournalStore> RunJournalStore for Faulty<'_, S> {
         scope: &OrderScope,
         since_ms: TimestampMs,
     ) -> Result<Vec<OrderTransition>, StorageError> {
-        self.inner.list_order_transitions_since(scope, since_ms)
+        let mut rows = self.inner.list_order_transitions_since(scope, since_ms)?;
+        rows.extend(self.since.rows.iter().cloned());
+        Ok(rows)
     }
 }

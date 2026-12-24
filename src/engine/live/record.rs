@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
+use super::reconcile;
 use crate::engine::{EngineError, Interrupts};
 use crate::{
     BotRunState, ClosedTrade, ExchangeOrder, ExecutionMode, OrderIdentity, OrderTransition,
@@ -178,7 +179,7 @@ impl<'a> FillJournal<'a> {
                 // Before the run, since a position is saved before the trade
                 // that closed it. Where they cannot be read, no sell is known
                 // to be off it, and the position is saved all the same.
-                let closed = self.store.list_closed_trades(run_id, NEWEST);
+                let closed = self.store.list_closed_trades(run_id, reconcile::NEWEST);
                 let held = self.store.load_run_state(run_id)?;
                 let mut state = held.ok_or_else(|| {
                     StorageError::InvalidArgument(format!("the store holds no run {run_id}"))

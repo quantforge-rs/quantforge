@@ -38,12 +38,12 @@ use self::sent::{Own, Record};
 use crate::EngineError;
 use crate::{
     AccountTrade, AssetBalance, BotRunState, Drift, ExchangeOrder, MarketId, OrderScope,
-    RunIdentity, RunJournalStore, SignedConnectors, StorageError, SymbolRules, TimestampMs,
-    now_utc_ms,
+    OrderTransition, RunIdentity, RunJournalStore, Side, SignedConnectors, StorageError,
+    SymbolRules, TimestampMs, now_utc_ms,
 };
 
 /// How many of a run's newest order events and closed trades it is compared
-/// by.
+/// by, at the least ([`Reconciler::record`]).
 pub(super) const NEWEST: usize = 1_000;
 
 /// How much older than what a run's position rests on an order's row may be
@@ -151,13 +151,7 @@ impl<'a> Reconciler<'a> {
         let rows = self
             .journal
             .list_order_transitions_since(run.scope, since_ms)?;
-        let record = Record::of(
-            run_id,
-            &rows,
-            pending,
-            self.journal.list_order_events(run_id, NEWEST)?,
-            self.journal.list_closed_trades(run_id, NEWEST)?,
-        );
+        let record = self.record(run_id, &rows, pending)?;
         // What an order of its own that has not ended will leave is not
         // known, nor then what the position is to be.
         let judged = match pending.iter().any(Pending::holds_up) {
@@ -202,6 +196,30 @@ impl<'a> Reconciler<'a> {
             }
         }
         Ok(found)
+    }
+
+    /// What the journal holds of the orders of run `run_id`: its `rows` of
+    /// the order journal, the `pending` ones among them, and its newest order
+    /// events and closed trades, back to its last entry at the least. The
+    /// event of that says what fee came off it, and a run may send many
+    /// orders after it that sell a part of it, or nothing.
+    fn record(
+        &self,
+        run_id: &str,
+        rows: &[OrderTransition],
+        pending: &[Pending],
+    ) -> Result<Record, StorageError> {
+        let entered = |row: &&OrderTransition| {
+            row.subject.run_id.as_deref() == Some(run_id)
+                && row.subject.side == Side::Buy
+                && !row.executed_qty.is_zero()
+        };
+        // An order leaves more rows than events, and one closed trade at most.
+        let since = rows.iter().rev().take_while(|row| !entered(row)).count();
+        let newest = since.max(NEWEST);
+        let events = self.journal.list_order_events(run_id, newest)?;
+        let closed = self.journal.list_closed_trades(run_id, newest)?;
+        Ok(Record::of(run_id, rows, pending, events, closed))
     }
 
     /// The time from which on the orders matter that `run` may have sent

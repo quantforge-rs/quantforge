@@ -11,7 +11,7 @@ mod exchange;
 mod faults;
 
 use exchange::{Answer, Exchange, Opening, decimal, symbol};
-use faults::Faulty;
+use faults::{Faulty, Since};
 use quantforge::{
     AccountEvent, AccountEventKind, AccountFeed, AccountRecord, AssetBalance, BotRunState, Candle,
     CandleStore, EngineError, ExchangeError, ExchangeErrorKind, ExchangeId, ExchangeOrder,
