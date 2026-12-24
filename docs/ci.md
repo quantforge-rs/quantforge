@@ -1968,6 +1968,65 @@ needs the `python3-venv` package.
 
 ## How long they take
 
+**The time that counts is the one from a push to its last required check.**
+One command gives it for any pull request, by its last commit, or for a
+commit, and with it each job's wait for a runner, its run and its slowest
+steps. It asks GitHub through `gh`, needs Python 3.9 or later, and only
+reads:
+
+```bash
+scripts/ci-time.py 125
+```
+
+**The target is a p50 of 5.5 minutes or less,** one fifth of the 27.5 that
+the checks took when it was set.
+
+This is the baseline, read on 2026-12-23 over the pushes since the move to
+RunsOn, in minutes from the push until each required check had passed:
+
+```bash
+scripts/ci-time.py --since 2026-12-22 --until 2026-12-23T13:50:00Z
+```
+
+| Required check | p50 | p95 |
+| --- | --- | --- |
+| **The last of them** | **27.8** | **28.9** |
+| `python` | 27.8 | 28.9 |
+| `storage` | 26.7 | 28.5 |
+| `postgres 18` | 26.3 | 28.1 |
+| `wheels` | 16.1 | 19.8 |
+| `wheel (ubuntu-latest)` | 13.4 | 15.9 |
+| `postgres 16` | 12.6 | 14.8 |
+| `checks (ubuntu-latest)` | 11.6 | 13.9 |
+| `analyze` | 11.4 | 13.7 |
+| `postgres 17` | 11.2 | 13.4 |
+| `CodeQL` | 11.2 | 13.5 |
+| `CodeRabbit` | 4.6 | 7.1 |
+| `package` | 3.7 | 5.2 |
+| `scan` | 0.8 | 2.4 |
+| `gitleaks` | 0.7 | 2.2 |
+
+- **Ten of the 30 pushes count:** those whose runs all passed at the first
+  attempt, with every required job on RunsOn. Of the others, the next push
+  cancelled 14, 2 had a run that ran again, and 4 came before `python`,
+  `wheel (ubuntu-latest)`, `analyze` and `scan` had all moved. With ten, the
+  p95 is close to the slowest, 29.0.
+- **The checks are those required today,** so no leg on macOS or Windows
+  counts, though most of these pushes still ran them.
+- **`python` was the last in eight, and `storage` in two.** `storage` waits
+  for `postgres 18`, which itself waited 8 to 17 minutes for its turn
+  ([Capacity](#capacity)), so a faster `python` alone would gain about a
+  minute.
+- **`CodeRabbit` is no job of this repository's,** and its p95 is over the
+  target: once the jobs are fast, a push can wait for its review.
+
+The script's head says how it counts: where the clock starts, and what a
+check that ran again counts as.
+
+**A run of the Python package's suite ends with its 25 slowest setups, calls
+and teardowns** (`--durations=25` in `quantforge-py/pyproject.toml`), in the
+logs of `python` and of the `wheel` legs.
+
 The PostgreSQL legs, recorded on 2026-11-07 on an Apple M2 Max with Docker
 Desktop and a warm build, 934 tests each:
 
