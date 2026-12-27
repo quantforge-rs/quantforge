@@ -765,6 +765,7 @@ pub(crate) mod real_server {
             eprintln!("skipping: {WEAK_SERVER} is unset");
             return;
         };
+        crate::faults::takes_turns("weak-server");
         let bed = TestBed::on_server(&server);
         let mock = MockBinance::start(Scenario::new());
 

@@ -8,6 +8,21 @@
 
 use std::path::{Path, PathBuf};
 
+/// Fails a test that cargo-nextest runs outside `group`. The tests of a
+/// group share what one of them at a time may use, and take turns through a
+/// lock of their process, or because `cargo test` runs one program after
+/// another. nextest gives each test a process, beside those of the other
+/// programs, so there the group in `.config/nextest.toml` is what holds
+/// them apart, and a test its filter does not name would run beside them.
+pub fn takes_turns(group: &str) {
+    if let Ok(held) = std::env::var("NEXTEST_TEST_GROUP") {
+        assert_eq!(
+            held, group,
+            "the test belongs in the group {group} of .config/nextest.toml"
+        );
+    }
+}
+
 /// A SQLite database file that cannot be opened until this drops: the file,
 /// with its write-ahead log and shared memory where they exist, set aside,
 /// and a directory in its place. SQLite cannot open a directory, so a store
@@ -184,7 +199,8 @@ mod postgres {
     }
 
     /// The PostgreSQL server the tests may crash and restart: no other
-    /// test uses it, and one test of a process at a time holds it.
+    /// test uses it, and one test at a time holds it, by its lock under
+    /// `cargo test` and by its group under cargo-nextest.
     #[derive(Clone)]
     pub struct RestartServer {
         /// The server's `postgres` database.
@@ -220,6 +236,7 @@ mod postgres {
         /// crash ends every session on it.
         pub fn exclusive(&self) -> MutexGuard<'static, ()> {
             static ONE: Mutex<()> = Mutex::new(());
+            super::takes_turns("restart-server");
             ONE.lock().unwrap_or_else(PoisonError::into_inner)
         }
 

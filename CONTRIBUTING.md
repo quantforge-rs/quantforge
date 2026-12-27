@@ -39,6 +39,12 @@ cargo test --all-features --locked --no-fail-fast
 scripts/postgres-test-servers.sh stop
 ```
 
+CI runs the same tests with
+[cargo-nextest](docs/ci.md#the-tests-under-cargo-nextest), each in a process
+of its own. So tests that take turns at something they share, by a lock or
+because one program uses it alone, also need a group in
+`.config/nextest.toml`.
+
 [docs/ci.md](docs/ci.md) lists every check CI runs and which ones a merge
 requires. No pull request runs on macOS or Windows by itself: for a change
 that could behave otherwise there, ask a maintainer to start

@@ -21,6 +21,7 @@ tries a RunsOn runner with the runner pilot
 - [Rolling back to GitHub's runners](#rolling-back-to-githubs-runners)
 - [Windows and macOS](#windows-and-macos)
 - [After the move](#after-the-move)
+- [The tests under cargo-nextest](#the-tests-under-cargo-nextest)
 - [PostgreSQL](#postgresql)
 - [The workers' sandbox](#the-workers-sandbox)
 - [The Python package](#the-python-package)
@@ -34,7 +35,7 @@ tries a RunsOn runner with the runner pilot
 
 | Check | Runs on | What it runs |
 | --- | --- | --- |
-| `checks (ubuntu-latest)` | Linux | The file-size budget, `cargo fmt`, then clippy and the tests twice: with every feature, and as the SQLite-only build (`--no-default-features`), which holds no PostgreSQL code. No server is given here, so the PostgreSQL tests skip |
+| `checks (ubuntu-latest)` | Linux | The file-size budget, `cargo fmt`, then clippy and the tests twice: with every feature, and as the SQLite-only build (`--no-default-features`), which holds no PostgreSQL code ([The tests under cargo-nextest](#the-tests-under-cargo-nextest)). No server is given here, so the PostgreSQL tests skip |
 | `package` | Linux | `cargo check` with Rust 1.89, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
 | `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.89, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
@@ -1106,9 +1107,11 @@ The other case is a pull request that comes before `main` has its entry,
 right after a merge that changed a dependency.
 
 **`tests/workflows.rs` holds the two files to each other:** the same jobs,
-keys, toolchains and builds, and in each the label and the step that the
-stack's cache needs. A build that `ci.yml` alone gained would go uncached,
-with nothing else to show for it.
+keys, toolchains, variables of the key and builds, and in each the label and
+the step that the stack's cache needs. A build that `ci.yml` alone gained
+would go uncached, with nothing else to show for it. For the tests that
+`ci.yml` runs with cargo-nextest, `cache.yml` runs `cargo test --no-run`, the
+command nextest itself builds with, and so installs no nextest.
 
 **The entries live in the stack's bucket, not GitHub's cache.**
 `extras=s3-cache` in a job's label has RunsOn's agent serve the cache on the
@@ -1613,6 +1616,52 @@ its rehearsal: [Rolling back to GitHub's runners](#rolling-back-to-githubs-runne
 schedules rather than a push or a dispatch, `scan` (Thursdays), `analyze`
 (Mondays) and `testnet` (daily), each due within the seven days.
 
+## The tests under cargo-nextest
+
+`checks` and the `postgres` legs run the crate's tests with
+[cargo-nextest](https://nexte.st) (QUA-711). `cargo test` runs one test
+program after another, and many tests mostly wait. nextest runs the tests of
+every program together, each in a process of its own:
+
+```bash
+cargo nextest run --profile ci --all-features --locked
+cargo test --doc --all-features --locked
+```
+
+- **`cargo test --doc` stays,** since nextest runs no doc tests.
+- **Both run the same tests.** On 2026-12-24 `cargo nextest list` and
+  `cargo test -- --list` named the same 2,431 tests with every feature and
+  the same 2,029 in the SQLite-only build, 2 of each ignored, with 59 doc
+  tests beside them. From an empty target directory nextest also builds the
+  example `stand-in-worker`, which the end-to-end tests start.
+- **The profile `ci`,** in `.config/nextest.toml`, runs eight tests at a
+  time, goes on after a failure and runs no failed test again, so that a
+  flaky test is seen.
+- **No debug information is built** (`CARGO_PROFILE_DEV_DEBUG=0` and
+  `CARGO_PROFILE_TEST_DEBUG=0`), in these jobs and in those of `cache.yml`
+  that build their cache, whose key holds both ([The build
+  cache](#the-build-cache)). A panic still names its file and line; a
+  backtrace names its functions and not their lines.
+- **One version is named,** `0.9.154`, in `ci.yml` twice and in `macos.yml`
+  and `windows.yml`. `taiki-e/install-action` holds what it downloads to a
+  checksum it carries, and with `fallback: none` it fails for a version it
+  does not know.
+
+**Tests that take turns are in a group of one thread.** A lock inside a
+process holds nothing between two of them, and what only one program uses at a
+time under `cargo test` can be used by two at once under nextest:
+
+| Group | What its tests share |
+| --- | --- |
+| `restart-server` | The PostgreSQL server they stop and crash |
+| `weak-server` | The PostgreSQL server with `fsync = off`, which one of them turns on for a while |
+| `testnet-orders` | The testnet account they place orders on, which no pull request does |
+
+A test that takes what a group shares asks for the group by name, and fails
+under nextest where the group's filter does not name it. So in a leg that has
+the server, a test that is renamed or added fails each time until it is in the
+filter, rather than now and then beside another. `cargo test` keeps the locks.
+
 ## PostgreSQL
 
 Each `postgres` leg starts three official `postgres:<major>` images as
@@ -1627,11 +1676,12 @@ them up:
 - **The restart server** is the one the tests that need a server to go away
   under them stop and crash, with `docker` on its container: `docker kill
   --signal KILL`, so that it recovers from its write-ahead log as it starts
-  again, and `docker stop`. No other test uses it, and one test of a binary
-  at a time holds it, so a crash ends no test's session but its own.
+  again, and `docker stop`. No other test uses it, and one test at a time
+  holds it, so a crash ends no test's session but its own.
 
-Then `cargo test --all-features --locked --no-fail-fast` runs every test,
-the SQLite ones included, with these variables:
+Then `cargo nextest run --profile ci --all-features --locked` runs every
+test, the SQLite ones included, with these variables, and `cargo test --doc`
+the doc tests:
 
 | Variable | Value |
 | --- | --- |
@@ -2016,7 +2066,12 @@ Without the two variables it runs its SQLite legs and skips the others.
 
 ## Running them locally
 
-The same commands as CI:
+The same commands as CI, but for `cargo test`, which runs the tests and the
+doc tests that CI runs with cargo-nextest and `cargo test --doc`
+([The tests under cargo-nextest](#the-tests-under-cargo-nextest)). To run them
+as CI does, install the version it names, with
+`cargo install --locked cargo-nextest@0.9.154` or a
+[prebuilt binary](https://nexte.st/docs/installation/pre-built-binaries/):
 
 ```bash
 # checks

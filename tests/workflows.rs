@@ -1711,6 +1711,11 @@ const S3_CACHE: &str = "s3-cache";
 /// The action that points a job's cache steps at that bucket.
 const S3_CACHE_ACTION: &str = "runs-on/action@v2";
 
+/// How the names of the variables start that `Swatinem/rust-cache` puts in an
+/// entry's key, with their values. Its `env-vars` input, which no step sets,
+/// would add others.
+const KEYED_VARIABLES: [&str; 6] = ["CARGO", "CC", "CFLAGS", "CXX", "CMAKE", "RUST"];
+
 /// What a job of `ci.yml` or of [`SEED`] keeps its cache entry by, and what it
 /// builds into it.
 #[derive(Debug, PartialEq)]
@@ -1722,6 +1727,10 @@ struct Cached {
     /// The toolchains it installs before the cache step, in order: the
     /// action's key holds the version of each.
     toolchains: Vec<String>,
+    /// The variables the action's key holds ([`KEYED_VARIABLES`]) that the
+    /// workflow, the job or its cache step sets, sorted. An `env` written on
+    /// one line stands whole.
+    variables: Vec<String>,
     /// Its cargo commands, its script's and its wheel's build, in order, as
     /// `ci.yml` runs them: without the flags that keep a seed from testing.
     builds: Vec<String>,
@@ -1734,6 +1743,7 @@ struct Cached {
 /// is there already.
 fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
     let (jobs, mut breaches) = jobs(text);
+    let top = top_level(text).unwrap_or_default();
     let mut cached = Vec::new();
     for (job, _, lines) in &jobs {
         let keys = entries(lines);
@@ -1776,6 +1786,26 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
             .filter(|step| uses(step, "dtolnay/rust-toolchain@"))
             .map(|step| step_on(step, "").expect("a toolchain on one line each"))
             .collect();
+        let mut variables: Vec<String> = [&top, &keys, &entries(&steps[at].2)]
+            .into_iter()
+            .flatten()
+            .filter(|(key, _, _)| *key == "env")
+            .flat_map(|(_, line, below)| {
+                let whole = Some(value(line)).filter(|value| !value.is_empty());
+                let set = entries(below).into_iter().filter(|(name, _, _)| {
+                    KEYED_VARIABLES
+                        .iter()
+                        .any(|start| unquote(name).starts_with(start))
+                });
+                whole
+                    .map(str::to_string)
+                    .into_iter()
+                    .chain(set.map(|(name, line, below)| {
+                        format!("{}={}", unquote(name), unquote(&scalar(line, &below)))
+                    }))
+            })
+            .collect();
+        variables.sort();
         let mut builds = Vec::new();
         for step in &steps {
             let run = step_value(step, "run").unwrap_or_default();
@@ -1793,7 +1823,8 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
             }
             // A seed that ran the tests would take the time it is to save.
             if seed
-                && (run.starts_with("cargo test") && !run.contains(" --no-run")
+                && ((run.starts_with("cargo test") || run.starts_with("cargo nextest"))
+                    && !run.contains(" --no-run")
                     || run.starts_with("./scripts/python-") && !run.contains(" --build-only"))
             {
                 breach("runs tests");
@@ -1808,6 +1839,7 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
                     step_input(&steps[at], "prefix-key").unwrap_or_default()
                 ),
                 toolchains,
+                variables,
                 builds,
             },
         ));
@@ -1816,9 +1848,11 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
 }
 
 /// How [`SEED`] and `ci.yml` differ in an entry one saves and the other
-/// restores. A command `ci.yml` runs that builds no dependency (`cargo fmt`) is
-/// not the seed's to run, nor is the wheel's check, which finds the binary its
-/// job has built, and the other script takes a Python more to test on.
+/// restores. A command `ci.yml` runs that builds no dependency (`cargo fmt`),
+/// or none that the tests' build does not (`cargo test --doc`), is not the
+/// seed's to run, nor is the wheel's check, which finds the binary its job has
+/// built. cargo-nextest builds what `cargo test` does, by that command, and
+/// the other script takes a Python more to test on.
 fn unseeded(ci: &str, seed: &str) -> Vec<String> {
     let (restored, mut breaches) = cached_jobs(ci, false);
     let (saved, more) = cached_jobs(seed, true);
@@ -1828,7 +1862,9 @@ fn unseeded(ci: &str, seed: &str) -> Vec<String> {
             breaches.push(format!("job `{job}` has no entry from `main`"));
             continue;
         };
-        if (&seeded.key, &seeded.toolchains) != (&wanted.key, &wanted.toolchains) {
+        if (&seeded.key, &seeded.toolchains, &seeded.variables)
+            != (&wanted.key, &wanted.toolchains, &wanted.variables)
+        {
             breaches.push(format!(
                 "job `{job}` restores another entry than `main` saves"
             ));
@@ -1838,13 +1874,14 @@ fn unseeded(ci: &str, seed: &str) -> Vec<String> {
             .iter()
             .filter(|build| {
                 !build.starts_with("cargo fmt")
+                    && !build.starts_with("cargo test --doc ")
                     && !build.starts_with("./scripts/python-wheel-check.sh ")
             })
             .map(|build| {
                 if build.starts_with("./scripts/python-package-check.sh ") {
                     build.split(' ').take(2).collect::<Vec<_>>().join(" ")
                 } else {
-                    build.clone()
+                    build.replace("cargo nextest run --profile ci ", "cargo test ")
                 }
             })
             .collect();
@@ -1946,6 +1983,31 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
             true,
             "rust-toolchain@1.89",
             "rust-toolchain@1.90",
+            "restores another entry",
+        ),
+        // a variable of the key set otherwise, or on one side alone
+        (
+            false,
+            "CARGO_PROFILE_DEV_DEBUG: \"0\"",
+            "CARGO_PROFILE_DEV_DEBUG: \"1\"",
+            "restores another entry",
+        ),
+        (
+            true,
+            "      CARGO_PROFILE_TEST_DEBUG: \"0\"\n",
+            "",
+            "restores another entry",
+        ),
+        (
+            false,
+            "\njobs:\n",
+            "\nenv:\n  RUSTFLAGS: -Dwarnings\n\njobs:\n",
+            "restores another entry",
+        ),
+        (
+            true,
+            "\njobs:\n",
+            "\nenv: { RUSTFLAGS: -Dwarnings }\n\njobs:\n",
             "restores another entry",
         ),
         // a build changed on one side

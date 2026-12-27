@@ -11,6 +11,7 @@ readme = "README.md"
 keywords = ["trading", "backtesting", "quant", "cli", "binance"]
 categories = ["command-line-utilities", "finance"]
 exclude = [
+  ".config/",
   ".github/",
   # The guides for coding agents are for work on the repository, not for the
   # crate's users.

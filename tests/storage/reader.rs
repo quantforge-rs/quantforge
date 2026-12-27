@@ -966,6 +966,7 @@ fn a_reader_is_not_held_to_how_a_server_keeps_its_commits() {
         crate::postgres::skip("QUANTFORGE_TEST_POSTGRES_WEAK_URL is unset");
         return;
     };
+    crate::faults::takes_turns("weak-server");
     let database = crate::postgres::IsolatedDatabase::create(&weak);
     let request = || {
         let mut request = StorageRequest::default();
