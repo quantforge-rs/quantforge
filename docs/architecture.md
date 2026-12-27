@@ -339,24 +339,25 @@ src/
 │       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one; what is left of a wait
 │       │   ├── answer/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, what is left of a 429's pause, the signature taken out
-│       │   ├── budget.rs       Budget: a read waits at its lane's share of a minute's weight; pauses and bans by the steady clock; an account's new orders, their pause, and the places entries leave to protective ones
-│       │   ├── budget/         its windows, and its unit tests, beside it for the line budget
+│       │   ├── budget.rs       Budget: a read waits at its lane's share of a minute's weight; pauses and bans by the steady clock, and a limit whose body is on its way; an account's new orders, their pause, and the places entries leave to protective ones
+│       │   ├── budget/         its refusals, its windows, and its unit tests, beside it for the line budget
+│       │   │   ├── refusals.rs what a request the budget refuses fails with, and until when
 │       │   │   ├── window.rs   Window: a count Binance keeps over windows of its own clock, by the latest reading of it
 │       │   │   ├── tests.rs    the read share, a weight's minute by the latest clock reading, a pause of a minute and a longer one, a ban, an account's pause of orders
 │       │   │   └── tests/      the rest of them
-│       │   │       └── futures.rs each lane's share, entries refused while protective orders go, orders counted before their answers, an account counted whichever key signs, a limit that names no pause
+│       │   │       └── futures.rs each lane's share, entries refused while protective orders go, orders counted before their answers, an account counted whichever key signs, a limit that names no pause, and one whose body is on its way
 │       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock; the read of Binance's clock
 │       │   ├── reads.rs        SharedReads: a monitoring read sent once for everyone who asks at once, or within a second of its answer
 │       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again; Turn, what those and its lane decide
 │       │   ├── retry.rs        what is sent again: proven unprocessed, but no order after a 429, and a futures entry only for its timestamp; or a read; at most three sends
-│       │   ├── send.rs         a request sent: wait, sign, send, read, and send again or fail; its answer's limit kept, though its caller gives up; the local clock where Binance's cannot be read
+│       │   ├── send.rs         a request sent: wait, sign, send, read, and send again or fail; its answer's limit kept from its headers on, though its caller gives up; the local clock where Binance's cannot be read
 │       │   ├── ws_api.rs       the WebSocket API's calls: where it is served, a call signed and answered by its ID, its weight and its errors those of a REST request
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by
 │       │       ├── futures.rs  both futures lines: reads alone before the account is confirmed, and one weight, one account's orders and one clock between them
 │       │       ├── futures/    the rest of them
-│       │       │   └── refusals.rs what follows a refusal: an order that never waits, a limit that names no pause, and what goes again
-│       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
+│       │       │   └── refusals.rs what follows a refusal: an order that never waits, a limit that names no pause or whose body is on its way, and what goes again
+│       │       ├── limits.rs   a 429's pause, a 418's ban, the body that says what they limit, the minute's weight, and the clocks they keep
 │       │       ├── reads.rs    a monitoring read shared by who asks at once, a failure too, and by no other line, credentials or lane
 │       │       ├── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
 │       │       └── ws_api.rs   each WebSocket API host, an answer matched to its call, a refusal's pause, and no credential in an error

@@ -11,7 +11,8 @@
 //! share of the product's weight ([`Turn::weight_share`]), so that orders
 //! and cancels, which never wait for the weight, keep the rest. A 429 holds
 //! back what it limits: every request when the IP's weight is spent, new
-//! orders alone when the account placed too many (-1015). A 418 refuses
+//! orders alone when the account placed too many (-1015), and every request
+//! while its body, which says which it is, is on its way. A 418 refuses
 //! every request until the ban ends. Nothing waits longer than
 //! [`MAX_WAIT_MS`]: a longer pause fails at once. A futures order or cancel
 //! waits for nothing: a pause refuses it.
@@ -26,14 +27,17 @@
 
 use std::collections::HashMap;
 
+use crate::ExchangeError;
 use crate::model::VenueAccountId;
-use crate::{ExchangeError, ExchangeErrorKind, TimestampMs, ms_to_rfc3339};
 
-use self::window::{Window, left_ms};
+use self::refusals::{banned, held_back, kept_for_protection, never_held};
+use self::window::{Window, left_ms, until_next_ms};
+use super::answer::Limit;
 use super::clock::Now;
 use super::request::{OrderWindow, Turn};
 use super::{Effect, Product};
 
+mod refusals;
 mod window;
 
 /// The share of an order window that entries may see placed before one is
@@ -47,10 +51,6 @@ pub(super) const MAX_WAIT_MS: i64 = 60_000;
 /// in its message: the shortest ban Binance documents.
 pub(super) const DEFAULT_BAN_MS: i64 = 120_000;
 
-/// How far into the next window a wait for it reaches, so that a clock read
-/// a little early still lands in Binance's next one.
-const NEXT_WINDOW_MARGIN_MS: i64 = 500;
-
 const MINUTE_MS: i64 = 60_000;
 
 #[derive(Debug)]
@@ -62,6 +62,9 @@ pub(super) struct Budget {
     held_until_ms: Option<i64>,
     /// The end of a 418's ban, by the steady clock.
     banned_until_ms: Option<i64>,
+    /// The ends of the pauses and bans that answers announce whose bodies
+    /// are on their way, by the steady clock.
+    announced: Vec<i64>,
     /// The windows new orders are counted in: none for Spot.
     order_windows: &'static [OrderWindow],
     /// Each account's new orders, under every ID it is known by.
@@ -73,6 +76,9 @@ pub(super) struct Budget {
 struct Orders {
     /// The end of a -1015's pause of them, by the steady clock.
     held_until_ms: Option<i64>,
+    /// The end of its pause of entries, which is later where nothing says
+    /// which window is spent.
+    entries_held_until_ms: Option<i64>,
     /// How many were placed, in each of the product's windows.
     placed: Vec<Window>,
 }
@@ -90,7 +96,15 @@ pub(super) enum Scope {
 #[derive(Debug)]
 pub(super) enum Gate {
     Go,
-    Wait { ms: u64, cause: Cause },
+    Wait {
+        ms: u64,
+        cause: Cause,
+    },
+    /// An answer announces a pause or a ban, and its body, which says whether
+    /// that holds this send back, is on its way: wait for it, `ms` at most.
+    AwaitBody {
+        ms: u64,
+    },
     Refuse(ExchangeError),
 }
 
@@ -111,6 +125,7 @@ impl Budget {
             used: Window::new(MINUTE_MS),
             held_until_ms: None,
             banned_until_ms: None,
+            announced: Vec::new(),
             order_windows: product
                 .futures
                 .as_ref()
@@ -147,6 +162,28 @@ impl Budget {
         }
     }
 
+    /// Holds back every request while the body of an answer that announces
+    /// `limit` is on its way, since its headers do not say whether a 429 is
+    /// of new orders alone. Returns the end they give, by the steady clock,
+    /// which [`Self::settle`] is told once the body has come, or once nobody
+    /// waits for it.
+    pub(super) fn announce(&mut self, now: Now, limit: Limit) -> i64 {
+        let until_ms = match limit {
+            Limit::Hold { until_ms, .. } | Limit::Ban { until_ms } => until_ms,
+            Limit::Unstated { answered_ms, .. } => unstated_end_ms(now, answered_ms, MINUTE_MS),
+        };
+        self.announced.push(until_ms);
+        until_ms
+    }
+
+    /// Takes back one of the pauses that [`Self::announce`] dated to
+    /// `until_ms`: what its answer limits, if anything, is recorded.
+    pub(super) fn settle(&mut self, until_ms: i64) {
+        if let Some(index) = self.announced.iter().position(|end| *end == until_ms) {
+            self.announced.swap_remove(index);
+        }
+    }
+
     /// Records a 429's pause of every request, until steady time
     /// `until_ms`.
     pub(super) fn hold(&mut self, until_ms: i64) {
@@ -164,37 +201,43 @@ impl Budget {
     /// Records the pause of a 429 that names none, whose headers arrived at
     /// steady time `answered_ms`: what `scope` limits is held back until the
     /// window they found spent ends, and no longer than [`MAX_WAIT_MS`] from
-    /// then. For new orders that is the longest window with no place left in
-    /// it, as far as the counts show, or else the shortest.
+    /// then. For new orders that is the longest window whose limit Binance
+    /// `named`, or whose count shows no place left. Where neither tells which
+    /// it was, an entry is held until the longest window ends, and an order
+    /// that protects a position only until the shortest does: Binance may
+    /// refuse that one again, but no guess holds it back for longer.
     pub(super) fn hold_spent(
         &mut self,
         now: Now,
         answered_ms: i64,
         scope: Scope,
+        named: Option<u32>,
         accounts: &[VenueAccountId],
     ) {
+        let until_ms = |length_ms| unstated_end_ms(now, answered_ms, length_ms);
+        if scope == Scope::All {
+            return self.hold(until_ms(MINUTE_MS));
+        }
         let answered = now.at(answered_ms);
-        let until_ms = |length_ms: i64| {
-            let pause_ms = left_ms(length_ms, answered)
-                .saturating_add(NEXT_WINDOW_MARGIN_MS)
-                .min(MAX_WAIT_MS);
-            answered_ms.saturating_add(pause_ms)
-        };
-        match scope {
-            Scope::All => self.hold(until_ms(MINUTE_MS)),
-            Scope::Orders => {
-                let windows = self.order_windows.iter();
-                let shortest = windows.clone().map(|window| window.length_ms).min();
-                let spent = windows
-                    .enumerate()
-                    .filter(|(index, window)| {
-                        self.placed(answered, accounts, *index) >= window.limit
-                    })
-                    .map(|(_, window)| window.length_ms)
-                    .max();
-                if let Some(length_ms) = spent.or(shortest) {
-                    self.hold_orders(accounts, until_ms(length_ms));
-                }
+        let lengths = self.order_windows.iter().map(|window| window.length_ms);
+        let spent = self
+            .order_windows
+            .iter()
+            .enumerate()
+            .filter(|(index, window)| {
+                named == Some(window.limit)
+                    || self.placed(answered, accounts, *index) >= window.limit
+            })
+            .map(|(_, window)| window.length_ms)
+            .max();
+        let (shortest, longest) = (lengths.clone().min(), lengths.max());
+        if let Some(length_ms) = spent.or(shortest) {
+            self.hold_orders(accounts, until_ms(length_ms));
+        }
+        if let Some(length_ms) = spent.or(longest) {
+            for account in accounts {
+                let entries = &mut self.orders_of(account).entries_held_until_ms;
+                extend(entries, until_ms(length_ms));
             }
         }
     }
@@ -215,7 +258,11 @@ impl Budget {
         let orders_held = accounts
             .iter()
             .filter(|_| turn.effect == Effect::Order)
-            .filter_map(|account| self.accounts.get(account)?.held_until_ms);
+            .filter_map(|account| self.accounts.get(account))
+            .flat_map(|orders| {
+                let entries = orders.entries_held_until_ms.filter(|_| turn.is_entry());
+                orders.held_until_ms.into_iter().chain(entries)
+            });
         let held = self.held_until_ms.into_iter().chain(orders_held).max();
         if let Some(until_ms) = held.filter(|until| steady_ms < *until) {
             let wait_ms = until_ms.saturating_sub(steady_ms);
@@ -230,6 +277,15 @@ impl Budget {
                 cause: Cause::Held,
             };
         }
+        let announced = self.announced.iter().copied().max();
+        if let Some(until_ms) = announced.filter(|until| steady_ms < *until) {
+            if !turn.may_wait() {
+                return Gate::Refuse(never_held(now.on_exchange(until_ms)));
+            }
+            return Gate::AwaitBody {
+                ms: millis(until_ms.saturating_sub(steady_ms).min(MAX_WAIT_MS)),
+            };
+        }
         if turn.is_entry()
             && let Some(refusal) = self.no_room_for_an_entry(now, accounts)
         {
@@ -238,9 +294,8 @@ impl Budget {
         if let Some(share) = turn.weight_share() {
             let used = self.used.count(now);
             if reaches(used, share, self.weight_per_minute) {
-                let next_ms = left_ms(MINUTE_MS, now).saturating_add(NEXT_WINDOW_MARGIN_MS);
                 return Gate::Wait {
-                    ms: millis(next_ms),
+                    ms: millis(until_next_ms(MINUTE_MS, now)),
                     cause: Cause::Spent {
                         used,
                         limit: self.weight_per_minute,
@@ -305,6 +360,7 @@ impl Budget {
             .entry(account.clone())
             .or_insert_with(|| Orders {
                 held_until_ms: None,
+                entries_held_until_ms: None,
                 placed: windows
                     .iter()
                     .map(|window| Window::new(window.length_ms))
@@ -318,6 +374,14 @@ fn reaches(count: u32, share: u64, limit: u32) -> bool {
     u64::from(count) * 100 >= u64::from(limit) * share
 }
 
+/// The end, by the steady clock, of the pause of a 429 that names none, whose
+/// headers arrived at steady time `answered_ms`: the end of the window of
+/// `length_ms` they arrived in, and no more than [`MAX_WAIT_MS`] from then.
+fn unstated_end_ms(now: Now, answered_ms: i64, length_ms: i64) -> i64 {
+    let pause_ms = until_next_ms(length_ms, now.at(answered_ms)).min(MAX_WAIT_MS);
+    answered_ms.saturating_add(pause_ms)
+}
+
 /// Moves the end of a pause or a ban to `until_ms` where that is later: a
 /// shorter one never shortens a longer one.
 fn extend(end: &mut Option<i64>, until_ms: i64) {
@@ -326,48 +390,6 @@ fn extend(end: &mut Option<i64>, until_ms: i64) {
 
 fn millis(ms: i64) -> u64 {
     u64::try_from(ms).unwrap_or(0)
-}
-
-fn rate_limited(message: String) -> ExchangeError {
-    ExchangeError::api(ExchangeErrorKind::RateLimited, None, message)
-}
-
-/// The refusal of a request while a ban lasts, until `until_ms` by the
-/// exchange's clock.
-fn banned(until_ms: TimestampMs) -> ExchangeError {
-    rate_limited(format!(
-        "binance has banned this ip until {} for exceeding its request limits, and no request \
-         is sent to it before then",
-        ms_to_rfc3339(until_ms)
-    ))
-}
-
-fn held_back(until_ms: TimestampMs) -> ExchangeError {
-    rate_limited(format!(
-        "binance asked for no requests until {}, more than a minute away: try again then",
-        ms_to_rfc3339(until_ms)
-    ))
-}
-
-/// The refusal of a futures order or cancel while a 429's pause lasts.
-fn never_held(until_ms: TimestampMs) -> ExchangeError {
-    rate_limited(format!(
-        "binance's rate limit holds this back until {}, and a futures order or cancel never \
-         waits, so it was not sent",
-        ms_to_rfc3339(until_ms)
-    ))
-}
-
-fn kept_for_protection(window: &OrderWindow, placed: u32, until_ms: TimestampMs) -> ExchangeError {
-    rate_limited(format!(
-        "the account placed {placed} of the {} new orders binance takes in {} seconds: the last \
-         {}% are kept for orders that protect a position, so this entry was not sent; the \
-         window ends at {}",
-        window.limit,
-        window.length_ms / 1_000,
-        100 - ENTRY_SHARE_PERCENT,
-        ms_to_rfc3339(until_ms)
-    ))
 }
 
 #[cfg(test)]

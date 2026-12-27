@@ -12,6 +12,9 @@ mod wire;
 mod ws_api;
 
 use std::collections::{HashMap, VecDeque};
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -214,6 +217,35 @@ impl Pause for Paused {
         *self.steady_ms.lock().expect("the steady clock") += elapsed;
         self.slept.lock().expect("the pauses").push(ms);
     }
+}
+
+/// A clock that stands still, by which no pause ends: what goes on was told
+/// to.
+#[derive(Debug)]
+struct Still;
+
+#[async_trait]
+impl Pause for Still {
+    fn now_ms(&self) -> TimestampMs {
+        LOCAL_MS
+    }
+
+    fn steady_ms(&self) -> i64 {
+        0
+    }
+
+    async fn sleep(&self, _ms: u64) {
+        std::future::pending().await
+    }
+}
+
+/// Runs `asked` as far as it gets, which is not to an answer.
+pub(super) async fn under_way(mut asked: Pin<&mut impl Future>) {
+    poll_fn(|cx| {
+        assert!(asked.as_mut().poll(cx).is_pending(), "it is answered");
+        Poll::Ready(())
+    })
+    .await;
 }
 
 async fn start(

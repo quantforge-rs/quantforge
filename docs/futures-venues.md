@@ -222,11 +222,17 @@ for, and what matters less stops sooner:
   holds back is refused at once, unsent, and its caller decides again on what
   stands then (ADR 0002 §8). A read waits out a pause of up to a minute.
 - **A 429 holds back both lines:** every request where the IP's weight is
-  spent, and the account's new orders alone where they are (−1015). Where it
-  names no pause, it lasts until the window it was answered in ends. One whose
-  body never comes, because it was lost or because the request was given up
-  before it, does not say which limit it met, and holds back every request:
+  spent, and the account's new orders alone where they are (−1015). Only its
+  body says which. While that is on its way, a read waits for it, and an order
+  or a cancel is refused. One whose body never comes, because it was lost or
+  because the request was given up before it, holds back every request:
   sending on past the IP's limit ends in a ban.
+- **A 429 that names no pause** lasts until the window it was answered in
+  ends. For new orders that is the window whose limit Binance's message names,
+  or whose count is full. Where neither tells, an entry is refused until the
+  minute ends, and an order that protects a position only until the ten
+  seconds do: Binance may refuse it once more, but no guess holds it back for
+  longer.
 - **A 418 refuses every request** until the ban ends.
 
 ## Changes the adapters must follow

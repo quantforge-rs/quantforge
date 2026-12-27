@@ -3,6 +3,8 @@
 //! and only what protects a position goes again, once Binance has said that
 //! it did nothing.
 
+use std::pin::pin;
+
 use tokio::sync::Notify;
 
 use super::super::limits::{cut_short, weight_is_stated};
@@ -62,6 +64,70 @@ async fn a_read_answered_429_without_a_pause_goes_again_once_the_minute_ends() {
     lines.linear.send(protective).await.expect("the second");
     assert_eq!(lines.paused.slept().iter().sum::<u64>(), 40_500);
     assert_eq!(paths(&lines.server).len(), 3);
+}
+
+// Nothing says yet whether it is of the IP's weight or of one account's
+// orders. The body never comes here, and the read waits no longer than the
+// pause that the headers announce.
+#[tokio::test]
+async fn while_a_429s_body_is_on_its_way_a_read_of_either_line_waits_and_no_order_goes() {
+    for (dated, wait) in [("", 40_500), ("retry-after: 7\r\n", 7_000)] {
+        let head = format!(
+            "HTTP/1.1 429 Too Many Requests\r\n{dated}x-mbx-used-weight-1m: 2400\r\n\
+             content-length: 64\r\n\r\n{{\"code\":-1003,"
+        );
+        let (url, taken) = cut_short(head, Some(Arc::default())).await;
+        let (mut linear, mut inverse, paused) = both_at(&url);
+        linear.confirm(&account());
+        inverse.confirm(&account());
+        let asked = tokio::spawn({
+            let linear = linear.clone();
+            async move {
+                let prices = Request::public("fapi/v1/premiumIndex", Vec::new());
+                linear.send(prices.once()).await
+            }
+        });
+        weight_is_stated(&inverse).await;
+        for (line, path) in [(&linear, "fapi/v1/order"), (&inverse, "dapi/v1/order")] {
+            for effect in [Effect::Order, Effect::Cancel] {
+                let request = Request::signed(effect, path, Vec::new()).on(Lane::Protective);
+                let error = line.send(request).await.expect_err("held back");
+                assert!(error.to_string().contains("never waits"), "{error}");
+            }
+        }
+        assert!(paused.slept().is_empty());
+        inverse
+            .wait_turn(inverse.turn(Effect::Read, Lane::Protective))
+            .await
+            .expect("the pause's end");
+        assert_eq!(paused.slept(), [wait]);
+        assert!(!asked.is_finished());
+        assert_eq!(*taken.lock().expect("the count"), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_read_that_waits_for_the_other_lines_429_goes_as_soon_as_it_is_of_new_orders_alone() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nx-mbx-used-weight-1m: 2400\r\n\
+                connection: close\r\n\r\n{\"code\":-1015,\"msg\":\"Too many new orders.\"}";
+    let release = Arc::new(Notify::new());
+    let (url, _) = cut_short(head.to_string(), Some(release.clone())).await;
+    let (mut linear, mut inverse, _) = both_at(&url);
+    linear.set_pause(Arc::new(Still));
+    inverse.set_pause(Arc::new(Still));
+    let asked = tokio::spawn(async move {
+        let prices = Request::public("fapi/v1/premiumIndex", Vec::new());
+        linear.send(prices.once()).await
+    });
+    weight_is_stated(&inverse).await;
+    let mut read = pin!(inverse.wait_turn(inverse.turn(Effect::Read, Lane::Protective)));
+    under_way(read.as_mut()).await;
+    release.notify_one();
+    timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the body")
+        .expect("a read's turn");
+    asked.await.expect("its task").expect_err("limited");
 }
 
 // 40.5 s are left of the pause as the headers arrive. The body, whole,
@@ -152,45 +218,49 @@ async fn a_429_whose_body_is_lost_holds_back_both_lines_until_the_minute_ends() 
     assert_eq!(paused.slept(), [40_500]);
 }
 
+// Here they filled the minute: its count says so, or the message does where
+// no count was reported.
 #[tokio::test]
 async fn a_1015_without_a_pause_holds_an_accounts_new_orders_until_the_window_they_filled_ends() {
-    let lines = Lines::confirmed(vec![
-        (
-            "POST",
-            "/fapi/v1/order",
-            Answer::error(429, -1015, "Too many new orders.").with(ORDERS_1M, "1200"),
-        ),
-        ("DELETE", "/dapi/v1/order", ok()),
-        ("POST", "/dapi/v1/order", ok()),
-    ])
-    .await;
-    let Lines {
-        linear,
-        inverse,
-        paused,
-        ..
-    } = &lines;
-    linear
-        .send(entry("fapi/v1/order"))
-        .await
-        .expect_err("limited");
-    inverse
-        .read_clock()
-        .await
-        .expect("the inverse line's clock");
-    let close = || entry("dapi/v1/order").on(Lane::Protective);
-    let error = inverse.send(close()).await.expect_err("held back");
-    assert!(
-        error.to_string().contains("until 2027-01-15T08:01:00.5Z"),
-        "{error}"
-    );
-    let cancel = Request::signed(Effect::Cancel, "dapi/v1/order", Vec::new());
-    inverse.send(cancel).await.expect("a cancel");
-    paused.sleep(40_500).await;
-    inverse
-        .send(close())
-        .await
-        .expect("the next minute's close");
+    let refusal = |message| Answer::error(429, -1015, message);
+    for refused in [
+        refusal("Too many new orders.").with(ORDERS_1M, "1200"),
+        refusal("Too many new orders; current limit is 1200 orders per MINUTE."),
+    ] {
+        let lines = Lines::confirmed(vec![
+            ("POST", "/fapi/v1/order", refused),
+            ("DELETE", "/dapi/v1/order", ok()),
+            ("POST", "/dapi/v1/order", ok()),
+        ])
+        .await;
+        let Lines {
+            linear,
+            inverse,
+            paused,
+            ..
+        } = &lines;
+        linear
+            .send(entry("fapi/v1/order"))
+            .await
+            .expect_err("limited");
+        inverse
+            .read_clock()
+            .await
+            .expect("the inverse line's clock");
+        let close = || entry("dapi/v1/order").on(Lane::Protective);
+        let error = inverse.send(close()).await.expect_err("held back");
+        assert!(
+            error.to_string().contains("until 2027-01-15T08:01:00.5Z"),
+            "{error}"
+        );
+        let cancel = Request::signed(Effect::Cancel, "dapi/v1/order", Vec::new());
+        inverse.send(cancel).await.expect("a cancel");
+        paused.sleep(40_500).await;
+        inverse
+            .send(close())
+            .await
+            .expect("the next minute's close");
+    }
 }
 
 // Binance says of each of these that nothing was done. An entry was checked

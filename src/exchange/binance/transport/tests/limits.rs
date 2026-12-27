@@ -1,6 +1,8 @@
 //! What the transport waits for and what it refuses: a 429's pause, a
 //! 418's ban, and the minute's request weight.
 
+use std::pin::pin;
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::time::timeout;
@@ -394,6 +396,58 @@ async fn a_429_whose_caller_gives_up_before_its_body_comes_pauses_every_request_
         .await
         .expect("the pause's end");
     assert_eq!(paused.slept(), [7_000]);
+}
+
+// The headers date the pause, and only the body says that it is of new
+// orders alone.
+#[tokio::test]
+async fn what_waits_for_a_429s_body_goes_as_soon_as_it_is_of_new_orders_alone() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\n\
+                x-mbx-used-weight-1m: 6000\r\nconnection: close\r\n\r\n\
+                {\"code\":-1015,\"msg\":\"Too many new orders.\"}";
+    let release = Arc::new(Notify::new());
+    let (url, _) = cut_short(head.to_string(), Some(release.clone())).await;
+    let mut transport = Transport::new(&SPOT, url);
+    transport.set_pause(Arc::new(Still));
+
+    let asked = tokio::spawn({
+        let transport = transport.clone();
+        async move { transport.send(klines().once()).await }
+    });
+    weight_is_stated(&transport).await;
+    let mut cancel = pin!(transport.wait_turn(transport.turn(Effect::Cancel, Lane::Ordinary)));
+    under_way(cancel.as_mut()).await;
+    release.notify_one();
+    timeout(Duration::from_secs(10), cancel)
+        .await
+        .expect("the body")
+        .expect("a cancel's turn");
+    let error = asked.await.expect("its task").expect_err("limited");
+    assert!(error.to_string().contains("Too many new orders"), "{error}");
+}
+
+// Binance's Spot answers always name the pause, where there is one.
+#[tokio::test]
+async fn a_spot_429_that_names_no_pause_holds_nothing_back_while_its_body_is_on_its_way() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nx-mbx-used-weight-1m: 6000\r\n\
+                content-length: 64\r\n\r\n{\"code\":-1003,";
+    let (url, _) = cut_short(head.to_string(), Some(Arc::default())).await;
+    let mut transport = Transport::new(&SPOT, url);
+    transport.set_pause(Arc::new(Still));
+
+    let asked = tokio::spawn({
+        let transport = transport.clone();
+        async move { transport.send(klines().once()).await }
+    });
+    weight_is_stated(&transport).await;
+    timeout(
+        Duration::from_secs(10),
+        transport.wait_turn(clock_turn(&transport)),
+    )
+    .await
+    .expect("no wait")
+    .expect("a clock read's turn");
+    assert!(!asked.is_finished());
 }
 
 // A 200 whose body is lost on its way: the weight its headers state

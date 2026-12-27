@@ -159,7 +159,7 @@ fn a_429_for_the_weight_that_names_no_pause_holds_until_the_minute_ends() {
         (NEXT_MINUTE, 60_000),
     ] {
         let mut budget = budget();
-        budget.hold_spent(at(now_ms), now_ms, Scope::All, &[]);
+        budget.hold_spent(at(now_ms), now_ms, Scope::All, None, &[]);
         let gate = budget.gate(at(now_ms), turn(Effect::Read, Lane::Protective), &[]);
         assert_eq!(wait_ms(gate), Some(wait));
         assert!(refusal(budget.gate(at(now_ms), CLOSE, &[])).is_some());
@@ -185,7 +185,7 @@ fn a_429_that_names_no_pause_ends_with_the_window_of_its_headers_however_late_it
         let mut budget = budget();
         budget.record_placed(at(NOW), NOW, &trader, &placed);
         let read = at(NOW + read_after_ms);
-        budget.hold_spent(read, NOW, scope, &trader);
+        budget.hold_spent(read, NOW, scope, None, &trader);
         // A Spot order waits for what would refuse one of the futures'.
         let order = Turn {
             futures: false,
@@ -203,18 +203,28 @@ fn a_1015_that_names_no_pause_holds_new_orders_until_the_window_they_spent_ends(
         "until 2027-01-15T08:00:30.5Z",
         "until 2027-01-15T08:01:00.5Z",
     );
-    for (placed, until) in [
-        // Nothing says which window is spent: the shorter one is tried.
-        ([None, None], ten_seconds),
-        ([Some(300), Some(300)], ten_seconds),
-        ([Some(300), Some(1_200)], a_minute),
-        ([Some(7), Some(1_200)], a_minute),
+    for (placed, named, close_until, entry_until) in [
+        ([Some(300), Some(300)], None, ten_seconds, ten_seconds),
+        ([Some(300), Some(1_200)], None, a_minute, a_minute),
+        ([Some(7), Some(1_200)], None, a_minute, a_minute),
+        // Another process placed them, and Binance's message says which.
+        ([None, None], Some(300), ten_seconds, ten_seconds),
+        ([None, None], Some(1_200), a_minute, a_minute),
+        ([Some(300), Some(300)], Some(1_200), a_minute, a_minute),
+        ([Some(7), Some(1_200)], Some(300), a_minute, a_minute),
+        // Nothing says which window is spent: a close asks Binance again
+        // once the shorter one is over, and an entry waits for both.
+        ([None, None], None, ten_seconds, a_minute),
+        ([Some(7), Some(7)], None, ten_seconds, a_minute),
+        ([None, None], Some(50), ten_seconds, a_minute),
     ] {
         let mut budget = budget();
         budget.record_placed(at(NOW), NOW, &trader, &placed);
-        budget.hold_spent(at(NOW), NOW, Scope::Orders, &trader);
-        let message = refusal(budget.gate(at(NOW), CLOSE, &trader)).expect("a refusal");
-        assert!(message.contains(until), "{placed:?}: {message}");
+        budget.hold_spent(at(NOW), NOW, Scope::Orders, named, &trader);
+        for (turn, until) in [(CLOSE, close_until), (ENTRY, entry_until)] {
+            let message = refusal(budget.gate(at(NOW), turn, &trader)).expect("a refusal");
+            assert!(message.contains(until), "{placed:?} {named:?}: {message}");
+        }
         for free in [
             turn(Effect::Cancel, Lane::Ordinary),
             turn(Effect::Read, Lane::Ordinary),
@@ -224,4 +234,66 @@ fn a_1015_that_names_no_pause_holds_new_orders_until_the_window_they_spent_ends(
         let other = account("other", "FzFz");
         assert!(matches!(budget.gate(at(NOW), CLOSE, &other), Gate::Go));
     }
+}
+
+// Its headers say until when, and only its body for whom: a pause may be of
+// another account's orders, and a ban may end sooner.
+#[test]
+fn a_limit_whose_body_is_on_its_way_holds_back_every_request_until_it_is_settled() {
+    let hold = |after_ms| Limit::Hold {
+        until_ms: NOW + after_ms,
+        scope: Scope::All,
+    };
+    let unstated = Limit::Unstated {
+        answered_ms: NOW,
+        scope: Scope::All,
+        named: None,
+    };
+    let ban = Limit::Ban {
+        until_ms: NOW + 120_000,
+    };
+    for (limit, after_ms, wait) in [
+        (hold(7_000), 7_000, 7_000),
+        // Too long a pause fails nothing before it is known for whom it is.
+        (hold(90_000), 90_000, 60_000),
+        (unstated, 40_500, 40_500),
+        (ban, 120_000, 60_000),
+    ] {
+        let mut budget = budget();
+        let end = budget.announce(at(NOW), limit);
+        assert_eq!(end, NOW + after_ms, "{limit:?}");
+        for lane in LANES {
+            let gate = budget.gate(at(NOW), turn(Effect::Read, lane), &[]);
+            assert!(
+                matches!(gate, Gate::AwaitBody { ms } if ms == wait),
+                "{limit:?} {lane:?}: {gate:?}"
+            );
+            for effect in [Effect::Order, Effect::Cancel] {
+                let gate = budget.gate(at(NOW), turn(effect, lane), &[]);
+                let message = refusal(gate).expect("a refusal");
+                assert!(message.contains("never waits"), "{message}");
+            }
+        }
+        budget.settle(end);
+        for effect in [Effect::Read, Effect::Order, Effect::Cancel] {
+            let gate = budget.gate(at(NOW), turn(effect, Lane::Ordinary), &[]);
+            assert!(matches!(gate, Gate::Go), "{limit:?} {effect:?}: {gate:?}");
+        }
+    }
+}
+
+#[test]
+fn a_limit_is_settled_for_itself_alone_and_otherwise_over_at_the_end_it_announced() {
+    let read = turn(Effect::Read, Lane::Protective);
+    let limit = Limit::Hold {
+        until_ms: NOW + 7_000,
+        scope: Scope::All,
+    };
+    let mut budget = budget();
+    let end = budget.announce(at(NOW), limit);
+    assert_eq!(budget.announce(at(NOW), limit), end);
+    budget.settle(end);
+    let held = budget.gate(at(NOW + 6_999), read, &[]);
+    assert!(matches!(held, Gate::AwaitBody { ms: 1 }), "{held:?}");
+    assert!(matches!(budget.gate(at(NOW + 7_000), read, &[]), Gate::Go));
 }

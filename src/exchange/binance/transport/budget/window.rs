@@ -6,6 +6,10 @@
 
 use super::super::clock::Now;
 
+/// How far into the next window a wait for it reaches, so that a clock read
+/// a little early still lands in Binance's next one.
+const NEXT_WINDOW_MARGIN_MS: i64 = 500;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Window {
     length_ms: i64,
@@ -74,4 +78,10 @@ impl Window {
 /// milliseconds.
 pub(super) fn left_ms(length_ms: i64, now: Now) -> i64 {
     length_ms - now.exchange_ms.rem_euclid(length_ms)
+}
+
+/// How long a wait at `now` for the next window of `length_ms` lasts, in
+/// milliseconds.
+pub(super) fn until_next_ms(length_ms: i64, now: Now) -> i64 {
+    left_ms(length_ms, now).saturating_add(NEXT_WINDOW_MARGIN_MS)
 }

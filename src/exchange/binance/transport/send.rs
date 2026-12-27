@@ -174,9 +174,24 @@ impl Transport {
     /// refusal.
     pub(super) async fn wait_turn(&self, turn: Turn) -> Result<(), ExchangeError> {
         loop {
+            // Listened for from before the budget is asked, so that a body
+            // that comes right after is not missed.
+            let settled = self.quota.settled.notified();
             match self.with_budget(|budget, now| budget.gate(now, turn, &self.accounts)) {
                 Gate::Go => return Ok(()),
                 Gate::Refuse(error) => return Err(error),
+                Gate::AwaitBody { ms } => {
+                    debug!(
+                        product = self.product.name,
+                        "waiting for the body of an answer that announces a rate limit, to know \
+                         whether it holds this request back"
+                    );
+                    tokio::select! {
+                        biased;
+                        () = settled => {}
+                        () = self.quota.pause.sleep(ms) => {}
+                    }
+                }
                 Gate::Wait { ms, cause } => {
                     match cause {
                         Cause::Held => warn!(
@@ -204,7 +219,8 @@ impl Transport {
     /// reports are recorded before a failure is returned, the counts and a
     /// ban that a 418's `Retry-After` dates as soon as those headers arrive,
     /// before its body is read, and a pause or a ban runs from then, however
-    /// long the body takes. One whose caller gives the request up meanwhile is
+    /// long the body takes. Until the body says what it limits it holds back
+    /// every request, and one whose caller gives the request up meanwhile is
     /// kept as one whose body is lost. Where `data_answers`, a 400 or a 409
     /// whose body carries `data` is the answer, its weight recorded all the
     /// same.
@@ -247,6 +263,8 @@ impl Transport {
         // No request goes out while the body of such a 418 is on its way,
         // and what its headers count stands though the body is lost.
         let ban = answer::announced_ban(status, &headers, now);
+        let limit = answer::limit_without_body(status, &headers, now)
+            .filter(|limit| self.holds_back(*limit));
         let weight = answer::stated_count(&headers, self.product.used_weight_header);
         let placed: Vec<Option<u32>> = self
             .product
@@ -255,7 +273,7 @@ impl Transport {
             .flat_map(|rules| rules.order_windows)
             .map(|window| answer::stated_count(&headers, window.count_header))
             .collect();
-        self.with_budget(|budget, latest| {
+        let held_until_ms = self.with_budget(|budget, latest| {
             if let Some(until_ms) = ban {
                 budget.ban(until_ms);
             }
@@ -263,10 +281,12 @@ impl Transport {
                 budget.record_used(latest, now.steady_ms, weight);
             }
             budget.record_placed(latest, now.steady_ms, &self.accounts, &placed);
+            limit.map(|limit| budget.announce(latest, limit))
         });
         let mut announced = Announced {
             transport: self,
-            limit: answer::limit_without_body(status, &headers, now),
+            limit,
+            held_until_ms,
         };
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
@@ -294,11 +314,18 @@ impl Transport {
         answer.result
     }
 
+    /// Whether `limit` holds anything back: a 429 that names no pause does
+    /// not on Spot, as Binance's Spot answers always name one.
+    fn holds_back(&self, limit: Limit) -> bool {
+        self.product.futures.is_some() || !matches!(limit, Limit::Unstated { .. })
+    }
+
     /// Keeps the pause or the ban an answer announced, which holds back what
-    /// every clone sends from now on. A 429 that names no pause holds
-    /// nothing back on Spot, as Binance's Spot answers always name one.
+    /// every clone sends from now on.
     pub(super) fn keep_limit(&self, limit: Option<Limit>) {
-        let Some(limit) = limit else { return };
+        let Some(limit) = limit.filter(|limit| self.holds_back(*limit)) else {
+            return;
+        };
         self.with_budget(|budget, now| match limit {
             Limit::Hold {
                 until_ms,
@@ -308,11 +335,11 @@ impl Transport {
                 until_ms,
                 scope: Scope::Orders,
             } => budget.hold_orders(&self.accounts, until_ms),
-            Limit::Unstated { answered_ms, scope } => {
-                if self.product.futures.is_some() {
-                    budget.hold_spent(now, answered_ms, scope, &self.accounts);
-                }
-            }
+            Limit::Unstated {
+                answered_ms,
+                scope,
+                named,
+            } => budget.hold_spent(now, answered_ms, scope, named, &self.accounts),
             Limit::Ban { until_ms } => budget.ban(until_ms),
         });
     }
@@ -336,14 +363,22 @@ impl Transport {
 
 /// The pause or the ban that an answer announces while its body is on its
 /// way, kept as this is dropped: once the body has said which it is, or
-/// before, where the request's caller gives it up.
+/// before, where the request's caller gives it up. Until then the budget
+/// holds back every request, as far as `held_until_ms`, and what waits for
+/// the body goes on from here.
 struct Announced<'a> {
     transport: &'a Transport,
     limit: Option<Limit>,
+    held_until_ms: Option<i64>,
 }
 
 impl Drop for Announced<'_> {
     fn drop(&mut self) {
         self.transport.keep_limit(self.limit);
+        if let Some(until_ms) = self.held_until_ms {
+            self.transport
+                .with_budget(|budget, _| budget.settle(until_ms));
+            self.transport.quota.settled.notify_waiters();
+        }
     }
 }

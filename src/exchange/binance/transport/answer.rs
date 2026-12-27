@@ -144,8 +144,13 @@ pub(super) enum Limit {
     /// A 429's pause: nothing `scope` names goes before `until_ms`.
     Hold { until_ms: i64, scope: Scope },
     /// A 429 that arrived at `answered_ms` and names no pause for what
-    /// `scope` limits.
-    Unstated { answered_ms: i64, scope: Scope },
+    /// `scope` limits. `named` is the limit that was met, such as 300 new
+    /// orders, where its message says.
+    Unstated {
+        answered_ms: i64,
+        scope: Scope,
+        named: Option<u32>,
+    },
     /// A 418's ban: nothing goes before `until_ms`.
     Ban { until_ms: i64 },
 }
@@ -231,6 +236,7 @@ pub(super) fn announced_limit(
             None => Limit::Unstated {
                 answered_ms: now.steady_ms,
                 scope,
+                named: number_after(&message, "current limit is "),
             },
         };
         return (Some(limit), message);
@@ -239,7 +245,8 @@ pub(super) fn announced_limit(
         return (None, message);
     }
     let shortest_ban_ms = now.steady_ms.saturating_add(DEFAULT_BAN_MS);
-    let until_ms = match (pause_ms, banned_until(&message)) {
+    let banned_until = number_after::<TimestampMs>(&message, "banned until ");
+    let until_ms = match (pause_ms, banned_until) {
         (Some(pause_ms), _) => now.steady_ms.saturating_add(pause_ms),
         (None, Some(until_ms)) if now.synced => now.on_steady(until_ms),
         (None, Some(until_ms)) => now.on_steady(until_ms).max(shortest_ban_ms),
@@ -285,10 +292,12 @@ fn header_number<T: FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
     headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
 
-/// The end of a ban as a 418's message states it, by the exchange's clock:
-/// `IP banned until 1659146400000.`
-fn banned_until(message: &str) -> Option<TimestampMs> {
-    let (_, rest) = message.split_once("banned until ")?;
+/// The number that stands right after `words` in a refusal's message: the end
+/// of a ban by the exchange's clock, `IP banned until 1659146400000.`, or the
+/// limit new orders met, `Too many new orders; current limit is 300 orders per
+/// 10 SECOND.`
+fn number_after<T: FromStr>(message: &str, words: &str) -> Option<T> {
+    let (_, rest) = message.split_once(words)?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }

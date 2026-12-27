@@ -38,6 +38,7 @@ pub(crate) mod tests;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use tokio::sync::Notify;
 use url::Url;
 
 use self::budget::Budget;
@@ -81,6 +82,9 @@ pub(super) struct Transport {
 #[derive(Clone, Debug)]
 pub(super) struct Quota {
     budget: Arc<Mutex<Budget>>,
+    /// Told each time the body of an answer that announced a limit has come,
+    /// or is no longer waited for.
+    settled: Arc<Notify>,
     reads: Arc<SharedReads>,
     clock: Arc<Mutex<ServerClock>>,
     pause: Arc<dyn Pause>,
@@ -92,6 +96,7 @@ impl Quota {
     pub(super) fn of(product: &Product) -> Self {
         Self {
             budget: Arc::new(Mutex::new(Budget::of(product))),
+            settled: Arc::default(),
             reads: Arc::default(),
             clock: Arc::default(),
             pause: Arc::new(SystemPause::new()),

@@ -130,9 +130,45 @@ fn a_429_holds_back_every_request_or_for_the_order_count_new_orders_alone() {
         answer.limit,
         Some(Limit::Unstated {
             answered_ms: NOW,
-            scope: Scope::All
+            scope: Scope::All,
+            named: None
         })
     );
+}
+
+// Binance documents both messages, and does not say how the second one
+// writes the time.
+#[test]
+fn a_429_that_names_no_pause_names_the_limit_it_met_where_its_message_does() {
+    for (message, named) in [
+        ("Too many new orders.", None),
+        (
+            "Too many new orders; current limit is 300 orders per 10 SECOND.",
+            Some(300),
+        ),
+        (
+            "Too many new orders; current limit is 1200 orders per MINUTE.",
+            Some(1_200),
+        ),
+        ("Too many new orders; current limit is unknown.", None),
+    ] {
+        let answer = read(
+            status(429),
+            &HeaderMap::new(),
+            format!(r#"{{"code":-1015,"msg":"{message}"}}"#),
+            at(NOW),
+            classify,
+        );
+        assert_eq!(
+            answer.limit,
+            Some(Limit::Unstated {
+                answered_ms: NOW,
+                scope: Scope::Orders,
+                named
+            }),
+            "{message}"
+        );
+    }
 }
 
 // The body would say whether a 429 is of new orders alone, and until when a
@@ -155,6 +191,7 @@ fn headers_alone_announce_a_pause_of_every_request_and_a_ban_as_long_as_they_say
             Some(Limit::Unstated {
                 answered_ms: NOW,
                 scope: Scope::All,
+                named: None,
             }),
         ),
         (

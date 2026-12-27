@@ -129,13 +129,11 @@ fn retold(result: &Result<Value, ExchangeError>) -> Result<Value, ExchangeError>
 
 #[cfg(test)]
 mod tests {
-    use std::future::poll_fn;
-    use std::pin::{Pin, pin};
-    use std::task::Poll;
+    use std::pin::pin;
 
     use tokio::sync::oneshot;
 
-    use super::super::tests::{LOCAL_MS, Paused};
+    use super::super::tests::{LOCAL_MS, Paused, under_way};
     use super::*;
     use crate::ExchangeErrorKind;
 
@@ -179,15 +177,6 @@ mod tests {
 
     fn refused(why: &str) -> Answer {
         Err(ExchangeError::api(ExchangeErrorKind::Rejected, None, why))
-    }
-
-    /// Runs `asked` as far as it gets, which is not to an answer.
-    async fn under_way(mut asked: Pin<&mut impl Future>) {
-        poll_fn(|cx| {
-            assert!(asked.as_mut().poll(cx).is_pending(), "it is answered");
-            Poll::Ready(())
-        })
-        .await;
     }
 
     #[tokio::test]
