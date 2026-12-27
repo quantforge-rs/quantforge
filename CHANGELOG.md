@@ -544,6 +544,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `scripts/python-wheel-check.sh` tests the wheel on every Python it is given side by side, prints what each run printed once it has ended, and names each Python the tests failed on, where it stopped at the first; name one Python at a time to test on one after another
+- ci builds the `quantforge` binary that the `wheel` legs' tests run while it builds the wheel, on Linux, macOS and Windows alike, where it built it after
 - a dispatch of the `publish` workflow is a dry run unless it sets `dry-run` to `false`: it runs the release check, which ends in `cargo publish --dry-run`, and skips the step that is handed the registry token; every run waits for the reviewers of the `crates-io` environment, so create that environment, with a required reviewer, before the first dispatch (`RELEASE.md`)
 - `trade run` and `trade close` fail on an order the exchange refused with `the exchange refused order <client order id>, which placed nothing: <kind> (code <code>): <reason>`, the exchange's reason word for word, where they failed with the exchange's error alone
 - `monitor place-order`, `monitor cancel-order`, `monitor close-position` and `monitor order-history` refuse, before any request, a store that cannot keep its commits, as `trade close` and `monitor replace-order` do, since each records orders in the order journal: run them on a store whose `store status` prints `durability: met`

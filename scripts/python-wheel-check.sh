@@ -24,9 +24,14 @@
 # with more than one, is refused, so that no wheel another build left there
 # is taken for the one built. Each <python> is an interpreter the wheel is
 # tested on, by name or by path, `python3` when none is named; CI names the
-# oldest Python the package supports and the newest, each by its path. The
-# script takes pytest, NumPy and pandas from PyPI as pyproject.toml and the
-# wheel ask for them, into virtualenvs it removes, and ends by naming the
+# oldest Python the package supports and the newest, each by its path. Two or
+# more are tested side by side, each run in a virtualenv of its own: what a
+# run prints follows whole once it has ended, in the order the interpreters
+# were named, and one that fails stops no other. To test on one after
+# another, run the script for each.
+#
+# The script takes pytest, NumPy and pandas from PyPI as pyproject.toml and
+# the wheel ask for them, into virtualenvs it removes, and ends by naming the
 # wheel it tested and its SHA-256. It runs on Linux and macOS, and on
 # Windows in Git Bash, where a virtualenv's programs are in its Scripts/ and
 # the binary is quantforge.exe.
@@ -81,7 +86,21 @@ unset QUANTFORGE_PY_TEST_SQLITE_ONLY QUANTFORGE_PY_TEST_OLDEST_NUMPY \
     QUANTFORGE_PY_TEST_WITHOUT_PANDAS
 
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
+# The runs of the tests that have not ended, each the process group of one. A
+# script that is stopped interrupts them, as Ctrl-C does a pytest in the
+# foreground, and waits for them to clean up before it removes their files.
+started=()
+finish() {
+    local run
+    for run in ${started[@]+"${started[@]}"}; do
+        kill -INT -- "-$run" 2>/dev/null || true
+    done
+    wait 2>/dev/null || true
+    rm -rf "$scratch"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 work=$(native "$scratch")
 
 # The command line itself, which writes the stores the reader's tests read,
@@ -126,15 +145,15 @@ EOF
 extras=$(asked "$first" extras)
 test_requirements=$(asked "$first" test)
 
-# Installs the wheel into a fresh virtualenv of <python> with its extras, as
-# `pip install "quantforge-py[numpy,pandas]"` installs it, and pytest beside
-# it, then runs the tests against it. NumPy and pandas come as wheels or not
-# at all: neither is ever compiled here.
-runs=0
+# Installs the wheel into a fresh virtualenv of <python> at <environment> with
+# its extras, as `pip install "quantforge-py[numpy,pandas]"` installs it, and
+# pytest beside it, then runs the tests against it. NumPy and pandas come as
+# wheels or not at all: neither is ever compiled here. It runs in a shell of
+# its own, which an interrupt ends from the moment <environment>.ready is there.
 tested() {
-    local python=$1 environment interpreter
-    runs=$((runs + 1))
-    environment=$work/test-$runs
+    local python=$1 environment=$2 interpreter
+    trap 'exit 130' INT
+    : >"$environment.ready"
     "$python" -m venv "$environment"
     interpreter=$environment/bin/python
     if [[ -f $environment/Scripts/python.exe ]]; then
@@ -150,10 +169,48 @@ tested() {
     )
 }
 
-# The one wheel, on every Python named: nothing is rebuilt between them.
+# The one wheel, on every Python named, side by side: nothing is rebuilt
+# between them, and they share no file and no database. Under `set -m` each
+# run is a process group of its own, which `finish` can interrupt whole.
+echo "testing on $# interpreters at once: what each run prints follows once it has ended"
+# A stop that comes while they start is held until each has said that it can
+# be interrupted: before that, a run can lose the one interrupt it is sent.
+stopped=
+trap 'stopped=130' INT
+trap 'stopped=143' TERM
+set -m
 for python in "$@"; do
-    tested "$(native "$python")"
+    run=${#started[@]}
+    path=$(native "$python")
+    tested "$path" "$work/test-$run" >"$scratch/test-$run.log" 2>&1 </dev/null &
+    started+=("$!")
+    until [[ -e $work/test-$run.ready ]] || ! kill -0 "$!" 2>/dev/null; do
+        sleep 0.05 || true
+    done
 done
+set +m
+trap 'exit 130' INT
+trap 'exit 143' TERM
+[[ -z $stopped ]] || exit "$stopped"
+
+run=0
+failed=()
+for python in "$@"; do
+    status=0
+    wait "${started[run]}" || status=$?
+    unset "started[run]"
+    echo "== the tests on $python"
+    cat "$scratch/test-$run.log"
+    if ((status != 0)); then
+        failed+=("$python (exit status $status)")
+    fi
+    run=$((run + 1))
+done
+if ((${#failed[@]} > 0)); then
+    echo "error: the tests failed on ${#failed[@]} of $# interpreters:" >&2
+    printf '  %s\n' "${failed[@]}" >&2
+    exit 1
+fi
 
 # The SHA-256 a record of the run names the file by (docs/parity/README.md).
 digest=$("$first" -c 'import hashlib, pathlib, sys; sys.stdout.write(

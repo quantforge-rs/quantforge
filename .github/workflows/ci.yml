@@ -382,6 +382,13 @@ jobs:
       # runner's on every leg
       - name: target directory
         run: mkdir -p target
+      # the command line the tests run, built while the wheel is, each in a
+      # target directory of its own: on linux it has the processors to itself
+      # while the build pulls its container. the test step's own cargo build
+      # then finds it done
+      - name: binary
+        run: cargo build --locked
+        background: true
       # with the maturin pyproject.toml asks for, and the crate's default
       # features, both stores, as every published artifact has them: on
       # linux in a manylinux_2_28 container, so that the wheel loads on any
@@ -394,6 +401,9 @@ jobs:
         with:
           args: --release --manifest-path quantforge-py/Cargo.toml --target-dir target/wheel --out dist --compatibility pypi
           manylinux: "2_28"
+      # a binary that did not build fails the job here, before any test
+      - name: binary built
+        wait-all:
       - name: test
         run: ./scripts/python-wheel-check.sh dist "$OLDEST" "$NEWEST"
         env:

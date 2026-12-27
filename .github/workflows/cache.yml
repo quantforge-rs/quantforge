@@ -156,13 +156,14 @@ jobs:
       - name: target directory
         if: steps.cache.outputs.cache-hit != 'true'
         run: mkdir -p target
+      # the command line ci.yml's job tests with, which that job builds beside
+      # the wheel; no push waits for this one, so here it comes first
+      - name: binary
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --locked
       - name: build
         if: steps.cache.outputs.cache-hit != 'true'
         uses: PyO3/maturin-action@v1
         with:
           args: --release --manifest-path quantforge-py/Cargo.toml --target-dir target/wheel --out dist --compatibility pypi
           manylinux: "2_28"
-      # the command line, which ci.yml's job builds in its check of the wheel
-      - name: binary
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: cargo build --locked

@@ -1905,7 +1905,7 @@ is a job of `macos.yml`, on GitHub's runner, and the Windows one a job of
 `windows.yml`, on a RunsOn runner: a maintainer starts either
 ([Windows and macOS](#windows-and-macos)).
 
-Each leg runs, in order:
+Each leg runs:
 
 - **The build:** `maturin build --release --compatibility pypi`, through
   `PyO3/maturin-action`, which installs the maturin `pyproject.toml` asks
@@ -1922,13 +1922,22 @@ Each leg runs, in order:
   as root, and the action gives the runner back only `target/wheel` and
   `dist`, so a `target` the container made would stay root's, and the
   binary's build could write nothing in it.
+- **The binary, beside it:** `cargo build --locked`, the `quantforge`
+  binary the candle reader's tests need, in a step that runs in the
+  background (`background: true`) while the wheel builds. It builds in
+  `target/debug`, so neither waits for the other's lock, and on Linux it
+  has the processors to itself while the action pulls its container.
+  `wait-all` before the tests fails the leg where the binary did not build.
 - **The tests:** `scripts/python-wheel-check.sh dist <oldest> <newest>`.
-  It builds the `quantforge` binary for the candle reader's tests, then
-  installs the wheel with its two extras into a fresh virtualenv of each
-  Python and runs the package's whole suite against it, the golden parity
-  test among it. The Pythons are the oldest the package supports and the
-  newest released, as in `python`, each named by its path, since Windows
-  has no `python3.11` to name. On Windows the script runs in Git Bash.
+  It has cargo build the binary, which finds it built, then installs the
+  wheel with its two extras into a fresh virtualenv of each Python and runs
+  the package's whole suite against it, the golden parity test among it.
+  The two suites run side by side, each with stores of its own on the one
+  server; the log has what each printed, whole, once it has ended, and one
+  that fails does not stop the other. The Pythons are the oldest the
+  package supports and the newest released, as in `python`, each named by
+  its path, since Windows has no `python3.11` to name. On Windows the script
+  runs in Git Bash.
 - **The artifact:** the wheel that passed, kept with the run as
   `wheel-<os>`, such as `wheel-windows-latest`. A leg that fails keeps
   none.

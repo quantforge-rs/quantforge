@@ -280,6 +280,10 @@ def test_ci_tests_each_wheel_where_it_was_built_before_it_keeps_it(
     built = job.index("        uses: PyO3/maturin-action@")
     kept = job.index("      - uses: actions/upload-artifact@")
     assert built < job.index(tested) < kept
+    # The binary the tests run is built beside the wheel, and one that did
+    # not build fails the job before any test.
+    binary = job.index("        run: cargo build --locked\n        background: true\n")
+    assert binary < built < job.index("        wait-all:\n") < job.index(tested)
     assert "          path: dist/*.whl\n" in job
     assert "          if-no-files-found: error\n" in job
 
