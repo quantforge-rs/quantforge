@@ -5,6 +5,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
+use super::super::budget::Gate;
 use super::*;
 
 // What an order was decided on may not outlast a pause: it goes once.
@@ -371,6 +372,30 @@ async fn a_418_whose_body_is_lost_still_bans_and_nothing_is_sent_again() {
     assert_eq!(*taken.lock().expect("the count"), 1);
 }
 
+// As a caller with a time limit of its own does.
+#[tokio::test]
+async fn a_429_whose_caller_gives_up_before_its_body_comes_pauses_every_request_all_the_same() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\n\
+                x-mbx-used-weight-1m: 6000\r\ncontent-length: 64\r\n\r\n{\"code\":-1003,";
+    let (url, _) = cut_short(head.to_string(), Some(Arc::default())).await;
+    let paused = Paused::at(LOCAL_MS);
+    let mut transport = Transport::new(&SPOT, url);
+    transport.set_pause(paused.clone());
+
+    let asked = tokio::spawn({
+        let transport = transport.clone();
+        async move { transport.send(klines()).await }
+    });
+    weight_is_stated(&transport).await;
+    asked.abort();
+    assert!(asked.await.expect_err("given up").is_cancelled());
+    transport
+        .wait_turn(clock_turn(&transport))
+        .await
+        .expect("the pause's end");
+    assert_eq!(paused.slept(), [7_000]);
+}
+
 // A 200 whose body is lost on its way: the weight its headers state
 // counts all the same, and a read after it waits for the next minute.
 #[tokio::test]
@@ -395,6 +420,21 @@ async fn the_weight_an_answer_states_counts_though_its_body_is_lost() {
     assert_eq!(paused.slept(), [40_500]);
     // The clock's request and the order's, each sent once.
     assert_eq!(*taken.lock().expect("the count"), 2);
+}
+
+/// Waits until `transport` has read the headers of an answer that states the
+/// whole of a minute's weight as used.
+pub(super) async fn weight_is_stated(transport: &Transport) {
+    let turn = transport.turn(Effect::Read, Lane::Ordinary);
+    let may_go =
+        || transport.with_budget(|budget, now| matches!(budget.gate(now, turn, &[]), Gate::Go));
+    timeout(Duration::from_secs(10), async {
+        while may_go() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the headers");
 }
 
 /// The turn of a clock read, which waits for nothing but a pause or a ban.

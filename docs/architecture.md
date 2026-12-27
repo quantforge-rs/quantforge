@@ -335,7 +335,7 @@ src/
 │       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed; a WebSocket API call's parameters, sorted and signed as they are
 │       ├── socket.rs           Socket: one WebSocket connection, opened within a limit, read a frame at a time, closed before its day is over, lost where nothing comes
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
-│       │   ├── mod.rs          Transport: a product at its host, the credentials and the account they are confirmed to open; Quota, what Binance counts for every product that shares it; no redirect followed
+│       │   ├── mod.rs          Transport: a product at its host, the credentials and the account they are confirmed to open; Quota, what Binance counts for every product that shares it, and the clock it counts by; no redirect followed
 │       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one; what is left of a wait
 │       │   ├── answer/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, what is left of a 429's pause, the signature taken out
@@ -349,11 +349,11 @@ src/
 │       │   ├── reads.rs        SharedReads: a monitoring read sent once for everyone who asks at once, or within a second of its answer
 │       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again; Turn, what those and its lane decide
 │       │   ├── retry.rs        what is sent again: proven unprocessed, but no order after a 429, and a futures entry only for its timestamp; or a read; at most three sends
-│       │   ├── send.rs         a request sent: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read
+│       │   ├── send.rs         a request sent: wait, sign, send, read, and send again or fail; its answer's limit kept, though its caller gives up; the local clock where Binance's cannot be read
 │       │   ├── ws_api.rs       the WebSocket API's calls: where it is served, a call signed and answered by its ID, its weight and its errors those of a REST request
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by
-│       │       ├── futures.rs  both futures lines: reads alone before the account is confirmed, one weight and one account's orders between them
+│       │       ├── futures.rs  both futures lines: reads alone before the account is confirmed, and one weight, one account's orders and one clock between them
 │       │       ├── futures/    the rest of them
 │       │       │   └── refusals.rs what follows a refusal: an order that never waits, a limit that names no pause, and what goes again
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep

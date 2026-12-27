@@ -184,7 +184,6 @@ async fn each_line_says_whose_account_the_credentials_open() {
         [
             "GET /fapi/v1/time",
             "GET /fapi/v3/balance",
-            "GET /dapi/v1/time",
             "GET /dapi/v1/balance"
         ]
     );
@@ -192,9 +191,6 @@ async fn each_line_says_whose_account_the_credentials_open() {
 
 #[tokio::test]
 async fn a_route_opens_on_the_profiles_own_line_once_its_account_is_proved() {
-    let stand_in = StandIn::of(&[(API_KEY, "SgsR")]).await;
-    let gateway = demo_at(&stand_in);
-    let mut taken = 0;
     for (category, line, asked) in [
         (
             Category::Linear,
@@ -207,6 +203,8 @@ async fn a_route_opens_on_the_profiles_own_line_once_its_account_is_proved() {
             ["GET /dapi/v1/time", "GET /dapi/v1/balance"],
         ),
     ] {
+        let stand_in = StandIn::of(&[(API_KEY, "SgsR")]).await;
+        let gateway = demo_at(&stand_in);
         let profile = on_demo(issued("SgsR"), category);
         let route = gateway
             .open(&profile, credentials(API_KEY))
@@ -218,8 +216,7 @@ async fn a_route_opens_on_the_profiles_own_line_once_its_account_is_proved() {
             gateway.endpoints(category).expect("endpoints")
         );
         assert_eq!(route.on(Lane::Ordinary).exchange_id(), line);
-        assert_eq!(stand_in.paths()[taken..], asked);
-        taken += asked.len();
+        assert_eq!(stand_in.paths(), asked);
     }
 }
 

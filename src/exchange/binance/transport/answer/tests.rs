@@ -135,6 +135,50 @@ fn a_429_holds_back_every_request_or_for_the_order_count_new_orders_alone() {
     );
 }
 
+// The body would say whether a 429 is of new orders alone, and until when a
+// 418 bans.
+#[test]
+fn headers_alone_announce_a_pause_of_every_request_and_a_ban_as_long_as_they_say_or_the_shortest() {
+    let (dated, undated) = (headers(&[("Retry-After", "7")]), HeaderMap::new());
+    for (code, headers, limit) in [
+        (
+            429,
+            &dated,
+            Some(Limit::Hold {
+                until_ms: NOW + 7_000,
+                scope: Scope::All,
+            }),
+        ),
+        (
+            429,
+            &undated,
+            Some(Limit::Unstated {
+                answered_ms: NOW,
+                scope: Scope::All,
+            }),
+        ),
+        (
+            418,
+            &dated,
+            Some(Limit::Ban {
+                until_ms: NOW + 7_000,
+            }),
+        ),
+        (
+            418,
+            &undated,
+            Some(Limit::Ban {
+                until_ms: NOW + 120_000,
+            }),
+        ),
+        (200, &dated, None),
+        (503, &dated, None),
+    ] {
+        let announced = limit_without_body(status(code), headers, at(NOW));
+        assert_eq!(announced, limit, "{code} {headers:?}");
+    }
+}
+
 // A 429 asks for 7 seconds, and its body takes 5 of them to arrive: the
 // request it answered waits the 2 left, as the budget holds every other.
 // Any other wait, a backoff or one after no answer, runs from now.

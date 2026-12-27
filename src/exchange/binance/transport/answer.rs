@@ -95,6 +95,18 @@ fn asked_pause_ms(headers: &HeaderMap) -> Option<u64> {
     header_number::<u64>(headers, RETRY_AFTER.as_str()).map(|seconds| seconds.saturating_mul(1_000))
 }
 
+/// What an answer of `status` and `headers` announces where its body never
+/// comes: a 429 then limits every request, as nothing says that it is of new
+/// orders alone.
+pub(super) fn limit_without_body(
+    status: StatusCode,
+    headers: &HeaderMap,
+    now: Now,
+) -> Option<Limit> {
+    let pause_ms = asked_pause_ms(headers).map(|ms| i64::try_from(ms).unwrap_or(i64::MAX));
+    announced_limit(status, None, String::new(), pause_ms, now).0
+}
+
 /// What stands for the body of an answer whose body was lost to `err`.
 pub(super) fn lost_body(err: reqwest::Error) -> String {
     format!("its body was lost: {}", chain(&err.without_url()))

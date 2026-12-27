@@ -122,59 +122,75 @@ async fn nothing_but_a_read_goes_to_a_futures_line_before_its_account_is_confirm
     );
 }
 
+// The line that signs first asks its own host for the time.
 #[tokio::test]
-async fn each_line_reads_its_own_clock_and_signs_over_exactly_what_it_sends() {
-    let lines = Lines::confirmed(vec![
-        ("POST", "/fapi/v1/order", ok()),
-        ("DELETE", "/dapi/v1/order", ok()),
-    ])
-    .await;
-    let named_in_chinese = vec![("symbol", "币安人生USDT".into()), ("side", "BUY".into())];
-    lines
-        .linear
-        .send(Request::signed(
-            Effect::Order,
-            "fapi/v1/order",
-            named_in_chinese,
-        ))
-        .await
-        .expect("an order");
-    lines
-        .inverse
-        .send(Request::signed(
-            Effect::Cancel,
-            "dapi/v1/order",
-            vec![("symbol", "BTCUSD_PERP".into())],
-        ))
-        .await
-        .expect("a cancel");
-
-    let seen = seen(&lines.server);
-    assert_eq!(
-        paths(&lines.server),
-        [
-            "GET /fapi/v1/time",
-            "POST /fapi/v1/order",
-            "GET /dapi/v1/time",
-            "DELETE /dapi/v1/order"
-        ]
+async fn both_lines_sign_by_one_reading_of_the_clock_over_exactly_what_they_send() {
+    let order = || {
+        let named_in_chinese = vec![("symbol", "币安人生USDT".into()), ("side", "BUY".into())];
+        Request::signed(Effect::Order, "fapi/v1/order", named_in_chinese)
+    };
+    let cancel = || {
+        let params = vec![("symbol", "BTCUSD_PERP".into())];
+        Request::signed(Effect::Cancel, "dapi/v1/order", params)
+    };
+    let ordered = (
+        "/fapi/v1/order",
+        "symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT&side=BUY",
     );
-    for (sent, starts) in [
-        (
-            &seen[1].2,
-            "symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT&side=BUY",
-        ),
-        (&seen[3].2, "symbol=BTCUSD_PERP"),
+    let cancelled = ("/dapi/v1/order", "symbol=BTCUSD_PERP");
+    for (inverse_first, time, sent) in [
+        (false, "/fapi/v1/time", [ordered, cancelled]),
+        (true, "/dapi/v1/time", [cancelled, ordered]),
     ] {
-        let (payload, signature) = sent.rsplit_once("&signature=").expect("signed");
-        assert_eq!(
-            payload,
-            format!("{starts}&recvWindow=5000&timestamp={SERVER_MS}")
-        );
-        assert_eq!(
-            signing::sign(SECRET, payload).expect("a signature"),
-            signature
-        );
+        let lines = Lines::confirmed(vec![
+            ("POST", "/fapi/v1/order", ok()),
+            ("DELETE", "/dapi/v1/order", ok()),
+        ])
+        .await;
+        if inverse_first {
+            lines.inverse.send(cancel()).await.expect("a cancel");
+            lines.linear.send(order()).await.expect("an order");
+        } else {
+            lines.linear.send(order()).await.expect("an order");
+            lines.inverse.send(cancel()).await.expect("a cancel");
+        }
+
+        let seen = seen(&lines.server);
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert_eq!(seen[0].1, time);
+        for ((_, path, query), (to, starts)) in seen[1..].iter().zip(sent) {
+            assert_eq!(path, to);
+            let (payload, signature) = query.rsplit_once("&signature=").expect("signed");
+            assert_eq!(
+                payload,
+                format!("{starts}&recvWindow=5000&timestamp={SERVER_MS}")
+            );
+            assert_eq!(
+                signing::sign(SECRET, payload).expect("a signature"),
+                signature
+            );
+        }
+    }
+}
+
+// Binance's clock is half a minute further into its minute than the local
+// one, and only one of the lines has read it.
+#[tokio::test]
+async fn both_lines_take_a_window_to_end_at_one_moment_whichever_has_read_the_clock() {
+    for inverse_has_read in [false, true] {
+        let lines = Lines::confirmed(Vec::new()).await;
+        let (read, other) = if inverse_has_read {
+            (&lines.inverse, &lines.linear)
+        } else {
+            (&lines.linear, &lines.inverse)
+        };
+        read.clock().record(SERVER_MS + 30_000, LOCAL_MS, LOCAL_MS);
+        read.with_budget(|budget, now| budget.record_used(now, now.steady_ms, 2_160));
+        other
+            .wait_turn(other.turn(Effect::Read, Lane::Ordinary))
+            .await
+            .expect("the next minute");
+        assert_eq!(lines.paused.slept(), [10_500]);
     }
 }
 
@@ -248,7 +264,6 @@ async fn both_lines_count_an_accounts_orders_whichever_of_its_keys_signs() {
         [
             "GET /fapi/v1/time",
             "POST /fapi/v1/order",
-            "GET /dapi/v1/time",
             "POST /dapi/v1/order",
             "POST /dapi/v1/order"
         ]

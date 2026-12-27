@@ -1,22 +1,22 @@
 {
-  "probed_at": "2026-12-27T19:15:46Z",
+  "probed_at": "2026-12-27T22:13:46Z",
   "by": "spikes/futures-contract/endpoints.py --probe, unsigned",
   "clocks": {
     "linear mainnet": {
-      "offset_ms": 109,
-      "round_trip_ms": 267
+      "offset_ms": 47,
+      "round_trip_ms": 245
     },
     "inverse mainnet": {
-      "offset_ms": 354,
-      "round_trip_ms": 744
+      "offset_ms": 53,
+      "round_trip_ms": 237
     },
     "linear demo": {
-      "offset_ms": 364,
-      "round_trip_ms": 766
+      "offset_ms": 48,
+      "round_trip_ms": 231
     },
     "inverse demo": {
-      "offset_ms": 362,
-      "round_trip_ms": 756
+      "offset_ms": 52,
+      "round_trip_ms": 239
     }
   },
   "used_weight_lines_in_turn": {
@@ -27,10 +27,10 @@
       4
     ],
     "demo": [
-      1,
-      2,
-      3,
-      4
+      29,
+      30,
+      31,
+      32
     ]
   },
   "rate_limits": {

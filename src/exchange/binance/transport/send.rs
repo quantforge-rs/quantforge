@@ -204,8 +204,10 @@ impl Transport {
     /// reports are recorded before a failure is returned, the counts and a
     /// ban that a 418's `Retry-After` dates as soon as those headers arrive,
     /// before its body is read, and a pause or a ban runs from then, however
-    /// long the body takes. Where `data_answers`, a 400 or a 409 whose body
-    /// carries `data` is the answer, its weight recorded all the same.
+    /// long the body takes. One whose caller gives the request up meanwhile is
+    /// kept as one whose body is lost. Where `data_answers`, a 400 or a 409
+    /// whose body carries `data` is the answer, its weight recorded all the
+    /// same.
     pub(super) async fn send_once(
         &self,
         effect: Effect,
@@ -262,6 +264,10 @@ impl Transport {
             }
             budget.record_placed(latest, now.steady_ms, &self.accounts, &placed);
         });
+        let mut announced = Announced {
+            transport: self,
+            limit: answer::limit_without_body(status, &headers, now),
+        };
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
             Ok(body) => answer::scrub(body, answer::signature_of(query), api_key),
@@ -284,7 +290,7 @@ impl Transport {
         if let Some(value) = data {
             answer.result = Ok(value);
         }
-        self.keep_limit(answer.limit);
+        announced.limit = answer.limit;
         answer.result
     }
 
@@ -325,5 +331,19 @@ impl Transport {
                 timestamp_ms,
             ),
         }
+    }
+}
+
+/// The pause or the ban that an answer announces while its body is on its
+/// way, kept as this is dropped: once the body has said which it is, or
+/// before, where the request's caller gives it up.
+struct Announced<'a> {
+    transport: &'a Transport,
+    limit: Option<Limit>,
+}
+
+impl Drop for Announced<'_> {
+    fn drop(&mut self) {
+        self.transport.keep_limit(self.limit);
     }
 }

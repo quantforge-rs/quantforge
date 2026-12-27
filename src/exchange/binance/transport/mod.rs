@@ -1,11 +1,11 @@
 //! The transport Binance's REST products share: the one choke point every
 //! request of a product's connectors goes through, a signed call of the
-//! WebSocket API ([`ws_api`]) among them. Behind every clone it holds
-//! Binance's clock, read before the first signed request; and a [`Quota`],
-//! what Binance counts against the requests of one process: the request
-//! weight, pauses and bans its answers report, and an account's new orders,
-//! kept for the API key that signs them and for the account it is confirmed
-//! to be. Products that Binance counts together are given one quota.
+//! WebSocket API ([`ws_api`]) among them. Behind every clone it holds a
+//! [`Quota`]: Binance's clock, read before the first signed request, and what
+//! Binance counts against the requests of one process, the request weight,
+//! pauses and bans its answers report, and an account's new orders, kept for
+//! the API key that signs them and for the account it is confirmed to be.
+//! Products that Binance counts together are given one quota.
 //!
 //! For each request ([`send`]) it waits its turn ([`budget`]), times and
 //! signs it by the exchange's clock when it is signed, or by the local one
@@ -63,7 +63,6 @@ pub(super) struct Transport {
     http: Result<reqwest::Client, Arc<reqwest::Error>>,
     credentials: Option<ApiCredentials>,
     recv_window_ms: u64,
-    clock: Arc<Mutex<ServerClock>>,
     quota: Quota,
     /// What the account behind the credentials is known by, under each of
     /// which the budget counts its new orders and keeps their pause: the
@@ -76,11 +75,14 @@ pub(super) struct Transport {
 
 /// What Binance counts against this process, whichever of the products that
 /// share it a request goes to; the monitoring reads that one answer serves;
-/// and the clocks both are timed by. Clones share it.
+/// and the clocks both are timed by. Binance's is one of them, so that every
+/// product takes a window to end at the same moment, whichever has read it.
+/// Clones share it.
 #[derive(Clone, Debug)]
 pub(super) struct Quota {
     budget: Arc<Mutex<Budget>>,
     reads: Arc<SharedReads>,
+    clock: Arc<Mutex<ServerClock>>,
     pause: Arc<dyn Pause>,
 }
 
@@ -91,6 +93,7 @@ impl Quota {
         Self {
             budget: Arc::new(Mutex::new(Budget::of(product))),
             reads: Arc::default(),
+            clock: Arc::default(),
             pause: Arc::new(SystemPause::new()),
         }
     }
@@ -124,7 +127,6 @@ impl Transport {
                 .map_err(Arc::new),
             credentials: None,
             recv_window_ms: 5_000,
-            clock: Arc::default(),
             quota,
             accounts: Vec::new(),
             confirmed: false,
@@ -203,7 +205,10 @@ impl Transport {
     }
 
     fn clock(&self) -> MutexGuard<'_, ServerClock> {
-        self.clock.lock().unwrap_or_else(PoisonError::into_inner)
+        self.quota
+            .clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What `asked` does to the budget, or reads from it, as of now by the

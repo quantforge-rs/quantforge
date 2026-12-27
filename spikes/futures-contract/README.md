@@ -77,9 +77,11 @@ adapter's tests hold its endpoints and limits to it, and
 
 `--probe` asks the hosts themselves, unsigned, without an API key and for
 public data alone: whether the two lines count one request weight, how far
-each clock is from this machine's, the limits `exchangeInfo` states, and
-which streams each route and host serves. It changes nothing in the fixture,
-and exits non-zero where a host contradicts it.
+each clock is from this machine's, and so from the other line's, the limits
+`exchangeInfo` states, and which streams each route and host serves. It
+changes nothing in the fixture, and exits non-zero where a host contradicts
+it, or where the two lines' clocks are more than half a second apart: the
+adapter times both by one reading.
 [`endpoints-2026-12-27.json`](endpoints-2026-12-27.json) is the run the docs
 quote.
 

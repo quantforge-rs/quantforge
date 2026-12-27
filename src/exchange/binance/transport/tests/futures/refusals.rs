@@ -5,9 +5,8 @@
 
 use tokio::sync::Notify;
 
-use super::super::limits::cut_short;
+use super::super::limits::{cut_short, weight_is_stated};
 use super::*;
-use crate::exchange::binance::transport::budget::Gate;
 
 const ORDERS_1M: &str = "x-mbx-order-count-1m";
 
@@ -79,18 +78,7 @@ async fn a_429_without_a_pause_holds_from_its_headers_however_slow_its_body() {
             let prices = Request::public("fapi/v1/premiumIndex", Vec::new());
             linear.send(prices.once()).await
         });
-        // The weight the headers state shows that they are read.
-        let monitoring = inverse.turn(Effect::Read, Lane::Monitoring);
-        let is_open = || {
-            inverse.with_budget(|budget, now| matches!(budget.gate(now, monitoring, &[]), Gate::Go))
-        };
-        timeout(Duration::from_secs(10), async {
-            while is_open() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the headers");
+        weight_is_stated(&inverse).await;
         paused.sleep(body_ms).await;
         release.notify_one();
         let error = timeout(Duration::from_secs(10), asked)
@@ -106,6 +94,28 @@ async fn a_429_without_a_pause_holds_from_its_headers_however_slow_its_body() {
             .expect("the other line's turn");
         assert_eq!(paused.slept()[1..], left);
     }
+}
+
+// As a caller with a time limit of its own does.
+#[tokio::test]
+async fn a_429_whose_caller_gives_up_before_its_body_comes_holds_back_both_lines_all_the_same() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nx-mbx-used-weight-1m: 2400\r\n\
+                content-length: 64\r\n\r\n{\"code\":-1003,";
+    let (url, _) = cut_short(head.to_string(), Some(Arc::default())).await;
+    let (linear, inverse, paused) = both_at(&url);
+    let asked = tokio::spawn(async move {
+        let prices = Request::public("fapi/v1/premiumIndex", Vec::new());
+        linear.send(prices.once()).await
+    });
+    weight_is_stated(&inverse).await;
+    asked.abort();
+    assert!(asked.await.expect_err("given up").is_cancelled());
+    // Reconciling an account waits for no weight, but for the pause.
+    inverse
+        .wait_turn(inverse.turn(Effect::Read, Lane::Protective))
+        .await
+        .expect("the next minute");
+    assert_eq!(paused.slept(), [40_500]);
 }
 
 // Nothing says that this one is of the account's orders alone. Taken for

@@ -1,15 +1,16 @@
 //! Binance's clock as this process knows it: the offset of the exchange's
-//! time from the local clock. The transport reads it from the product's
-//! time endpoint, as `read_clock` below does, before the first signed
-//! request, again after Binance refuses a request's timestamp (-1021), and
-//! whenever a caller asks for the server time; every signed request is then
-//! timed by it. Where that first reading fails, for any cause but a rate
-//! limit, which refuses the request, the request is timed by the local
-//! clock, and the next signed request reads the clock again; where the
-//! reading after a -1021 fails, the request fails with that refusal. The
+//! time from the local clock. A transport reads it from its product's time
+//! endpoint, as `read_clock` below does, before the first signed request,
+//! again after Binance refuses a request's timestamp (-1021), and whenever a
+//! caller asks for the server time; every signed request is then timed by it,
+//! as is every one of a product that shares the [`super::Quota`], since
+//! Binance's hosts keep one time. Where that first reading fails, for any
+//! cause but a rate limit, which refuses the request, the request is timed by
+//! the local clock, and the next signed request reads the clock again; where
+//! the reading after a -1021 fails, the request fails with that refusal. The
 //! local clock, the steady clock that times pauses and bans, and the timer
-//! the transport waits on are a [`Pause`]; a moment read by the steady
-//! clock and by the exchange's is a [`Now`].
+//! the transport waits on are a [`Pause`]; a moment read by the steady clock
+//! and by the exchange's is a [`Now`].
 
 use std::fmt;
 use std::time::{Duration, Instant};

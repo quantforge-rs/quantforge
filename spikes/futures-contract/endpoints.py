@@ -23,6 +23,7 @@ import argparse
 import base64
 import concurrent.futures
 import datetime
+import http.client
 import json
 import os
 import socket
@@ -30,7 +31,6 @@ import ssl
 import struct
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -204,25 +204,31 @@ STREAMS = {
 LISTEN_SECONDS = {"mainnet": 8, "demo": 15}
 SYMBOLS = {"linear": "BTCUSDT", "inverse": "BTCUSD_PERP"}
 
+# The adapter times both lines by one reading of either's clock, and Binance
+# refuses a timestamp a second ahead of its own.
+CLOCKS_AGREE_WITHIN_MS = 500
+
 
 def get(url):
-    """A GET's status, headers, JSON body, and the times it was sent and
-    answered at."""
+    """A GET's headers and JSON body."""
     request = urllib.request.Request(url, headers={"User-Agent": AGENT})
-    sent = time.time()
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        body = response.read().decode("utf-8")
-        return response.status, response.headers, json.loads(body), sent, time.time()
+        return response.headers, json.loads(response.read())
 
 
 def clock_offset(row):
-    """How far a line's clock is ahead of this machine's, in ms: the best of
-    five readings, the one with the shortest round trip."""
-    url = row["rest"] + PATHS[row["line"]]["time"]
+    """How far a line's clock is ahead of this machine's, in ms: of ten
+    readings, the one with the shortest round trip. They share a connection,
+    since the time it takes to open one would count as a trip's."""
+    connection = http.client.HTTPSConnection(urllib.parse.urlsplit(row["rest"]).hostname, timeout=TIMEOUT_SECONDS)
     readings = []
-    for _ in range(5):
-        _, _, body, sent, answered = get(url)
+    for _ in range(10):
+        sent = time.time()
+        connection.request("GET", "/" + PATHS[row["line"]]["time"], headers={"User-Agent": AGENT})
+        body = json.loads(connection.getresponse().read())
+        answered = time.time()
         readings.append((answered - sent, body["serverTime"] - (sent + answered) * 500))
+    connection.close()
     trip, offset = min(readings)
     return {"offset_ms": round(offset), "round_trip_ms": round(trip * 1000)}
 
@@ -236,7 +242,7 @@ def used_weights(environment):
     for _ in range(3):
         counts = []
         for row in rows + rows:
-            _, headers, _, _, _ = get(row["rest"] + PATHS[row["line"]]["time"])
+            headers, _ = get(row["rest"] + PATHS[row["line"]]["time"])
             counts.append(int(headers.get(LIMITS["weight"]["header"])))
         if counts == sorted(counts):
             break
@@ -245,7 +251,7 @@ def used_weights(environment):
 
 def rate_limits(row):
     prefix = PATHS[row["line"]]["time"].split("/")[0]
-    _, _, body, _, _ = get(row["rest"] + prefix + "/v1/exchangeInfo")
+    _, body = get(row["rest"] + prefix + "/v1/exchangeInfo")
     return [
         {
             "type": limit["rateLimitType"],
@@ -377,6 +383,10 @@ def probe():
             }.get(limit["seconds"])
             if stated is None or limit["limit"] < stated:
                 problems.append(f"{name}: exchangeInfo allows less than the documentation: {limit}")
+    for environment in ("mainnet", "demo"):
+        offsets = [evidence["clocks"][f"{line} {environment}"]["offset_ms"] for line in PATHS]
+        if max(offsets) - min(offsets) > CLOCKS_AGREE_WITHIN_MS:
+            problems.append(f"{environment}: the lines' clocks are too far apart to time both by one: {offsets}")
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         asked = [(row, route, what, url, pool.submit(listen, url, seconds, call))
                  for row, route, what, url, seconds, call in stream_probes()]

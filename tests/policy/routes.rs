@@ -29,20 +29,20 @@ use crate::support::{Backend, Sqlite, Ticking, on_each_backend, stored};
 const API_KEY: &str = "key-sentinel";
 const SECRET: &str = "secret-sentinel";
 
-/// Both futures lines of the venue, and the reads that ask each for its
-/// clock and its account.
-const LINES: [(&str, Category, ExchangeId, [&str; 2]); 2] = [
+/// Both futures lines of the venue, and what a gateway asks each for its
+/// account: the first of them for the venue's clock as well, which times both.
+const LINES: [(&str, Category, ExchangeId, &[&str]); 2] = [
     (
         "linear",
         Category::Linear,
         ExchangeId::BinanceLinear,
-        ["GET /fapi/v1/time", "GET /fapi/v3/balance"],
+        &["GET /fapi/v1/time", "GET /fapi/v3/balance"],
     ),
     (
         "inverse",
         Category::Inverse,
         ExchangeId::BinanceInverse,
-        ["GET /dapi/v1/time", "GET /dapi/v1/balance"],
+        &["GET /dapi/v1/balance"],
     ),
 ];
 
@@ -118,7 +118,7 @@ async fn a_profile_is_created_on_its_venues_word_and_opens_its_own_line_after_a_
             .open(profile, credentials(API_KEY))
             .await
             .expect("a route");
-        assert_eq!(stand_in.paths()[taken..], asked, "{name}");
+        assert_eq!(stand_in.paths()[taken..], *asked, "{name}");
         taken += asked.len();
         assert_eq!(route.profile(), profile);
         assert_eq!(

@@ -190,6 +190,12 @@ answer, so what another process on the IP or the account has used shows with
 the next answer. An order is counted as it is sent, before an answer can
 report it, so that entries sent at once see each other.
 
+**One clock for both lines.** Both sign, and tell when a window ends, by one
+reading of Binance's clock, which the first signed request takes from its own
+line's host. The two hosts keep the same time: the probe found their clocks
+within 10 ms of each other, and fails where they are more than half a second
+apart.
+
 **Whose orders count together.** The count knows an account by the
 `accountAlias` its route was opened for, and by the API key that signs. Two
 keys of one account share it, and a −1015's pause holds both, where Binance
@@ -218,7 +224,8 @@ for, and what matters less stops sooner:
 - **A 429 holds back both lines:** every request where the IP's weight is
   spent, and the account's new orders alone where they are (−1015). Where it
   names no pause, it lasts until the window it was answered in ends. One whose
-  body is lost does not say which limit it met, and holds back every request:
+  body never comes, because it was lost or because the request was given up
+  before it, does not say which limit it met, and holds back every request:
   sending on past the IP's limit ends in a ban.
 - **A 418 refuses every request** until the ban ends.
 
