@@ -535,9 +535,8 @@ them.
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
   or while RunsOn runs short of GitHub API tokens. The newer run does not
   wait for the older one's instances to end: until they have, the two count
-  as two pushes, and either quota holds seven, as above. A job that asks for
-  Spot waits for room only where both quotas are full, as "When there is no
-  room" says below.
+  as two pushes, and either quota holds seven, as above. "When there is no
+  room", below, says when a job waits all the same.
 - **`cache.yml` is never cancelled:** a job saves its entry only as it ends,
   so a run goes on when another merge comes, whose run waits for it. GitHub
   keeps one run waiting, the last merge's.
