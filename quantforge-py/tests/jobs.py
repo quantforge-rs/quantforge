@@ -516,7 +516,8 @@ class OneOfEach:
     """A job in each state a job can be put in and left, on a server that
     runs one job at a time and stores the goldens' first thirty minutes:
     `succeeded`, `failed`, `running` and `queued`, each by its ID and
-    submitted in that order. `hashes` is the code hash of each job's
+    submitted in that order. The one that runs has read its inputs, so its
+    provenance is recorded. `hashes` is the code hash of each job's
     bundle."""
 
     def __init__(self, server: Served):
@@ -529,6 +530,7 @@ class OneOfEach:
         assert server.ended(self.failed)["kind"] == "failed"
         self.running = self.submit(WAITS)
         self.reached(self.running, "running")
+        self.recorded(self.running)
         # The server's one worker is taken: this job waits for it.
         self.queued = self.submit(HOLDS)
         self.reached(self.queued, "queued")
@@ -552,6 +554,19 @@ class OneOfEach:
             assert time.monotonic() < deadline, f"job {job} is {state}, not {kind}"
             time.sleep(0.02)
         return state
+
+    def recorded(self, job: str) -> None:
+        """Waits for a job that runs to have its provenance: the server says
+        that a job runs from when it takes it up, reads its inputs, and
+        records its provenance before the strategy starts."""
+        deadline = time.monotonic() + PATIENCE
+        while True:
+            status, _, answer = self.server.request("GET", f"/v1/backtests/{job}/provenance")
+            if status == 200:
+                return
+            assert status == 409, (status, answer)
+            assert time.monotonic() < deadline, f"job {job} has no provenance: {answer}"
+            time.sleep(0.02)
 
     @property
     def newest_first(self) -> list[str]:

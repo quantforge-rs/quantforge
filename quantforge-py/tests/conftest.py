@@ -225,6 +225,24 @@ def pytest_configure(config):
         )
 
 
+# The property under which a test records a line that it measured, for the
+# run's log: `record_property(MEASURED, line)`.
+MEASURED = "measured"
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Prints every line the tests measured, as the run ends. What a test
+    prints itself is lost where pytest-xdist runs it: a worker's standard
+    output goes nowhere. A property comes back with the test's report."""
+    for reports in terminalreporter.stats.values():
+        for report in reports:
+            # Every phase of a test carries its properties: the call's alone.
+            if getattr(report, "when", None) == "call":
+                for name, line in report.user_properties:
+                    if name == MEASURED:
+                        terminalreporter.write_line(line)
+
+
 @pytest.fixture(scope="session")
 def storage_backends() -> tuple[str, ...]:
     """The stores the build under test is expected to open."""

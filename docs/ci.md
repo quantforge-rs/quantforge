@@ -1895,6 +1895,18 @@ said to have none or one without that was not, stops before its first test.
 The [parity contract](#the-parity-contract) is among them as well, in each
 of the seven runs.
 
+**Each run is spread over worker processes** by pytest-xdist, here and in
+the `wheel` legs, whose two runs go side by side and share them: twice as
+many as the runner has vCPUs, four on RunsOn's two, since most tests wait
+for a process they started, and eight at most, since on macOS each commit to
+SQLite waits for the disk, and more workers wait on one another.
+`QUANTFORGE_PY_TEST_WORKERS` names another number, and `0` runs one test at
+a time, which is how to tell a test that fails beside others from one that
+fails alone. The two Pythons of a `wheel` leg still run side by side then,
+so to run a test alone there, name one Python to the script.
+`--dist worksteal` hands a worker that is done the tests another has not
+begun.
+
 **The job has a PostgreSQL server,** one service container of
 `postgres:18`, for the tests of the candle reader
 ([python-reader.md](python-reader.md)): each writes a store with the
@@ -1914,8 +1926,9 @@ run on every major; the Python side of them, and a server's jobs run from
 Python, are held on the two majors the parity matrix takes its evidence on
 ([The parity contract](#the-parity-contract)).
 
-maturin, pytest, NumPy and pandas come from PyPI, at the versions
-`pyproject.toml` asks for, and NumPy and pandas as wheels or not at all:
+maturin, pytest, pytest-xdist, NumPy and pandas come from PyPI, at the
+versions `pyproject.toml` asks for, and NumPy and pandas as wheels or not at
+all:
 the script installs them into every virtualenv that has them itself, the
 in-place install's among them, and compiles neither. Its wheels are built
 in the `dev` profile, on Linux only: the wheel a release carries, for each
@@ -2029,8 +2042,9 @@ is [required](#required-checks), so a leg that drifts from the goldens, or
 from the other legs, blocks the merge.
 
 - **Both scripts run the suite whole.** `scripts/python-package-check.sh`
-  and `scripts/python-wheel-check.sh` run `pytest` with no test named and
-  none left out, so the contract cannot be skipped by a script.
+  and `scripts/python-wheel-check.sh` run `pytest`, on several processes at
+  once, with no test named and none left out, so the contract cannot be
+  skipped by a script.
 - **On Linux the PostgreSQL legs cannot skip.** Both jobs set
   `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`, with which a leg that finds no
   server fails. On macOS and Windows, where a job has no server, the two

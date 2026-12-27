@@ -30,6 +30,7 @@ import pytest
 import jobs
 import quantforge_py as qf
 import stores
+from conftest import MEASURED
 
 # The goldens' frozen day: 1,440 minutes from noon, and the last of its
 # first 30.
@@ -605,7 +606,7 @@ def test_a_server_without_a_python_runs_no_bundle(tmp_path):
         }
 
 
-def test_how_long_a_job_takes_to_reach_its_first_bar_is_measured(tmp_path, capsys):
+def test_how_long_a_job_takes_to_reach_its_first_bar_is_measured(tmp_path, record_property):
     # Two ways a job starts on a pool of one worker: with that worker ready,
     # started ahead of the job, or submitted as soon as the job before it
     # ended, when it waits for the worker that replaces the last one to start
@@ -649,11 +650,12 @@ def test_how_long_a_job_takes_to_reach_its_first_bar_is_measured(tmp_path, capsy
                     (line,) = server.log(job)["lines"]
                     assert line["message"] == "first bar"
                     taken.setdefault((name, start), []).append(line["at_ms"] - submitted)
-    with capsys.disabled():
-        for (name, start), times in taken.items():
-            print(
-                f"\njob start, submit to first bar, {name}, {start}: median "
-                f"{statistics.median(times):.0f} ms, fastest {min(times):.0f} ms, slowest "
-                f"{max(times):.0f} ms, over {len(times)} jobs, on {sys.platform}, python {PYTHON}"
-            )
+    # Printed as the run ends (conftest.py).
+    for (name, start), times in taken.items():
+        record_property(
+            MEASURED,
+            f"job start, submit to first bar, {name}, {start}: median "
+            f"{statistics.median(times):.0f} ms, fastest {min(times):.0f} ms, slowest "
+            f"{max(times):.0f} ms, over {len(times)} jobs, on {sys.platform}, python {PYTHON}",
+        )
     assert all(0 <= each < 30_000 for times in taken.values() for each in times), taken

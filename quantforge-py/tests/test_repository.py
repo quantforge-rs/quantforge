@@ -7,6 +7,7 @@ import ast
 import os
 import re
 import subprocess
+import sys
 import tomllib
 
 import pytest
@@ -121,7 +122,7 @@ def test_ci_names_the_oldest_python_first_where_the_oldest_extras_are_tested(rep
     assert "requirements+=$'\\n'$oldest_numpy$'\\n'$oldest_pandas" in script
     assert (
         "QUANTFORGE_PY_TEST_OLDEST_NUMPY=1 QUANTFORGE_PY_TEST_OLDEST_PANDAS=1 \\\n"
-        '                "$work/test-$runs/bin/python" -m pytest'
+        '                "$work/test-$runs/bin/python" -m pytest "${parallel[@]}"'
     ) in script
     assert sorted(pyproject["dependency-groups"]) == ["oldest-numpy", "oldest-pandas", "test"]
 
@@ -141,7 +142,7 @@ def test_the_check_script_tests_the_package_without_its_extras(repository, pypro
     assert 'tested "$1" "$work/wheel" without-extras' in script
     assert (
         "QUANTFORGE_PY_TEST_WITHOUT_NUMPY=1 QUANTFORGE_PY_TEST_WITHOUT_PANDAS=1 \\\n"
-        '                "$work/test-$runs/bin/python" -m pytest'
+        '                "$work/test-$runs/bin/python" -m pytest "${parallel[@]}"'
     ) in script
     assert 'virtualenv "$python" "$work/test-$runs" "$requirements" "${wheel}[${extras}]"' in script
     assert 'maturin develop --extras "$extras"' in script
@@ -160,7 +161,8 @@ def test_the_check_script_tests_the_package_with_numpy_and_without_pandas(reposi
     assert 'virtualenv "$python" "$work/test-$runs" "$requirements" "${wheel}[numpy]"' in script
     assert (
         "        without-pandas)\n"
-        '            QUANTFORGE_PY_TEST_WITHOUT_PANDAS=1 "$work/test-$runs/bin/python" -m pytest\n'
+        '            QUANTFORGE_PY_TEST_WITHOUT_PANDAS=1 "$work/test-$runs/bin/python" -m pytest '
+        '"${parallel[@]}"\n'
     ) in script
     # The extra it names is the one that brings NumPy alone.
     assert pyproject["project"]["optional-dependencies"]["numpy"] == ["numpy>=2.0,<3"]
@@ -168,7 +170,57 @@ def test_the_check_script_tests_the_package_with_numpy_and_without_pandas(reposi
     # extras, the oldest of both, NumPy alone, neither, the SQLite-only
     # wheel, and the in-place install.
     assert script.count("\ntested ") + script.count("\n    tested ") == 5
-    assert script.count("    python -m pytest\n") == 1
+    assert script.count('    python -m pytest "${parallel[@]}"\n') == 1
+
+
+@pytest.mark.parametrize("name", ["python-package-check.sh", "python-wheel-check.sh"])
+def test_the_check_scripts_spread_every_run_of_the_tests_over_worker_processes(
+    repository, pyproject, name
+):
+    script = (repository / "scripts" / name).read_text(encoding="utf-8")
+    # Twice as many as the machine has CPUs and eight at most, or as many as
+    # the variable says.
+    (count,) = re.findall(
+        r'^workers=\$\{QUANTFORGE_PY_TEST_WORKERS:-\$\("\$\w+" -c \'(.+)\'\)\}$', script, re.M
+    )
+    counted = subprocess.run(
+        [sys.executable, "-c", count], capture_output=True, text=True, check=True
+    )
+    assert int(counted.stdout) == min(8, 2 * (os.cpu_count() or 1))
+    assert '\nparallel=(-n "$workers" --dist worksteal)\n' in script
+    # The wheel's runs go side by side, and share them.
+    shared = "\nworkers=$(((workers + $# - 1) / $#))\nparallel=" in script
+    assert shared == (name == "python-wheel-check.sh")
+    # No run goes without them.
+    assert script.count("-m pytest") == script.count('-m pytest "${parallel[@]}"\n') > 0
+    # And only a script's: `pytest` alone runs one test at a time.
+    addopts = pyproject["tool"]["pytest"]["ini_options"]["addopts"]
+    assert not [option for option in addopts if option.startswith(("-n", "--num", "--dist"))]
+
+
+def test_a_line_a_test_measured_reaches_the_log_of_a_run_on_workers(tmp_path, package_dir):
+    # What a test prints is lost with its worker's standard output, so the
+    # line goes with its report, and the package's conftest.py prints it.
+    (tmp_path / "test_measuring.py").write_text(
+        "from conftest import MEASURED\n\n\n"
+        "def test_measures(record_property):\n"
+        "    record_property(MEASURED, 'job start: 15 ms')\n",
+        encoding="utf-8",
+    )
+    # Without what the run these tests are in was told, or tells its workers.
+    clean = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
+    for workers in ("0", "2"):
+        ran = subprocess.run(
+            [sys.executable, "-m", "pytest", "-p", "conftest", "-p", "no:cacheprovider"]
+            + ["-n", workers, "--dist", "worksteal", "--rootdir", str(tmp_path), str(tmp_path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=tmp_path,
+            env={**clean, "PYTHONPATH": str(package_dir / "tests")},
+        )
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+        assert ran.stdout.splitlines().count("job start: 15 ms") == 1, ran.stdout
 
 
 def test_the_check_script_builds_the_binary_and_ci_has_the_server_the_readers_tests_need(
@@ -315,7 +367,11 @@ def test_the_parity_contract_runs_whole_in_required_checks_on_both_stores_and_tw
     for script in ("python-package-check.sh", "python-wheel-check.sh"):
         written = (repository / "scripts" / script).read_text(encoding="utf-8")
         runs = re.findall(r"^.*-m pytest.*$", written, re.M)
-        assert runs and all(run.rstrip().endswith(" -m pytest") for run in runs), script
+        assert runs and all(run.endswith(' -m pytest "${parallel[@]}"') for run in runs), script
+        # Which says how many processes run it, and nothing of what they run.
+        assert re.findall(r"^ *parallel=.*$", written, re.M) == [
+            'parallel=(-n "$workers" --dist worksteal)'
+        ]
         assert not re.search(r"--deselect|--ignore|PYTEST_ADDOPTS", written), script
     # Where it runs: every check that runs the suite, each with the
     # PostgreSQL server its job has, or with none.
@@ -575,7 +631,7 @@ def test_a_test_that_waits_for_good_ends_the_run(pyproject, pytestconfig):
     assert settings["faulthandler_exit_on_timeout"] is True
     assert 0 < settings["faulthandler_timeout"] <= 120
     assert settings["minversion"] == "9"
-    assert pyproject["dependency-groups"]["test"] == ["pytest>=9"]
+    assert "pytest>=9" in pyproject["dependency-groups"]["test"]
     # And the run these tests are in has the limit.
     assert pytestconfig.getini("faulthandler_exit_on_timeout") is True
     assert float(pytestconfig.getini("faulthandler_timeout")) == settings["faulthandler_timeout"]
