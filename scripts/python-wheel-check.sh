@@ -148,9 +148,12 @@ test_requirements=$(asked "$first" test)
 # Installs the wheel into a fresh virtualenv of <python> at <environment> with
 # its extras, as `pip install "quantforge-py[numpy,pandas]"` installs it, and
 # pytest beside it, then runs the tests against it. NumPy and pandas come as
-# wheels or not at all: neither is ever compiled here.
+# wheels or not at all: neither is ever compiled here. It runs in a shell of
+# its own, which an interrupt ends from the moment <environment>.ready is there.
 tested() {
     local python=$1 environment=$2 interpreter
+    trap 'exit 130' INT
+    : >"$environment.ready"
     "$python" -m venv "$environment"
     interpreter=$environment/bin/python
     if [[ -f $environment/Scripts/python.exe ]]; then
@@ -170,13 +173,25 @@ tested() {
 # between them, and they share no file and no database. Under `set -m` each
 # run is a process group of its own, which `finish` can interrupt whole.
 echo "testing on $# interpreters at once: what each run prints follows once it has ended"
+# A stop that comes while they start is held until each has said that it can
+# be interrupted: before that, a run can lose the one interrupt it is sent.
+stopped=
+trap 'stopped=130' INT
+trap 'stopped=143' TERM
 set -m
 for python in "$@"; do
     run=${#started[@]}
-    tested "$(native "$python")" "$work/test-$run" >"$scratch/test-$run.log" 2>&1 </dev/null &
+    path=$(native "$python")
+    tested "$path" "$work/test-$run" >"$scratch/test-$run.log" 2>&1 </dev/null &
     started+=("$!")
+    until [[ -e $work/test-$run.ready ]] || ! kill -0 "$!" 2>/dev/null; do
+        sleep 0.05 || true
+    done
 done
 set +m
+trap 'exit 130' INT
+trap 'exit 143' TERM
+[[ -z $stopped ]] || exit "$stopped"
 
 run=0
 failed=()
