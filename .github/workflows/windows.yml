@@ -84,10 +84,16 @@ jobs:
           shared-key: wheel-${{ runner.environment }}
       - name: target directory
         run: mkdir -p target
+      # built while the wheel is, as in ci.yml
+      - name: binary
+        run: cargo build --locked
+        background: true
       - name: build
         uses: PyO3/maturin-action@v1
         with:
           args: --release --manifest-path quantforge-py/Cargo.toml --target-dir target/wheel --out dist --compatibility pypi
+      - name: binary built
+        wait-all:
       # with no postgresql server here, the tests that need one skip
       - name: test
         run: ./scripts/python-wheel-check.sh dist "$OLDEST" "$NEWEST"

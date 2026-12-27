@@ -1130,7 +1130,8 @@ the first run of the tests, as CI's `cache` workflow runs it
 `wheel` legs test the wheel of each platform: the one wheel of the
 directory it is given, installed with its extras into a fresh virtualenv of
 every Python it is given, with the binary built for the reader's tests and
-the whole suite run against it. It tells the tests nothing, so the wheel
+the whole suite run against it, on all of them side by side: what each run
+prints follows once it has ended. It tells the tests nothing, so the wheel
 has to be the package as it is published, with both stores. It runs on
 Linux, macOS and Windows, there in Git Bash. From the repository's root:
 

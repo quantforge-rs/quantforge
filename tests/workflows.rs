@@ -1536,9 +1536,26 @@ const BY_HAND: [(&str, &str); 2] = [
     ("windows.yml", "windows-latest"),
 ];
 
+/// The keys of a step that say what it does and when, which a workflow of
+/// [`BY_HAND`] has to repeat.
+const STEP_KEYS: [&str; 11] = [
+    "name",
+    "id",
+    "uses",
+    "run",
+    "if",
+    "continue-on-error",
+    "background",
+    "wait",
+    "wait-all",
+    "cancel",
+    "parallel",
+];
+
 /// A step as a workflow of [`BY_HAND`] has to repeat it, in one line: its name,
-/// the action or the command it runs, and each input it gives the action, with
-/// the matrix's `os` written out. Its `env` and its shell are left out, which
+/// the action or the command it runs, whether later steps run beside it or
+/// wait for it, and each input it gives the action, with the matrix's `os`
+/// written out. Its `env` and its shell are left out, which
 /// differ where a platform has no server or sandbox, and so is `manylinux`,
 /// which names a container for Linux. The error names a value that is not on
 /// one line ([`one_line`]).
@@ -1551,7 +1568,7 @@ fn step_on((_, line, below): &Entry<'_>, os: &str) -> Result<String, String> {
         .collect();
     let mut parts = Vec::new();
     for (key, line, below) in entries(&lines) {
-        if ["name", "id", "uses", "run", "if", "continue-on-error"].contains(&key) {
+        if STEP_KEYS.contains(&key) {
             parts.push(format!("{key}: {}", one_line(line, &below)?));
         } else if key == "with" {
             for (input, line, below) in entries(&below) {
@@ -1624,13 +1641,15 @@ fn a_step_another_platform_would_run_otherwise_is_seen_and_what_linux_alone_has_
         steps_on(&workflow, "wheel", "windows-latest")
     };
     let read = |text: &str| steps(text).expect("steps on one line each");
-    let linux = "      - name: size\n        if: runner.os == 'Linux'\n        run: ./size.sh\n      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n          manylinux: \"2_28\"\n      - run: ./test.sh\n        env:\n          SERVER: \"1\"\n      - uses: a/keep@v1\n        with:\n          name: wheel-${{ matrix.os }}\n";
-    let windows = "      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n      - run: ./test.sh\n      - uses: a/keep@v1\n        with:\n          name: wheel-windows-latest\n";
+    let linux = "      - name: size\n        if: runner.os == 'Linux'\n        run: ./size.sh\n      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n          manylinux: \"2_28\"\n      - run: ./cli.sh\n        background: true\n      - wait-all:\n      - run: ./test.sh\n        env:\n          SERVER: \"1\"\n      - uses: a/keep@v1\n        with:\n          name: wheel-${{ matrix.os }}\n";
+    let windows = "      - name: build\n        uses: a/build@v1\n        with:\n          args: --release\n      - run: ./cli.sh\n        background: true\n      - wait-all:\n      - run: ./test.sh\n      - uses: a/keep@v1\n        with:\n          name: wheel-windows-latest\n";
     assert_eq!(read(windows), read(linux));
     assert_eq!(
         read(windows),
         [
             "name: build; uses: a/build@v1; args: --release",
+            "run: ./cli.sh; background: true",
+            "wait-all: ",
             "run: ./test.sh",
             "uses: a/keep@v1; name: wheel-windows-latest",
         ]
@@ -1640,6 +1659,8 @@ fn a_step_another_platform_would_run_otherwise_is_seen_and_what_linux_alone_has_
         ("a/build@v1", "a/build@v2"),
         ("./test.sh", "./test.sh --quick"),
         ("      - run: ./test.sh\n", ""),
+        ("        background: true\n", ""),
+        ("      - wait-all:\n", ""),
         ("wheel-windows-latest", "wheel"),
     ] {
         assert_ne!(
@@ -1795,8 +1816,8 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
 
 /// How [`SEED`] and `ci.yml` differ in an entry one saves and the other
 /// restores. A command `ci.yml` runs that builds no dependency (`cargo fmt`) is
-/// not the seed's to run, its scripts take a Python more to test on, and what
-/// the wheel's check builds before it tests is the seed's `cargo build`.
+/// not the seed's to run, nor is the wheel's check, which finds the binary its
+/// job has built, and the other script takes a Python more to test on.
 fn unseeded(ci: &str, seed: &str) -> Vec<String> {
     let (restored, mut breaches) = cached_jobs(ci, false);
     let (saved, more) = cached_jobs(seed, true);
@@ -1814,11 +1835,12 @@ fn unseeded(ci: &str, seed: &str) -> Vec<String> {
         let builds: Vec<String> = wanted
             .builds
             .iter()
-            .filter(|build| !build.starts_with("cargo fmt"))
+            .filter(|build| {
+                !build.starts_with("cargo fmt")
+                    && !build.starts_with("./scripts/python-wheel-check.sh ")
+            })
             .map(|build| {
-                if build.starts_with("./scripts/python-wheel-check.sh ") {
-                    "cargo build --locked".to_string()
-                } else if build.starts_with("./scripts/python-package-check.sh ") {
+                if build.starts_with("./scripts/python-package-check.sh ") {
                     build.split(' ').take(2).collect::<Vec<_>>().join(" ")
                 } else {
                     build.clone()
@@ -1933,6 +1955,12 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
             "and its seed",
         ),
         (false, "target/wheel", "target/other", "and its seed"),
+        (
+            true,
+            "run: cargo build --locked\n",
+            "run: mkdir -p target\n",
+            "and its seed",
+        ),
         (false, "\"2_28\"", "\"2_34\"", "and its seed"),
         (
             false,
