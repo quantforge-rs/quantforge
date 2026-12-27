@@ -544,7 +544,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- `scripts/python-package-check.sh` and `scripts/python-wheel-check.sh` run the Python package's tests on several processes at once, with pytest-xdist, which the `test` dependency group now asks for: twice as many as the machine has CPUs, or as many as `QUANTFORGE_PY_TEST_WORKERS` says, where `0` runs one test at a time, as `pytest` alone still does
+- `scripts/python-package-check.sh` and `scripts/python-wheel-check.sh` run the Python package's tests on several processes at once, with pytest-xdist, which the `test` dependency group now asks for: twice as many as the machine has CPUs and eight at most, or as many as `QUANTFORGE_PY_TEST_WORKERS` says, shared between the Pythons a wheel is tested on side by side, where `0` runs one test at a time on each, as `pytest` alone still does
 - `scripts/python-wheel-check.sh` tests the wheel on every Python it is given side by side, prints what each run printed once it has ended, and names each Python the tests failed on, where it stopped at the first; name one Python at a time to test on one after another
 - ci builds the `quantforge` binary that the `wheel` legs' tests run while it builds the wheel, on Linux, macOS and Windows alike, where it built it after
 - a dispatch of the `publish` workflow is a dry run unless it sets `dry-run` to `false`: it runs the release check, which ends in `cargo publish --dry-run`, and skips the step that is handed the registry token; every run waits for the reviewers of the `crates-io` environment, so create that environment, with a required reviewer, before the first dispatch (`RELEASE.md`)

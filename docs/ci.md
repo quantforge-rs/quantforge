@@ -1896,8 +1896,10 @@ The [parity contract](#the-parity-contract) is among them as well, in each
 of the seven runs.
 
 **Each run is spread over worker processes** by pytest-xdist, here and in
-the `wheel` legs: twice as many as the runner has vCPUs, four on RunsOn's
-two, since most tests wait for a process they started.
+the `wheel` legs, whose two runs go side by side and share them: twice as
+many as the runner has vCPUs, four on RunsOn's two, since most tests wait
+for a process they started, and eight at most, since on macOS each commit to
+SQLite waits for the disk, and more workers wait on one another.
 `QUANTFORGE_PY_TEST_WORKERS` names another number, and `0` runs one test at
 a time, which is how to tell a test that fails beside others from one that
 fails alone. `--dist worksteal` hands a worker that is done the tests

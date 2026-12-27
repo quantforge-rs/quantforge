@@ -24,8 +24,9 @@
 # job of a pull request to restore (docs/ci.md, "The build cache").
 #
 # Each run of the tests is spread over worker processes, twice as many as
-# this machine has CPUs, or as many as QUANTFORGE_PY_TEST_WORKERS says: 0
-# runs one test at a time, in pytest's own process.
+# this machine has CPUs and eight at most, or as many as
+# QUANTFORGE_PY_TEST_WORKERS says: 0 runs one test at a time, in pytest's
+# own process.
 #
 # Each <python> is an interpreter the one wheel is tested on, `python3` when
 # none is named, and the first one builds. CI names the oldest Python the
@@ -60,8 +61,10 @@ unset QUANTFORGE_PY_TEST_SQLITE_ONLY QUANTFORGE_PY_TEST_OLDEST_NUMPY \
     QUANTFORGE_PY_TEST_WITHOUT_PANDAS
 
 # Most tests wait for a process they started, so there are more workers than
-# CPUs; `worksteal` hands a worker that is done what another has not begun.
-workers=${QUANTFORGE_PY_TEST_WORKERS:-$("$PYO3_PYTHON" -c 'import os; print(2 * (os.cpu_count() or 1))')}
+# CPUs, but no more than eight: on macOS each commit to SQLite waits for the
+# disk, and with 24 a test took longer than its minute. `worksteal` hands a
+# worker that is done what another has not begun.
+workers=${QUANTFORGE_PY_TEST_WORKERS:-$("$PYO3_PYTHON" -c 'import os; print(min(8, 2 * (os.cpu_count() or 1)))')}
 parallel=(-n "$workers" --dist worksteal)
 
 work=$(mktemp -d)

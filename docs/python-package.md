@@ -1148,8 +1148,9 @@ the first run of the tests, as CI's `cache` workflow runs it
 ([ci.md](ci.md#the-build-cache)).
 
 Both check scripts, this one and the wheel's below, run the tests on twice
-as many worker processes as the machine has CPUs, or on as many as
-`QUANTFORGE_PY_TEST_WORKERS` says; `0` runs one test at a time.
+as many worker processes as the machine has CPUs and eight at most, or on as
+many as `QUANTFORGE_PY_TEST_WORKERS` says; `0` runs one test at a time. The
+wheel's, which tests every Python at once, shares them between its runs.
 
 `scripts/python-wheel-check.sh` tests a wheel built for release, as CI's
 `wheel` legs test the wheel of each platform: the one wheel of the
