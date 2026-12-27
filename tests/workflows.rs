@@ -13,7 +13,8 @@
 //! workers' sandbox"). And to the checks branch
 //! protection requires, as the page lists them ("Required checks"): each is
 //! the name of one leg of the job the page names, in a workflow on
-//! `pull_request`, so that moving a job to another runner keeps its name.
+//! `pull_request`, so that moving a job to another runner keeps its name,
+//! and a job with one leg required has every leg required.
 //! And to its guard on GitHub's runners ("GitHub's runners"): on a run that
 //! is no fork's pull request, no leg of a job takes a runner GitHub hosts,
 //! or one the check does not know, but the legs the page's table lists, and
@@ -4675,6 +4676,63 @@ fn unreported(workflows: &[(String, String)], required: &[Required]) -> Vec<Stri
         }
     }
     breaches
+}
+
+/// The legs the page leaves out of a job it requires another leg of: no job
+/// stands for a matrix's legs, so one that branch protection does not name,
+/// such as a PostgreSQL major added to `postgres` alone, blocks no merge when
+/// it fails. A leg whose name the reader cannot work out is
+/// [`unreported`]'s to refuse.
+fn left_out(workflows: &[(String, String)], required: &[Required]) -> Vec<String> {
+    workflows
+        .iter()
+        .flat_map(|(file, text)| check_names(file, text))
+        .filter_map(|(by, leg)| match leg {
+            Reported::Name(name) => Some((by, name)),
+            Reported::Pattern(_) => None,
+        })
+        .filter(|(by, name)| {
+            let named = required.iter().any(|(_, reporter)| {
+                reporter
+                    .as_ref()
+                    .is_some_and(|(file, job)| *by == format!("job `{job}` of {file}"))
+            });
+            named && !required.iter().any(|(check, _)| check == name)
+        })
+        .map(|(by, name)| {
+            format!("`{name}`: {by} reports it, and the page requires other legs of the job alone")
+        })
+        .collect()
+}
+
+#[test]
+fn each_leg_of_a_job_with_a_required_check_is_required_itself() {
+    let (Some(workflows), Some(required)) = (workflows(), required_checks()) else {
+        return;
+    };
+    let breaches = left_out(&workflows, &required);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn a_leg_the_page_leaves_out_of_a_required_job_is_a_breach_and_a_job_it_names_nowhere_is_not() {
+    let workflows = [("ci.yml".to_string(), NAMED.to_string())];
+    let postgres = |version: &str| -> Required {
+        (
+            format!("postgres {version}"),
+            Some(("ci.yml".to_string(), "postgres".to_string())),
+        )
+    };
+    assert_eq!(
+        left_out(&workflows, &[postgres("16"), postgres("18")]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        left_out(&workflows, &[postgres("16")]),
+        [
+            "`postgres 18`: job `postgres` of ci.yml reports it, and the page requires other legs of the job alone"
+        ]
+    );
 }
 
 #[test]

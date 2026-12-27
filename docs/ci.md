@@ -37,10 +37,8 @@ tries a RunsOn runner with the runner pilot
 | `checks (ubuntu-latest)` | Linux | The file-size budget, `cargo fmt`, then clippy and the tests twice: with every feature, and as the SQLite-only build (`--no-default-features`), which holds no PostgreSQL code. No server is given here, so the PostgreSQL tests skip |
 | `package` | Linux | `cargo check` with Rust 1.89, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
-| `storage` | Linux | Passes only when every `postgres` leg passed |
 | `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.89, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
 | `wheel (ubuntu-latest)` | Linux | The Python package's wheel for Linux, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite and on the job's PostgreSQL server, version 16, the worker's on a `serve run` and on a `backtest --strategy` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
-| `wheels` | Linux | Passes only when the `wheel` leg passed |
 | `checks (macos-latest)`, `wheel (macos-latest)` | macOS, when a maintainer starts them | What `checks` and `wheel` run on Linux, but for the file-size budget and the PostgreSQL server, in `macos.yml`: see [Windows and macOS](#windows-and-macos) |
 | `checks (windows-latest)`, `wheel (windows-latest)` | Windows, when a maintainer starts them | The same, in `windows.yml` |
 
@@ -51,9 +49,8 @@ DDL in [storage-schema.md](storage-schema.md).
 
 A fork's pull request runs every check on GitHub's standard runners. A
 pull request from a branch of this repository runs `checks (ubuntu-latest)`,
-`package`, the `postgres` legs, `storage`, `python`,
-`wheel (ubuntu-latest)`, `wheels`, `analyze` and `scan` on RunsOn's runners
-in AWS, which is every check it runs
+`package`, the `postgres` legs, `python`, `wheel (ubuntu-latest)`,
+`analyze` and `scan` on RunsOn's runners in AWS, which is every check it runs
 ([Moving a job to RunsOn](#moving-a-job-to-runson),
 [Windows and macOS](#windows-and-macos)). A copy of
 the repository has no RunsOn runner: there, a pull request between two of
@@ -79,10 +76,8 @@ code scanning and from CodeRabbit.
 | `postgres 16` | `ci.yml` | `postgres` |
 | `postgres 17` | `ci.yml` | `postgres` |
 | `postgres 18` | `ci.yml` | `postgres` |
-| `storage` | `ci.yml` | `storage` |
 | `python` | `ci.yml` | `python` |
 | `wheel (ubuntu-latest)` | `ci.yml` | `wheel` |
-| `wheels` | `ci.yml` | `wheels` |
 | `analyze` | `codeql.yml` | `analyze` |
 | `scan` | `gitleaks.yml` | `scan` |
 | `CodeQL` | None | Code scanning, from what `analyze` uploads |
@@ -139,20 +134,28 @@ run a server made are one result, on SQLite and on PostgreSQL
 own. It is one module of the package's suite, which these checks already ran
 whole, so nothing was added to branch protection for it.
 
-**`storage` stands for the `postgres` legs.** It passes only when every leg
-passed, and it runs even when a leg failed or was cancelled
-(`if: always()`), because GitHub counts a skipped required check as passed.
-With `storage` alone required, a major added to the matrix or dropped from
-it would need no change to branch protection. Branch protection names the
-three legs as well, so a major that is dropped has to be taken out of
-branch protection in the same change: a required check that no job reports
-is waited for forever.
+**No check stands for a matrix's legs,** since QUA-710: branch protection
+names each leg of `postgres` and of `wheel` itself. `storage` and `wheels`,
+which passed only when every leg had, each started a runner to say what the
+legs' own checks said, and ended a run some half a minute after its slowest
+leg. So a change to a matrix changes branch protection too:
 
-**`wheels` stands for the `wheel` legs** in the same way: it passes only
-when every leg passed, and runs even when one failed or was cancelled.
-Branch protection names the one leg there is, Linux's, beside it, so a
-platform added to the matrix or dropped from it changes branch protection
-in the same change.
+- **A PostgreSQL major added to `postgres` has to be added to branch
+  protection by its name,** such as `postgres 19`, and to the table above. A
+  leg that is not required blocks no merge when it fails. The same holds for
+  a platform added to `wheel`.
+- **A major that is dropped has to be taken out of branch protection** as
+  the change merges, since a required check that no job reports is waited
+  for forever.
+
+`tests/workflows.rs` fails where the table requires one leg of a job and
+leaves another out. It cannot read branch protection, which the maintainer
+changes, so the table and the settings are compared by hand:
+
+```bash
+gh api repos/quantforge-rs/quantforge/branches/main/protection/required_status_checks \
+  --jq '.contexts[]'
+```
 
 **No check on macOS or Windows is required,** since QUA-703 and QUA-702: a
 maintainer starts them when they are wanted
@@ -180,10 +183,10 @@ The Linux and Windows jobs run on [RunsOn](https://runs-on.com), under its
 free license for open-source projects: it runs each job on an EC2 instance
 of its own in QuantForge's AWS account, and terminates the instance when the
 job ends. Every one of them has moved: `checks (ubuntu-latest)`, `package`,
-the `postgres` legs, `storage`, `python`, `wheel (ubuntu-latest)` and
-`wheels` in `ci.yml`, both jobs of `windows.yml`, `analyze` and `scan`, the
-conformance suite's `testnet` and `publish`, and the runner pilot's
-`fmt (pilot)` ([Moving a job to RunsOn](#moving-a-job-to-runson)). The two
+the `postgres` legs, `python` and `wheel (ubuntu-latest)` in `ci.yml`, both
+jobs of `windows.yml`, `analyze` and `scan`, the conformance suite's
+`testnet` and `publish`, and the runner pilot's `fmt (pilot)`
+([Moving a job to RunsOn](#moving-a-job-to-runson)). The two
 jobs of `macos.yml` run on GitHub's runner, when a maintainer starts them,
 since RunsOn has no macOS runner
 ([Windows and macOS](#windows-and-macos)). No other job joins them: `tests/workflows.rs` fails a leg on a runner GitHub hosts that
@@ -444,33 +447,23 @@ above. A label put together from parts, such as
 `runs-on/runner=${{ matrix.size }}`, fails where any of their values would
 make another runner, though no leg has them together.
 
-**A push runs eight Linux jobs at once.** Every Linux job has moved, and a
-push to a pull request runs at most eight of them at once: the Linux legs
-of `checks` and `wheel`, `package`, two `postgres` legs, `python`,
-`analyze` and `scan`. `storage` and `wheels` start only once the legs they
-stand for have ended, so each takes a runner that one of those gave back.
-Eight runners hold 16 vCPUs, and two pushes 32: the whole On-Demand quota,
+**A push runs nine Linux jobs at once.** Every Linux job has moved, and a
+push to a pull request starts all nine with its run: the Linux legs of
+`checks` and `wheel`, `package`, the three `postgres` legs, `python`,
+`analyze` and `scan`. None waits for another, so a run ends with its slowest
+job. Nine runners hold 18 vCPUs, more than half of the On-Demand quota,
 which RunsOn falls back to when Spot has no room. Spot's quota holds 64
-such runners, so with Spot 80 run at once. In the 30 days to
-2026-12-20, nine Linux jobs at once was the most, all of one push, and no
-two pull requests' Linux jobs ran at the same time.
+such runners, so with Spot 80 run at once. In the 30 days to 2026-12-20,
+nine Linux jobs at once was the most, all of one push, and no two pull
+requests' Linux jobs ran at the same time.
 
-**`postgres` runs two legs at a time** (`max-parallel: 2`), which makes
-that eight, not nine. While `python` takes longer than two legs in a row,
-as it did in 100 of those days' 110 runs, a run ends no later for it; no
-run that passed would have ended more than a minute and a half later.
-
-**The cap holds back the leg, not its runner.** GitHub lists the third
-`postgres` leg as queued from the start of its run, and RunsOn starts an
-instance for each job queued for it. So a push holds a runner more than
-the count above: nine at once, 18 vCPUs, the third leg's among them,
-waiting for its leg
-([Moving a job to RunsOn](#moving-a-job-to-runson) has the runs that
-showed it). A runner that no job has taken ends itself after ten minutes,
-and RunsOn launches the next for that job some five minutes later. So
-where the first two legs take longer than ten minutes, as in three of the
-first four runs, the third starts a quarter of an hour into its run, some
-five minutes after a leg before it has ended.
+**No job caps its legs with `max-parallel`.** Until QUA-710 `postgres` ran
+two legs at a time, a cap that held back the third leg and not its vCPUs:
+RunsOn starts an instance for each job queued for it, and GitHub lists a
+leg that waits for its turn as queued from the start of its run. So a push
+held the same 18 vCPUs, the third leg's runner idle among them, and
+`postgres 18` waited 16 minutes at the median ([Moving a job to
+RunsOn](#moving-a-job-to-runson) has the runs that showed it).
 
 **Two pushes need more than the On-Demand quota.** They hold 36 vCPUs at
 once, four more than it has. They fit on Spot, whose quota holds seven
@@ -505,11 +498,9 @@ well within Spot's quota.
 | --- | --- | --- | --- | --- | --- |
 | `ci.yml` | `checks` | 1, the `ubuntu-latest` leg | none | 10 min | 60 |
 | `ci.yml` | `package` | 1 | none | 4 min | 30 |
-| `ci.yml` | `postgres` | 2 of the 3 legs, and on RunsOn the third's runner, waiting for its leg | 2 | 9 min | 30 |
-| `ci.yml` | `storage` | 1, once the `postgres` legs have ended | none | under a minute | 5 |
+| `ci.yml` | `postgres` | 3, one for each leg | none | 9 min | 30 |
 | `ci.yml` | `python` | 1 | none | 34 min | 90 |
 | `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min | 60 |
-| `ci.yml` | `wheels` | 1, once the `wheel` legs have ended | none | under a minute | 5 |
 | `cache.yml` | `checks` | 1, after a merge to `main` and once a day | none | it has not run | 45 |
 | `cache.yml` | `package` | 1, as `checks` | none | it has not run | 30 |
 | `cache.yml` | `postgres` | 1, as `checks` | none | it has not run | 30 |
@@ -577,8 +568,6 @@ them.
 
 **When there is no room:**
 
-- **GitHub holds back a leg** that `max-parallel` does not let start, and
-  starts it once another leg of its matrix has ended.
 - **Spot first.** RunsOn asks for each runner on Spot,
   price-capacity-optimized, but for `testnet`'s, which it launches
   On-Demand. When Spot's quota is full
@@ -627,7 +616,7 @@ one subscription, confirmed, is the maintainer's email address. The budget
 alerts the same topic. No CloudWatch alarm watches the runners.
 
 **Before more run at once.** A change that lets more vCPUs run at once,
-such as a higher `max-parallel`, another job moved, a larger runner or a
+such as another leg of a matrix, another job moved, a larger runner or a
 pool, first reads the quotas as AWS applies them, and what else draws on
 them:
 
@@ -778,15 +767,15 @@ would block every merge.
   Without it, a RunsOn runner makes `fsync` return at once, as
   [the pilot](#the-runner-pilot) found, and no commit there waits for the
   disk: the durability tests, and the waits they bound, would pass on a
-  disk that kept nothing. `package`, `storage`, `wheels`, `analyze` and
-  `scan` open no store, nor does the conformance suite that `testnet` runs,
-  and each takes the runner as RunsOn gives it. So do `python` and the Linux
-  leg of `wheel`: their tests open stores, but none holds one to its
-  durability. A server they kill is a process that ends, whose writes the
-  system keeps whether or not they reached the disk, and no test of the
-  package's suite waits on a commit's `fsync`. `checks` on Windows runs the
-  durability tests too and asks for no such part: RunsOn changes `fsync` on
-  Linux alone, and on its Windows runner a flush waits for the disk
+  disk that kept nothing. `package`, `analyze` and `scan` open no store,
+  nor does the conformance suite that `testnet` runs, and each takes the
+  runner as RunsOn gives it. So do `python` and the Linux leg of `wheel`:
+  their tests open stores, but none holds one to its durability. A server
+  they kill is a process that ends, whose writes the system keeps whether
+  or not they reached the disk, and no test of the package's suite waits on
+  a commit's `fsync`. `checks` on Windows runs the durability tests too and
+  asks for no such part: RunsOn changes `fsync` on Linux alone, and on its
+  Windows runner a flush waits for the disk
   ([Windows and macOS](#windows-and-macos)).
 - **A leg that builds the test suite asks for a root volume of 80 GB**
   (`volume=80gb`), as the Linux leg of `checks`, each `postgres` leg and
@@ -846,10 +835,8 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb` |
 | `ci.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
 | `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb` |
-| `ci.yml` | `storage` | The job | `runner=2cpu-linux-x64` |
 | `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
-| `ci.yml` | `wheels` | The job | `runner=2cpu-linux-x64` |
 | `cache.yml` | `checks` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
 | `cache.yml` | `postgres` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
@@ -934,14 +921,15 @@ and of one job of the second run again:
   the other three, whose first two legs took 10 to 13 minutes, the first
   runner went unused, and the leg started four and a half to five minutes
   after the first of them had ended, on the second.
-  [Capacity](#capacity) counts that runner.
-- **`storage` takes a runner of its own for a few seconds' work.** It
-  waited 19 to 21 seconds for an instance and ran for 6 or 7. A cancelled
-  run still runs it, as `if: always()` has it: the push that superseded
+  QUA-710 took the cap out, so each leg now starts on the first runner
+  launched for it.
+- **`storage` took a runner of its own for a few seconds' work,** until
+  QUA-710 took the job out. It waited 19 to 21 seconds for an instance and
+  ran for 6 or 7. A cancelled run still ran it, as `if: always()` had it: the push that superseded
   the third run launched an instance for it, and the next run's jobs began
   once it had ended, 48 seconds after the push. Were RunsOn unable to
-  launch that runner, the check would read queued, though the legs' result
-  is known by then.
+  launch that runner, the check would have read queued, though the legs'
+  result was known by then.
 - **No runner held an exchange's keys:** the step said so each time it
   ran, on RunsOn's runners and on GitHub's.
 - **RunsOn estimates 9 to 11 cents for a push's six jobs,** about half of
@@ -978,9 +966,8 @@ commit:
   11.75 GiB that RunsOn's default volume leaves a job, and the `wheel` leg
   6.3, more than half.
 - **`wheels` took a runner of its own for two seconds,** 20 seconds after
-  the last `wheel` leg ended, as `storage` does. Were RunsOn unable to
-  launch it, the check would read queued, though the legs' result is known
-  by then.
+  the last `wheel` leg ended, as `storage` did, until QUA-710 took both
+  out.
 - **A push held seven runners at once.** The Spot quota's usage metric read
   14 vCPUs at most during the run, as [Capacity](#capacity) counts, and the
   On-Demand quota's nothing. Every instance ended with its job.
@@ -1289,8 +1276,7 @@ protection. QUA-684 rehearsed them, as the end of this section tells.
    one commit sends back each required job on RunsOn:
    - in `ci.yml`, the `runner` line of the Linux leg of `checks` and of
      `wheel` comes out of its `include` entry, and the `runs-on` of
-     `package`, `postgres`, `storage`, `python` and `wheels` becomes
-     `ubuntu-latest`;
+     `package`, `postgres` and `python` becomes `ubuntu-latest`;
    - in `codeql.yml` and `gitleaks.yml`, the `runs-on` of `analyze` and of
      `scan` becomes `ubuntu-latest`;
    - in this page, each of those legs gets a row in the table of
@@ -1322,12 +1308,12 @@ passed with the eleven rows the commit added. Each of the 18 required
 checks reported under its name, and passed. Every job ran on GitHub's
 runners, in the runner group `GitHub Actions`, and started 3 to 8 s after
 its run was created, but for `postgres 18`, which waited 403 s for its turn
-under `max-parallel`. `python` took 33 minutes, the longest, against 24 to
-28 on RunsOn the same day. `wheel (macos-latest)` failed once on a test
-that walks a scratch directory as the command removes it (QUA-704), a leg
-that runs on GitHub's runners either way, and passed on its re-run. The
-pull request then read mergeable, blocked by its review alone. With the
-`runner` lines gone, actionlint reads `matrix.runner` in the `runs-on` of
+under the `max-parallel: 2` of that day. `python` took 33 minutes, the
+longest, against 24 to 28 on RunsOn the same day. `wheel (macos-latest)`
+failed once on a test that walks a scratch directory as the command removes
+it (QUA-704), a leg that runs on GitHub's runners either way, and passed on
+its re-run. The pull request then read mergeable, blocked by its review
+alone. With the `runner` lines gone, actionlint reads `matrix.runner` in the `runs-on` of
 `checks` and `wheel` as a property no leg defines: a lint, not a failure,
 which the revert takes away.
 
@@ -1577,9 +1563,9 @@ out: each ran for seconds, 20 after its legs, and failed where a leg of
 theirs had failed or was cancelled. So is `testnet`, which fails for want of
 its keys on either.
 
-- **`postgres 18` waits a quarter of an hour,** for its turn under
-  `max-parallel: 2` and then for a second runner, as
-  [Capacity](#capacity) says.
+- **`postgres 18` waited a quarter of an hour,** for its turn under the
+  `max-parallel: 2` that QUA-710 took out, and then for a second runner
+  ([Moving a job to RunsOn](#moving-a-job-to-runson)).
 - **`analyze` and `scan` waited up to 272 and 393 seconds,** as a run of one
   job can whose webhook was lost ([Capacity](#capacity)).
 - **Two jobs failed for their runner's sake,** where none had on GitHub's:
@@ -1594,7 +1580,7 @@ region held no running instance, no volume, no address, no snapshot and no
 open Spot request, and its one network interface was RunsOn's own
 service's. Each of the 183 jobs that ended on RunsOn by then names an EC2
 instance of its own, 183 in all, and RunsOn's bucket holds the metrics of
-151 of them: all but `storage`'s and `wheels`', which run for seconds.
+151 of them: all but `storage`'s and `wheels`', which ran for seconds.
 
 **It costs about $33 a month,** at the pace of the 30 days to 2026-12-19,
 beside the runs on Windows, about 14 to 17 cents each
@@ -2128,12 +2114,13 @@ scripts/ci-time.py --since 2026-12-22 --until 2026-12-23T13:50:00Z
   cancelled 14, 2 had a run that ran again, and 4 came before `python`,
   `wheel (ubuntu-latest)`, `analyze` and `scan` had all moved. With ten, the
   p95 is close to the slowest, 29.0.
-- **The checks are those required today,** so no leg on macOS or Windows
-  counts, though most of these pushes still ran them.
-- **`python` was the last in eight, and `storage` in two.** `storage` waits
+- **The checks are those required that day,** `storage` and `wheels` among
+  them, so no leg on macOS or Windows counts, though most of these pushes
+  still ran them.
+- **`python` was the last in eight, and `storage` in two.** `storage` waited
   for `postgres 18`, which itself waited 8 to 17 minutes for its turn
-  ([Capacity](#capacity)), so a faster `python` alone would gain about a
-  minute.
+  ([Capacity](#capacity)), so a faster `python` alone would have gained
+  about a minute. QUA-710 took out that turn, `storage` and `wheels`.
 - **`CodeRabbit` is no job of this repository's,** and its p95 is over the
   target: once the jobs are fast, a push can wait for its review.
 

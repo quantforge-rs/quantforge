@@ -121,11 +121,9 @@ jobs:
     name: postgres ${{ matrix.version }}
     strategy:
       fail-fast: false
-      # two legs at a time: then a push runs at most eight linux jobs at
-      # once (docs/ci.md, "Capacity"). the third leg ends before python
-      # does. runs-on starts the third leg's runner with the run all the
-      # same, so the cap holds back the leg and not its vcpus
-      max-parallel: 2
+      # every leg starts with the run. branch protection requires each by its
+      # name, so a major added here or dropped is added there or dropped too
+      # (docs/ci.md, "Required checks")
       matrix:
         version: ["16", "17", "18"]
     # each leg on a runs-on runner of its own, whose fsync waits for the disk
@@ -215,23 +213,6 @@ jobs:
           WEAK: ${{ job.services.weak.id }}
           RESTART: ${{ job.services.restart.id }}
 
-  # the one required check for the postgres legs, so a major added to or
-  # dropped from the matrix needs no branch protection change. it runs even
-  # when a leg failed or was cancelled: a required check that is skipped
-  # counts as passed
-  storage:
-    needs: postgres
-    if: always()
-    # on a runs-on runner, once the postgres legs have given theirs back, and
-    # a fork's pull request on github's
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-storage/runner=2cpu-linux-x64', github.run_id) }}
-    timeout-minutes: 5
-    steps:
-      - name: every postgres leg passed
-        run: test "$RESULT" = success
-        env:
-          RESULT: ${{ needs.postgres.result }}
-
   # the python package (docs/python-package.md): the extension crate's lints
   # and its oldest rust, then the wheel maturin builds, installed and tested
   # on each python named, the sqlite-only wheel and the in-place install.
@@ -305,8 +286,7 @@ jobs:
   # and kept with the run.
   # scripts/python-wheel-check.sh tests a wheel, here and locally
   wheel:
-    # branch protection requires these checks by name (docs/ci.md), and
-    # `wheels` beside them
+    # branch protection requires these checks by name (docs/ci.md)
     name: wheel (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -413,20 +393,3 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
           overwrite: true
-
-  # the one required check for the wheel legs, as storage is for the
-  # postgres legs: a platform added to the matrix or dropped from it needs
-  # no branch protection change. it runs even when a leg failed or was
-  # cancelled: a required check that is skipped counts as passed
-  wheels:
-    needs: wheel
-    if: always()
-    # on a runs-on runner, once the wheel legs have ended, as storage, and a
-    # fork's pull request on github's
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-wheels/runner=2cpu-linux-x64', github.run_id) }}
-    timeout-minutes: 5
-    steps:
-      - name: every wheel leg passed
-        run: test "$RESULT" = success
-        env:
-          RESULT: ${{ needs.wheel.result }}

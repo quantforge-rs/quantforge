@@ -157,9 +157,9 @@ ones a merge requires, and how to reproduce each.
   dispatch: no merge waits for them, so keep tests platform-neutral
   (`tempfile`, no hardcoded `/`, LF line endings). Change the four together.
 - Branch protection requires checks by name (`docs/ci.md`, "Required
-  checks"): a renamed job blocks every merge. Give a leg another runner
-  beside its `os` in the matrix, never through the `os` its check is named
-  after.
+  checks"): a renamed job blocks every merge, and an added PostgreSQL major
+  blocks none until it is added there. A leg's runner goes beside its `os`
+  in the matrix, never in its place.
 - Every job states `timeout-minutes`, and a RunsOn runner is
   `runner=2cpu-linux-x64`, or on Windows
   `image=windows25-full-x64/cpu=4/family=m8i`, and no other: more vCPUs at

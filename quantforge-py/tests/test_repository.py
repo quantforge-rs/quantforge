@@ -284,7 +284,7 @@ def test_ci_tests_each_wheel_where_it_was_built_before_it_keeps_it(
     assert "          if-no-files-found: error\n" in job
 
 
-def test_ci_tests_the_linux_wheel_on_postgresql_and_one_check_stands_for_the_legs(repository):
+def test_ci_tests_the_linux_wheel_on_postgresql(repository):
     job = workflow_job(repository, "wheel")
     # GitHub runs service containers on Linux alone: the Linux leg has a
     # server and has to test it, and another would have an empty image, which
@@ -299,11 +299,6 @@ def test_ci_tests_the_linux_wheel_on_postgresql_and_one_check_stands_for_the_leg
         re.M,
     )
     assert re.fullmatch(r"postgres://\S+@127\.0\.0\.1:5432/postgres\?sslmode=disable", served)
-    # One check stands for the legs, and fails where any did not pass.
-    wheels = workflow_job(repository, "wheels")
-    assert "    needs: wheel\n" in wheels and "    if: always()\n" in wheels
-    assert '        run: test "$RESULT" = success\n' in wheels
-    assert "          RESULT: ${{ needs.wheel.result }}\n" in wheels
 
 
 def test_the_parity_contract_runs_whole_in_required_checks_on_both_stores_and_two_majors(
