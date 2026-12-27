@@ -17,8 +17,11 @@
 # The parity contract (docs/golden-parity.md) is one module of the suite, and
 # so runs in every run below: its PostgreSQL legs skip or fail the same way.
 #
-#   scripts/python-package-check.sh [<python>...]
+#   scripts/python-package-check.sh [--build-only] [<python>...]
 #
+# With --build-only it stops once everything is built, before the first run
+# of the tests: CI's `cache` workflow builds so on `main`, for the `python`
+# job of a pull request to restore (docs/ci.md, "The build cache").
 # Each <python> is an interpreter the one wheel is tested on, `python3` when
 # none is named, and the first one builds. CI names the oldest Python the
 # package supports and the newest. The oldest NumPy and the oldest pandas
@@ -33,6 +36,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+build_only=
+if [[ ${1:-} == --build-only ]]; then
+    build_only=1
+    shift
+fi
 if (($# == 0)); then
     set -- python3
 fi
@@ -126,6 +134,11 @@ virtualenv "$1" "$work/build" "$build_requirements"
     "$work/build/bin/maturin" build --interpreter "$work/build/bin/python" --out "$work/wheel-sqlite" \
         --no-default-features
 )
+# The in-place install below builds nothing that these have not.
+if [[ -n $build_only ]]; then
+    echo "python package: the lints and the builds passed on $1, and no test was run"
+    exit 0
+fi
 
 # Installs the wheel in <directory> into a fresh virtualenv of <python>, with
 # its extras, and runs the tests against it, with the newest NumPy and the

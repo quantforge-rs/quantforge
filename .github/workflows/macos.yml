@@ -40,7 +40,7 @@ jobs:
       # a run on main leaves an entry that a run on any branch restores
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ runner.environment }}
+          shared-key: checks-${{ runner.environment }}
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -81,7 +81,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ runner.environment }}
+          shared-key: wheel-${{ runner.environment }}
       - name: target directory
         run: mkdir -p target
       - name: build

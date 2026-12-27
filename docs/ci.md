@@ -16,6 +16,7 @@ tries a RunsOn runner with the runner pilot
 - [Capacity](#capacity)
 - [The runner pilot](#the-runner-pilot)
 - [Moving a job to RunsOn](#moving-a-job-to-runson)
+- [The build cache](#the-build-cache)
 - [GitHub's runners](#githubs-runners)
 - [Rolling back to GitHub's runners](#rolling-back-to-githubs-runners)
 - [Windows and macOS](#windows-and-macos)
@@ -233,7 +234,7 @@ checks the first three:
   instead ask first where the pull request comes from, as `package` does:
 
   ```yaml
-  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64', github.run_id) }}
+  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64/extras=s3-cache', github.run_id) }}
   ```
 
   A pull request from a fork, or from a fork since deleted, gets
@@ -275,18 +276,25 @@ checks the first three:
   `scripts/no-exchange-keys.sh`, checked out first, and only then checks
   out the revision it scans, so a fork's own copy of the script cannot
   touch the result that judges it.
-- **No job caches with the runner's own role.** `actions/cache`, and
-  `Swatinem/rust-cache` on top of it, keep GitHub's scopes on a RunsOn
-  runner: a job writes its own branch's entries, and reads those of its
-  base and the default branch. RunsOn warns that this is no trust boundary:
-  the runner's role can still read and write the bucket's shared `cache/`
-  prefix. So no job uses `runs-on/cache`, sccache's S3 backend or any other
-  client that writes to the bucket itself. Since the move, each push to a
-  branch's pull request runs under that role: the code of someone who can
-  write to the repository, and so could dispatch a workflow onto a RunsOn
-  runner before it. RunsOn's own copies of actions lie under the prefix,
-  and a runner takes one only where its files match the commit GitHub
-  resolved ([The runner pilot](#the-runner-pilot)).
+- **No job caches with the runner's own role.** The jobs of `ci.yml` that
+  build keep their entries in the stack's bucket
+  ([The build cache](#the-build-cache)) through RunsOn's agent, which follows
+  GitHub's scopes: a job writes its own branch's or pull request's entries,
+  and reads those, its base's and the default branch's. So a pull request
+  never writes what `main` or another pull request restores. With RunsOn's
+  cache isolation, on in the stack (`EnableCacheIsolation`), the entries lie
+  under `scoped-cache/`, for which a broker gives the agent credentials
+  against the job's own token. The runner's role alone has no access there,
+  as its policy read on 2026-12-27; it can read and write the bucket's
+  shared `cache/` prefix. RunsOn bounds those credentials by the repository
+  and names no bound by the branch, so the scopes hold for what goes through
+  the agent, and are no trust boundary among those who can write to the
+  repository. That is why `testnet` and `publish`, which hold a secret,
+  restore nothing from the bucket. And no job uses `runs-on/cache`,
+  sccache's S3 backend or any other client that writes to the bucket itself,
+  where not even the scopes would hold. RunsOn's own copies of actions lie
+  under `cache/`, and a runner takes one only where its files match the
+  commit GitHub resolved ([The runner pilot](#the-runner-pilot)).
 - **Secrets stay with trusted events.** The conformance suite takes its
   testnet keys from its environment, on a schedule or a maintainer's
   dispatch, and hands them to its one step that runs the suite, on a RunsOn
@@ -337,12 +345,13 @@ RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
 read them, and what else draws on them, on 2026-12-20, and QUA-680,
 QUA-681 and QUA-683 again on 2026-12-22; the commands and what they
-returned are attached to each issue.
+returned are attached to each issue. The table is QUA-712's reading, of
+2026-12-27 at 17:23 UTC.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
 | Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 32 vCPUs | 5 | Each running On-Demand instance of those families |
-| All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests | `L-34B43A08` | 32 vCPUs | 5 | Each running Spot instance of those families, and each open request for one |
+| All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests | `L-34B43A08` | 128 vCPUs | 5 | Each running Spot instance of those families, and each open request for one |
 
 - **Nothing else draws on them.** The region held no instance, no Spot
   request or fleet, no Auto Scaling group and no capacity reservation, and
@@ -350,24 +359,25 @@ returned are attached to each issue.
   before. RunsOn's own service runs on Fargate, which neither quota counts.
   The quota of every other family, the GPU ones among them, is 0 there, so
   RunsOn can launch the standard families alone.
-- **One increase has been asked for: Spot's, to 128 vCPUs.** The
-  maintainer had it filed on 2026-12-23 at 10:39 UTC, and it read `PENDING`
-  a minute later, with both quotas still as in the table: until AWS applies
-  it, Spot holds 32 vCPUs. Neither quota had a request in its history
-  before, the On-Demand quota has none still, and no other request for a
-  quota is open in the region. Asking for one is a change of its own, made
+- **Spot's quota is 128 vCPUs, up from 32.** The maintainer had the increase
+  filed on 2026-12-23 at 10:39 UTC, and AWS closed the request on 2026-12-24.
+  The one for On-Demand's, to 128 vCPUs as well, was filed on 2026-12-27 at
+  16:32 UTC and is open (`CASE_OPENED`): until AWS applies it, On-Demand
+  holds 32. No instance and no Spot request was in the region at that day's
+  reading. The readings below are from before, when both quotas were 32
+  vCPUs. Asking for an increase is a change of its own, made
   only once the maintainer authorizes it.
 - **The reading of 2026-12-22 found the same,** as QUA-680 moved its
-  jobs: both quotas as in the table, no request in the history of either,
+  jobs: both quotas at 32 vCPUs, no request in the history of either,
   and no instance and no Spot request in the region but RunsOn's runners of
   that pull request's own runs. By the Spot quota's usage metric those runs
   held 10 vCPUs at most, and the On-Demand quota's recorded nothing.
 - **And so did the reading at 01:50 UTC that day,** before QUA-681 moved
-  `python`, the Linux leg of `wheel` and `wheels`: both quotas as in the
-  table, no request in the history of either, and no instance and no Spot
+  `python`, the Linux leg of `wheel` and `wheels`: both quotas at 32
+  vCPUs, no request in the history of either, and no instance and no Spot
   request in the region.
 - **And so did the reading at 13:04 UTC that day,** before QUA-683 moved
-  `analyze`, `scan`, `testnet` and `publish`: both quotas as in the table,
+  `analyze`, `scan`, `testnet` and `publish`: both quotas at 32 vCPUs,
   no request in the history of either, and no instance and no Spot request
   in the region. In the 72 hours before, the Spot quota's usage metric read
   14 vCPUs at most, QUA-681's run, and the On-Demand quota's nothing.
@@ -375,7 +385,7 @@ returned are attached to each issue.
   for either, once every Linux job had moved. The Spot quota had been full
   twice that day ([After the move](#after-the-move)).
 - **The reading at 11:49 UTC that day,** before QUA-702 moved the Windows
-  jobs, found both quotas as in the table, and one request: the Spot
+  jobs, found both quotas at 32 vCPUs, and one request: the Spot
   quota's, for 128 vCPUs, which the maintainer had filed that morning and
   AWS had not decided (`CASE_OPENED`). The region held RunsOn's runners of
   one other pull request's run, 18 vCPUs, and nothing else.
@@ -440,8 +450,8 @@ of `checks` and `wheel`, `package`, two `postgres` legs, `python`,
 `analyze` and `scan`. `storage` and `wheels` start only once the legs they
 stand for have ended, so each takes a runner that one of those gave back.
 Eight runners hold 16 vCPUs, and two pushes 32: the whole On-Demand quota,
-which RunsOn falls back to when Spot has no room. Spot's quota holds as
-many again, so with Spot 32 runners run at once. In the 30 days to
+which RunsOn falls back to when Spot has no room. Spot's quota holds 64
+such runners, so with Spot 80 run at once. In the 30 days to
 2026-12-20, nine Linux jobs at once was the most, all of one push, and no
 two pull requests' Linux jobs ran at the same time.
 
@@ -463,24 +473,32 @@ first four runs, the third starts a quarter of an hour into its run, some
 five minutes after a leg before it has ended.
 
 **Two pushes need more than the On-Demand quota.** They hold 36 vCPUs at
-once, four more than it has. They fit only while Spot, whose quota holds as
-many again, has room for two of their runners; while it has none, the job
+once, four more than it has. They fit on Spot, whose quota holds seven
+pushes; while Spot has no room for two of their runners, the job
 that asks last waits for a runner to end, as "When there is no room" says
 below. Decided on 2026-12-22, as QUA-683 moved `analyze` and `scan`: both
 move, and the maintainer asks AWS for a higher On-Demand quota, such as 48
 vCPUs, which would hold two pushes and the jobs below beside them. Decided
 again on 2026-12-23, as QUA-702 moved the Windows jobs, and now for a quota
-such as 64, which would hold a run of both on Windows as well. Until AWS
-applies one, the quota is the table's.
+such as 64, which would hold a run of both on Windows as well. The increase
+to 128 is asked for since 2026-12-27; until AWS applies it, the quota is the
+table's.
 
-**Nothing is left beside two pushes.** `analyze` and `scan` also run after
-a merge to `main` and on their schedules, `testnet` on its schedule, and
+**On-Demand has nothing left beside two pushes.** `analyze` and `scan` also
+run after a merge to `main` and on their schedules, the five jobs of
+`cache.yml` after a merge and once a day, `testnet` on its schedule, and
 `scan`, `testnet`, `publish` and the [runner pilot](#the-runner-pilot) on a
 dispatch, one runner each, and the Windows jobs on a dispatch, two runners
 of four vCPUs. No push to a pull request cancels any of them.
 While two pushes hold the whole On-Demand quota and Spot has no room
 either, such a job waits for a runner to end, and so does a pull request's
 job that asks after it.
+
+**A merge to `main` starts seven runners,** 14 vCPUs: the five of
+`cache.yml`, `analyze` and `scan`. The five end without a build where `main`
+has their entries, as after most merges
+([The build cache](#the-build-cache)). Beside two pushes that makes 50 vCPUs,
+well within Spot's quota.
 
 <!-- begin: capacity -->
 | Workflow | Job | RunsOn runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
@@ -492,6 +510,11 @@ job that asks after it.
 | `ci.yml` | `python` | 1 | none | 34 min | 90 |
 | `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min | 60 |
 | `ci.yml` | `wheels` | 1, once the `wheel` legs have ended | none | under a minute | 5 |
+| `cache.yml` | `checks` | 1, after a merge to `main` and once a day | none | it has not run | 45 |
+| `cache.yml` | `package` | 1, as `checks` | none | it has not run | 30 |
+| `cache.yml` | `postgres` | 1, as `checks` | none | it has not run | 30 |
+| `cache.yml` | `python` | 1, as `checks` | none | it has not run | 45 |
+| `cache.yml` | `wheel` | 1, as `checks` | none | it has not run | 45 |
 | `macos.yml` | `checks` | none, on a maintainer's dispatch | none | 14 min | 60 |
 | `macos.yml` | `wheel` | none, on a maintainer's dispatch | none | 18 min | 60 |
 | `windows.yml` | `checks` | 1 of four vCPUs, on a maintainer's dispatch | none | 27 min | 60 |
@@ -527,6 +550,9 @@ them.
   as two pushes, which need Spot's room beside the On-Demand quota, as
   above. A third push in that time, to the same pull request or another,
   can leave jobs waiting for room, as "When there is no room" says below.
+- **`cache.yml` is never cancelled:** a job saves its entry only as it ends,
+  so a run goes on when another merge comes, whose run waits for it. GitHub
+  keeps one run waiting, the last merge's.
 - **`conformance` is never cancelled:** one run at a time, so that no run
   stops between its buy and its sell-back, holding one runner for 30
   minutes at most.
@@ -786,18 +812,18 @@ would block every merge.
   names no `image`, as the pilot's did. `ubuntu-latest`, which a fork's pull
   request runs on, is Ubuntu 26.04, so a branch's pull request and a fork's
   test a moved job on two releases.
-- **A cache entry names the kind of runner that built it.** A moved job
-  gives `Swatinem/rust-cache` `key: ${{ runner.environment }}`, which is
-  `self-hosted` on a RunsOn runner and `github-hosted` on GitHub's. The
-  action's own key names the job, the system, the toolchain and the lock
-  file, and no image, so without it a job restores what the other kind of
-  runner built, as the pilot's leg did after its rollback. At a move, that
-  is a build of Ubuntu 26.04's restored on Ubuntu 24.04. `ci.yml` saves an
-  entry under its pull request's own ref alone, so entries cross only
-  within one pull request whose jobs change runner between two pushes:
-  each one open at a move, and at a rollback. With the key, each side
-  starts cold once instead, and so do the job's legs that stay where they
-  were.
+- **A cache entry names the kind of runner that built it.** The key of each
+  `Swatinem/rust-cache` step holds `${{ runner.environment }}`, which is
+  `self-hosted` on a RunsOn runner and `github-hosted` on GitHub's: in the
+  `shared-key` of the jobs of `ci.yml`, `cache.yml`, `macos.yml` and
+  `windows.yml`, and in the `key` of `testnet` and `publish`. The action's
+  own key names the job, the system, the toolchain and the lock file, and no
+  image, so without it a job could restore what the other kind of runner
+  built, as the pilot's leg did after its rollback: a build of Ubuntu
+  26.04's on Ubuntu 24.04.
+- **A job of `ci.yml` that builds asks for the stack's cache**
+  (`extras=s3-cache`) and has a job in `cache.yml` that seeds it
+  ([The build cache](#the-build-cache)).
 - **It checks its runner for exchange keys first.** A job that checks the
   repository out on a RunsOn runner runs `scripts/no-exchange-keys.sh` as
   the step after its checkout, before anything else of the repository's
@@ -817,13 +843,18 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 <!-- begin: runs-on -->
 | Workflow | Job | On RunsOn | What its label asks for |
 | --- | --- | --- | --- |
-| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
-| `ci.yml` | `package` | The job | `runner=2cpu-linux-x64` |
-| `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
+| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb` |
+| `ci.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
+| `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb` |
 | `ci.yml` | `storage` | The job | `runner=2cpu-linux-x64` |
-| `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/volume=80gb` |
-| `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/volume=80gb` |
+| `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
+| `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `ci.yml` | `wheels` | The job | `runner=2cpu-linux-x64` |
+| `cache.yml` | `checks` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
+| `cache.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
+| `cache.yml` | `postgres` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
+| `cache.yml` | `python` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
+| `cache.yml` | `wheel` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `windows.yml` | `checks` | The job | `image=windows25-full-x64/cpu=4/family=m8i` |
 | `windows.yml` | `wheel` | The job | `image=windows25-full-x64/cpu=4/family=m8i` |
 | `codeql.yml` | `analyze` | The job | `runner=2cpu-linux-x64` |
@@ -1051,6 +1082,89 @@ waits for: with its `runner` line taken out, `fmt (pilot)` ran on GitHub's
 `runner`, actionlint reports `matrix.runner` as undefined, and GitHub
 reads it as empty.
 
+## The build cache
+
+The jobs of `ci.yml` that build, `checks`, `package`, `postgres`, `python`
+and `wheel`, restore their dependencies' builds with `Swatinem/rust-cache`,
+from an entry that `cache.yml` saved on `main`. Without one saved there, a
+pull request's first push would build from nothing: GitHub's scopes let a
+pull request read its own entries, its base's and the default branch's, never
+another pull request's, and `ci.yml` runs on pull requests alone.
+
+**What `cache.yml` does.** It has a job for each of the five, of the same
+name, whose check is `seed (<job>)`, on no pull request and required by no
+merge. The job installs the same toolchains, looks its entry up, and ends
+there where `main` has it. Where it does not, the job builds what the job of
+`ci.yml` builds, from nothing, runs no test, and saves the entry. One entry
+serves the three `postgres` legs, which build the same. It runs:
+
+- **after each merge to `main`,** which may have changed a dependency;
+- **once a day, at 01:23 UTC,** for the two things that need no merge: a new
+  stable Rust, which every key names, and an entry's end, below;
+- **on a maintainer's dispatch,** `gh workflow run cache.yml`.
+
+**An entry's key** is `v0-rust-<job>-<kind of runner>-Linux-x64-` and two
+hashes, which the action makes: of the toolchains and of the variables named
+`CARGO…`, `RUST…`, `CC…` and the like, and of `Cargo.lock` and each member's
+`Cargo.toml`, less the versions of the workspace's own crates. The first part
+is the step's `shared-key`. The action's default would hold the job's id
+alone, and beside a `shared-key` its `key` input counts for nothing, so the
+kind of runner stands in the `shared-key` itself.
+
+**A pull request saves an entry only under a key that has none.** With
+`main`'s in place, that is one that changes `Cargo.lock`, a `Cargo.toml` or
+the toolchain, which starts from `main`'s entry for the same toolchain where
+there is one, saves its own once, and restores that from its next push on.
+The other case is a pull request that comes before `main` has its entry,
+right after a merge that changed a dependency.
+
+**`tests/workflows.rs` holds the two files to each other:** the same jobs,
+keys, toolchains and builds, and in each the label and the step that the
+stack's cache needs. A build that `ci.yml` alone gained would go uncached,
+with nothing else to show for it.
+
+**The entries live in the stack's bucket, not GitHub's cache.**
+`extras=s3-cache` in a job's label has RunsOn's agent serve the cache on the
+runner, and `runs-on/action@v2`, before the cache step, points that step at
+it. There an entry meets no limit of size, where GitHub's cache holds 10 GB
+for the repository: on 2026-12-24 it held 10.6 GB in 26 entries, each pull
+request's five among them, up to 523 MiB each, and GitHub evicts what is over.
+
+**An entry in the bucket ends with its age,** ten days after it was written
+(`S3CacheExpirationInDays`, and the bucket's rule for `scoped-cache/`, as
+read on 2026-12-27), at the next midnight UTC, however often it was
+restored. The next run of `cache.yml` finds it gone and builds it again, the
+daily one where no merge comes first.
+
+**Where the agent's cache does not start,** the job falls back to GitHub's
+with a warning, and builds from nothing where that has no entry: a slower
+run, not a failed one.
+
+**The wheel's container reuses the restored build.** `maturin-action` builds
+in a `manylinux_2_28` container, as root and with a Cargo home of its own,
+and yet in a run that restored `wheel`'s entry, on 2026-12-24, it compiled 5
+crates there, `pyo3-ffi`, `pyo3`, `numpy` and the workspace's two, in 1
+minute 50 seconds. Cargo keeps a registry crate's build by its version, and
+the container finds `target/wheel` at the path it was built at.
+
+**A fork's pull request can neither read nor write the bucket.** It runs on
+GitHub's runners ([Runners and untrusted code](#runners-and-untrusted-code)),
+where there is no agent of RunsOn's and no AWS credentials, and
+`runs-on/action` does nothing, and the bucket blocks all public access. The
+fork's entries are GitHub's, under its own pull request and under keys that
+say `github-hosted`. `cache.yml` runs on RunsOn alone and seeds none of
+those, so a fork's first push still builds from nothing.
+
+**The other workflows keep GitHub's cache.** `testnet` and `publish` hold a
+secret, so they restore nothing from a bucket that pull requests write to
+([Runners and untrusted code](#runners-and-untrusted-code)). The pilot keeps
+an entry of its own, and `macos.yml` and `windows.yml`, whose cache steps a
+test holds to `ci.yml`'s, save theirs when a maintainer starts them.
+
+To start every entry anew, as after a build that went wrong, give each cache
+step of the four files the same new `prefix-key`, such as `v1-rust`, in one
+pull request.
+
 ## GitHub's runners
 
 **No job takes a runner GitHub hosts, but a fork's and the legs below.**
@@ -1185,7 +1299,10 @@ protection. QUA-684 rehearsed them, as the end of this section tells.
      RunsOn ([Moving a job to RunsOn](#moving-a-job-to-runson)).
 
    The jobs that no pull request runs, `testnet`, `publish`, the pilot and
-   those of `windows.yml`, stay as they are: none blocks a merge. Each check
+   those of `cache.yml` and `windows.yml`, stay as they are: none blocks a
+   merge. The jobs sent back build from nothing on a pull request's first
+   push, since `cache.yml` seeds none of GitHub's runners
+   ([The build cache](#the-build-cache)). Each check
    keeps its name, so branch protection needs no change: take no check out
    of it.
 3. **Its own checks run on GitHub's runners alone,** since a pull request's

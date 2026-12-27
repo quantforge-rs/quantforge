@@ -1678,6 +1678,316 @@ fn a_step_another_platform_would_run_otherwise_is_seen_and_what_linux_alone_has_
     }
 }
 
+/// The workflow that saves on `main` the entries `ci.yml`'s jobs restore
+/// (`docs/ci.md`, "The build cache").
+const SEED: &str = "cache.yml";
+
+/// The part of a RunsOn label that puts the job's cache in the stack's bucket,
+/// once [`S3_CACHE_ACTION`] has run.
+const S3_CACHE: &str = "s3-cache";
+
+/// The action that points a job's cache steps at that bucket.
+const S3_CACHE_ACTION: &str = "runs-on/action@v2";
+
+/// What a job of `ci.yml` or of [`SEED`] keeps its cache entry by, and what it
+/// builds into it.
+#[derive(Debug, PartialEq)]
+struct Cached {
+    /// Its `prefix-key`, if it sets one, and its `shared-key`, which has to
+    /// hold the job's name and the kind of runner: `key` counts for nothing
+    /// beside it.
+    key: String,
+    /// The toolchains it installs before the cache step, in order: the
+    /// action's key holds the version of each.
+    toolchains: Vec<String>,
+    /// Its cargo commands, its script's and its wheel's build, in order, as
+    /// `ci.yml` runs them: without the flags that keep a seed from testing.
+    builds: Vec<String>,
+}
+
+/// The jobs of a workflow that keep a cache entry, by name, and what is wrong
+/// with how they do: a `shared-key` that is not the job's, a RunsOn label that
+/// does not ask for the stack's bucket, no step that points the cache at it,
+/// or, in [`SEED`], a restore, a run of the tests, or a build where the entry
+/// is there already.
+fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
+    let (jobs, mut breaches) = jobs(text);
+    let mut cached = Vec::new();
+    for (job, _, lines) in &jobs {
+        let keys = entries(lines);
+        let Some((_, _, steps)) = keys.iter().find(|(key, _, _)| *key == "steps") else {
+            continue;
+        };
+        let steps = entries(steps);
+        let uses = |step: &Entry<'_>, action: &str| {
+            step_value(step, "uses").is_some_and(|used| used.starts_with(action))
+        };
+        let Some(at) = steps
+            .iter()
+            .position(|step| uses(step, "Swatinem/rust-cache@"))
+        else {
+            continue;
+        };
+        let mut breach = |what: &str| breaches.push(format!("job `{job}` {what}"));
+        let asks = runs_on_asks(lines).unwrap_or_default();
+        // A job that a rollback sent to GitHub's runner has no label of
+        // RunsOn's to ask with, and caches on GitHub's side.
+        if !asks.iter().all(|ask| {
+            ask.split('/')
+                .filter_map(|part| part.strip_prefix("extras="))
+                .any(|extras| extras.split('+').any(|extra| extra == S3_CACHE))
+        }) {
+            breach("keeps a cache entry, and its label does not ask for `s3-cache`");
+        }
+        if !steps[..at].iter().any(|step| uses(step, S3_CACHE_ACTION)) {
+            breach("does not run `runs-on/action@v2` before its cache step");
+        }
+        let shared_key = step_input(&steps[at], "shared-key").unwrap_or_default();
+        if shared_key != format!("{job}-${{{{ runner.environment }}}}") {
+            breach("does not name itself and the kind of its runner in its `shared-key`");
+        }
+        if seed && step_input(&steps[at], "lookup-only") != Some("true") {
+            breach("restores an entry where it is to look one up");
+        }
+        let toolchains = steps[..at]
+            .iter()
+            .filter(|step| uses(step, "dtolnay/rust-toolchain@"))
+            .map(|step| step_on(step, "").expect("a toolchain on one line each"))
+            .collect();
+        let mut builds = Vec::new();
+        for step in &steps {
+            let run = step_value(step, "run").unwrap_or_default();
+            let build = if uses(step, "PyO3/maturin-action@") {
+                let input = |name: &str| step_input(step, name).unwrap_or_default();
+                format!("maturin {} in {}", input("args"), input("manylinux"))
+            } else if run.starts_with("cargo ") || run.starts_with("./scripts/python-") {
+                run.replace(" --no-run", "").replace(" --build-only", "")
+            } else {
+                continue;
+            };
+            let missed = step_value(step, "if") == Some("steps.cache.outputs.cache-hit != 'true'");
+            if seed && !missed {
+                breach("builds where `main` has the entry already");
+            }
+            // A seed that ran the tests would take the time it is to save.
+            if seed
+                && (run.starts_with("cargo test") && !run.contains(" --no-run")
+                    || run.starts_with("./scripts/python-") && !run.contains(" --build-only"))
+            {
+                breach("runs tests");
+            }
+            builds.push(build);
+        }
+        cached.push((
+            job.to_string(),
+            Cached {
+                key: format!(
+                    "{} {shared_key}",
+                    step_input(&steps[at], "prefix-key").unwrap_or_default()
+                ),
+                toolchains,
+                builds,
+            },
+        ));
+    }
+    (cached, breaches)
+}
+
+/// How [`SEED`] and `ci.yml` differ in an entry one saves and the other
+/// restores. A command `ci.yml` runs that builds no dependency (`cargo fmt`) is
+/// not the seed's to run, its scripts take a Python more to test on, and what
+/// the wheel's check builds before it tests is the seed's `cargo build`.
+fn unseeded(ci: &str, seed: &str) -> Vec<String> {
+    let (restored, mut breaches) = cached_jobs(ci, false);
+    let (saved, more) = cached_jobs(seed, true);
+    breaches.extend(more);
+    for (job, wanted) in &restored {
+        let Some((_, seeded)) = saved.iter().find(|(name, _)| name == job) else {
+            breaches.push(format!("job `{job}` has no entry from `main`"));
+            continue;
+        };
+        if (&seeded.key, &seeded.toolchains) != (&wanted.key, &wanted.toolchains) {
+            breaches.push(format!(
+                "job `{job}` restores another entry than `main` saves"
+            ));
+        }
+        let builds: Vec<String> = wanted
+            .builds
+            .iter()
+            .filter(|build| !build.starts_with("cargo fmt"))
+            .map(|build| {
+                if build.starts_with("./scripts/python-wheel-check.sh ") {
+                    "cargo build --locked".to_string()
+                } else if build.starts_with("./scripts/python-package-check.sh ") {
+                    build.split(' ').take(2).collect::<Vec<_>>().join(" ")
+                } else {
+                    build.clone()
+                }
+            })
+            .collect();
+        if seeded.builds != builds {
+            breaches.push(format!(
+                "job `{job}` builds {builds:?}, and its seed {:?}",
+                seeded.builds
+            ));
+        }
+    }
+    for (job, _) in &saved {
+        if !restored.iter().any(|(name, _)| name == job) {
+            breaches.push(format!("job `{job}` saves an entry no job restores"));
+        }
+    }
+    breaches
+}
+
+/// The text of `ci.yml` and of [`SEED`], or none in the packaged crate.
+fn ci_and_seed() -> Option<(String, String)> {
+    let workflows = workflows()?;
+    let text = |name: &str| {
+        workflows
+            .iter()
+            .find(|(file, _)| file == name)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_else(|| panic!("no {name}"))
+    };
+    Some((text("ci.yml"), text(SEED)))
+}
+
+#[test]
+fn main_saves_the_cache_entry_of_each_ci_job_that_builds_under_its_key_from_its_builds() {
+    let Some((ci, seed)) = ci_and_seed() else {
+        return;
+    };
+    let (restored, _) = cached_jobs(&ci, false);
+    let names: Vec<&str> = restored.iter().map(|(job, _)| job.as_str()).collect();
+    assert_eq!(names, ["checks", "package", "postgres", "python", "wheel"]);
+    let breaches = unseeded(&ci, &seed);
+    assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+    // On `main`, whose entries every pull request can read, and never on a
+    // pull request, whose own run would save them under its own scope.
+    assert_eq!(
+        events(&seed),
+        Some(vec!["push", "schedule", "workflow_dispatch"])
+    );
+}
+
+#[test]
+fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach() {
+    let Some((ci, seed)) = ci_and_seed() else {
+        return;
+    };
+    // A rollback to GitHub's runners changes `ci.yml` alone, and has to pass
+    // while RunsOn is down (`docs/ci.md`, "Rolling back to GitHub's runners").
+    let rolled_back: String = ci
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("runner: runs-on="))
+        .map(|line| match line.split_once("runs-on: ${{") {
+            Some((indent, rest)) if rest.contains("format('runs-on=") => {
+                format!("{indent}runs-on: ubuntu-latest\n")
+            }
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    assert!(!rolled_back.contains("2cpu-linux-x64"));
+    assert_eq!(unseeded(&rolled_back, &seed), Vec::<String>::new());
+
+    let hit = "        if: steps.cache.outputs.cache-hit != 'true'\n";
+    for (in_ci, written, changed, breach) in [
+        // the key, on either side
+        (
+            false,
+            "shared-key: package-",
+            "shared-key: pack-",
+            "in its `shared-key`",
+        ),
+        (
+            true,
+            "shared-key: python-${{ runner.environment }}",
+            "key: python",
+            "in its `shared-key`",
+        ),
+        (
+            false,
+            "          shared-key: wheel-",
+            "          prefix-key: v1-rust\n          shared-key: wheel-",
+            "restores another entry",
+        ),
+        // a toolchain the other side does not have
+        (
+            false,
+            "      - uses: dtolnay/rust-toolchain@1.89\n",
+            "",
+            "restores another entry",
+        ),
+        (
+            true,
+            "rust-toolchain@1.89",
+            "rust-toolchain@1.90",
+            "restores another entry",
+        ),
+        // a build changed on one side
+        (
+            true,
+            "check --locked --all-targets\n",
+            "check --all-targets\n",
+            "and its seed",
+        ),
+        (false, "target/wheel", "target/other", "and its seed"),
+        (false, "\"2_28\"", "\"2_34\"", "and its seed"),
+        (
+            false,
+            " --no-default-features --locked --no-run",
+            " --locked --no-run",
+            "and its seed",
+        ),
+        // the bucket, asked for by the label and by the step
+        (
+            true,
+            "/extras=s3-cache'",
+            "'",
+            "does not ask for `s3-cache`",
+        ),
+        (false, "extras=s3-cache/", "", "does not ask for `s3-cache`"),
+        (
+            false,
+            "      - uses: runs-on/action@v2\n",
+            "",
+            "before its cache step",
+        ),
+        // a seed that works for nothing
+        (false, " --no-run", "", "runs tests"),
+        (false, " --build-only", "", "runs tests"),
+        (false, hit, "", "has the entry already"),
+        (
+            false,
+            "lookup-only: true",
+            "lookup-only: false",
+            "look one up",
+        ),
+        // a job on one side alone
+        (
+            false,
+            "\n  python:\n",
+            "\n  snake:\n",
+            "has no entry from `main`",
+        ),
+        (false, "\n  python:\n", "\n  snake:\n", "no job restores"),
+    ] {
+        let text = if in_ci { &ci } else { &seed };
+        assert!(text.contains(written), "`{written}` is in the workflow");
+        let other = text.replace(written, changed);
+        let found = if in_ci {
+            unseeded(&other, &seed)
+        } else {
+            unseeded(&ci, &other)
+        };
+        assert!(
+            found.iter().any(|found| found.contains(breach)),
+            "`{changed}` for `{written}`: {found:?}"
+        );
+    }
+}
+
 /// The revision a scan takes its runner check from: a pull request's base,
 /// or the commit of any other run (`docs/ci.md`, "Runners and untrusted
 /// code").
