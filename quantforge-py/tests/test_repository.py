@@ -185,7 +185,7 @@ def test_the_check_scripts_spread_every_run_of_the_tests_over_worker_processes(
     counted = subprocess.run(
         [sys.executable, "-c", count], capture_output=True, text=True, check=True
     )
-    assert int(counted.stdout) == 2 * os.cpu_count()
+    assert int(counted.stdout) == 2 * (os.cpu_count() or 1)
     assert '\nparallel=(-n "$workers" --dist worksteal)\n' in script
     # No run goes without them.
     assert script.count("-m pytest") == script.count('-m pytest "${parallel[@]}"\n') > 0
