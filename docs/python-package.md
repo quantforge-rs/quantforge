@@ -473,6 +473,7 @@ quantforge-py/
     ├── test_bundles.py     a bundle as the package builds one: the spec's shared cases through the package, a code hash against a builder on the standard library's tarfile, a directory as the spec collects it, the manifest written from the arguments, and every refusal of a strategy, an entry, a parameter and a package
     ├── test_bundles_page.py  the page of bundles and submission, held to the package, its examples run against a real server
     ├── test_candles.py     a candle, and a batch of candles by its candles and by its columns, with the market it names
+    ├── test_ci_time.py     the report of how long a push waited for its checks, `scripts/ci-time.py`, against answers of GitHub's that each test writes: where the clock starts, which attempt counts, what has not passed, and which pushes the percentiles take
     ├── test_cli_backtest.py  a strategy run by the command line itself, `quantforge backtest --strategy --python` this interpreter, on either backend: the goldens' report digit for digit, the file the crate's own tests name, a raising strategy's traceback printed, what a strategy writes, an import refused, a bundle's own manifest held to the runtime, a server's sandbox and no limit, a worker that holds nothing of the store or of a credential, an interpreter without the package, and Ctrl-C
     ├── test_cli_trade.py   a strategy's run of the bot by the command line itself, `quantforge trade run --strategy --python` this interpreter, on either backend: in dry-run, the journal the goldens' decisions make, the same on both stores, each bar handed over once, a run polled and resumed, a run held to the bundle that started it, a raising strategy's run recorded as failed, what a strategy writes, a thread of its own too, a server's sandbox, a worker that holds nothing of the store or of a credential, Ctrl-C, and an output that nobody reads; in live mode, at an exchange of the test's own that holds an account, the gates of a live run, a session that places an order and closes it, a strategy that raises with a position open and `trade close` selling it, and a run resumed only as what recorded it; and, where the tests are told to place orders there, the same session on the Binance Spot testnet
     ├── test_client.py      the client against servers of the test's own: what it refuses before it asks, which token it sends and where it sends none, the version it agrees on, the exception each of the protocol's codes is raised as, a refused token, what is asked again, and every answer it refuses to read
@@ -1029,6 +1030,10 @@ They hold the installed package to the checkout they are in:
   [the parity contract](ci.md#the-parity-contract): in checks a merge
   requires, by scripts that run the suite whole, on the two PostgreSQL
   majors the parity matrix takes its evidence on.
+- **The report of a push's checks** (`test_ci_time.py`): what
+  `scripts/ci-time.py` counts and from when
+  ([ci.md](ci.md#how-long-they-take)), against answers of GitHub's API that
+  each test writes.
 
 A build's storage backends cannot be read from anywhere but the build
 itself, so the tests are told when it is the SQLite-only one:

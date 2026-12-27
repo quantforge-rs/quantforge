@@ -65,7 +65,15 @@ minversion = "9"
 testpaths = ["tests"]
 # `stores.py`, what the reader's tests share, is imported by its name.
 pythonpath = ["tests"]
-addopts = ["-ra", "--strict-config", "--strict-markers", "--import-mode=importlib"]
+# A run ends with its 25 slowest setups, calls and teardowns, so that a job's
+# log says where its time went (docs/ci.md, "How long they take").
+addopts = [
+    "-ra",
+    "--strict-config",
+    "--strict-markers",
+    "--import-mode=importlib",
+    "--durations=25",
+]
 # Some tests wait on another thread. One that waits for good ends the run
 # after this many seconds, with every thread's traceback, instead of holding
 # the job until its own limit; pytest exits on a timeout from 9.0 on.

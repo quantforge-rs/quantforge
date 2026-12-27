@@ -126,6 +126,13 @@ def test_ci_names_the_oldest_python_first_where_the_oldest_extras_are_tested(rep
     assert sorted(pyproject["dependency-groups"]) == ["oldest-numpy", "oldest-pandas", "test"]
 
 
+def test_every_run_of_the_suite_ends_with_its_slowest_tests(page, pyproject):
+    # In the manifest, so that each run of either check script has it.
+    option = "--durations=25"
+    assert option in pyproject["tool"]["pytest"]["ini_options"]["addopts"]
+    assert f"(`{option}` in `quantforge-py/pyproject.toml`)" in page(CI_PAGE).text
+
+
 def test_the_check_script_tests_the_package_without_its_extras(repository, pyproject):
     # One run installs the wheel alone, and is told that it has no NumPy and
     # no pandas. Every other run installs it with the extras pyproject.toml
