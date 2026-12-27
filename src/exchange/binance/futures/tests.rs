@@ -15,7 +15,9 @@ use serde_json::json;
 use url::Url;
 
 use super::super::types::BinanceApiError;
-use super::client::{INVERSE, LINEAR, Line, lines};
+/// The two products, which the transport's tests send for as well.
+pub(in crate::exchange::binance) use super::client::{INVERSE, LINEAR};
+use super::client::{Line, lines};
 use super::endpoints::endpoints;
 use super::errors::{classify_inverse, classify_linear};
 use crate::exchange::futures::tests::{API_KEY, SECRET, StandIn, credentials};

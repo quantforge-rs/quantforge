@@ -161,16 +161,24 @@ impl Budget {
         }
     }
 
-    /// Records the pause of a 429 that names none: what `scope` limits is
-    /// held back until the window it spent ends, and no longer than
-    /// [`MAX_WAIT_MS`]. For new orders that is the longest window with no
-    /// place left in it, as far as the counts show, or else the shortest.
-    pub(super) fn hold_spent(&mut self, now: Now, scope: Scope, accounts: &[VenueAccountId]) {
+    /// Records the pause of a 429 that names none, whose headers arrived at
+    /// steady time `answered_ms`: what `scope` limits is held back until the
+    /// window they found spent ends, and no longer than [`MAX_WAIT_MS`] from
+    /// then. For new orders that is the longest window with no place left in
+    /// it, as far as the counts show, or else the shortest.
+    pub(super) fn hold_spent(
+        &mut self,
+        now: Now,
+        answered_ms: i64,
+        scope: Scope,
+        accounts: &[VenueAccountId],
+    ) {
+        let answered = now.at(answered_ms);
         let until_ms = |length_ms: i64| {
-            let pause_ms = left_ms(length_ms, now)
+            let pause_ms = left_ms(length_ms, answered)
                 .saturating_add(NEXT_WINDOW_MARGIN_MS)
                 .min(MAX_WAIT_MS);
-            now.steady_ms.saturating_add(pause_ms)
+            answered_ms.saturating_add(pause_ms)
         };
         match scope {
             Scope::All => self.hold(until_ms(MINUTE_MS)),
@@ -179,7 +187,9 @@ impl Budget {
                 let shortest = windows.clone().map(|window| window.length_ms).min();
                 let spent = windows
                     .enumerate()
-                    .filter(|(index, window)| self.placed(now, accounts, *index) >= window.limit)
+                    .filter(|(index, window)| {
+                        self.placed(answered, accounts, *index) >= window.limit
+                    })
                     .map(|(_, window)| window.length_ms)
                     .max();
                 if let Some(length_ms) = spent.or(shortest) {

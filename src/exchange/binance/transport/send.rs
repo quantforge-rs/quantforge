@@ -29,11 +29,17 @@ impl Transport {
         if request.effect != Effect::Read || request.lane != Lane::Monitoring {
             return self.send_alone(request).await;
         }
+        let signer = match &self.credentials {
+            Some(credentials) if request.signed => {
+                Some(signing::sign(&credentials.secret, &credentials.api_key)?)
+            }
+            _ => None,
+        };
         let key = Key {
             product: self.product.name,
             path: request.path.to_string(),
             query: signing::encode_query(&request.params),
-            signer: self.key_fingerprint().filter(|_| request.signed),
+            signer,
         };
         self.quota
             .reads
@@ -260,7 +266,9 @@ impl Transport {
         let body = match response.text().await {
             Ok(body) => answer::scrub(body, answer::signature_of(query), api_key),
             // A pause or a ban stands though the body that explains it is
-            // lost; any other answer is as good as none.
+            // lost, and a 429 whose limit is not told holds back every
+            // request: sending past the IP's limit ends in a ban. Any other
+            // answer is as good as none.
             Err(err) if answer::announces_limit(status) => answer::lost_body(err),
             Err(err) => return Err(Failure::unanswered(err, effect)),
         };
@@ -294,9 +302,9 @@ impl Transport {
                 until_ms,
                 scope: Scope::Orders,
             } => budget.hold_orders(&self.accounts, until_ms),
-            Limit::Unstated { scope } => {
+            Limit::Unstated { answered_ms, scope } => {
                 if self.product.futures.is_some() {
-                    budget.hold_spent(now, scope, &self.accounts);
+                    budget.hold_spent(now, answered_ms, scope, &self.accounts);
                 }
             }
             Limit::Ban { until_ms } => budget.ban(until_ms),

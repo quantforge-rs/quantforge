@@ -126,7 +126,13 @@ fn a_429_holds_back_every_request_or_for_the_order_count_new_orders_alone() {
         at(NOW),
         classify,
     );
-    assert_eq!(answer.limit, Some(Limit::Unstated { scope: Scope::All }));
+    assert_eq!(
+        answer.limit,
+        Some(Limit::Unstated {
+            answered_ms: NOW,
+            scope: Scope::All
+        })
+    );
 }
 
 // A 429 asks for 7 seconds, and its body takes 5 of them to arrive: the

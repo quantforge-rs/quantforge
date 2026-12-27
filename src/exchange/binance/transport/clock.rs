@@ -77,6 +77,16 @@ pub(super) struct Now {
 }
 
 impl Now {
+    /// The moment the steady clock read `steady_ms`, by the same reading of
+    /// the exchange's clock.
+    pub(super) fn at(self, steady_ms: i64) -> Self {
+        Self {
+            steady_ms,
+            exchange_ms: self.on_exchange(steady_ms),
+            synced: self.synced,
+        }
+    }
+
     /// `steady_ms`, a time by the steady clock, by the exchange's.
     pub(super) fn on_exchange(self, steady_ms: i64) -> TimestampMs {
         steady_ms.saturating_add(self.exchange_ms.saturating_sub(self.steady_ms))
@@ -214,6 +224,12 @@ mod tests {
         assert_eq!(now.exchange_ms, 700_000);
         assert_eq!(now.on_exchange(35_000), 730_000);
         assert_eq!(now.on_steady(730_000), 35_000);
+        let later = Now {
+            steady_ms: 35_000,
+            exchange_ms: 730_000,
+            synced: true,
+        };
+        assert_eq!(now.at(35_000), later);
     }
 
     #[test]

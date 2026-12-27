@@ -48,11 +48,8 @@ mod endpoints;
 mod errors;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-/// The two products, for the transport's tests.
-#[cfg(test)]
-pub(super) use self::client::{INVERSE, LINEAR};
 use crate::exchange::futures::FuturesRegistration;
 
 /// The registry's entry for both of Binance's futures lines.

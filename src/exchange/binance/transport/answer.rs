@@ -131,8 +131,9 @@ pub(super) struct Answer {
 pub(super) enum Limit {
     /// A 429's pause: nothing `scope` names goes before `until_ms`.
     Hold { until_ms: i64, scope: Scope },
-    /// A 429 that names no pause for what `scope` limits.
-    Unstated { scope: Scope },
+    /// A 429 that arrived at `answered_ms` and names no pause for what
+    /// `scope` limits.
+    Unstated { answered_ms: i64, scope: Scope },
     /// A 418's ban: nothing goes before `until_ms`.
     Ban { until_ms: i64 },
 }
@@ -215,7 +216,10 @@ pub(super) fn announced_limit(
                 until_ms: now.steady_ms.saturating_add(pause_ms),
                 scope,
             },
-            None => Limit::Unstated { scope },
+            None => Limit::Unstated {
+                answered_ms: now.steady_ms,
+                scope,
+            },
         };
         return (Some(limit), message);
     }

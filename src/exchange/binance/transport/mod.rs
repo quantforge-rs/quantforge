@@ -33,7 +33,7 @@ mod send;
 mod ws_api;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -46,13 +46,6 @@ use self::reads::SharedReads;
 use self::request::Turn;
 pub(super) use self::request::{Effect, FuturesRules, OrderWindow, Product, Request, Signing};
 pub(super) use self::ws_api::Frame;
-/// The shares each lane may see used, for the test of the page that states
-/// them.
-#[cfg(test)]
-pub(super) use self::{
-    budget::ENTRY_SHARE_PERCENT,
-    request::{MONITORING_SHARE_PERCENT, READ_SHARE_PERCENT},
-};
 use crate::ExchangeError;
 use crate::exchange::{ApiCredentials, Lane};
 use crate::model::{KeyFingerprint, VenueAccountId};

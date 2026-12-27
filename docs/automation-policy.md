@@ -510,6 +510,10 @@ What `open` refuses, before anything could trade:
   account`;
 - credentials the venue refuses, with the venue's own error.
 
+It does not ask what kind of account that is. Portfolio margin and hedge mode
+are refused by the checks before a profile arms (ADR 0002 §4), once a
+connector reads them ([below](#what-this-leaves-to-later-stories)).
+
 A route gives the profile's connector for one purpose at a time, its `Lane`:
 watching the account, entering, or protecting what it holds. What the venue
 counts against an IP and an account is shared by every profile of a gateway,
@@ -595,9 +599,10 @@ restart, and `docs.rs` holds this page.
 - **The commands.** `quantforge` has no policy command yet; ALG-750 puts
   one over the service above.
 - **What a route carries.** A Binance connector says whose account it opens,
-  and nothing else yet: instruments, balances and brackets come with ALG-760,
-  prices and candles with ALG-761, orders with ALG-762, stops with ALG-763
-  and the account's events with ALG-764.
+  and nothing else yet: the account's kind and modes, its balances,
+  instruments and brackets come with ALG-760, prices and candles with
+  ALG-761, orders with ALG-762, stops with ALG-763 and the account's events
+  with ALG-764.
 - **Sizing.** Turning a snapshot, a price and a stop into a quantity is
   [risk-sizing.md](risk-sizing.md)'s, which takes the snapshot as it was
   admitted. Calling it for an admitted entry, and sending what it sizes, is

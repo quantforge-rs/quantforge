@@ -230,7 +230,8 @@ def clock_offset(row):
 def used_weights(environment):
     """The used-weight header of the two lines asked in turn: one counter
     counts on across them, and two would each count alone. A minute may turn
-    over in between, so the readings start again then."""
+    over in between, so readings that fall start again, and the third ones
+    stand as they are."""
     rows = [row for row in ENDPOINTS if row["environment"] == environment]
     for _ in range(3):
         counts = []
@@ -364,7 +365,7 @@ def probe():
     for environment in ("mainnet", "demo"):
         evidence["used_weight_lines_in_turn"][environment] = used_weights(environment)
         counts = evidence["used_weight_lines_in_turn"][environment]
-        if len(set(counts)) != len(counts):
+        if counts != sorted(set(counts)):
             problems.append(f"{environment}: the lines' weights do not count on across each other: {counts}")
     for row in ENDPOINTS:
         name = f"{row['line']} {row['environment']}"

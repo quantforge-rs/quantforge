@@ -3,7 +3,7 @@
 //! that refuse an order rather than hold it.
 
 use super::*;
-use crate::exchange::binance::futures::LINEAR;
+use crate::exchange::binance::futures::tests::LINEAR;
 
 const LANES: [Lane; 3] = [Lane::Monitoring, Lane::Ordinary, Lane::Protective];
 
@@ -159,10 +159,40 @@ fn a_429_for_the_weight_that_names_no_pause_holds_until_the_minute_ends() {
         (NEXT_MINUTE, 60_000),
     ] {
         let mut budget = budget();
-        budget.hold_spent(at(now_ms), Scope::All, &[]);
+        budget.hold_spent(at(now_ms), now_ms, Scope::All, &[]);
         let gate = budget.gate(at(now_ms), turn(Effect::Read, Lane::Protective), &[]);
         assert_eq!(wait_ms(gate), Some(wait));
         assert!(refusal(budget.gate(at(now_ms), CLOSE, &[])).is_some());
+    }
+}
+
+// An answer's body can take longer than its window has left. What the
+// headers found spent is then over, and the next window is held by nothing.
+#[test]
+fn a_429_that_names_no_pause_ends_with_the_window_of_its_headers_however_late_it_is_read() {
+    let trader = account("key", "SgsR");
+    for (scope, placed, read_after_ms, wait) in [
+        (Scope::All, [None, None], 10_000, Some(30_500)),
+        (Scope::All, [None, None], 40_499, Some(1)),
+        (Scope::All, [None, None], 40_500, None),
+        (Scope::Orders, [Some(300), Some(300)], 4_000, Some(6_500)),
+        (Scope::Orders, [Some(300), Some(300)], 11_000, None),
+        (Scope::Orders, [None, Some(1_200)], 11_000, Some(29_500)),
+        // The minute is over, and its margin is not.
+        (Scope::Orders, [None, Some(1_200)], 40_200, Some(300)),
+        (Scope::Orders, [None, Some(1_200)], 41_000, None),
+    ] {
+        let mut budget = budget();
+        budget.record_placed(at(NOW), NOW, &trader, &placed);
+        let read = at(NOW + read_after_ms);
+        budget.hold_spent(read, NOW, scope, &trader);
+        // A Spot order waits for what would refuse one of the futures'.
+        let order = Turn {
+            futures: false,
+            ..CLOSE
+        };
+        let gate = budget.gate(read, order, &trader);
+        assert_eq!(wait_ms(gate), wait, "{scope:?} {placed:?} {read_after_ms}");
     }
 }
 
@@ -182,7 +212,7 @@ fn a_1015_that_names_no_pause_holds_new_orders_until_the_window_they_spent_ends(
     ] {
         let mut budget = budget();
         budget.record_placed(at(NOW), NOW, &trader, &placed);
-        budget.hold_spent(at(NOW), Scope::Orders, &trader);
+        budget.hold_spent(at(NOW), NOW, Scope::Orders, &trader);
         let message = refusal(budget.gate(at(NOW), CLOSE, &trader)).expect("a refusal");
         assert!(message.contains(until), "{placed:?}: {message}");
         for free in [

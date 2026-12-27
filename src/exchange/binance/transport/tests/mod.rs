@@ -23,6 +23,12 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::*;
+/// The shares each lane may see used, for the test of the page that states
+/// them.
+pub(in crate::exchange::binance) use super::{
+    budget::ENTRY_SHARE_PERCENT,
+    request::{MONITORING_SHARE_PERCENT, READ_SHARE_PERCENT},
+};
 use crate::exchange::binance::client::SPOT;
 use crate::exchange::binance::signing;
 use crate::{ExchangeErrorKind, TimestampMs};
@@ -30,7 +36,7 @@ use crate::{ExchangeErrorKind, TimestampMs};
 /// The time the server's clock answers with unless a test scripts another:
 /// 20 s into a minute, and ten minutes ahead of the paused local clock.
 const SERVER_MS: TimestampMs = 1_800_000_020_000;
-const LOCAL_MS: TimestampMs = SERVER_MS - 600_000;
+pub(super) const LOCAL_MS: TimestampMs = SERVER_MS - 600_000;
 const API_KEY: &str = "key-sentinel";
 const SECRET: &str = "secret-sentinel";
 
@@ -166,14 +172,14 @@ fn paths(server: &Server) -> Vec<String> {
 /// The test's clocks: the local one, which a test may set, and the steady
 /// one, which starts at 0. A sleep moves both at once, and is recorded.
 #[derive(Debug)]
-struct Paused {
+pub(super) struct Paused {
     now_ms: Mutex<TimestampMs>,
     steady_ms: Mutex<i64>,
     slept: Mutex<Vec<u64>>,
 }
 
 impl Paused {
-    fn at(now_ms: TimestampMs) -> Arc<Self> {
+    pub(super) fn at(now_ms: TimestampMs) -> Arc<Self> {
         Arc::new(Self {
             now_ms: Mutex::new(now_ms),
             steady_ms: Mutex::new(0),

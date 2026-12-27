@@ -190,6 +190,13 @@ answer, so what another process on the IP or the account has used shows with
 the next answer. An order is counted as it is sent, before an answer can
 report it, so that entries sent at once see each other.
 
+**Whose orders count together.** The count knows an account by the
+`accountAlias` its route was opened for, and by the API key that signs. Two
+keys of one account share it, and a −1015's pause holds both, where Binance
+gives them the same alias. Where it gives none, as it may outside mainnet, or
+gives each line its own (item 3), each key counts its own orders, and learns
+of the other's from the next answer that reports the counts.
+
 **What cannot wait keeps its room.** A request goes in a `Lane`, by what it is
 for, and what matters less stops sooner:
 
@@ -201,15 +208,18 @@ for, and what matters less stops sooner:
 | `Protective` | reconciling an account, repairing a stop, closing a position | Binance itself refuses it | Binance itself refuses it |
 <!-- end: lanes -->
 
-- **Monitoring reads are shared.** One that asks what another is asking, or
-  has asked within the last second, takes that answer. No other lane does: an
-  entry or a close is decided on what Binance says now.
+- **Monitoring reads are shared.** One that asks what another with the same
+  credentials is asking, or has asked within the last second, takes that
+  answer. No other lane does: an entry or a close is decided on what Binance
+  says now.
 - **An order or a cancel never waits,** in any lane. One that a pause or a ban
   holds back is refused at once, unsent, and its caller decides again on what
   stands then (ADR 0002 §8). A read waits out a pause of up to a minute.
 - **A 429 holds back both lines:** every request where the IP's weight is
   spent, and the account's new orders alone where they are (−1015). Where it
-  names no pause, it lasts until the window it spent ends.
+  names no pause, it lasts until the window it was answered in ends. One whose
+  body is lost does not say which limit it met, and holds back every request:
+  sending on past the IP's limit ends in a ban.
 - **A 418 refuses every request** until the ban ends.
 
 ## Changes the adapters must follow
@@ -246,7 +256,8 @@ By the day each took effect:
   - PM accounts trade through `papi` only.
   - Classic PM accounts keep using `fapi`/`dapi`, but with a separate user stream.
   - They are detected through `/sapi/v1/account/info` and
-    `/sapi/v1/portfolio/account`.
+    `/sapi/v1/portfolio/account`, on Spot's REST host. No futures route leads
+    there, so nothing asks yet (item 12).
 
 ## Order identity and retention
 
@@ -355,7 +366,7 @@ their numbers are not reused.
 | 8 | Binance `liquidationPrice` of `0` on an open position | Shown as N/A, with a reason | ALG-760 |
 | 9 | That `userTrades` and `allOrders` return both lines' data, as the change log has it since 2026-08-05 | Every query filters by symbol | ALG-764 |
 | 11 | Binance's private user stream: `/private` on demo, which opens and stays silent for a made-up listen key, and where COIN-M's is served, which no page names | ALG-764 records the working route of each line. Without one, the Binance monitoring cells block the release | ALG-764 |
-| 12 | The error a portfolio-margin key gets from `fapi`: no page says | Whatever it is, the balances cannot be read, so such a key creates no profile and opens no route. Portfolio margin is detected up front and refused | ALG-759 |
+| 12 | The error a portfolio-margin key gets from `fapi`: no page says | Whatever it is, a key whose balances cannot be read creates no profile and opens no route. A classic portfolio-margin account keeps `fapi`, so it may do both: a route proves whose account it opens, not what kind. ALG-760 reads the kind, and portfolio margin is refused before a profile arms (ADR 0002 §4) | ALG-760 |
 | 14 | Whether `newOrderRespType=RESULT` still returns fills on Binance | Acknowledgements are never read as fills | ALG-762 |
 | 15 | How long an accepted order can stay invisible to a query by client ID, on each venue, family and environment | ADR 0002 §9's bounds apply, and the ADR says what changes if a venue exceeds them | ALG-762 |
 | 16 | Whether TradingView renders an alert's placeholders again when it resends a delivery: `{{timenow}}`, `{{close}}`, and `{{time}}` at a bar's edge | A signal's ID and payload hash leave the fire time out, so a resend that renders only that again is the same delivery. One that renders a price again is a conflict and is refused, the first standing. One whose bar time moved is a new signal: an entry meets the age limit and the position already held, and an exit can close a position of its side entered since the first send, which errs toward flat | ALG-754 |

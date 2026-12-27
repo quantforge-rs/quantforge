@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::super::super::transport::{
+use super::super::super::transport::tests::{
     ENTRY_SHARE_PERCENT, MONITORING_SHARE_PERCENT, READ_SHARE_PERCENT,
 };
 use super::{Row, documented};
@@ -21,14 +21,20 @@ fn page() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// The rows of the page's table `name`, cell by cell, without its header.
+/// The rows of the page's table `name`, cell by cell, without its header. The
+/// page is read by lines, which a Windows checkout ends with a carriage
+/// return as well.
 fn table(name: &str) -> Vec<Vec<String>> {
     let page = page();
-    let between = page
-        .split_once(&format!("<!-- begin: {name} -->\n"))
-        .and_then(|(_, after)| after.split_once(&format!("<!-- end: {name} -->")))
-        .unwrap_or_else(|| panic!("docs/futures-venues.md has no table {name}"));
-    let rows = between.0.lines().skip(2);
+    let lines: Vec<&str> = page.lines().collect();
+    let at = |edge: &str| {
+        let marker = format!("<!-- {edge}: {name} -->");
+        lines
+            .iter()
+            .position(|line| *line == marker)
+            .unwrap_or_else(|| panic!("docs/futures-venues.md has no {marker}"))
+    };
+    let rows = lines[at("begin") + 1..at("end")].iter().skip(2);
     rows.map(|row| {
         let cells = row
             .strip_prefix("| ")

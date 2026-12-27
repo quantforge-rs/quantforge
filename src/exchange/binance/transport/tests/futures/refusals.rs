@@ -3,7 +3,11 @@
 //! and only what protects a position goes again, once Binance has said that
 //! it did nothing.
 
+use tokio::sync::Notify;
+
+use super::super::limits::cut_short;
 use super::*;
+use crate::exchange::binance::transport::budget::Gate;
 
 const ORDERS_1M: &str = "x-mbx-order-count-1m";
 
@@ -59,6 +63,83 @@ async fn a_read_answered_429_without_a_pause_goes_again_once_the_minute_ends() {
     lines.linear.send(protective).await.expect("the second");
     assert_eq!(lines.paused.slept().iter().sum::<u64>(), 40_500);
     assert_eq!(paths(&lines.server).len(), 3);
+}
+
+// 40.5 s are left of the pause as the headers arrive. The body, whole,
+// takes 10 s of them, or longer than all of them.
+#[tokio::test]
+async fn a_429_without_a_pause_holds_from_its_headers_however_slow_its_body() {
+    for (body_ms, left) in [(10_000, vec![30_500]), (45_000, vec![])] {
+        let head = "HTTP/1.1 429 Too Many Requests\r\nx-mbx-used-weight-1m: 2400\r\n\
+                    connection: close\r\n\r\n{\"code\":-1003,\"msg\":\"Too many requests.\"}";
+        let release = Arc::new(Notify::new());
+        let (url, _) = cut_short(head.to_string(), Some(release.clone())).await;
+        let (linear, inverse, paused) = both_at(&url);
+        let asked = tokio::spawn(async move {
+            let prices = Request::public("fapi/v1/premiumIndex", Vec::new());
+            linear.send(prices.once()).await
+        });
+        // The weight the headers state shows that they are read.
+        let monitoring = inverse.turn(Effect::Read, Lane::Monitoring);
+        let is_open = || {
+            inverse.with_budget(|budget, now| matches!(budget.gate(now, monitoring, &[]), Gate::Go))
+        };
+        timeout(Duration::from_secs(10), async {
+            while is_open() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the headers");
+        paused.sleep(body_ms).await;
+        release.notify_one();
+        let error = timeout(Duration::from_secs(10), asked)
+            .await
+            .expect("the request's end")
+            .expect("its task")
+            .expect_err("limited");
+        assert!(error.to_string().contains("Too many requests"), "{error}");
+
+        inverse
+            .wait_turn(inverse.turn(Effect::Read, Lane::Protective))
+            .await
+            .expect("the other line's turn");
+        assert_eq!(paused.slept()[1..], left);
+    }
+}
+
+// Nothing says that this one is of the account's orders alone. Taken for
+// the IP's limit, it costs the rest of a minute; the IP's limit taken for it
+// would be broken again, and end in a ban.
+#[tokio::test]
+async fn a_429_whose_body_is_lost_holds_back_both_lines_until_the_minute_ends() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 64\r\n\r\n{\"code\":-1015,";
+    let (url, _) = cut_short(head.to_string(), None).await;
+    let (mut linear, mut inverse, paused) = both_at(&url);
+    linear.clock().record(SERVER_MS, LOCAL_MS, LOCAL_MS);
+    linear.confirm(&account());
+    let error = linear
+        .send(entry("fapi/v1/order"))
+        .await
+        .expect_err("limited");
+    assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
+
+    inverse.set_credentials(credentials("another-key"));
+    inverse.confirm(&VenueAccountId::issued("FzFz").expect("an account"));
+    let cancel = Request::signed(Effect::Cancel, "dapi/v1/order", Vec::new());
+    let error = inverse.send(cancel).await.expect_err("held back");
+    assert!(
+        error
+            .to_string()
+            .contains("a futures order or cancel never waits"),
+        "{error}"
+    );
+    assert!(paused.slept().is_empty());
+    inverse
+        .wait_turn(inverse.turn(Effect::Read, Lane::Protective))
+        .await
+        .expect("the next minute");
+    assert_eq!(paused.slept(), [40_500]);
 }
 
 #[tokio::test]

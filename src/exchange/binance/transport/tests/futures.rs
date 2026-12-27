@@ -8,7 +8,7 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use super::*;
-use crate::exchange::binance::futures::{INVERSE, LINEAR};
+use crate::exchange::binance::futures::tests::{INVERSE, LINEAR};
 
 mod refusals;
 

@@ -14,11 +14,12 @@ fn monitor() -> Request<'static> {
     read(BALANCE).on(Lane::Monitoring)
 }
 
-/// A server that answers each balance read with `status` and the number of
-/// the read, once `release` gives it a permit; and a transport to it, which
-/// signs, and the clock it is timed by.
+/// A server that answers each balance read with `status`, `code` and the
+/// number of the read, once `release` gives it a permit; and a transport to
+/// it, which signs, and the clock it is timed by.
 async fn counting(
     status: u16,
+    code: i64,
     release: Arc<Semaphore>,
 ) -> (Transport, Arc<Mutex<u32>>, Arc<Paused>) {
     let taken = Arc::new(Mutex::new(0_u32));
@@ -37,13 +38,13 @@ async fn counting(
             };
             respond(Answer {
                 status,
-                ..Answer::json(json!({ "code": -1000, "msg": "unknown", "read": number }))
+                ..Answer::json(json!({ "code": code, "msg": "failed", "read": number }))
             })
         }
     });
     let paused = Paused::at(LOCAL_MS);
     let mut transport = Transport::new(
-        &crate::exchange::binance::futures::LINEAR.product,
+        &crate::exchange::binance::futures::tests::LINEAR.product,
         listen(router).await,
     );
     transport.set_credentials(credentials(API_KEY));
@@ -75,7 +76,7 @@ async fn ask_at_once(
 #[tokio::test]
 async fn monitors_that_ask_the_same_at_once_are_answered_by_one_read() {
     let release = Arc::new(Semaphore::new(0));
-    let (transport, taken, _) = counting(200, release.clone()).await;
+    let (transport, taken, _) = counting(200, 0, release.clone()).await;
     let mut asked = ask_at_once(&transport, 4).await;
     release.add_permits(4);
     while let Some(answered) = asked.join_next().await {
@@ -86,35 +87,38 @@ async fn monitors_that_ask_the_same_at_once_are_answered_by_one_read() {
 }
 
 // Each send of the read fails, and the last failure is everyone's who
-// waited for it. Whoever asks after that asks Binance again.
+// waited for it. Whoever asks after that asks Binance again. A refusal is
+// sent once, so its whole exchange takes no time by the paused clock.
 #[tokio::test]
 async fn a_failure_is_shared_with_who_waited_for_it_and_with_nobody_later() {
-    let release = Arc::new(Semaphore::new(0));
-    let (transport, taken, _) = counting(500, release.clone()).await;
-    let mut asked = ask_at_once(&transport, 3).await;
-    release.add_permits(12);
-    let mut messages = Vec::new();
-    while let Some(answered) = asked.join_next().await {
-        let error = answered.expect("its task").expect_err("a failure");
-        assert_eq!(error.kind(), ExchangeErrorKind::OutcomeUnknown);
-        messages.push(error.to_string());
-    }
-    messages.dedup();
-    assert_eq!(messages, ["api error: code=Some(-1000) message=unknown"]);
-    assert_eq!(
-        *taken.lock().expect("the count"),
-        3,
-        "one read, three sends"
-    );
+    for (status, code, kind, sends) in [
+        (500, -1000, ExchangeErrorKind::OutcomeUnknown, 3),
+        (400, -1121, ExchangeErrorKind::UnknownSymbol, 1),
+    ] {
+        let release = Arc::new(Semaphore::new(0));
+        let (transport, taken, _) = counting(status, code, release.clone()).await;
+        let mut asked = ask_at_once(&transport, 3).await;
+        release.add_permits(12);
+        let mut messages = Vec::new();
+        while let Some(answered) = asked.join_next().await {
+            let error = answered.expect("its task").expect_err("a failure");
+            assert_eq!(error.kind(), kind);
+            messages.push(error.to_string());
+        }
+        messages.dedup();
+        let failed = format!("api error: code=Some({code}) message=failed");
+        assert_eq!(messages, [failed]);
+        assert_eq!(*taken.lock().expect("the count"), sends, "one read");
 
-    transport.send(monitor()).await.expect_err("another");
-    assert_eq!(*taken.lock().expect("the count"), 6);
+        transport.send(monitor()).await.expect_err("another");
+        assert_eq!(*taken.lock().expect("the count"), 2 * sends);
+    }
 }
 
 #[tokio::test]
 async fn a_monitoring_read_is_answered_for_a_second_and_every_other_lane_asks_binance() {
     let release = Arc::new(Semaphore::new(100));
-    let (transport, _, paused) = counting(200, release).await;
+    let (transport, _, paused) = counting(200, 0, release).await;
     let read_number = async |request| {
         let answer = transport.send(request).await.expect("an answer");
         answer["read"].as_u64().expect("a number")
@@ -129,11 +133,13 @@ async fn a_monitoring_read_is_answered_for_a_second_and_every_other_lane_asks_bi
     assert_eq!(read_number(monitor()).await, 4);
 }
 
-// What differs in any part is another read. The slots of answers that are
-// no longer fresh are forgotten as the next one is asked for.
+// What differs in any part is another read: under a key beside another
+// secret, Binance refuses what it answers its owner. The slots of answers
+// that are no longer fresh are forgotten as the next one is asked for.
 #[tokio::test]
-async fn reads_that_differ_in_line_parameters_or_key_are_each_sent() {
+async fn reads_that_differ_in_line_parameters_or_credentials_are_each_sent() {
     let mut lines = Lines::unconfirmed(vec![
+        ("GET", "/fapi/v3/balance", ok()),
         ("GET", "/fapi/v3/balance", ok()),
         ("GET", "/fapi/v3/balance", ok()),
         ("GET", "/fapi/v3/balance", ok()),
@@ -146,8 +152,14 @@ async fn reads_that_differ_in_line_parameters_or_key_are_each_sent() {
         let params = vec![("symbol", symbol.to_string())];
         Request::signed(Effect::Read, BALANCE, params).on(Lane::Monitoring)
     };
+    let mut another_secret = lines.linear.clone();
+    another_secret.set_credentials(ApiCredentials {
+        secret: "another-secret".to_string(),
+        ..credentials(API_KEY)
+    });
     for _ in 0..2 {
         lines.linear.send(monitor()).await.expect("a read");
+        another_secret.send(monitor()).await.expect("its own read");
         lines.inverse.send(monitor()).await.expect("the other line");
         for symbol in ["BTCUSDT", "ETHUSDT"] {
             lines.linear.send(with(symbol)).await.expect("a symbol");
@@ -159,12 +171,12 @@ async fn reads_that_differ_in_line_parameters_or_key_are_each_sent() {
         let sent = paths(server);
         sent.iter().filter(|path| !path.ends_with("/time")).count()
     };
-    assert_eq!(reads(&lines.server), 5);
-    assert_eq!(lines.linear.quota.reads.askers().len(), 5);
+    assert_eq!(reads(&lines.server), 6);
+    assert_eq!(lines.linear.quota.reads.askers().len(), 6);
 
     lines.linear.set_credentials(credentials("other-key"));
     lines.paused.sleep(1_001).await;
     lines.linear.send(monitor()).await.expect("another key's");
-    assert_eq!(reads(&lines.server), 6);
+    assert_eq!(reads(&lines.server), 7);
     assert_eq!(lines.linear.quota.reads.askers().len(), 1);
 }

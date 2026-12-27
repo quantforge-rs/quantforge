@@ -423,7 +423,10 @@ async fn teapot(retry_after: bool, release: Option<Arc<Notify>>) -> (Url, Arc<Mu
 /// the start of its body, and ends the connection there: at once, or once
 /// `release` is notified. It returns its URL and the count of the
 /// connections it took.
-async fn cut_short(head: String, release: Option<Arc<Notify>>) -> (Url, Arc<Mutex<u32>>) {
+pub(super) async fn cut_short(
+    head: String,
+    release: Option<Arc<Notify>>,
+) -> (Url, Arc<Mutex<u32>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("a listener");

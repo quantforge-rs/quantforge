@@ -357,7 +357,7 @@ src/
 │       │       ├── futures/    the rest of them
 │       │       │   └── refusals.rs what follows a refusal: an order that never waits, a limit that names no pause, and what goes again
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
-│       │       ├── reads.rs    a monitoring read shared by who asks at once, a failure too, and by no other line, key or lane
+│       │       ├── reads.rs    a monitoring read shared by who asks at once, a failure too, and by no other line, credentials or lane
 │       │       ├── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
 │       │       └── ws_api.rs   each WebSocket API host, an answer matched to its call, a refusal's pause, and no credential in an error
 │       ├── types.rs            wire DTOs, the shapes the REST API returns and the user data stream pushes
