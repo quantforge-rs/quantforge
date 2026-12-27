@@ -597,6 +597,23 @@ pytest
 the tests of the candle reader read stores the command line itself wrote,
 and look for it in `target/debug/`, or where `QUANTFORGE_PY_TEST_CLI` says.
 
+`pytest` runs one test at a time. With
+[pytest-xdist](https://pytest-xdist.readthedocs.io/), which the `test`
+dependency group asks for beside pytest, `-n` spreads the run over that many
+worker processes, and takes less than half the time on two CPUs:
+
+```bash
+pip install pytest-xdist
+pytest -n 4 --dist worksteal
+```
+
+So a test shares nothing with another that it does not hold to itself: its
+files are in its `tmp_path`, its servers take a free port, and its
+PostgreSQL database is named for its process. What a test prints is lost
+with its worker's standard output: a line for the run's log goes to
+`record_property(MEASURED, line)`, and `conftest.py` prints it as the run
+ends.
+
 They hold the installed package to the checkout they are in:
 
 - **The package** (`test_package.py`): the names it publishes and no
@@ -1029,7 +1046,9 @@ They hold the installed package to the checkout they are in:
   wheel of each platform among it, and where it runs
   [the parity contract](ci.md#the-parity-contract): in checks a merge
   requires, by scripts that run the suite whole, on the two PostgreSQL
-  majors the parity matrix takes its evidence on.
+  majors the parity matrix takes its evidence on. And that both check
+  scripts spread each run over worker processes, from which a line a test
+  measured reaches the log.
 - **The report of a push's checks** (`test_ci_time.py`): what
   `scripts/ci-time.py` counts and from when
   ([ci.md](ci.md#how-long-they-take)), against answers of GitHub's API that
@@ -1098,7 +1117,9 @@ library alone, and need no driver.
 Some tests wait on another thread, which a fault in how the interpreter is
 held could leave waiting for good. A test that takes longer than a minute
 ends the run, with the traceback of every thread (`faulthandler_timeout`
-in `pyproject.toml`), which is why the tests need pytest 9.
+in `pyproject.toml`), which is why the tests need pytest 9. With `-n` it
+ends its worker alone: the traceback is printed, the test has failed, and
+another worker takes the tests that are left.
 
 The crate has no Rust tests of its own: a test binary would have to link
 the Python library, and everything the extension does is reached from
@@ -1125,6 +1146,10 @@ and the newest, and has a PostgreSQL server for the reader's tests:
 [ci.md](ci.md#the-python-package). With `--build-only` first, it stops before
 the first run of the tests, as CI's `cache` workflow runs it
 ([ci.md](ci.md#the-build-cache)).
+
+Both check scripts, this one and the wheel's below, run the tests on twice
+as many worker processes as the machine has CPUs, or on as many as
+`QUANTFORGE_PY_TEST_WORKERS` says; `0` runs one test at a time.
 
 `scripts/python-wheel-check.sh` tests a wheel built for release, as CI's
 `wheel` legs test the wheel of each platform: the one wheel of the

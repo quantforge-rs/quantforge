@@ -30,11 +30,15 @@
 # were named, and one that fails stops no other. To test on one after
 # another, run the script for each.
 #
-# The script takes pytest, NumPy and pandas from PyPI as pyproject.toml and
-# the wheel ask for them, into virtualenvs it removes, and ends by naming the
-# wheel it tested and its SHA-256. It runs on Linux and macOS, and on
-# Windows in Git Bash, where a virtualenv's programs are in its Scripts/ and
-# the binary is quantforge.exe.
+# The script takes pytest, pytest-xdist, NumPy and pandas from PyPI as
+# pyproject.toml and the wheel ask for them, into virtualenvs it removes, and
+# ends by naming the wheel it tested and its SHA-256. It runs on Linux and
+# macOS, and on Windows in Git Bash, where a virtualenv's programs are in its
+# Scripts/ and the binary is quantforge.exe.
+#
+# Each run of the tests is spread over worker processes, twice as many as
+# this machine has CPUs, or as many as QUANTFORGE_PY_TEST_WORKERS says: 0
+# runs one test at a time, in pytest's own process.
 set -euo pipefail
 
 if (($# == 0)); then
@@ -84,6 +88,11 @@ first=$(native "$1")
 unset QUANTFORGE_PY_TEST_SQLITE_ONLY QUANTFORGE_PY_TEST_OLDEST_NUMPY \
     QUANTFORGE_PY_TEST_WITHOUT_NUMPY QUANTFORGE_PY_TEST_OLDEST_PANDAS \
     QUANTFORGE_PY_TEST_WITHOUT_PANDAS
+
+# More workers than CPUs, and `worksteal`, as in
+# scripts/python-package-check.sh; written with no line's end, as below.
+workers=${QUANTFORGE_PY_TEST_WORKERS:-$("$first" -c 'import os, sys; sys.stdout.write(str(2 * (os.cpu_count() or 1)))')}
+parallel=(-n "$workers" --dist worksteal)
 
 scratch=$(mktemp -d)
 # The runs of the tests that have not ended, each the process group of one. A
@@ -165,7 +174,7 @@ tested() {
         "${wheel}[${extras}]"
     (
         cd quantforge-py
-        "$interpreter" -m pytest
+        "$interpreter" -m pytest "${parallel[@]}"
     )
 }
 

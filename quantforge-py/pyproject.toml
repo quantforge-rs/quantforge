@@ -52,7 +52,10 @@ numpy = ["numpy>=2.0,<3"]
 pandas = ["numpy>=2.0,<3", "pandas>=2.2.2,<4"]
 
 [dependency-groups]
-test = ["pytest>=9"]
+# pytest-xdist spreads a run over several processes, where `-n` asks for it,
+# as the scripts that check the package do (docs/python-package.md). 3.9 is
+# the first that supports Python 3.15, the newest the tests run on.
+test = ["pytest>=9", "pytest-xdist>=3.9"]
 # The oldest NumPy and the oldest pandas the extras take, which the tests
 # run on once, together, beside the newest: on the oldest Python, which both
 # have a wheel for, as neither has one for the newest.

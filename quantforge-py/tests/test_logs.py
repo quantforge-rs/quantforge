@@ -324,22 +324,28 @@ def test_a_message_costs_what_it_holds_however_many_frames_it_comes_in():
         + frame(b"", CONTINUED, final=False) * count
         + frame(text, CONTINUED)
     )
-    stream = _websocket._Socket(None, io.BytesIO(frames))
-    tracing = tracemalloc.is_tracing()
-    if not tracing:
-        tracemalloc.start()
-    try:
-        tracemalloc.reset_peak()
-        before, _ = tracemalloc.get_traced_memory()
-        message = stream.message()
-        _, most = tracemalloc.get_traced_memory()
-    finally:
+    held = []
+    # The tracer sees every thread's allocations, those of the thread by
+    # which a worker of pytest-xdist takes what the run sends it among them,
+    # which only ever add: the least of three is the message's own.
+    for _ in range(3):
+        stream = _websocket._Socket(None, io.BytesIO(frames))
+        tracing = tracemalloc.is_tracing()
         if not tracing:
-            tracemalloc.stop()
-    assert message == text.decode()
+            tracemalloc.start()
+        try:
+            tracemalloc.reset_peak()
+            before, _ = tracemalloc.get_traced_memory()
+            message = stream.message()
+            _, most = tracemalloc.get_traced_memory()
+        finally:
+            if not tracing:
+                tracemalloc.stop()
+        assert message == text.decode()
+        held.append(most - before)
     # Nothing is kept of a frame but its bytes: something kept for each
     # frame, were it one reference, would be 400,000 bytes here.
-    assert most - before < 64 * 1024
+    assert min(held) < 64 * 1024, held
 
 
 def test_an_upgrade_is_taken_however_its_answer_spells_websocket(server, job):

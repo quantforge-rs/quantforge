@@ -1408,18 +1408,26 @@ def test_an_array_that_is_refused_is_let_go_of_too():
 def traced(call) -> tuple[int, int]:
     """What Python's tracer saw allocated while `call` ran, in bytes: what
     was still held when it returned, and the most held at once. It sees
-    NumPy's arrays, and none of the engine's own memory."""
-    gc.collect()
-    tracemalloc.start()
-    try:
-        before, _ = tracemalloc.get_traced_memory()
-        tracemalloc.reset_peak()
-        kept = call()
-        held, most = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    del kept
-    return held - before, most - before
+    NumPy's arrays, and none of the engine's own memory.
+
+    It sees every thread's allocations as well, and a worker of
+    pytest-xdist has a thread that takes what the run sends it, tens of
+    kilobytes at times. That only ever adds, so each of the two is the least
+    of three calls."""
+    seen = []
+    for _ in range(3):
+        gc.collect()
+        tracemalloc.start()
+        try:
+            before, _ = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            kept = call()
+            held, most = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        del kept
+        seen.append((held - before, most - before))
+    return min(held for held, _ in seen), min(most for _, most in seen)
 
 
 def test_an_array_whose_cells_lie_one_after_another_is_read_where_it_lies():
