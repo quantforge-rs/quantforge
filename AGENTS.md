@@ -144,10 +144,10 @@ maturin build --release --manifest-path quantforge-py/Cargo.toml --out dist
 scripts/python-wheel-check.sh dist python3.11 python3.15   # one of CI's `wheel` legs
 ```
 
-`cargo test` covers PostgreSQL once the variables that
-`scripts/postgres-test-servers.sh start 16` prints are exported (it needs
-Docker); without them those tests skip. `docs/ci.md` lists every check, the
-ones a merge requires, and how to reproduce each.
+`cargo test` covers PostgreSQL once what
+`scripts/postgres-test-servers.sh start 16` (Docker) prints is exported;
+without it they skip. CI runs nextest, a process per test: tests that take
+turns need a group in `.config/nextest.toml`. `docs/ci.md` lists every check.
 
 - `--locked` everywhere, and `Cargo.lock` is committed: a dependency change
   includes the lock file.

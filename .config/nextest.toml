@@ -1,0 +1,60 @@
+# How cargo-nextest runs the crate's tests, in CI and by hand (docs/ci.md,
+# "The tests under cargo-nextest"). It runs each test in a process of its own,
+# and the tests of every program together, so a lock inside a program holds
+# nothing: the tests that take turns under `cargo test` do so here by a group.
+# Each asks for its group by name (`takes_turns`, tests/storage/faults.rs), and
+# fails in another, so one that is renamed or added joins its filter below.
+
+# the version CI installs is in its workflows; an older one than this may not
+# tell a test its group
+nextest-version = { recommended = "0.9.154" }
+
+[test-groups]
+# the postgresql server that tests stop and crash
+restart-server = { max-threads = 1 }
+# the postgresql server with fsync off, which one test turns on for a while
+weak-server = { max-threads = 1 }
+# the testnet account's orders
+testnet-orders = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = '''
+(binary(storage) & (
+    test(=crash::postgres::acknowledged_writes_survive_the_server_crashing)
+    | test(=postgres::restart)
+    | test(/^postgres::restart::/)
+))
+| (binary(workers) & test(=outages::a_server_whose_postgresql_crashes_loses_and_repeats_no_job))
+| (binary(e2e) & test(/^outages::.*::serve_run_through_a_crashed_postgresql_answers_again_and_leaves_nothing$/))
+'''
+test-group = 'restart-server'
+
+[[profile.default.overrides]]
+filter = '''
+(kind(lib) & (
+    test(/::a_weak_server_is_refused_when_enforced_and_reported_otherwise$/)
+    | test(/::a_store_opened_to_read_is_not_held_to_how_a_server_keeps_its_commits$/)
+))
+| (binary(storage) & test(=reader::a_reader_is_not_held_to_how_a_server_keeps_its_commits))
+| (binary(e2e) & test(/::a_live_command_refuses_a_server_that_cannot_keep_its_commits$/))
+'''
+test-group = 'weak-server'
+
+[[profile.default.overrides]]
+filter = '''
+binary(e2e) & (
+    test(=testnet::testnet_limit_order_is_placed_looked_up_replaced_and_cancelled_through_the_cli)
+    | test(=testnet::testnet_market_orders_fills_come_by_the_stream_before_the_next_poll)
+    | test(=testnet::testnet_what_was_done_by_hand_since_a_run_was_killed_is_settled_or_halts_it_at_its_start)
+)
+'''
+test-group = 'testnet-orders'
+
+# `--profile ci`, with the groups above
+[profile.ci]
+# more than the two cores of a runner: many of the tests mostly wait
+test-threads = 8
+# a flaky test is seen, never run again until it passes
+retries = 0
+# one failure hides no other
+fail-fast = false

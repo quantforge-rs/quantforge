@@ -32,6 +32,10 @@ jobs:
     if: github.repository == 'quantforge-rs/quantforge'
     runs-on: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
     timeout-minutes: 45
+    # no debug information, as in ci.yml: the key holds these too
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       # no job holds an exchange's keys, as in ci.yml
@@ -49,6 +53,8 @@ jobs:
         with:
           shared-key: checks-${{ runner.environment }}
           lookup-only: true
+      # nextest, which runs the tests in ci.yml, builds them with `cargo test
+      # --no-run` itself, so it is not installed here
       - name: clippy
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo clippy --all-targets --all-features -- -D warnings
@@ -95,6 +101,10 @@ jobs:
     if: github.repository == 'quantforge-rs/quantforge'
     runs-on: runs-on=${{ github.run_id }}-postgres/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
     timeout-minutes: 30
+    # no debug information, as in checks
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - name: no exchange keys
@@ -108,7 +118,7 @@ jobs:
           lookup-only: true
       - name: test builds
         if: steps.cache.outputs.cache-hit != 'true'
-        run: cargo test --all-features --locked --no-fail-fast --no-run
+        run: cargo test --all-features --locked --no-run
 
   python:
     name: seed (python)

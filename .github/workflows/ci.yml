@@ -39,6 +39,11 @@ jobs:
     # gives its runner back here, not after github's 6 hours (docs/ci.md,
     # "Capacity")
     timeout-minutes: 60
+    # the test builds carry no debug information, which is a large part of
+    # their time and of the cache; a panic still names its file and line
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       # no job holds an exchange's keys (docs/ci.md, "The workers' sandbox"):
@@ -68,6 +73,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: checks-${{ runner.environment }}
+      # one version, so that a new one changes nothing unasked: the postgres
+      # legs, macos.yml and windows.yml name the same
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.154
+          fallback: none
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -77,15 +88,21 @@ jobs:
         run: cargo clippy --all-targets --no-default-features -- -D warnings
       # on linux the job workers' sandbox has to hold (docs/ci.md): there a
       # test of a guard the workers do not enforce fails, where on a platform
-      # with no such guard, it skips. empty is as if unset
+      # with no such guard, it skips. empty is as if unset. nextest runs the
+      # tests as .config/nextest.toml says, and no doc tests, which cargo
+      # test runs (docs/ci.md, "The tests under cargo-nextest")
       - name: test
-        run: cargo test --all-features --locked
+        run: cargo nextest run --profile ci --all-features --locked
         env:
           QUANTFORGE_TEST_SANDBOX_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
+      - name: doc test
+        run: cargo test --doc --all-features --locked
       - name: test (sqlite only)
-        run: cargo test --no-default-features --locked
+        run: cargo nextest run --profile ci --no-default-features --locked
         env:
           QUANTFORGE_TEST_SANDBOX_REQUIRED: ${{ runner.os == 'Linux' && '1' || '' }}
+      - name: doc test (sqlite only)
+        run: cargo test --doc --no-default-features --locked
 
   package:
     # on a runs-on runner, and a fork's pull request on github's (docs/ci.md,
@@ -132,6 +149,10 @@ jobs:
     # a job to RunsOn")
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb', github.run_id, matrix.version) }}
     timeout-minutes: 30
+    # no debug information, as in checks
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     services:
       # tls is turned on once it runs, under a ca made for the run
       postgres:
@@ -195,8 +216,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: postgres-${{ runner.environment }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.154
+          fallback: none
       - name: test
-        run: cargo test --all-features --locked --no-fail-fast
+        run: cargo nextest run --profile ci --all-features --locked
         env:
           QUANTFORGE_TEST_POSTGRES_REQUIRED: "1"
           QUANTFORGE_TEST_POSTGRES_URL: postgres://quant:test-pw@127.0.0.1:5432/postgres?sslmode=disable
@@ -206,6 +231,8 @@ jobs:
           QUANTFORGE_TEST_POSTGRES_RESTART: docker:${{ job.services.restart.id }}
           # the job workers' sandbox has to hold, as in checks on linux
           QUANTFORGE_TEST_SANDBOX_REQUIRED: "1"
+      - name: doc test
+        run: cargo test --doc --all-features --locked
       - name: nothing left behind
         run: ./scripts/postgres-test-servers.sh leftovers "$SERVER" "$WEAK" "$RESTART"
         env:

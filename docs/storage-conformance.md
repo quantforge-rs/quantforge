@@ -847,7 +847,7 @@ uses: `QUANTFORGE_TEST_POSTGRES_RESTART_URL` names it, and
 `docker:<container>` or `pg_ctl:<data directory>` for a cluster of the
 machine's own, with `pg_ctl` on the `PATH`. CI and
 `scripts/postgres-test-servers.sh` give one too, and without it those tests
-skip, or fail where PostgreSQL must be tested. One test of a binary at a
+skip, or fail where PostgreSQL must be tested. One test at a
 time holds it. A second local cluster serves it:
 
 ```bash

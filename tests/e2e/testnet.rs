@@ -626,6 +626,7 @@ fn id_of(order: &ExchangeOrder) -> Option<String> {
 /// The turn of a test that places orders.
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
+    crate::faults::takes_turns("testnet-orders");
     // One that failed has put its orders away too.
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }

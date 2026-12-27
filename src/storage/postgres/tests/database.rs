@@ -12,10 +12,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio_postgres::types::Type;
 
 /// The database these tests run against, or `None` to skip them.
+///
+/// The tests on the server with `fsync` off take turns, since one turns it
+/// on for a while: under cargo-nextest, by the group that
+/// `.config/nextest.toml` puts them in.
 pub(super) fn database_url(variable: &str) -> Option<String> {
     let url = std::env::var(variable).ok().filter(|url| !url.is_empty());
     if url.is_none() {
         skip(&format!("{variable} is unset"));
+    } else if variable == WEAK_DATABASE
+        && let Ok(group) = std::env::var("NEXTEST_TEST_GROUP")
+    {
+        assert_eq!(group, "weak-server", "the test's group");
     }
     url
 }
