@@ -1122,7 +1122,9 @@ wheel on the oldest NumPy and the oldest pandas, the wheel with NumPy
 alone, the wheel without its extras, the SQLite-only wheel, and the
 in-place install. It is CI's `python` job, which names the oldest Python
 and the newest, and has a PostgreSQL server for the reader's tests:
-[ci.md](ci.md#the-python-package).
+[ci.md](ci.md#the-python-package). With `--build-only` first, it stops before
+the first run of the tests, as CI's `cache` workflow runs it
+([ci.md](ci.md#the-build-cache)).
 
 `scripts/python-wheel-check.sh` tests a wheel built for release, as CI's
 `wheel` legs test the wheel of each platform: the one wheel of the

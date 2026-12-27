@@ -1,0 +1,168 @@
+name: cache
+
+# seeds the build cache that ci.yml's jobs restore (docs/ci.md, "The build
+# cache"): github lets a pull request read an entry its own runs saved or one
+# saved on `main`, and ci.yml runs on pull requests alone, so without this a
+# pull request's first push builds from nothing. each job here builds what the
+# job of the same name builds there, runs no test, and saves the entry under
+# the same key. where `main` has that entry already, the job ends without a
+# build
+on:
+  push:
+    branches: [main]
+  # an entry goes ten days after it was written, read or not, at a midnight
+  # utc, and a new stable rust names a new one: neither waits for a merge
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a run is never cut off, since a job saves its entry only as it ends. of the
+# merges that come meanwhile, github keeps the last one's run waiting
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: seed (checks)
+    # a copy of the repository has no runs-on runner: this runs here alone
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in ci.yml
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the toolchains are part of the key: the ones the job of ci.yml has
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: runs-on/action@v2
+      # looked up and not restored: a job that has to build builds from
+      # nothing, so the entry holds what this build made and nothing older
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: checks-${{ runner.environment }}
+          lookup-only: true
+      - name: clippy
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: clippy (sqlite only)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - name: test builds
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --all-features --locked --no-run
+      - name: test builds (sqlite only)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --no-default-features --locked --no-run
+
+  package:
+    name: seed (package)
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-package/runner=2cpu-linux-x64/extras=s3-cache
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: runs-on/action@v2
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: package-${{ runner.environment }}
+          lookup-only: true
+      - name: msrv
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo +1.89 check --locked --all-targets
+      - name: msrv (sqlite only)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo +1.89 check --locked --all-targets --no-default-features
+      - name: package
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo publish --dry-run --locked
+
+  # one entry for the three legs of ci.yml's job, which build the same
+  postgres:
+    name: seed (postgres)
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-postgres/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: runs-on/action@v2
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: postgres-${{ runner.environment }}
+          lookup-only: true
+      - name: test builds
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --all-features --locked --no-fail-fast --no-run
+
+  python:
+    name: seed (python)
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-python/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the python that builds, the first of the two ci.yml's job names
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: runs-on/action@v2
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: python-${{ runner.environment }}
+          lookup-only: true
+      - name: builds
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./scripts/python-package-check.sh --build-only python3.11
+
+  wheel:
+    name: seed (wheel)
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-wheel/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: runs-on/action@v2
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: wheel-${{ runner.environment }}
+          lookup-only: true
+      - name: target directory
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: mkdir -p target
+      - name: build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: PyO3/maturin-action@v1
+        with:
+          args: --release --manifest-path quantforge-py/Cargo.toml --target-dir target/wheel --out dist --compatibility pypi
+          manylinux: "2_28"
+      # the command line, which ci.yml's job builds in its check of the wheel
+      - name: binary
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --locked
