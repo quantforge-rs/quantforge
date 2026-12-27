@@ -533,7 +533,7 @@ It takes Rust, as the crate does, CPython 3.11 or later, and
 cd quantforge-py
 python -m venv .venv
 . .venv/bin/activate
-pip install maturin pytest
+pip install maturin pytest pytest-xdist
 maturin develop --extras numpy,pandas
 python -c "import quantforge_py"
 ```
@@ -599,11 +599,11 @@ and look for it in `target/debug/`, or where `QUANTFORGE_PY_TEST_CLI` says.
 
 `pytest` runs one test at a time. With
 [pytest-xdist](https://pytest-xdist.readthedocs.io/), which the `test`
-dependency group asks for beside pytest, `-n` spreads the run over that many
-worker processes, and takes less than half the time on two CPUs:
+dependency group asks for beside pytest, and which one of the tests needs
+however they are run, `-n` spreads the run over that many worker processes,
+and takes less than half the time on two CPUs:
 
 ```bash
-pip install pytest-xdist
 pytest -n 4 --dist worksteal
 ```
 
@@ -1150,7 +1150,8 @@ the first run of the tests, as CI's `cache` workflow runs it
 Both check scripts, this one and the wheel's below, run the tests on twice
 as many worker processes as the machine has CPUs and eight at most, or on as
 many as `QUANTFORGE_PY_TEST_WORKERS` says; `0` runs one test at a time. The
-wheel's, which tests every Python at once, shares them between its runs.
+wheel's, which tests every Python at once, shares them between its runs, and
+with `0` still runs those side by side: name one Python to run a test alone.
 
 `scripts/python-wheel-check.sh` tests a wheel built for release, as CI's
 `wheel` legs test the wheel of each platform: the one wheel of the

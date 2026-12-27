@@ -1902,8 +1902,10 @@ for a process they started, and eight at most, since on macOS each commit to
 SQLite waits for the disk, and more workers wait on one another.
 `QUANTFORGE_PY_TEST_WORKERS` names another number, and `0` runs one test at
 a time, which is how to tell a test that fails beside others from one that
-fails alone. `--dist worksteal` hands a worker that is done the tests
-another has not begun.
+fails alone. The two Pythons of a `wheel` leg still run side by side then,
+so to run a test alone there, name one Python to the script.
+`--dist worksteal` hands a worker that is done the tests another has not
+begun.
 
 **The job has a PostgreSQL server,** one service container of
 `postgres:18`, for the tests of the candle reader
