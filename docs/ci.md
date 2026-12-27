@@ -349,12 +349,12 @@ RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
 read them, and what else draws on them, on 2026-12-20, and QUA-680,
 QUA-681 and QUA-683 again on 2026-12-22; the commands and what they
-returned are attached to each issue. The table is QUA-712's reading, of
-2026-12-27 at 17:23 UTC.
+returned are attached to each issue. The table is QUA-707's reading, of
+2026-12-27 at 23:16 UTC.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
-| Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 32 vCPUs | 5 | Each running On-Demand instance of those families |
+| Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 128 vCPUs | 5 | Each running On-Demand instance of those families |
 | All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests | `L-34B43A08` | 128 vCPUs | 5 | Each running Spot instance of those families, and each open request for one |
 
 - **Nothing else draws on them.** The region held no instance, no Spot
@@ -363,12 +363,14 @@ returned are attached to each issue. The table is QUA-712's reading, of
   before. RunsOn's own service runs on Fargate, which neither quota counts.
   The quota of every other family, the GPU ones among them, is 0 there, so
   RunsOn can launch the standard families alone.
-- **Spot's quota is 128 vCPUs, up from 32.** The maintainer had the increase
-  filed on 2026-12-23 at 10:39 UTC, and AWS closed the request on 2026-12-24.
-  The one for On-Demand's, to 128 vCPUs as well, was filed on 2026-12-27 at
-  16:32 UTC and is open (`CASE_OPENED`): until AWS applies it, On-Demand
-  holds 32. No instance and no Spot request was in the region at that day's
-  reading. The readings below are from before, when both quotas were 32
+- **Both quotas are 128 vCPUs, up from 32.** The maintainer had Spot's
+  increase filed on 2026-12-23 at 10:39 UTC, and AWS closed the request on
+  2026-12-24. On-Demand's was filed on 2026-12-27 at 16:32 UTC, after a
+  reading that found no instance and no Spot request in the region, and
+  closed at 20:57 UTC that day. The reading of 23:16 UTC found RunsOn's seven
+  runners of a merge to `main`, 14 vCPUs, all on Spot, and no other instance.
+  Spot has held more than its old quota since: 56 vCPUs at most, on
+  2026-12-27. The readings below are from before, when both quotas were 32
   vCPUs. Asking for an increase is a change of its own, made
   only once the maintainer authorizes it.
 - **The reading of 2026-12-22 found the same,** as QUA-680 moved its
@@ -394,24 +396,28 @@ returned are attached to each issue. The table is QUA-712's reading, of
   AWS had not decided (`CASE_OPENED`). The region held RunsOn's runners of
   one other pull request's run, 18 vCPUs, and nothing else.
 
-**A third quota drops some of RunsOn's webhooks.** RunsOn hears of a job
-queued for it from GitHub's `workflow_job` webhook, which a Lambda function
-of its stack takes in. The account runs at most 10 Lambda executions at
-once in the region (`L-B99A9384`, adjustable, where AWS's default is 1,000),
-shared by RunsOn's six functions, and a push sends more webhooks at once
-than that: in the push QUA-683 measured on 2026-12-22, ten ran at once and
+**A third quota dropped some of RunsOn's webhooks until 2026-12-27.** RunsOn
+hears of a job queued for it from GitHub's `workflow_job` webhook, which a
+Lambda function of its stack takes in. The account ran at most 10 Lambda
+executions at once in the region (`L-B99A9384`), shared by RunsOn's six
+functions, and a push sends more webhooks at once than that: in the push QUA-683 measured on 2026-12-22, ten ran at once and
 six were throttled, four of them a job's `queued`. GitHub does not send a
 webhook again that it could not deliver. The function, which takes every
 job's webhook, GitHub's runners' too, was throttled 140 times in the 72
-hours to that day, from 2026-12-20 on, and no increase of the quota has
-been asked for. RunsOn found
+hours to that day, from 2026-12-20 on. RunsOn found
 `postgres 16`, whose webhook was lost, 25 seconds into that run, but
 `analyze`, the one job of its run, only at its sweep of the repositories
 active of late, which comes at most five minutes apart: 4 minutes 12
 seconds after GitHub queued it. So a run of one job, as `analyze`, `scan`
-and `testnet` are, can wait five minutes more for its runner, and a
-required check with it. Asking AWS for its default would let a push's
-webhooks through; as for the On-Demand quota, the maintainer asks.
+and `testnet` are, can wait five minutes more for its runner where its
+webhook is lost, and a required check with it.
+
+**That quota is 1,000 now,** AWS's default. The maintainer had the increase
+filed on 2026-12-27 with On-Demand's, and AWS closed the request at 21:50 UTC
+that day. From then to 23:17 UTC, over four pushes to pull requests, two of
+them 20 seconds apart, and two merges to `main`, the functions ran 241 times,
+12 at once at most, and none was throttled. Each of those pushes' and merges'
+50 jobs had its runner within 26 seconds.
 
 **Every Linux job starts on two vCPUs.** A Linux job that moves to RunsOn
 takes `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64,
@@ -452,9 +458,9 @@ make another runner, though no leg has them together.
 push to a pull request starts all nine with its run: the Linux legs of
 `checks` and `wheel`, `package`, the three `postgres` legs, `python`,
 `analyze` and `scan`. None waits for another, so a run ends with its slowest
-job. Nine runners hold 18 vCPUs, more than half of the On-Demand quota,
-which RunsOn falls back to when Spot has no room. Spot's quota holds 64
-such runners, so with Spot 80 run at once. In the 30 days to 2026-12-20,
+job. Nine runners hold 18 vCPUs. Spot's quota holds 64 such runners, and the
+On-Demand quota, which RunsOn falls back to when Spot has no room, as many
+again, so 128 run at once. In the 30 days to 2026-12-20,
 nine Linux jobs at once was the most, all of one push, and no two pull
 requests' Linux jobs ran at the same time.
 
@@ -466,33 +472,23 @@ held the same 18 vCPUs, the third leg's runner idle among them, and
 `postgres 18` waited 16 minutes at the median ([Moving a job to
 RunsOn](#moving-a-job-to-runson) has the runs that showed it).
 
-**Two pushes need more than the On-Demand quota.** They hold 36 vCPUs at
-once, four more than it has. They fit on Spot, whose quota holds seven
-pushes; while Spot has no room for two of their runners, the job
-that asks last waits for a runner to end, as "When there is no room" says
-below. Decided on 2026-12-22, as QUA-683 moved `analyze` and `scan`: both
-move, and the maintainer asks AWS for a higher On-Demand quota, such as 48
-vCPUs, which would hold two pushes and the jobs below beside them. Decided
-again on 2026-12-23, as QUA-702 moved the Windows jobs, and now for a quota
-such as 64, which would hold a run of both on Windows as well. The increase
-to 128 is asked for since 2026-12-27; until AWS applies it, the quota is the
-table's.
+**Each quota holds seven pushes.** Two hold 36 vCPUs at once, which fit on
+On-Demand alone where Spot has no room. While On-Demand's quota was 32 they
+did not, so the maintainer decided on 2026-12-22, as QUA-683 moved `analyze`
+and `scan`, and again on 2026-12-23, as QUA-702 moved the Windows jobs, to
+ask AWS for more.
 
-**On-Demand has nothing left beside two pushes.** `analyze` and `scan` also
-run after a merge to `main` and on their schedules, the five jobs of
-`cache.yml` after a merge and once a day, `testnet` on its schedule, and
+**Other jobs run beside the pushes.** `analyze` and `scan` also run after a
+merge to `main` and on their schedules, the five jobs of `cache.yml` after a merge and once a day, `testnet` on its schedule, and
 `scan`, `testnet`, `publish` and the [runner pilot](#the-runner-pilot) on a
 dispatch, one runner each, and the Windows jobs on a dispatch, two runners
 of four vCPUs. No push to a pull request cancels any of them.
-While two pushes hold the whole On-Demand quota and Spot has no room
-either, such a job waits for a runner to end, and so does a pull request's
-job that asks after it.
 
 **A merge to `main` starts seven runners,** 14 vCPUs: the five of
 `cache.yml`, `analyze` and `scan`. The five end without a build where `main`
 has their entries, as after most merges
 ([The build cache](#the-build-cache)). Beside two pushes that makes 50 vCPUs,
-well within Spot's quota.
+well within either quota.
 
 <!-- begin: capacity -->
 | Workflow | Job | RunsOn runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
@@ -539,9 +535,9 @@ them.
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
   or while RunsOn runs short of GitHub API tokens. The newer run does not
   wait for the older one's instances to end: until they have, the two count
-  as two pushes, which need Spot's room beside the On-Demand quota, as
-  above. A third push in that time, to the same pull request or another,
-  can leave jobs waiting for room, as "When there is no room" says below.
+  as two pushes, and either quota holds seven, as above. A job that asks for
+  Spot waits for room only where both quotas are full, as "When there is no
+  room" says below.
 - **`cache.yml` is never cancelled:** a job saves its entry only as it ends,
   so a run goes on when another merge comes, whose run waits for it. GitHub
   keeps one run waiting, the last merge's.
@@ -624,7 +620,9 @@ them:
 ```bash
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-central-1
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08 --region eu-central-1
+aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384 --region eu-central-1
 aws service-quotas list-requested-service-quota-change-history --service-code ec2 --region eu-central-1
+aws service-quotas list-requested-service-quota-change-history --service-code lambda --region eu-central-1
 aws ec2 describe-instances --region eu-central-1 --filters Name=instance-state-name,Values=pending,running
 aws ec2 describe-spot-instance-requests --region eu-central-1 --filters Name=state,Values=open,active
 ```
