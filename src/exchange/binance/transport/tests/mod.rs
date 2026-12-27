@@ -1,9 +1,13 @@
 //! The transport against a scripted server in this process, on a paused
 //! clock: here, when it reads the clock and how it times and signs by it;
 //! in `limits`, what it waits for and what it refuses; in `wire`, what it
-//! sends again and what goes on the wire and into its errors.
+//! sends again and what goes on the wire and into its errors; in
+//! `futures`, what differs on the futures products; and in `reads`, what a
+//! monitoring read is answered with.
 
+mod futures;
 mod limits;
+mod reads;
 mod wire;
 mod ws_api;
 
@@ -16,10 +20,11 @@ use axum::Router;
 use axum::extract::Request as Incoming;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::exchange::binance::client::SPOT;
+use crate::exchange::binance::signing;
 use crate::{ExchangeErrorKind, TimestampMs};
 
 /// The time the server's clock answers with unless a test scripts another:
@@ -37,7 +42,7 @@ struct Answer {
 }
 
 impl Answer {
-    fn json(body: serde_json::Value) -> Self {
+    fn json(body: Value) -> Self {
         Self {
             status: 200,
             headers: Vec::new(),
@@ -80,7 +85,7 @@ fn script(answers: Vec<(&'static str, &'static str, Answer)>) -> Script {
     script
 }
 
-/// Serves `script` on a free loopback port. The clock answers
+/// Serves `script` on a free loopback port. Each product's clock answers
 /// [`SERVER_MS`] once its queue is empty; any other request without an
 /// answer gets a 500. A body's `{query}` and `{key}` are the request's own.
 async fn serve(script: Script) -> (Url, Server) {
@@ -123,7 +128,9 @@ fn answer(server: &Mutex<Script>, request: &Incoming) -> Response {
         .find(|((m, p), _)| *m == method && *p == path)
         .and_then(|(_, queue)| queue.pop_front());
     let answer = queued.unwrap_or_else(|| match path.as_str() {
-        "/api/v3/time" => Answer::json(json!({ "serverTime": SERVER_MS })),
+        "/api/v3/time" | "/fapi/v1/time" | "/dapi/v1/time" => {
+            Answer::json(json!({ "serverTime": SERVER_MS }))
+        }
         _ => Answer::error(500, -1000, "unscripted"),
     });
     let body = answer

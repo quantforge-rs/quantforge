@@ -117,8 +117,8 @@ the product. It is engineering software, not investment advice.
   release time, never per pull request.
 - `main` also holds unreleased work: the backtest server (`serve run`),
   PostgreSQL storage, Python strategies, and the futures automation's model,
-  stores and services, which no command reaches yet but for the ledger's
-  Spot replacement, behind `monitor replace-order`.
+  stores, services and gateway, which no command reaches yet but for the
+  ledger's Spot replacement, behind `monitor replace-order`.
 
 ## Build, test and the quality gate
 
@@ -348,6 +348,8 @@ Never weaken any of these.
 13. **A live run never trades over a difference between its journal and its
     exchange** (`docs/reconciliation.md`): it adopts what its own order
     left, or halts, and sends nothing to settle one.
+14. **A futures line is sent only reads until its account is proved**
+    (`FuturesGateway::open`).
 
 The backtest and live engines differ on purpose in fill timing, `ctx.now_ms`,
 `ctx.cash()`, fees and `gross_quote_pnl`. Do not align one side casually:
@@ -457,11 +459,9 @@ the logic lives in both engines and in `trade close`.
 - Every wait in a test is bounded. A new timing or race test is repeated
   many times, and under load, before it is called stable.
 - **A fixture an independent oracle writes is regenerated only by that
-  oracle**, never from the Rust under test: the Python models under
-  `spikes/storage-contract/`, `spikes/futures-contract/`,
-  `spikes/result-format/` and `spikes/binance-signing/` write most
-  `tests/fixtures/*_cases.json`. The Rust engine writes
-  `strategy_cases.json` alone
+  oracle**, never from the Rust under test: Python models under `spikes/`
+  write `binance_futures_*.json` and most `*_cases.json` of
+  `tests/fixtures/`. The Rust engine writes `strategy_cases.json` alone
   (`UPDATE_SNAPSHOTS=1 cargo test --test strategy_cases`, then review the
   diff).
 - **The goldens in `tests/fixtures/golden/` are never written again**,

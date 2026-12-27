@@ -140,6 +140,20 @@ QUANTFORGE_TEST_TESTNET_ORDERS=1 \
   python -m pytest tests/test_cli_trade.py -k testnet
 ```
 
+One test asks Binance's futures demo, which its own keys open: it has a
+profile of each futures line created on the venue's word and opened again
+(`tests/policy/routes.rs`). It sends signed reads and no order, only where
+`QUANTFORGE_TEST_FUTURES_DEMO=1` is set beside the keys of a futures demo
+account, made on demo.binance.com, and fails there without them. Run it
+alone, since every other test takes those variables for Spot testnet keys:
+
+```bash
+QUANTFORGE_TEST_FUTURES_DEMO=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
+  cargo test --test policy on_the_futures_demo
+```
+
 ## The conformance suite
 
 `src/exchange/conformance/` holds every exchange connector to one contract,

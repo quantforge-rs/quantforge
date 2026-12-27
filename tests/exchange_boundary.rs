@@ -5,11 +5,11 @@
 //!   — reaches an exchange through the `ports` connector traits, and the CLI
 //!   gets its connectors from `exchange::connect`.
 //! - Outside the Binance adapter, nothing hardcodes Binance at all. The code
-//!   that may name it is listed below: the registry's entries and default,
-//!   the `Venue` that names it with its product lines in `ExchangeId` and
-//!   their storage names, and the two renamed settings the CLI still
-//!   refuses. The CLI's `--help` names it only as `--exchange`'s default and
-//!   only value.
+//!   that may name it is listed below: the registry's entries for its Spot
+//!   line and its futures lines, and its default, the `Venue` that names it
+//!   with its product lines in `ExchangeId` and their storage names, and the
+//!   two renamed settings the CLI still refuses. The CLI's `--help` names it
+//!   only as `--exchange`'s default and only value.
 //! - A venue's own position fields, Binance's `positionSide` and Bybit's
 //!   `positionIdx`, stay inside the adapters, which map them onto the
 //!   model's `PositionSide`.
@@ -33,18 +33,22 @@ const FORBIDDEN: [&str; 4] = [
 /// The only code outside `src/exchange/binance/` that may name Binance, as
 /// `(file, trimmed line)`. Each entry must match exactly once, so a stale
 /// entry fails as well as a new line.
-const NAMES_BINANCE: [(&str, &str); 21] = [
-    // The registry: the adapter module, its entry, the lines still waiting
-    // for an adapter, and the default exchange.
+const NAMES_BINANCE: [(&str, &str); 23] = [
+    // The registry: the adapter module, its entries for its Spot line and
+    // for its two futures lines, the default exchange, and the lines listed.
     ("src/exchange/mod.rs", "pub mod binance;"),
     ("src/exchange/registry.rs", "use super::binance;"),
     (
         "src/exchange/registry.rs",
-        "ExchangeId::BinanceSpot => Some(binance::REGISTRATION),",
+        "ExchangeId::BinanceSpot => Some(Adapter::Spot(binance::REGISTRATION)),",
     ),
     (
         "src/exchange/registry.rs",
-        "ExchangeId::BinanceLinear | ExchangeId::BinanceInverse => None,",
+        "ExchangeId::BinanceLinear | ExchangeId::BinanceInverse => {",
+    ),
+    (
+        "src/exchange/registry.rs",
+        "Some(Adapter::Futures(binance::FUTURES_REGISTRATION))",
     ),
     (
         "src/exchange/registry.rs",
@@ -53,6 +57,10 @@ const NAMES_BINANCE: [(&str, &str); 21] = [
     (
         "src/exchange/registry.rs",
         "const EXCHANGES: [ExchangeId; 1] = [ExchangeId::BinanceSpot];",
+    ),
+    (
+        "src/exchange/registry.rs",
+        "const FUTURES: [ExchangeId; 2] = [ExchangeId::BinanceLinear, ExchangeId::BinanceInverse];",
     ),
     // The venue, its name, that QuantForge 0.3 trades on it, and its
     // product lines with the venue, category and storage name of each.

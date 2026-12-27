@@ -1,9 +1,9 @@
-//! Binance Spot's signing sequences: one for its signed REST endpoints, and
-//! another for its WebSocket API. The functions here are pure — the caller
-//! supplies the secret and the timestamp — so a signature is reproducible
-//! and can be checked against fixed vectors.
+//! Binance's signing sequences: one for its signed REST endpoints, Spot's and
+//! the futures' alike, and another for Spot's WebSocket API. The functions
+//! here are pure — the caller supplies the secret and the timestamp — so a
+//! signature is reproducible and can be checked against fixed vectors.
 //!
-//! Since 2026-01-15, Binance signs a REST request's payload as it is
+//! Since 2026-01-15, Binance signs a Spot request's payload as it is
 //! percent-encoded and refuses a signature computed over the raw values
 //! with -1022 (the Spot API changelog's entry of 2025-12-17). The sequence:
 //!
@@ -19,7 +19,8 @@
 //!
 //! The encoded string is what goes on the wire, byte for byte: it is
 //! encoded once, here, and nothing re-encodes it or re-orders it after it
-//! is signed.
+//! is signed. The futures APIs state the same signature over the query
+//! string and no encoding of it, so theirs is over what is sent as well.
 //!
 //! A WebSocket API call carries its parameters as JSON, and its signature is
 //! of another string ([`call_signature`]): the parameters sorted by name,
@@ -241,6 +242,10 @@ mod tests {
             (
                 "binance_documented_unicode",
                 "e1353ec6b14d888f1164ae9af8228a3dbd508bc82eb867db8ab6046442f33ef3",
+            ),
+            (
+                "binance_documented_linear",
+                "3c661234138461fcc7a7d8746c6558c9842d4e10870d2ecbedf7777cad694af9",
             ),
         ] {
             let case = cases

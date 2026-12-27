@@ -1,5 +1,6 @@
-//! Binance Spot adapter, over its REST API, its market streams and its
-//! WebSocket API. The work is split across private sibling modules —
+//! Binance's adapter: its Spot line, over its REST API, its market streams
+//! and its WebSocket API, and its futures lines (`futures`), over the same
+//! transport. Spot's work is split across private sibling modules —
 //! `transport` sends every request, by Binance's clock, within its request
 //! weight, and again only where that is safe; `client` names the Spot
 //! product it sends for; `venue` implements the [`crate::ports`] connector
@@ -8,10 +9,11 @@
 //! connection, over which `ws` reads a market's candles from its kline
 //! stream and `user_data` an account's orders and balances; `signing`
 //! percent-encodes a query, or sorts a WebSocket API call's parameters, and
-//! signs it with HMAC-SHA256; `errors` classifies Binance's error codes;
+//! signs it with HMAC-SHA256; `errors` classifies Spot's error codes;
 //! and `types` and `convert` hold the wire DTOs and their mapping onto
 //! domain types. Only [`BinanceSpotClient`] leaves this namespace; the
-//! registry reaches the rest through its `REGISTRATION` entry.
+//! registry reaches the rest through its `REGISTRATION` and
+//! `FUTURES_REGISTRATION` entries.
 //!
 //! # Sources
 //!
@@ -67,6 +69,7 @@
 mod client;
 mod convert;
 mod errors;
+mod futures;
 mod orders;
 mod signing;
 mod socket;
@@ -77,6 +80,7 @@ mod venue;
 mod ws;
 
 pub use client::BinanceSpotClient;
+pub(crate) use futures::REGISTRATION as FUTURES_REGISTRATION;
 
 use super::registry::Registration;
 use super::{ConnectorConfig, ExchangeConnectors};

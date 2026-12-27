@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""An independent model of how Binance Spot's requests are signed: its REST
-requests, as they stand since 2026-01-15, and its WebSocket API's calls.
+"""An independent model of how Binance's requests are signed: Spot's REST
+requests, as they stand since 2026-01-15, its futures' REST requests, and
+Spot's WebSocket API's calls.
 
 It writes the shared cases the Rust signer is held to:
 
@@ -22,6 +23,11 @@ against their documented signatures before it writes anything. The rest
 hold the encoder to what the examples leave open: spaces, reserved
 characters, the unreserved ones, a literal `%`, text of every UTF-8 length,
 the testnet's own Unicode symbol, and the order the parameters are given in.
+
+The futures' two APIs, USDⓈ-M and COIN-M, state the same signature over the
+query string and say nothing of an encoding, so their cases follow the same
+sequence: what is signed is what is sent. USDⓈ-M's worked example is a case,
+checked as Spot's are. COIN-M's are not: README.md says why.
 
 A WebSocket API call is signed otherwise, as the "SIGNED request example
 (HMAC)" of the WebSocket API's page has it: every parameter but `signature`,
@@ -60,11 +66,12 @@ DOCUMENTED_ORDER = [
 DOCUMENTED_RECV_WINDOW_MS = 5000
 DOCUMENTED_TIMESTAMP_MS = 1499827319559
 
-# Binance's documented signatures for its two examples, which the model must
+# Binance's documented signatures for its examples, which the model must
 # reproduce before it writes a case.
 DOCUMENTED = {
     "binance_documented_ascii": "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71",
     "binance_documented_unicode": "e1353ec6b14d888f1164ae9af8228a3dbd508bc82eb867db8ab6046442f33ef3",
+    "binance_documented_linear": "3c661234138461fcc7a7d8746c6558c9842d4e10870d2ecbedf7777cad694af9",
 }
 
 SOURCE_DOCS = (
@@ -113,6 +120,14 @@ SOURCE_CALL_DOCS = (
     "(HMAC); read 2026-12-21"
 )
 SOURCE_MODEL = "this model, from the signing sequence above"
+
+# The signing key of the futures' worked examples, published in their General
+# Info pages; not a key of any account.
+DOCUMENTED_FUTURES_SIGNER = "2b5eb11e18796d12d88f13dc27dbbd02c2cc51ff7059765ed9821957d82bb4d9"
+SOURCE_FUTURES_DOCS = (
+    "Binance USDⓈ-M futures docs, General Info, SIGNED Endpoint Examples for "
+    "POST /fapi/v1/order, as a query string; read 2026-12-27"
+)
 
 
 def encode(text):
@@ -182,6 +197,22 @@ def cases():
             [("symbol", "１２３４５６")] + DOCUMENTED_ORDER,
             DOCUMENTED_RECV_WINDOW_MS,
             DOCUMENTED_TIMESTAMP_MS,
+        ),
+        case(
+            "binance_documented_linear",
+            "Binance's worked example of a USDⓈ-M order",
+            SOURCE_FUTURES_DOCS,
+            DOCUMENTED_FUTURES_SIGNER,
+            [
+                ("symbol", "BTCUSDT"),
+                ("side", "BUY"),
+                ("type", "LIMIT"),
+                ("quantity", "1"),
+                ("price", "9000"),
+                ("timeInForce", "GTC"),
+            ],
+            DOCUMENTED_RECV_WINDOW_MS,
+            1591702613943,
         ),
     ]
     for found in documented:
@@ -267,6 +298,33 @@ def cases():
             5000,
             1765000000007,
         ),
+        case(
+            "linear_unicode_symbol",
+            "a USDⓈ-M perpetual whose symbol is Chinese, listed on mainnet and on demo "
+            "(universe-2026-10-22.json): signed over the bytes that are sent",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [("symbol", "币安人生USDT"), ("side", "BUY"), ("type", "MARKET"), ("quantity", "10")],
+            5000,
+            1765000000011,
+        ),
+        case(
+            "inverse_order",
+            "a COIN-M order, whose symbol holds an underscore and whose quantity is in "
+            "contracts",
+            SOURCE_MODEL,
+            MODEL_SIGNER,
+            [
+                ("symbol", "BTCUSD_PERP"),
+                ("side", "SELL"),
+                ("type", "MARKET"),
+                ("quantity", "1"),
+                ("reduceOnly", "true"),
+                ("newClientOrderId", "qf-close-1"),
+            ],
+            5000,
+            1765000000012,
+        ),
     ]
     return documented + modelled
 
@@ -346,10 +404,11 @@ def main():
         "format": FIXTURE_FORMAT,
         "written_by": "spikes/binance-signing/signing_cases.py",
         "note": (
-            "Binance Spot's signing sequence since 2026-01-15: each name and value "
-            "percent-encoded as an RFC 3986 component, joined in order with recvWindow and "
-            "timestamp last, and signed as that string; and, under calls, its WebSocket "
-            "API's: the parameters sorted by name, their own text joined and signed. "
+            "Binance's signing sequence, Spot's since 2026-01-15 and its futures': each name "
+            "and value percent-encoded as an RFC 3986 component, joined in order with "
+            "recvWindow and timestamp last, and signed as that string; and, under calls, "
+            "Spot's WebSocket API's: the parameters sorted by name, their own text joined and "
+            "signed. "
             "Regenerate with the script, never from the Rust code."
         ),
         "cases": cases(),

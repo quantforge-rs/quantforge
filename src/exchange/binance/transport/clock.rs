@@ -19,6 +19,7 @@ use tracing::warn;
 
 use super::super::types::BinanceServerTime;
 use super::{Effect, Transport};
+use crate::exchange::Lane;
 use crate::{ExchangeError, TimestampMs, now_utc_ms};
 
 /// Where the transport reads the time and waits: the system's clocks and
@@ -146,21 +147,20 @@ impl Transport {
     /// held back by a pause or a ban, never by the weight budget: an order
     /// may be waiting on it.
     pub(in super::super) async fn read_clock(&self) -> Result<TimestampMs, ExchangeError> {
-        self.wait_turn(Effect::Read, false).await?;
+        self.wait_turn(self.turn(Effect::Read, Lane::Protective))
+            .await?;
         let url = self.join(self.product.time_path)?;
-        let sent_ms = self.pause.now_ms();
+        let sent_ms = self.quota.pause.now_ms();
         let raw = self
             .send_once(Effect::Read, &url, "", None, false)
             .await
             .map_err(|failure| failure.error)?;
-        let received_ms = self.pause.now_ms();
+        let received_ms = self.quota.pause.now_ms();
         let time: BinanceServerTime =
             serde_json::from_value(raw).map_err(|err| ExchangeError::InvalidResponse {
                 message: format!("failed to decode time response: {err}"),
             })?;
-        self.shared()
-            .clock
-            .record(time.server_time, sent_ms, received_ms);
+        self.clock().record(time.server_time, sent_ms, received_ms);
         Ok(time.server_time)
     }
 }

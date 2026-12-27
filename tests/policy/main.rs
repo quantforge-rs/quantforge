@@ -12,6 +12,8 @@
 //!   restart, with every revision read back.
 //! - `races`: two changes made from one revision, on each backend.
 //! - `intent`: the policy an admitted entry keeps, and what never reaches it.
+//! - `routes`: a profile created on its venue's word, on each backend, and
+//!   the one way to its account that it opens after a restart.
 //! - `docs`: `docs/automation-policy.md` held to the code and to the cases.
 
 mod cases;
@@ -19,8 +21,15 @@ mod docs;
 mod intent;
 mod model;
 mod races;
+mod routes;
 mod service;
 mod support;
+
+/// A venue's futures played on this machine, as the gateway's own tests use
+/// it.
+#[allow(dead_code, reason = "the crate's own tests use the rest of it")]
+#[path = "../../src/exchange/futures/tests/stand_in.rs"]
+mod stand_in;
 
 #[cfg(feature = "postgres")]
 #[allow(dead_code, reason = "the storage tests use the rest of it")]

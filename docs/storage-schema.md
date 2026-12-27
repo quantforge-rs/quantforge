@@ -62,7 +62,9 @@ anyway, as a second safeguard.
 and `account_id` (the ID, or the 16 lowercase hex digits of the key's
 fingerprint). For a Spot run the account is the fingerprint of the API key
 on every environment; it identifies the key, not the account, and nothing
-arms on it (ADR 0002 §2; ALG-759 brings the venue-issued IDs).
+arms on it (ADR 0002 §2). An automation profile's is the ID its venue gives
+the account, and on mainnet nothing else
+([automation-policy.md](automation-policy.md#the-way-to-an-account)).
 
 **A run's identity** is the environment the store was bound to when the run
 started and the account that traded it, with where the identity came from:

@@ -42,7 +42,10 @@
 //!   ([`exchange::connect`]), and one adapter namespace per exchange;
 //!   [`exchange::binance`] is the only one today, and nothing outside this
 //!   module names it. [`exchange::conformance`] writes down what every
-//!   adapter must do, as checks each one passes.
+//!   adapter must do, as checks each one passes. A venue's futures are
+//!   reached through an [`exchange::FuturesGateway`] instead, which is told
+//!   an environment, never a URL, and opens an automation profile's route
+//!   once its credentials are proved to open the profile's account.
 //! - [`storage`] — persistence adapters, one namespace per backend,
 //!   [`storage::sqlite`] and `storage::postgres`; and [`storage::segments`], the
 //!   format every backend packs a market's closed candles into, window by
@@ -146,13 +149,14 @@
 //!   outside this repository: [`protocol`] is used through its module, and
 //!   in the crate only [`server`] and [`net`] name it; [`net::client`], its
 //!   client, is used through its module too;
-//! - it is the futures contract, published ahead of the adapters and the
-//!   automation that will implement and use it: [`model::futures`],
-//!   [`model::execution`] and [`ports::futures`] are used through their
-//!   modules, as is [`automation`], the first part of the crate that drives
-//!   them, whose ledger only `monitor replace-order` reaches yet, for a
-//!   Spot replacement. [`Venue`] and [`Category`] are re-exported here
-//!   because [`ExchangeId`]'s methods return them.
+//! - it is the futures contract, published ahead of the commands that will
+//!   use it: [`model::futures`], [`model::execution`] and [`ports::futures`]
+//!   are used through their modules, as are the gateway to a venue's futures
+//!   in [`exchange`], which implements the first of those ports, and
+//!   [`automation`], the first part of the crate that drives them, whose
+//!   ledger only `monitor replace-order` reaches yet, for a Spot
+//!   replacement. [`Venue`] and [`Category`] are re-exported here because
+//!   [`ExchangeId`]'s methods return them.
 //!
 //! Everything else is internal and moves without notice: the Binance wire
 //! DTOs, request signing and HTTP transport behind
@@ -228,7 +232,8 @@ pub use ports::{
 /// itself — `exchange::lookup`, `exchange::name`, `exchange::registered`,
 /// `exchange::default_base_url`, `exchange::DEFAULT_EXCHANGE`,
 /// `exchange::connect`, and `exchange::factory` — is used through its
-/// module; the adapters stay behind it.
+/// module, and so is `exchange::FuturesGateway`; the adapters stay behind
+/// both.
 pub use exchange::{ApiCredentials, ConnectorConfig, ExchangeConnectors};
 
 /// The persistence adapter, named for the same reason. The schema and the

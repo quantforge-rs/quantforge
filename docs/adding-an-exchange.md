@@ -120,10 +120,23 @@ that ID could name a later order.
 In the adapter's `mod.rs`, declare its `REGISTRATION`: its production base
 URL and its connector factory. Operators select it with `--exchange` by its
 venue's name. In `src/exchange/registry.rs`, turn the line's `None` arm in
-`registration()` into `Some` of the adapter's `REGISTRATION`, and add the
+`adapter()` into `Adapter::Spot` of the adapter's `REGISTRATION`, and add the
 line to `EXCHANGES`. The registry's tests check that the two agree, and that
-the registered lines are Spot lines of distinct venues: how `--exchange`
-selects a futures line comes with the first futures adapter.
+the lines `--exchange` lists are Spot lines of distinct venues.
+
+A venue's two futures lines register together, since a venue may count their
+requests as one: the adapter declares a `FUTURES_REGISTRATION`, with the
+endpoints of both lines in each environment and the factory that builds them
+on one quota; the registry holds it as `Adapter::Futures`, and lists both
+lines in `FUTURES`. They are never built from a base URL. A caller names the
+venue, the environment and the category (`exchange::lookup_line` finds a line
+by the venue's name and its category), and a `FuturesGateway` connects them,
+as [automation-policy.md](automation-policy.md#the-way-to-an-account)
+describes. An environment the venue does not have is refused by the adapter,
+never replaced by another. Write each host out whole, and hold the endpoints,
+the limits and the error codes to a transcription of the venue's
+documentation with the day it was read, as
+`src/exchange/binance/futures/tests.rs` does.
 
 `tests/exchange_boundary.rs` keeps every other module from naming an
 adapter. Give the new exchange the same scan Binance has, so that nothing

@@ -58,6 +58,28 @@ async fn a_429_pause_past_a_minute_fails_and_holds_back_every_request_unsent() {
     assert!(paused.slept().is_empty());
 }
 
+// Spot's 429s name their pause. One that does not says nothing of when to
+// ask again: on Spot the request fails, and holds no other back.
+#[tokio::test]
+async fn a_429_that_names_no_pause_fails_its_request_and_holds_back_no_other_on_spot() {
+    for code in [-1003, -1015] {
+        let limited = || Answer::error(429, code, "Too many.");
+        let (transport, server, paused) = start(vec![
+            ("GET", "/api/v3/klines", limited()),
+            ("POST", "/api/v3/order", limited()),
+            ("GET", "/api/v3/klines", ok()),
+            ("POST", "/api/v3/order", ok()),
+        ])
+        .await;
+        transport.send(klines()).await.expect_err("limited");
+        transport.send(order()).await.expect_err("limited");
+        transport.send(klines()).await.expect("the next read");
+        transport.send(order()).await.expect("the next order");
+        assert!(paused.slept().is_empty(), "{code}");
+        assert_eq!(paths(&server).len(), 5, "{code}");
+    }
+}
+
 #[tokio::test]
 async fn a_418_bans_every_request_until_the_end_it_names_and_nothing_goes_again() {
     let banned = "Way too much request weight used; IP banned until 1800000200000. \
@@ -300,7 +322,7 @@ async fn a_418_bans_from_its_headers_until_its_retry_after_has_passed_however_sl
         async move { transport.send(klines()).await }
     });
     timeout(Duration::from_secs(10), async {
-        while transport.wait_turn(Effect::Read, false).await.is_ok() {
+        while transport.wait_turn(clock_turn(&transport)).await.is_ok() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -319,11 +341,11 @@ async fn a_418_bans_from_its_headers_until_its_retry_after_has_passed_however_sl
         .expect_err("banned");
     assert_eq!(error.kind(), ExchangeErrorKind::RateLimited);
     paused.sleep(19_999).await;
-    let banned = transport.wait_turn(Effect::Read, false).await;
+    let banned = transport.wait_turn(clock_turn(&transport)).await;
     assert!(banned.is_err(), "the ban's last millisecond");
     paused.sleep(1).await;
     transport
-        .wait_turn(Effect::Read, false)
+        .wait_turn(clock_turn(&transport))
         .await
         .expect("the ban's end, 120 seconds after the headers");
 }
@@ -367,12 +389,17 @@ async fn the_weight_an_answer_states_counts_though_its_body_is_lost() {
     assert_eq!(error.kind(), ExchangeErrorKind::OutcomeUnknown);
     assert!(paused.slept().is_empty());
     transport
-        .wait_turn(Effect::Read, true)
+        .wait_turn(transport.turn(Effect::Read, Lane::Ordinary))
         .await
         .expect("a read's turn");
     assert_eq!(paused.slept(), [40_500]);
     // The clock's request and the order's, each sent once.
     assert_eq!(*taken.lock().expect("the count"), 2);
+}
+
+/// The turn of a clock read, which waits for nothing but a pause or a ban.
+fn clock_turn(transport: &Transport) -> Turn {
+    transport.turn(Effect::Read, Lane::Protective)
 }
 
 /// A server that answers each request with the head of a 418, with a

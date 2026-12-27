@@ -1,0 +1,242 @@
+{
+  "format": 1,
+  "written_by": "spikes/futures-contract/endpoints.py",
+  "note": "Binance's documentation of its futures endpoints and limits, transcribed by spikes/futures-contract/endpoints.py on the day `read` names. No row comes from a probe, from the Rust, or from an account: nothing here is a credential.",
+  "read": "2026-12-27",
+  "pages": [
+    {
+      "page": "https://developers.binance.com/docs/derivatives/usds-margined-futures/general-info",
+      "modified": "2026-12-25",
+      "gives": "USD-M REST and demo hosts, headers, statuses"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/coin-margined-futures/general-info",
+      "modified": "2026-12-25",
+      "gives": "COIN-M REST and demo hosts, headers, statuses"
+    },
+    {
+      "page": "https://developers.binance.com/en/docs/products/derivatives-trading-coin-futures/Important-CM-UM-Integration-Notice",
+      "modified": "2026-12-25",
+      "gives": "the limits both lines share"
+    },
+    {
+      "page": "https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Important-WebSocket-Change-Notice",
+      "modified": "2026-12-25",
+      "gives": "which USD-M stream is on which route"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Connect",
+      "modified": "2026-12-25",
+      "gives": "USD-M stream routes"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/coin-margined-futures/websocket-market-streams/Connect",
+      "modified": "2026-12-25",
+      "gives": "COIN-M stream host, which has no routes"
+    },
+    {
+      "page": "https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/user-data-streams",
+      "modified": "2026-12-25",
+      "gives": "the private route"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/coin-margined-futures/user-data-streams",
+      "modified": null,
+      "gives": "COIN-M listen keys; it names no WebSocket URL, so the stream host is taken for theirs"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-api-general-info",
+      "modified": "2026-12-25",
+      "gives": "USD-M order API hosts"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/coin-margined-futures/websocket-api-general-info",
+      "modified": "2026-12-25",
+      "gives": "COIN-M order API hosts"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/usds-margined-futures/account/rest-api/Futures-Account-Balance-V3",
+      "modified": null,
+      "gives": "accountAlias"
+    },
+    {
+      "page": "https://developers.binance.com/docs/derivatives/coin-margined-futures/account/rest-api/Futures-Account-Balance",
+      "modified": null,
+      "gives": "accountAlias"
+    },
+    {
+      "page": "https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/change-log",
+      "modified": null,
+      "gives": "the changes below; its newest entry is of 2026-12-03"
+    }
+  ],
+  "endpoints": [
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "rest": "https://fapi.binance.com/",
+      "public_stream": "wss://fstream.binance.com/public/",
+      "market_stream": "wss://fstream.binance.com/market/",
+      "private_stream": "wss://fstream.binance.com/private/",
+      "order_api": "wss://ws-fapi.binance.com/ws-fapi/v1"
+    },
+    {
+      "line": "inverse",
+      "environment": "mainnet",
+      "rest": "https://dapi.binance.com/",
+      "public_stream": "wss://dstream.binance.com/",
+      "market_stream": "wss://dstream.binance.com/",
+      "private_stream": "wss://dstream.binance.com/",
+      "order_api": "wss://ws-dapi.binance.com/ws-dapi/v1"
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "rest": "https://demo-fapi.binance.com/",
+      "public_stream": "wss://demo-fstream.binance.com/public/",
+      "market_stream": "wss://demo-fstream.binance.com/market/",
+      "private_stream": "wss://demo-fstream.binance.com/private/",
+      "order_api": "wss://testnet.binancefuture.com/ws-fapi/v1"
+    },
+    {
+      "line": "inverse",
+      "environment": "demo",
+      "rest": "https://demo-dapi.binance.com/",
+      "public_stream": "wss://demo-dstream.binance.com/",
+      "market_stream": "wss://demo-dstream.binance.com/",
+      "private_stream": "wss://demo-dstream.binance.com/",
+      "order_api": "wss://testnet.binancefuture.com/ws-dapi/v1"
+    }
+  ],
+  "paths": {
+    "linear": {
+      "time": "fapi/v1/time",
+      "balance": "fapi/v3/balance"
+    },
+    "inverse": {
+      "time": "dapi/v1/time",
+      "balance": "dapi/v1/balance"
+    }
+  },
+  "limits": {
+    "shared_by": [
+      "linear",
+      "inverse"
+    ],
+    "weight": {
+      "scope": "ip",
+      "seconds": 60,
+      "limit": 2400,
+      "header": "x-mbx-used-weight-1m"
+    },
+    "orders": [
+      {
+        "scope": "account",
+        "seconds": 10,
+        "limit": 300,
+        "header": "x-mbx-order-count-10s"
+      },
+      {
+        "scope": "account",
+        "seconds": 60,
+        "limit": 1200,
+        "header": "x-mbx-order-count-1m"
+      }
+    ]
+  },
+  "changes": [
+    {
+      "announced": "2025-11-06",
+      "effective": "2025-12-09",
+      "lines": [
+        "linear"
+      ],
+      "what": "conditional orders move to /fapi/v1/algoOrder; /fapi/v1/order refuses them with -4120"
+    },
+    {
+      "announced": "2025-12-29",
+      "effective": "2025-12-29",
+      "lines": [
+        "linear"
+      ],
+      "what": "200 open conditional orders at most, across all symbols"
+    },
+    {
+      "announced": "2026-04-10",
+      "effective": "2026-04-14",
+      "lines": [
+        "inverse"
+      ],
+      "what": "COIN-M's dualSidePosition has to stay USD-M's"
+    },
+    {
+      "announced": "2026-03-05",
+      "effective": "2026-04-23",
+      "lines": [
+        "linear"
+      ],
+      "what": "streams are routed under /public, /market and /private; an unrouted connection gets public ones alone"
+    },
+    {
+      "announced": "2026-06-20",
+      "effective": "2026-06-20",
+      "lines": [
+        "linear"
+      ],
+      "what": "an algo order counts as one order in both windows, and weighs nothing by IP"
+    },
+    {
+      "announced": "2026-06-10",
+      "effective": "2026-06-30",
+      "lines": [
+        "linear",
+        "inverse"
+      ],
+      "what": "one position mode, one weight budget by IP and one order budget by account for both lines; acknowledgements lose avgPrice, cumQuote and cumBase"
+    },
+    {
+      "announced": "2026-07-29",
+      "effective": "2026-07-29",
+      "lines": [
+        "linear",
+        "inverse"
+      ],
+      "what": "historicalTrades weighs 200, no longer 20"
+    },
+    {
+      "announced": "2026-08-05",
+      "effective": "2026-08-05",
+      "lines": [
+        "linear",
+        "inverse"
+      ],
+      "what": "forceOrders, allOrders and userTrades return both lines' data"
+    },
+    {
+      "announced": "2026-08-26",
+      "effective": "2026-08-26",
+      "lines": [
+        "linear",
+        "inverse"
+      ],
+      "what": "userTrades reaches back three months"
+    },
+    {
+      "announced": "2026-10-15",
+      "effective": "2026-10-16",
+      "lines": [
+        "linear",
+        "inverse"
+      ],
+      "what": "income drops page: startTime and endTime page it"
+    },
+    {
+      "announced": "2026-11-27",
+      "effective": "2026-11-27",
+      "lines": [
+        "inverse"
+      ],
+      "what": "COIN-M's algo orders are documented whole: place, cancel, query, ALGO_UPDATE; when /dapi/v1/order refuses stops is not announced"
+    }
+  ]
+}

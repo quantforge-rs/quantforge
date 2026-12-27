@@ -291,10 +291,17 @@ src/
 │   ├── transfer.rs             TransferSource, TransferSnapshot, TransferTarget: a store's rows for a copy
 │   └── futures.rs              futures ports by capability, FuturesCapabilities, FuturesConnectors
 ├── exchange/                   the connector registry, one adapter per exchange, and the conformance suite
-│   ├── mod.rs                  the registry API: lookup, name, connect, ExchangeConnectors
+│   ├── mod.rs                  the registry API: lookup, lookup_line, name, connect, ExchangeConnectors; the gateway to futures
 │   ├── cache.rs                RulesCache: each symbol's rules kept for RULES_TTL, read again on a refresh
 │   ├── credentials.rs          ApiCredentials: an API key and secret, never printed
+│   ├── futures.rs              FuturesGateway: a venue's futures in one environment, whose account credentials open, and a profile's route once its account is proved; FuturesEndpoints; Lane, what a request is for
+│   ├── futures/                its unit tests, beside it for the line budget
+│   │   ├── tests.rs            each line and environment at hosts of its own, a route opened on the account proved, every other refused with reads alone sent, a ban both lines keep
+│   │   └── tests/              what they run against
+│   │       └── stand_in.rs     a server on this machine that plays a venue's clock and the balances of each API key
 │   ├── registry.rs             product line to name, default endpoint, factory; the only line-to-adapter map
+│   ├── registry/               its unit tests, beside it for the line budget
+│   │   └── tests.rs            each line registered as its adapter serves it, found by its venue and category, built or refused
 │   ├── conformance/            the contract every exchange connector meets, written as checks
 │   │   ├── mod.rs              the contract itself, Target, Outcome, run, and the safety refusals
 │   │   ├── check.rs            Check: each check's id, summary, and what it needs to run
@@ -308,31 +315,49 @@ src/
 │   │   ├── errors.rs           the error kinds a live exchange can be made to answer with
 │   │   ├── faults.rs           the scripted faults: clock skew, rate limits, pauses and bans, outages, garbled answers
 │   │   └── matrix.rs           the feature matrix: capabilities beside the results
-│   └── binance/                Binance Spot adapter: its REST API, its candle stream and its user data stream
-│       ├── mod.rs              module root and Binance's registry entry
+│   └── binance/                Binance's adapter: Spot's REST API, candle stream and user data stream, and the two futures lines
+│       ├── mod.rs              module root and Binance's registry entries
 │       ├── client.rs           BinanceSpotClient: the Spot product the transport serves, production-host check
 │       ├── convert.rs          wire DTOs to domain types
-│       ├── errors.rs           Binance error codes and HTTP statuses to ExchangeErrorKind
+│       ├── errors.rs           Spot's error codes and HTTP statuses to ExchangeErrorKind
+│       ├── futures/            the USDⓈ-M and COIN-M lines, two products of the one transport
+│       │   ├── mod.rs          both lines' documentation, with the day it was read, and their registry entry
+│       │   ├── account.rs      whose account an API key opens: the one alias its balances carry
+│       │   ├── client.rs       BinanceFuturesClient: each line's product, the limits they share, and a line's connector in a lane
+│       │   ├── endpoints.rs    each line's hosts in each environment, written out whole; no testnet
+│       │   ├── errors.rs       each line's error codes and HTTP statuses to ExchangeErrorKind
+│       │   ├── tests.rs        the endpoints, limits, paths and error codes held to the documentation as it was transcribed, and an account read, signed
+│       │   └── tests/          the rest of them
+│       │       └── page.rs     docs/futures-venues.md held to the same transcription
 │       ├── orders.rs           the trading connector: market and limit orders, cancel-replace half by half, cancels, queries
 │       ├── orders/             its unit tests, beside it for the line budget
 │       │   └── tests.rs        each order's parameters, both halves of a cancel-replace, and a lost answer looked up, never sent again
 │       ├── signing.rs          the query percent-encoded once, signed with HMAC-SHA256, and sent as signed; a WebSocket API call's parameters, sorted and signed as they are
 │       ├── socket.rs           Socket: one WebSocket connection, opened within a limit, read a frame at a time, closed before its day is over, lost where nothing comes
 │       ├── transport/          every request to Binance: its clock, its weight, what is sent again
-│       │   ├── mod.rs          Transport: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read; no redirect followed
+│       │   ├── mod.rs          Transport: a product at its host, the credentials and the account they are confirmed to open; Quota, what Binance counts for every product that shares it; no redirect followed
 │       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one; what is left of a wait
 │       │   ├── answer/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, what is left of a 429's pause, the signature taken out
-│       │   ├── budget.rs       WeightBudget: reads wait at 90% of a minute's weight; pauses and bans by the steady clock; an API key's pause of new orders
-│       │   ├── budget/         its unit tests, beside it for the line budget
-│       │   │   └── tests.rs    the read share, a weight's minute by the latest clock reading, a pause of a minute and a longer one, a ban, an account's pause of orders
+│       │   ├── budget.rs       Budget: a read waits at its lane's share of a minute's weight; pauses and bans by the steady clock; an account's new orders, their pause, and the places entries leave to protective ones
+│       │   ├── budget/         its windows, and its unit tests, beside it for the line budget
+│       │   │   ├── window.rs   Window: a count Binance keeps over windows of its own clock, by the latest reading of it
+│       │   │   ├── tests.rs    the read share, a weight's minute by the latest clock reading, a pause of a minute and a longer one, a ban, an account's pause of orders
+│       │   │   └── tests/      the rest of them
+│       │   │       └── futures.rs each lane's share, entries refused while protective orders go, orders counted before their answers, an account counted whichever key signs, a limit that names no pause
 │       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock; the read of Binance's clock
-│       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again
-│       │   ├── retry.rs        what is sent again: proven unprocessed, but no order after a 429, or a read; at most three sends
+│       │   ├── reads.rs        SharedReads: a monitoring read sent once for everyone who asks at once, or within a second of its answer
+│       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again; Turn, what those and its lane decide
+│       │   ├── retry.rs        what is sent again: proven unprocessed, but no order after a 429, and a futures entry only for its timestamp; or a read; at most three sends
+│       │   ├── send.rs         a request sent: wait, sign, send, read, and send again or fail; the local clock where Binance's cannot be read
 │       │   ├── ws_api.rs       the WebSocket API's calls: where it is served, a call signed and answered by its ID, its weight and its errors those of a REST request
 │       │   └── tests/          the transport against a scripted server, on a paused clock
 │       │       ├── mod.rs      the server, the clock it is read and signed by
+│       │       ├── futures.rs  both futures lines: reads alone before the account is confirmed, one weight and one account's orders between them
+│       │       ├── futures/    the rest of them
+│       │       │   └── refusals.rs what follows a refusal: an order that never waits, a limit that names no pause, and what goes again
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the minute's weight, and the clocks they keep
+│       │       ├── reads.rs    a monitoring read shared by who asks at once, a failure too, and by no other line, key or lane
 │       │       ├── wire.rs     what is sent again, a lost answer, a clock that cannot be read, a redirect not followed, and what reaches the wire and the errors
 │       │       └── ws_api.rs   each WebSocket API host, an answer matched to its call, a refusal's pause, and no credential in an error
 │       ├── types.rs            wire DTOs, the shapes the REST API returns and the user data stream pushes
@@ -694,11 +719,20 @@ Binance adapter hardcodes Binance beyond the registry's entries and the
 `Venue` that names it with its product lines in `ExchangeId`, no venue's
 own position field leaves its adapter, and `tests/exchange_boundary.rs`
 fails if anything does. The futures contract of ADR 0002 is types in
-`model::futures` and ports in `ports::futures`, which no adapter
-implements yet; [shared-model.md](shared-model.md) says what it changes for
-Spot, the Python bindings and the wire. What a connector must do for the
-engines is written down once, as the checks in `exchange::conformance`;
-every registered exchange passes them, and
+`model::futures` and ports in `ports::futures`;
+[shared-model.md](shared-model.md) says what it changes for Spot, the Python
+bindings and the wire. A futures line is reached through
+`exchange::FuturesGateway`, which no command uses yet: one venue in one
+environment, never a URL, with both its lines drawing on one count of what
+the venue lets this process send. It says whose account an API key opens,
+from which `automation::PolicyService` creates a profile, and opens a kept
+profile's route once its credentials are proved to open that account
+([automation-policy.md](automation-policy.md#the-way-to-an-account)).
+Binance's adapter serves both lines over the transport its Spot line uses,
+and implements the first of the ports, the account's identity; the stories
+that bring instruments, orders, stops and events implement the rest. What a
+connector must do for the engines is written down once, as the checks in
+`exchange::conformance`; every registered Spot line passes them, and
 [exchange-feature-matrix.md](exchange-feature-matrix.md) shows the results
 beside each exchange's capabilities. `tests/protocol_boundary.rs`
 compiles `protocol` on its own and scans its sources, so it fails if
@@ -861,8 +895,9 @@ code.
   through the model and through the policy service on SQLite and, with
   `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL, each store opened again
   part-way; changes racing from one revision; the snapshot an admitted
-  entry keeps through later edits and a restart; and the document held to
-  the code
+  entry keeps through later edits and a restart; a profile created on the
+  word of a venue played on this machine, and the route it opens to its own
+  account alone, on each backend; and the document held to the code
 - `tests/sizing/`: risk sizing against [risk-sizing.md](risk-sizing.md): the
   shared cases of `tests/fixtures/sizing_cases.json`, every venue, family
   and side, on the model and under a policy read back from SQLite and, with

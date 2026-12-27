@@ -1,0 +1,294 @@
+{
+  "probed_at": "2026-12-27T19:15:46Z",
+  "by": "spikes/futures-contract/endpoints.py --probe, unsigned",
+  "clocks": {
+    "linear mainnet": {
+      "offset_ms": 109,
+      "round_trip_ms": 267
+    },
+    "inverse mainnet": {
+      "offset_ms": 354,
+      "round_trip_ms": 744
+    },
+    "linear demo": {
+      "offset_ms": 364,
+      "round_trip_ms": 766
+    },
+    "inverse demo": {
+      "offset_ms": 362,
+      "round_trip_ms": 756
+    }
+  },
+  "used_weight_lines_in_turn": {
+    "mainnet": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "demo": [
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "rate_limits": {
+    "linear mainnet": [
+      {
+        "type": "REQUEST_WEIGHT",
+        "seconds": 60,
+        "limit": 2400
+      },
+      {
+        "type": "ORDERS",
+        "seconds": 60,
+        "limit": 1200
+      },
+      {
+        "type": "ORDERS",
+        "seconds": 10,
+        "limit": 300
+      }
+    ],
+    "inverse mainnet": [
+      {
+        "type": "REQUEST_WEIGHT",
+        "seconds": 60,
+        "limit": 2400
+      },
+      {
+        "type": "ORDERS",
+        "seconds": 60,
+        "limit": 1200
+      }
+    ],
+    "linear demo": [
+      {
+        "type": "REQUEST_WEIGHT",
+        "seconds": 60,
+        "limit": 6000
+      },
+      {
+        "type": "ORDERS",
+        "seconds": 60,
+        "limit": 1200
+      },
+      {
+        "type": "ORDERS",
+        "seconds": 10,
+        "limit": 300
+      }
+    ],
+    "inverse demo": [
+      {
+        "type": "REQUEST_WEIGHT",
+        "seconds": 60,
+        "limit": 6000
+      },
+      {
+        "type": "ORDERS",
+        "seconds": 60,
+        "limit": 1200
+      }
+    ]
+  },
+  "sockets": [
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "public route",
+      "url": "wss://fstream.binance.com/public/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "market route",
+      "url": "wss://fstream.binance.com/market/ws/btcusdt@markPrice@1s",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "on the market route",
+      "url": "wss://fstream.binance.com/market/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": false
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "on no route",
+      "url": "wss://fstream.binance.com/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "on the public route",
+      "url": "wss://fstream.binance.com/public/ws/btcusdt@markPrice@1s",
+      "status": 101,
+      "speaks": false
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "on no route",
+      "url": "wss://fstream.binance.com/ws/btcusdt@markPrice@1s",
+      "status": 101,
+      "speaks": false
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "the other line's stream",
+      "url": "wss://fstream.binance.com/public/ws/btcusd_perp@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "mainnet",
+      "what": "order api",
+      "url": "wss://ws-fapi.binance.com/ws-fapi/v1",
+      "status": 101,
+      "speaks": true,
+      "symbol": "BTCUSDT"
+    },
+    {
+      "line": "inverse",
+      "environment": "mainnet",
+      "what": "public route",
+      "url": "wss://dstream.binance.com/ws/btcusd_perp@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "inverse",
+      "environment": "mainnet",
+      "what": "market route",
+      "url": "wss://dstream.binance.com/ws/btcusd_perp@markPrice@1s",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "inverse",
+      "environment": "mainnet",
+      "what": "the other line's stream",
+      "url": "wss://dstream.binance.com/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "inverse",
+      "environment": "mainnet",
+      "what": "order api",
+      "url": "wss://ws-dapi.binance.com/ws-dapi/v1",
+      "status": 101,
+      "speaks": true,
+      "symbol": "BTCUSD_PERP"
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "public route",
+      "url": "wss://demo-fstream.binance.com/public/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "market route",
+      "url": "wss://demo-fstream.binance.com/market/ws/btcusdt@markPrice@1s",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "on the market route",
+      "url": "wss://demo-fstream.binance.com/market/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "on no route",
+      "url": "wss://demo-fstream.binance.com/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "on the public route",
+      "url": "wss://demo-fstream.binance.com/public/ws/btcusdt@markPrice@1s",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "on no route",
+      "url": "wss://demo-fstream.binance.com/ws/btcusdt@markPrice@1s",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "the other line's stream",
+      "url": "wss://demo-fstream.binance.com/public/ws/btcusd_perp@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "linear",
+      "environment": "demo",
+      "what": "order api",
+      "url": "wss://testnet.binancefuture.com/ws-fapi/v1",
+      "status": 101,
+      "speaks": true,
+      "symbol": "BTCUSDT"
+    },
+    {
+      "line": "inverse",
+      "environment": "demo",
+      "what": "public route",
+      "url": "wss://demo-dstream.binance.com/ws/btcusd_perp@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "inverse",
+      "environment": "demo",
+      "what": "market route",
+      "url": "wss://demo-dstream.binance.com/ws/btcusd_perp@markPrice@1s",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "inverse",
+      "environment": "demo",
+      "what": "the other line's stream",
+      "url": "wss://demo-dstream.binance.com/ws/btcusdt@bookTicker",
+      "status": 101,
+      "speaks": true
+    },
+    {
+      "line": "inverse",
+      "environment": "demo",
+      "what": "order api",
+      "url": "wss://testnet.binancefuture.com/ws-dapi/v1",
+      "status": 101,
+      "speaks": true,
+      "symbol": "BTCUSD_PERP"
+    }
+  ]
+}

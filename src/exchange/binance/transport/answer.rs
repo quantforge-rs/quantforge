@@ -1,7 +1,7 @@
 //! Binance's answer to one send, read: its JSON or the failure it reports,
-//! classified by [`super::super::errors`]; the request weight its header
-//! states; and the pause a 429 or the ban a 418 announces, whose end is
-//! kept by the steady clock. A send that no answer came back to fails here
+//! classified by its product ([`super::Product::classify`]); the counts its
+//! headers state; and the pause a 429 or the ban a 418 announces, whose end
+//! is kept by the steady clock. A send that no answer came back to fails here
 //! too: an order or a cancel that may have reached Binance has an unknown
 //! outcome. Reading is pure, so each rule here is tested without a server.
 
@@ -12,11 +12,11 @@ use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde_json::Value;
 
-use super::super::errors;
 use super::super::types::BinanceApiError;
 use super::Effect;
 use super::budget::{DEFAULT_BAN_MS, Scope};
 use super::clock::Now;
+use super::request::Classify;
 use crate::{ExchangeError, ExchangeErrorKind, TimestampMs, ms_to_rfc3339};
 
 /// A failed send: its error, the status Binance answered with, if it did,
@@ -101,7 +101,7 @@ pub(super) fn lost_body(err: reqwest::Error) -> String {
 }
 
 /// An error and the errors under it, on one line.
-fn chain(err: &dyn StdError) -> String {
+pub(super) fn chain(err: &dyn StdError) -> String {
     let mut text = err.to_string();
     let mut source = err.source();
     while let Some(cause) = source {
@@ -112,10 +112,10 @@ fn chain(err: &dyn StdError) -> String {
     text
 }
 
-/// The request weight the IP used in the current minute, as an answer's
-/// `weight_header` states it.
-pub(super) fn used_weight(headers: &HeaderMap, weight_header: &str) -> Option<u32> {
-    header_number::<u32>(headers, weight_header)
+/// A count an answer's `header` states: the request weight the IP used in
+/// the current minute, or the new orders an account placed in a window.
+pub(super) fn stated_count(headers: &HeaderMap, header: &str) -> Option<u32> {
+    header_number::<u32>(headers, header)
 }
 
 /// An answer, read.
@@ -131,18 +131,27 @@ pub(super) struct Answer {
 pub(super) enum Limit {
     /// A 429's pause: nothing `scope` names goes before `until_ms`.
     Hold { until_ms: i64, scope: Scope },
+    /// A 429 that names no pause for what `scope` limits.
+    Unstated { scope: Scope },
     /// A 418's ban: nothing goes before `until_ms`.
     Ban { until_ms: i64 },
 }
 
 /// Reads an answer of `status`, `headers` and `body` that arrived at `now`,
-/// whose weight [`used_weight`] reads from its headers alone. A 418's
-/// ban ends when its `Retry-After` says, or else when its message says, by
-/// the exchange's clock, or else after Binance's shortest ban; its error
-/// names that end by the exchange's clock. Until that clock is read, the
-/// exchange's time is the local clock's guess, so a ban its message dates
-/// lasts at least Binance's shortest.
-pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: Now) -> Answer {
+/// whose counts [`stated_count`] reads from its headers alone, and whose
+/// refusal `classify` gives a kind. A 418's ban ends when its `Retry-After`
+/// says, or else when its message says, by the exchange's clock, or else
+/// after Binance's shortest ban; its error names that end by the exchange's
+/// clock. Until that clock is read, the exchange's time is the local
+/// clock's guess, so a ban its message dates lasts at least Binance's
+/// shortest.
+pub(super) fn read(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: String,
+    now: Now,
+    classify: Classify,
+) -> Answer {
     let retry_after_ms = asked_pause_ms(headers);
 
     if status.is_success() {
@@ -162,12 +171,12 @@ pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: N
 
     let (kind, code, message) = match serde_json::from_str::<BinanceApiError>(&body) {
         Ok(api_error) => (
-            errors::classify(status, Some(api_error.code), &api_error.msg),
+            classify(status, Some(api_error.code), &api_error.msg),
             Some(api_error.code),
             api_error.msg,
         ),
         Err(_) => (
-            errors::classify(status, None, &body),
+            classify(status, None, &body),
             Some(i64::from(status.as_u16())),
             format!("http {status}: {body}"),
         ),
@@ -187,8 +196,8 @@ pub(super) fn read(status: StatusCode, headers: &HeaderMap, body: String, now: N
 
 /// The pause or the ban that a refusal of `status` and `code` announces, and
 /// its message, which for a ban names the end. A 429 pauses for `pause_ms`,
-/// where it asks for one; a 418 bans for `pause_ms`, or else until the
-/// message says, or else for Binance's shortest ban, counted from `now`.
+/// or for a time it does not name; a 418 bans for `pause_ms`, or else until
+/// the message says, or else for Binance's shortest ban, counted from `now`.
 pub(super) fn announced_limit(
     status: StatusCode,
     code: Option<i64>,
@@ -197,14 +206,18 @@ pub(super) fn announced_limit(
     now: Now,
 ) -> (Option<Limit>, String) {
     if status == StatusCode::TOO_MANY_REQUESTS {
-        let limit = pause_ms.map(|pause_ms| Limit::Hold {
-            until_ms: now.steady_ms.saturating_add(pause_ms),
-            scope: match code {
-                Some(-1015) => Scope::Orders,
-                _ => Scope::All,
+        let scope = match code {
+            Some(-1015) => Scope::Orders,
+            _ => Scope::All,
+        };
+        let limit = match pause_ms {
+            Some(pause_ms) => Limit::Hold {
+                until_ms: now.steady_ms.saturating_add(pause_ms),
+                scope,
             },
-        });
-        return (limit, message);
+            None => Limit::Unstated { scope },
+        };
+        return (Some(limit), message);
     }
     if status.as_u16() != 418 {
         return (None, message);

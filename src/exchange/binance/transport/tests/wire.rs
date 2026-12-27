@@ -219,7 +219,7 @@ async fn synced_to(url: Url) -> (Transport, Server) {
     timed.set_pause(paused.clone());
     timed.read_clock().await.expect("the clock");
     let mut transport = Transport::new(&SPOT, url);
-    transport.shared = timed.shared.clone();
+    transport.clock = timed.clock.clone();
     transport.set_pause(paused);
     transport.set_credentials(ApiCredentials {
         api_key: API_KEY.into(),
