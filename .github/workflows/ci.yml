@@ -31,7 +31,7 @@ jobs:
         # which the 12 GiB that the image leaves free of its own did not
         include:
           - os: ubuntu-latest
-            runner: runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb
+            runner: runs-on=${{ github.run_id }}-checks/runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb
     # a fork's pull request runs every leg on github's runners (docs/ci.md,
     # "Runners and untrusted code")
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}
@@ -107,7 +107,7 @@ jobs:
   package:
     # on a runs-on runner, and a fork's pull request on github's (docs/ci.md,
     # "Runners and untrusted code")
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64/extras=s3-cache', github.run_id) }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache', github.run_id) }}
     # at most 4 minutes in the 30 days to 2026-12-20, on a warm cache
     timeout-minutes: 30
     steps:
@@ -147,7 +147,7 @@ jobs:
     # and whose root volume has room for the build beside the three servers,
     # as in checks, and a fork's pull request on github's (docs/ci.md, "Moving
     # a job to RunsOn")
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb', github.run_id, matrix.version) }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-postgres-{1}/runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb', github.run_id, matrix.version) }}
     timeout-minutes: 30
     # no debug information, as in checks
     env:
@@ -249,10 +249,10 @@ jobs:
     # extension's builds and the virtualenvs, as checks has for its tests,
     # and a fork's pull request on github's (docs/ci.md, "Moving a job to
     # RunsOn")
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-python/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb', github.run_id) }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-python/runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb', github.run_id) }}
     # seven runs of the package's suite took 23 to 34 minutes on github's
-    # four vcpus in the 30 days to 2026-12-20, on a warm cache or none; on
-    # runs-on's two a job has taken up to 1.8 times as long (docs/ci.md,
+    # four vcpus in the 30 days to 2026-12-20, on a warm cache or none, and
+    # the whole job 6 on eight of runs-on's on 2026-12-27 (docs/ci.md,
     # "Capacity")
     timeout-minutes: 90
     services:
@@ -334,7 +334,7 @@ jobs:
         include:
           - os: ubuntu-latest
             postgres: postgres:16
-            runner: runs-on=${{ github.run_id }}-wheel/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
+            runner: runs-on=${{ github.run_id }}-wheel/runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb
     # a fork's pull request runs every leg on github's runners (docs/ci.md,
     # "Runners and untrusted code")
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (matrix.os || 'ubuntu-latest') || matrix.runner || matrix.os }}

@@ -238,7 +238,7 @@ checks the first three:
   instead ask first where the pull request comes from, as `package` does:
 
   ```yaml
-  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64/extras=s3-cache', github.run_id) }}
+  runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-package/runner=2cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache', github.run_id) }}
   ```
 
   A pull request from a fork, or from a fork since deleted, gets
@@ -349,12 +349,12 @@ RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
 read them, and what else draws on them, on 2026-12-20, and QUA-680,
 QUA-681 and QUA-683 again on 2026-12-22; the commands and what they
-returned are attached to each issue. The table is QUA-712's reading, of
-2026-12-27 at 17:23 UTC.
+returned are attached to each issue. The table is QUA-713's reading, of
+2026-12-27 at 23:20 UTC.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
-| Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 32 vCPUs | 5 | Each running On-Demand instance of those families |
+| Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 128 vCPUs | 5 | Each running On-Demand instance of those families |
 | All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests | `L-34B43A08` | 128 vCPUs | 5 | Each running Spot instance of those families, and each open request for one |
 
 - **Nothing else draws on them.** The region held no instance, no Spot
@@ -363,14 +363,14 @@ returned are attached to each issue. The table is QUA-712's reading, of
   before. RunsOn's own service runs on Fargate, which neither quota counts.
   The quota of every other family, the GPU ones among them, is 0 there, so
   RunsOn can launch the standard families alone.
-- **Spot's quota is 128 vCPUs, up from 32.** The maintainer had the increase
-  filed on 2026-12-23 at 10:39 UTC, and AWS closed the request on 2026-12-24.
-  The one for On-Demand's, to 128 vCPUs as well, was filed on 2026-12-27 at
-  16:32 UTC and is open (`CASE_OPENED`): until AWS applies it, On-Demand
-  holds 32. No instance and no Spot request was in the region at that day's
-  reading. The readings below are from before, when both quotas were 32
-  vCPUs. Asking for an increase is a change of its own, made
-  only once the maintainer authorizes it.
+- **Both quotas are 128 vCPUs, up from 32.** The maintainer had Spot's
+  increase filed on 2026-12-23 at 10:39 UTC, and AWS closed the request on
+  2026-12-24. On-Demand's was filed on 2026-12-27 at 16:32 UTC, still read
+  32 at 17:23, and was applied and closed by 23:20. At that reading the
+  region held one runner of RunsOn's, of two vCPUs, and its Spot request, and
+  nothing else. The readings below are from before, when both quotas were 32
+  vCPUs. Asking for an increase is a change of its own, made only once the
+  maintainer authorizes it.
 - **The reading of 2026-12-22 found the same,** as QUA-680 moved its
   jobs: both quotas at 32 vCPUs, no request in the history of either,
   and no instance and no Spot request in the region but RunsOn's runners of
@@ -394,57 +394,111 @@ returned are attached to each issue. The table is QUA-712's reading, of
   AWS had not decided (`CASE_OPENED`). The region held RunsOn's runners of
   one other pull request's run, 18 vCPUs, and nothing else.
 
-**A third quota drops some of RunsOn's webhooks.** RunsOn hears of a job
-queued for it from GitHub's `workflow_job` webhook, which a Lambda function
-of its stack takes in. The account runs at most 10 Lambda executions at
-once in the region (`L-B99A9384`, adjustable, where AWS's default is 1,000),
-shared by RunsOn's six functions, and a push sends more webhooks at once
-than that: in the push QUA-683 measured on 2026-12-22, ten ran at once and
-six were throttled, four of them a job's `queued`. GitHub does not send a
-webhook again that it could not deliver. The function, which takes every
-job's webhook, GitHub's runners' too, was throttled 140 times in the 72
-hours to that day, from 2026-12-20 on, and no increase of the quota has
-been asked for. RunsOn found
-`postgres 16`, whose webhook was lost, 25 seconds into that run, but
-`analyze`, the one job of its run, only at its sweep of the repositories
-active of late, which comes at most five minutes apart: 4 minutes 12
-seconds after GitHub queued it. So a run of one job, as `analyze`, `scan`
-and `testnet` are, can wait five minutes more for its runner, and a
-required check with it. Asking AWS for its default would let a push's
-webhooks through; as for the On-Demand quota, the maintainer asks.
+**A third quota dropped some of RunsOn's webhooks, until it was raised.**
+RunsOn hears of a job queued for it from GitHub's `workflow_job` webhook,
+which a Lambda function of its stack takes in. The account ran at most 10
+Lambda executions at once in the region (`L-B99A9384`), shared by RunsOn's
+six functions, and a push sends more webhooks at once than that: in the push
+QUA-683 measured on 2026-12-22, ten ran at once and six were throttled, four
+of them a job's `queued`. GitHub does not send a webhook again that it could
+not deliver. RunsOn found `postgres 16`, whose webhook was lost, 25 seconds
+into that run, but `analyze`, the one job of its run, only at its sweep of
+the repositories active of late, which comes at most five minutes apart: 4
+minutes 12 seconds after GitHub queued it. The quota read 1,000, AWS's
+default, on 2026-12-27 at 23:20 UTC, as the maintainer had asked that day.
+In the three hours around the trial of the sizes below, whose rounds asked
+for 14 to 27 runners within a minute or so, at most 12 executions ran at
+once, more than the old quota let through, none was throttled, and no job
+waited more than 28 seconds for its runner.
 
-**Every Linux job starts on two vCPUs.** A Linux job that moves to RunsOn
-takes `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs on x86-64,
-of the `m8` and `r8` families, on Spot, but for `testnet`, which asks for
-On-Demand (`spot=false`). Neither the repository nor the
+**A Linux job takes two vCPUs, or the runner this table gives it.** Without
+a row, it takes `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs
+on x86-64, of the `m8` and `r8` families, on Spot, but for `testnet`, which
+asks for On-Demand (`spot=false`). Neither the repository nor the
 organization holds a RunsOn configuration that would define it otherwise.
+
+<!-- begin: sizes -->
+| Workflow | Job | Runner | Why this size |
+| --- | --- | --- | --- |
+| `ci.yml` | `checks` | `runner=4cpu-linux-x64/family=m8a.*+c8a.*` | Eight vCPUs save 16 seconds |
+| `ci.yml` | `package` | `runner=2cpu-linux-x64/family=m8a.*+c8a.*` | It ends in under two minutes, long before the others |
+| `ci.yml` | `postgres` | `runner=4cpu-linux-x64/family=m8a.*+c8a.*` | Eight vCPUs save 8 seconds a leg |
+| `ci.yml` | `python` | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` | It saves 70 seconds over four |
+| `ci.yml` | `wheel` | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` | It saves 21 seconds over four |
+| `codeql.yml` | `analyze` | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` | It saves 52 seconds over four |
+<!-- end: sizes -->
+
+**The sizes were measured on 2026-12-27,** for QUA-713, by a trial that ran
+the steps of each job as `main` had them (`9050ba9`) on each runner side by
+side, three times, from a branch that was not merged. Each cell is the
+median time of the job, from its first step to its last, and what a run costs
+on average at that day's Spot price of its type and zone, with half a minute
+to boot and before the disk and the address. In every job that restores the
+build cache, each run restored a full entry. The rule: of two sizes, the
+smaller, unless the larger saves 20 seconds or more.
+
+| Job | 2 vCPUs, `m8` and `r8`, as before | 2, `m8a` and `c8a` | 4, `m8a` and `c8a` | 8, `m8a` and `c8a` |
+| --- | --- | --- | --- | --- |
+| `python` | 936 s, $0.015 | 663 s, $0.011 | 431 s, $0.016 | **361 s, $0.025** |
+| `analyze` | 760 s, $0.012 | out of memory | 388 s, $0.014 | **336 s, $0.023** |
+| `postgres 16` | 463 s, $0.008 | 338 s, $0.006 | **260 s, $0.010** | 252 s, $0.019 |
+| `wheel (ubuntu-latest)` | 454 s, $0.007 | 315 s, $0.005 | 232 s, $0.008 | **211 s, $0.015** |
+| `checks (ubuntu-latest)` | 372 s, $0.007 | 279 s, $0.005 | **214 s, $0.008** | 198 s, $0.015 |
+| `package` | 128 s, $0.002 | **101 s, $0.002** | 75 s, $0.004 | not tried |
+| `scan` | **12 s, $0.001** | 11 s, $0.001 | 10 s, $0.001 | not tried |
+
+- **The AMD families alone save a fifth to a third,** at the same two vCPUs
+  and for less money: `m8a` and `c8a`, whose cores are faster than those of
+  the `m8i` types that `2cpu-linux-x64` got each time. A label names both, so
+  that Spot has a choice, and ends each in `.*`: RunsOn reads `m8a` alone as
+  every family that starts so, `m8azn` among them.
+- **A push's slowest job went from 936 seconds to 361,** and its nine jobs
+  from about $0.07 to $0.10 on Spot.
+- **`m8azn`, faster still on one core, is not worth its price.** On four
+  vCPUs `wheel` took 216 seconds there, 16 less than on `m8a` and `c8a`, for
+  $0.013.
+- **`package` stays on two vCPUs,** though four save it 26 seconds: no push
+  waits for it. **`scan` keeps the default runner,** which no other makes
+  faster by more than two seconds.
+- **`python` gains nothing from sixteen vCPUs yet:** its seven runs of the
+  suite go one after another, each on eight worker processes at most
+  ([The Python package](#the-python-package)).
+- **`c8a` has half the memory of `m8a`.** On two vCPUs that is 4 GB, in which
+  `analyze` ran out of memory in each of its three runs. On the sizes above,
+  the most a job held was seven tenths of what its runner had: `package` 2.6
+  GB of 3.8, and `analyze` 9.9 GB of 15.7, both on `c8a`.
 
 **A Windows job takes four,** as `image=windows25-full-x64/cpu=4/family=m8i`:
 Windows on four vCPUs of the `m8i` types, on Spot. The maintainer chose the
 size on 2026-12-23, from a trial of 2, 4 and 8
 ([Windows and macOS](#windows-and-macos)).
 
-**No job takes another.** `tests/workflows.rs` fails a job that can take
-another runner than these two: one with another name, one sized with `cpu=`,
-`ram=` or `family=`, one that boots a Windows image other than by the
-Windows runner's three parts, whole and in one label, or one from a warm
-pool (`pool=`), whose instances hold vCPUs while they wait. It reads each
-label that the job's `runs-on` can give, in upper case or lower: written
-there, alone or in a list, or as a literal of its expression, or given by
-its matrix to a variable the expression reads. It follows the expression's
-`||`, its `format(…)` and its parentheses as GitHub does, however they are
-spaced, and lets the condition before a `&&`, which gives no label, ask
-anything. A number in a label may come from `github.run_id` or
-`strategy.job-index`. The rest of a workflow chooses no runner and is not
-read for one: a step's `cpu=4` is its own. The rule fails closed, as those
-above do. It refuses a label from anywhere else, such as `vars`, `inputs`,
-`needs` or `fromJSON(…)`, a matrix that does not write each value out, a
-label that holds an escape, a space, a tag or an alias, a label or a list
-that goes on below its line, unless it is one whole expression, and a job
-that calls another repository's workflow. It does not tell a matrix's legs apart: a
-variable counts as each value it is given, and as none, beside each value of
-another. So a matrix gives a leg its label whole, as `matrix.runner` does
-above. A label put together from parts, such as
+**No job takes another.** `tests/workflows.rs` reads the table of sizes and
+fails a job that can take another runner than its own: one the table sizes
+takes that runner, both of its parts in the one label, and nothing that
+sizes it further, and any other job takes the two-vCPU runner or the Windows
+one. So it fails a runner with another name, one sized with `cpu=`, `ram=`
+or `family=`, one that boots a Windows image other than by the Windows
+runner's three parts, whole and in one label, or one from a warm pool
+(`pool=`), whose instances hold vCPUs while they wait. It reads each label
+that the job's `runs-on` can give, in upper case or lower: written there,
+alone or in a list, or as a literal of its expression, or given by its
+matrix to a variable the expression reads. It follows the expression's `||`,
+its `format(…)` and its parentheses as GitHub does, however they are spaced,
+and lets the condition before a `&&`, which gives no label, ask anything. A
+number in a label may come from `github.run_id` or `strategy.job-index`. The
+rest of a workflow chooses no runner and is not read for one: a step's
+`cpu=4` is its own. A row of the table fails, too, where its job does not
+take its runner, where it names another runner than RunsOn's x64 ones of 2,
+4, 8 or 16 vCPUs, or fewer than two families. The rule fails closed, as
+those above do. It refuses a label from anywhere else, such as `vars`,
+`inputs`, `needs` or `fromJSON(…)`, a matrix that does not write each value
+out, a label that holds an escape, a space, a tag or an alias, a label or a
+list that goes on below its line, unless it is one whole expression, and a
+job that calls another repository's workflow. It does not tell a matrix's
+legs apart: a variable counts as each value it is given, and as none, beside
+each value of another. So a matrix gives a leg its label whole, as
+`matrix.runner` does above. A label put together from parts, such as
 `runs-on/runner=${{ matrix.size }}`, fails where any of their values would
 make another runner, though no leg has them together.
 
@@ -452,56 +506,48 @@ make another runner, though no leg has them together.
 push to a pull request starts all nine with its run: the Linux legs of
 `checks` and `wheel`, `package`, the three `postgres` legs, `python`,
 `analyze` and `scan`. None waits for another, so a run ends with its slowest
-job. Nine runners hold 18 vCPUs, more than half of the On-Demand quota,
-which RunsOn falls back to when Spot has no room. Spot's quota holds 64
-such runners, so with Spot 80 run at once. In the 30 days to 2026-12-20,
-nine Linux jobs at once was the most, all of one push, and no two pull
-requests' Linux jobs ran at the same time.
+job. Nine runners hold 44 vCPUs: eight each for `python`, `wheel` and
+`analyze`, four each for `checks` and the three `postgres` legs, and two each
+for `package` and `scan`. In the 30 days to 2026-12-20, nine Linux jobs at
+once was the most, all of one push, and no two pull requests' Linux jobs ran
+at the same time.
 
 **No job caps its legs with `max-parallel`.** Until QUA-710 `postgres` ran
 two legs at a time, a cap that held back the third leg and not its vCPUs:
 RunsOn starts an instance for each job queued for it, and GitHub lists a
 leg that waits for its turn as queued from the start of its run. So a push
-held the same 18 vCPUs, the third leg's runner idle among them, and
+held the same 18 vCPUs, on two each, the third leg's runner idle among them, and
 `postgres 18` waited 16 minutes at the median ([Moving a job to
 RunsOn](#moving-a-job-to-runson) has the runs that showed it).
 
-**Two pushes need more than the On-Demand quota.** They hold 36 vCPUs at
-once, four more than it has. They fit on Spot, whose quota holds seven
-pushes; while Spot has no room for two of their runners, the job
-that asks last waits for a runner to end, as "When there is no room" says
-below. Decided on 2026-12-22, as QUA-683 moved `analyze` and `scan`: both
-move, and the maintainer asks AWS for a higher On-Demand quota, such as 48
-vCPUs, which would hold two pushes and the jobs below beside them. Decided
-again on 2026-12-23, as QUA-702 moved the Windows jobs, and now for a quota
-such as 64, which would hold a run of both on Windows as well. The increase
-to 128 is asked for since 2026-12-27; until AWS applies it, the quota is the
-table's.
+**Two pushes at once fit either quota.** They hold 88 of its 128 vCPUs, so
+they fit On-Demand alone where Spot has no room. `tests/workflows.rs` counts
+them, a runner for each required check of a job, of the size the table of
+sizes gives it, and fails where two pushes hold more than a quota the page
+states. A third push, 132 vCPUs in all, goes past Spot's quota, and RunsOn
+launches the last of it On-Demand, as "When there is no room" says below: so
+it did in the trial, where Spot's quota filled up, for 16 of its jobs, none
+of which waited longer for its runner.
 
-**On-Demand has nothing left beside two pushes.** `analyze` and `scan` also
-run after a merge to `main` and on their schedules, the five jobs of
-`cache.yml` after a merge and once a day, `testnet` on its schedule, and
-`scan`, `testnet`, `publish` and the [runner pilot](#the-runner-pilot) on a
-dispatch, one runner each, and the Windows jobs on a dispatch, two runners
-of four vCPUs. No push to a pull request cancels any of them.
-While two pushes hold the whole On-Demand quota and Spot has no room
-either, such a job waits for a runner to end, and so does a pull request's
-job that asks after it.
-
-**A merge to `main` starts seven runners,** 14 vCPUs: the five of
-`cache.yml`, `analyze` and `scan`. The five end without a build where `main`
-has their entries, as after most merges
-([The build cache](#the-build-cache)). Beside two pushes that makes 50 vCPUs,
-well within Spot's quota.
+**What else runs fits beside them.** `analyze` and `scan` also run after a
+merge to `main` and on their schedules, the five jobs of `cache.yml` after a
+merge and once a day, `testnet` on its schedule, and `scan`, `testnet`,
+`publish` and the [runner pilot](#the-runner-pilot) on a dispatch, one runner
+each, and the Windows jobs on a dispatch, two runners of four vCPUs. No push
+to a pull request cancels any of them. A merge to `main` starts seven
+runners, 20 vCPUs: `analyze`'s eight, and two each for `scan` and the five of
+`cache.yml`, which end without a build where `main` has their entries, as
+after most merges ([The build cache](#the-build-cache)). Beside two pushes
+that makes 108 vCPUs, and 116 with a run of both Windows jobs.
 
 <!-- begin: capacity -->
 | Workflow | Job | RunsOn runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
 | --- | --- | --- | --- | --- | --- |
-| `ci.yml` | `checks` | 1, the `ubuntu-latest` leg | none | 10 min | 60 |
+| `ci.yml` | `checks` | 1 of four vCPUs, the `ubuntu-latest` leg | none | 10 min | 60 |
 | `ci.yml` | `package` | 1 | none | 4 min | 30 |
-| `ci.yml` | `postgres` | 3, one for each leg | none | 9 min | 30 |
-| `ci.yml` | `python` | 1 | none | 34 min | 90 |
-| `ci.yml` | `wheel` | 1, the `ubuntu-latest` leg | none | 16 min | 60 |
+| `ci.yml` | `postgres` | 3 of four vCPUs, one for each leg | none | 9 min | 30 |
+| `ci.yml` | `python` | 1 of eight vCPUs | none | 34 min | 90 |
+| `ci.yml` | `wheel` | 1 of eight vCPUs, the `ubuntu-latest` leg | none | 16 min | 60 |
 | `cache.yml` | `checks` | 1, after a merge to `main` and once a day | none | it has not run | 45 |
 | `cache.yml` | `package` | 1, as `checks` | none | it has not run | 30 |
 | `cache.yml` | `postgres` | 1, as `checks` | none | it has not run | 30 |
@@ -511,7 +557,7 @@ well within Spot's quota.
 | `macos.yml` | `wheel` | none, on a maintainer's dispatch | none | 18 min | 60 |
 | `windows.yml` | `checks` | 1 of four vCPUs, on a maintainer's dispatch | none | 27 min | 60 |
 | `windows.yml` | `wheel` | 1 of four vCPUs, on a maintainer's dispatch | none | 21 min | 60 |
-| `codeql.yml` | `analyze` | 1 | none | 10 min | 30 |
+| `codeql.yml` | `analyze` | 1 of eight vCPUs | none | 10 min | 30 |
 | `gitleaks.yml` | `scan` | 1 | none | 3 min | 15 |
 | `conformance.yml` | `testnet` | 1, on its schedule | none | 2 min | 30 |
 | `publish.yml` | `publish` | 1, on a maintainer's dispatch | none | it has not run | 60 |
@@ -520,7 +566,7 @@ well within Spot's quota.
 
 The longest runs are on GitHub's standard runners, which have four vCPUs
 on Linux and Windows: Windows `checks` is timed on the one it has taken
-since 2026-12-14. On RunsOn's two vCPUs the moved Linux jobs take 1.2 to 1.8
+since 2026-12-14. On RunsOn's two vCPUs the moved Linux jobs took 1.2 to 1.8
 times as long ([Moving a job to RunsOn](#moving-a-job-to-runson)), and on
 its four the Windows jobs took less time than there
 ([Windows and macOS](#windows-and-macos)).
@@ -539,9 +585,9 @@ them.
   under `AppGithubApiStrategy=conservative`, which the stack does not set,
   or while RunsOn runs short of GitHub API tokens. The newer run does not
   wait for the older one's instances to end: until they have, the two count
-  as two pushes, which need Spot's room beside the On-Demand quota, as
-  above. A third push in that time, to the same pull request or another,
-  can leave jobs waiting for room, as "When there is no room" says below.
+  as two pushes, which fit either quota, as above. A third push in that
+  time, to the same pull request or another, goes past Spot's quota and on to
+  On-Demand's.
 - **`cache.yml` is never cancelled:** a job saves its entry only as it ends,
   so a run goes on when another merge comes, whose run waits for it. GitHub
   keeps one run waiting, the last merge's.
@@ -590,12 +636,16 @@ them.
 
 **What a runner costs.** Prices in eu-central-1, before tax, read on
 2026-12-20 for Linux and on 2026-12-23 for Windows, whose license they
-include:
+include, and on 2026-12-27 for the AMD types:
 
 | Runner | Per hour |
 | --- | --- |
 | Linux on Spot, the two-vCPU `m8` and `r8` types | $0.053 to $0.096 across types and zones that day; $0.047 to $0.111 in the week before |
 | Linux On-Demand, the same types | $0.12045 for `m8i-flex.large`, the cheapest, to $0.2794 |
+| Linux on Spot, `m8a` and `c8a` of two vCPUs | $0.054 to $0.070 across types and zones that day; $0.050 to $0.074 in the week before |
+| The same of four vCPUs | $0.114 to $0.130; $0.098 to $0.133 |
+| The same of eight vCPUs | $0.225 to $0.244; $0.209 to $0.252 |
+| Linux On-Demand, `c8a` and `m8a` | $0.123 and $0.146 for two vCPUs, $0.246 and $0.292 for four, $0.492 and $0.583 for eight |
 | Windows on Spot, the four-vCPU `m8i` types | $0.214 to $0.262 across types and zones that day; $0.209 to $0.262 in the week before |
 | Windows On-Demand, the same types | $0.4157 for `m8i-flex.xlarge`, $0.4376 for `m8i.xlarge` and $0.4982 for `m8id.xlarge` |
 
@@ -734,8 +784,8 @@ would block every merge.
   RunsOn, with the job's own id in the label.
 - **A leg named after its `os`,** in `checks` and `wheel`, keeps its `os`,
   and its `include` entry gets a `runner` beside it, such as
-  `runs-on=${{ github.run_id }}-checks/runner=2cpu-linux-x64`, which
-  `runs-on` reads behind the same condition, as `matrix.runner ||
+  `runs-on=${{ github.run_id }}-checks/runner=4cpu-linux-x64/family=m8a.*+c8a.*`,
+  which `runs-on` reads behind the same condition, as `matrix.runner ||
   matrix.os`. The Linux legs of `checks` and `wheel` are written so. A leg
   with no `runner` would run on its `os`, GitHub's runner.
 - **A Windows job asks for its runner by three parts,**
@@ -746,7 +796,7 @@ would block every merge.
 - **A leg named after another value,** as each `postgres` leg is after its
   `version`, keeps that value, and its job's `runs-on` takes the form of a
   job named after itself, with the leg's value after the job's id:
-  `format('runs-on={0}-postgres-{1}/runner=2cpu-linux-x64', github.run_id, matrix.version)`.
+  `format('runs-on={0}-postgres-{1}/runner=4cpu-linux-x64/family=m8a.*+c8a.*', github.run_id, matrix.version)`.
 - **A job that no pull request runs** takes its label outright, with no
   condition before it: `testnet` on its schedule or a dispatch, as
   `runs-on=${{ github.run_id }}-testnet-${{ matrix.exchange }}/runner=2cpu-linux-x64/spot=false`,
@@ -833,11 +883,11 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 <!-- begin: runs-on -->
 | Workflow | Job | On RunsOn | What its label asks for |
 | --- | --- | --- | --- |
-| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb` |
-| `ci.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
-| `ci.yml` | `postgres` | Each leg | `runner=2cpu-linux-x64/extras=real-fsync+s3-cache/volume=80gb` |
-| `ci.yml` | `python` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
-| `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
+| `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb` |
+| `ci.yml` | `package` | The job | `runner=2cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache` |
+| `ci.yml` | `postgres` | Each leg | `runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb` |
+| `ci.yml` | `python` | The job | `runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
+| `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `checks` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
 | `cache.yml` | `postgres` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
@@ -845,7 +895,7 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `cache.yml` | `wheel` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `windows.yml` | `checks` | The job | `image=windows25-full-x64/cpu=4/family=m8i` |
 | `windows.yml` | `wheel` | The job | `image=windows25-full-x64/cpu=4/family=m8i` |
-| `codeql.yml` | `analyze` | The job | `runner=2cpu-linux-x64` |
+| `codeql.yml` | `analyze` | The job | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` |
 | `gitleaks.yml` | `scan` | The job | `runner=2cpu-linux-x64` |
 | `conformance.yml` | `testnet` | Each leg | `runner=2cpu-linux-x64/spot=false` |
 | `publish.yml` | `publish` | The job | `runner=2cpu-linux-x64/extras=real-fsync/volume=80gb` |
@@ -1897,15 +1947,14 @@ of the seven runs.
 
 **Each run is spread over worker processes** by pytest-xdist, here and in
 the `wheel` legs, whose two runs go side by side and share them: twice as
-many as the runner has vCPUs, four on RunsOn's two, since most tests wait
-for a process they started, and eight at most, since on macOS each commit to
-SQLite waits for the disk, and more workers wait on one another.
+many as the runner has vCPUs, since most tests wait for a process they
+started, and eight at most, as on RunsOn's eight, since on macOS each commit
+to SQLite waits for the disk, and more workers wait on one another.
 `QUANTFORGE_PY_TEST_WORKERS` names another number, and `0` runs one test at
 a time, which is how to tell a test that fails beside others from one that
 fails alone. The two Pythons of a `wheel` leg still run side by side then,
-so to run a test alone there, name one Python to the script.
-`--dist worksteal` hands a worker that is done the tests another has not
-begun.
+so to run a test alone there, name one Python to the script. `--dist
+worksteal` hands a worker that is done the tests another has not begun.
 
 **The job has a PostgreSQL server,** one service container of
 `postgres:18`, for the tests of the candle reader
