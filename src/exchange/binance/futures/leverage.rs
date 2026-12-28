@@ -25,6 +25,13 @@
 //! what it was decided on would be stale by then: it goes a second time
 //! only where Binance refused its timestamp, with the clock read again.
 //!
+//! **It is decided, and read back, on what Binance says now,** so it is
+//! refused in the monitoring lane, before anything is asked. A read there
+//! may be answered with what another was told up to a second ago
+//! ([`super::super::transport`]): the check could miss a position opened
+//! since, and the reading back could be the very answer the check was
+//! given, from before the change.
+//!
 //! **The second condition is checked, not enforced.** Binance has no request
 //! that sets a leverage only while a symbol is flat, so the checks and the
 //! change are separate requests. They hold against what QuantForge itself
@@ -41,6 +48,7 @@ use tracing::warn;
 use super::super::transport::{Effect, Request};
 use super::client::BinanceFuturesClient;
 use super::{settings, wire};
+use crate::exchange::Lane;
 use crate::model::{InstrumentId, Leverage};
 use crate::ports::futures::{AccountStateConnector, LeverageConnector};
 use crate::ports::{ExchangeError, ExchangeErrorKind};
@@ -66,6 +74,12 @@ impl LeverageConnector for BinanceFuturesClient {
     ) -> Result<Leverage, ExchangeError> {
         let symbol = self.symbol_of(instrument)?;
         let paths = &self.line.paths;
+        if self.lane == Lane::Monitoring {
+            return Err(refused(format!(
+                "the leverage of {symbol} is set on what binance says now, and a read in the \
+                 monitoring lane may be an answer of a second ago: set it in another lane"
+            )));
+        }
         if !leverage.value().fract().is_zero() {
             return Err(refused(format!(
                 "binance takes a whole leverage, and {leverage} is none"

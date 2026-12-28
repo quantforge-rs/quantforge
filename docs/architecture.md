@@ -343,7 +343,7 @@ src/
 │       │   └── tests/          the rest of them
 │       │       ├── cases.rs    every read and the leverage change held to the cases an independent model wrote: the requests in order, and the answer digit for digit
 │       │       ├── page.rs     docs/futures-venues.md held to both transcriptions
-│       │       └── reads.rs    the paths and the wallet API's host held to the cases, what a listing leaves out, and no leverage set before the account is proved, nor while an order triggers or fills between the reads
+│       │       └── reads.rs    the paths and the wallet API's host held to the cases, what a listing leaves out, and no leverage set before the account is proved, in the monitoring lane, or while an order triggers or fills between the reads
 │       ├── orders.rs           the trading connector: market and limit orders, cancel-replace half by half, cancels, queries
 │       ├── orders/             its unit tests, beside it for the line budget
 │       │   └── tests.rs        each order's parameters, both halves of a cancel-replace, and a lost answer looked up, never sent again

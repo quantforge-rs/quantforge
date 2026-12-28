@@ -303,7 +303,10 @@ which would say that nothing was done.
 It goes at once or fails. It never waits for a rate limit to pass, and is
 not sent again after a refusal that asks to be retried, since the checks
 would be stale by then: it goes a second time only where Binance refused
-its timestamp, with the clock read again.
+its timestamp, with the clock read again. In the monitoring lane it is
+refused before anything is asked: a read there may be an answer of a second
+ago, so the checks could miss a position opened since, and the reading back
+could be the answer the checks were given, from before the change.
 
 **The checks and the change are separate requests.** Binance has no request
 that sets a leverage only while a symbol is flat, and changes that of an
@@ -376,7 +379,8 @@ for, and what matters less stops sooner:
 - **Monitoring reads are shared.** One that asks what another with the same
   credentials is asking, or has asked within the last second, takes that
   answer. No other lane does: an entry or a close is decided on what Binance
-  says now.
+  says now. So is a leverage, which is not set in the monitoring lane at
+  all.
 - **An order or a cancel never waits,** in any lane. One that a pause or a ban
   holds back is refused at once, unsent, and its caller decides again on what
   stands then (ADR 0002 §8). A read waits out a pause of up to a minute.

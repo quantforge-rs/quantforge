@@ -308,7 +308,9 @@ impl FuturesRoute {
 
     /// What sets an instrument's leverage on the profile's account: the one
     /// setting QuantForge changes, and only while the instrument's position
-    /// is flat with no orders open.
+    /// is flat with no orders open. That is decided on what the venue says
+    /// now, so the one of [`Lane::Monitoring`], whose reads may be answers
+    /// another was given, sets none.
     pub fn leverage(&self, lane: Lane) -> Arc<dyn LeverageConnector> {
         self.line.on(lane).leverage
     }

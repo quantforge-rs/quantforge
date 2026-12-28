@@ -147,6 +147,46 @@ async fn a_line_whose_account_is_not_confirmed_reads_for_a_leverage_and_sets_non
     );
 }
 
+// A leverage is decided on what Binance says now. A read in the monitoring
+// lane may be answered with what another was told a second ago: the check
+// could miss a position opened since, and the reading back would be the
+// check's own answer, from before the change. So that lane is refused, on a
+// line that may set one in any other, and nothing is asked.
+#[tokio::test]
+async fn a_leverage_is_not_set_in_the_monitoring_lane_and_nothing_is_asked_there() {
+    let stand_in = StandIn::answering(|_| (500, Vec::new(), json!({}))).await;
+    let lines = played(Environment::Demo, &stand_in.url);
+    let account = VenueAccountId::issued("SgsR").expect("an account");
+    let twenty = Leverage::new(Decimal::from(20)).expect("a leverage");
+    for (name, exchange, symbol, settle) in [
+        ("linear", ExchangeId::BinanceLinear, "SOLUSDT", "USDT"),
+        ("inverse", ExchangeId::BinanceInverse, "BTCUSD_PERP", "BTC"),
+    ] {
+        let line = line_of(&lines, name)
+            .signing_with(credentials(API_KEY))
+            .confirmed(&account);
+        let instrument = InstrumentId::new(
+            exchange,
+            Symbol::new(symbol).expect("a symbol"),
+            Asset::new(settle).expect("an asset"),
+        );
+        let error = line
+            .on(Lane::Monitoring)
+            .leverage
+            .set_leverage(&instrument, twenty)
+            .await
+            .expect_err("the monitoring lane");
+        assert_eq!(
+            error.kind(),
+            ExchangeErrorKind::InvalidRequest,
+            "{name}: {error}"
+        );
+        let said = error.to_string();
+        assert!(said.contains("set it in another lane"), "{name}: {said}");
+    }
+    assert_eq!(stand_in.paths(), Vec::<String>::new());
+}
+
 /// What the case `name` has its venue answer the request at `path` with.
 fn answer_of(fixture: &Fixture, name: &str, path: &str) -> Value {
     let case = fixture.cases.iter().find(|case| case.name == name);
