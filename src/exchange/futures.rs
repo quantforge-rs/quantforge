@@ -118,7 +118,8 @@ pub(crate) struct FuturesRegistration {
     /// or why it serves neither there.
     pub(crate) endpoints: fn(Environment) -> Result<ByLine<FuturesEndpoints>, ExchangeError>,
     /// Builds both lines for an environment at its endpoints, without
-    /// credentials and drawing on one quota.
+    /// credentials and drawing on one quota. What they send over `http`,
+    /// which is to a stand-in alone, goes through no proxy.
     pub(crate) factory: fn(Environment, ByLine<FuturesEndpoints>) -> ByLine<Arc<dyn FuturesLine>>,
 }
 
@@ -185,7 +186,8 @@ impl FuturesGateway {
 
     /// `venue`'s futures in a test `environment`, played by a server of this
     /// machine at `stand_in`: every endpoint keeps its documented path
-    /// there. Refuses mainnet, and any address but a loopback one, so that
+    /// there. Refuses mainnet, and any address but a loopback one, and
+    /// sends through no proxy that the environment names, so that
     /// credentials meant for a venue never go to a third host.
     pub fn at_stand_in(
         venue: Venue,

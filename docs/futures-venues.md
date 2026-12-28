@@ -128,7 +128,10 @@ environment `demo`, and refuses `testnet` for Binance's futures.
 
 **Signed requests go only to the hosts listed for the profile's environment.**
 The Spot adapter's `binance.com` suffix check would call `demo-fapi.binance.com`
-production, so the futures adapters do not use it.
+production, so the futures adapters do not use it. For tests,
+`FuturesGateway::at_stand_in` puts a server on this machine in the place of a
+test environment's hosts, never of mainnet's: at a loopback address alone, and
+through no proxy, so that nothing signed leaves the machine.
 
 **A USDⓈ-M stream has one route.** A stream's path follows its route, as
 `ws/<stream>` or `stream?streams=<stream>/<stream>`:

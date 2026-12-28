@@ -118,20 +118,24 @@ impl Transport {
         if !base_url.as_str().ends_with('/') {
             base_url.set_path(&format!("{}/", base_url.path()));
         }
+        // reqwest honors the HTTP(S)_PROXY/ALL_PROXY/NO_PROXY convention;
+        // nothing else in the environment reaches the client. It follows
+        // no redirect, since reqwest would carry the API key's header to
+        // another host: the key goes to the base URL's host or nowhere.
+        // A request unanswered after REQUEST_TIMEOUT fails as unanswered,
+        // so an order or a cancel it took is looked up, never resent.
+        let mut http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(REQUEST_TIMEOUT);
+        // Futures requests go over http to a stand-in on this machine alone.
+        // A proxy would be a third host there, and one that reads the key.
+        if product.futures.is_some() && base_url.scheme() != "https" {
+            http = http.no_proxy();
+        }
         Self {
             product,
             base_url,
-            // reqwest honors the HTTP(S)_PROXY/ALL_PROXY/NO_PROXY convention;
-            // nothing else in the environment reaches the client. It follows
-            // no redirect, since reqwest would carry the API key's header to
-            // another host: the key goes to the base URL's host or nowhere.
-            // A request unanswered after REQUEST_TIMEOUT fails as unanswered,
-            // so an order or a cancel it took is looked up, never resent.
-            http: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(REQUEST_TIMEOUT)
-                .build()
-                .map_err(Arc::new),
+            http: http.build().map_err(Arc::new),
             credentials: None,
             recv_window_ms: 5_000,
             quota,

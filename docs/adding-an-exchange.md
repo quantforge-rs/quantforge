@@ -132,7 +132,9 @@ lines in `FUTURES`. They are never built from a base URL. A caller names the
 venue, the environment and the category (`exchange::lookup_line` finds a line
 by the venue's name and its category), and a `FuturesGateway` connects them,
 as [automation-policy.md](automation-policy.md#the-way-to-an-account)
-describes. An environment the venue does not have is refused by the adapter,
+describes. For tests a server on this machine stands in for the venue, over
+`http`: the lines reach it through no proxy, which would read what they sign.
+An environment the venue does not have is refused by the adapter,
 never replaced by another. Write each host out whole, and hold the endpoints,
 the limits and the error codes to a transcription of the venue's
 documentation with the day it was read, as

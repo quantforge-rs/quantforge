@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - `exchange::FuturesGateway` is a program's way to Binance's USDⓈ-M and COIN-M futures: it is told the venue, the environment and the category, never a URL, and binds each line to the REST, stream and order API endpoints that Binance documents for that environment, `mainnet` or `demo`; no command uses it yet
+- `FuturesGateway::at_stand_in` puts a server on this machine in the place of Binance's futures demo, for a program's tests: every endpoint keeps its documented path there, and a request goes to a loopback address alone and through no proxy that the environment names, so that no credential leaves the machine; `mainnet` is refused
 - a futures `testnet` is refused, since Binance's one test system for futures is its demo trading: name the environment `demo`
 - `FuturesGateway::connect` gives the connector of one futures line, whose `AccountIdentityConnector::account_ref` says whose account an API key opens, by the `accountAlias` that Binance's balances carry; where Binance names none, mainnet refuses the account, and on demo the fingerprint of the API key stands in for it
 - `PolicyService::create_profile_on` creates an automation profile for the account its venue says the credentials open, on the connector's product line and in its environment, on SQLite and on PostgreSQL alike, so that nothing of a profile's identity is typed in
