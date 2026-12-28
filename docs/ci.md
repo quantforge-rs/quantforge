@@ -349,8 +349,9 @@ RunsOn launches each runner in eu-central-1 (Frankfurt), where two EC2
 quotas of the account cap how many run at once. Each counts vCPUs. QUA-678
 read them, and what else draws on them, on 2026-12-20, and QUA-680,
 QUA-681 and QUA-683 again on 2026-12-22; the commands and what they
-returned are attached to each issue. The table is QUA-713's reading, of
-2026-12-27 at 23:20 UTC.
+returned are attached to each issue. The table is QUA-707's reading, of
+2026-12-27 at 23:16 UTC, and QUA-713 read the same at 23:20, before it gave
+jobs larger runners.
 
 | Quota | Code | Applied | AWS's default | What counts |
 | --- | --- | --- | --- | --- |
@@ -365,12 +366,14 @@ returned are attached to each issue. The table is QUA-713's reading, of
   RunsOn can launch the standard families alone.
 - **Both quotas are 128 vCPUs, up from 32.** The maintainer had Spot's
   increase filed on 2026-12-23 at 10:39 UTC, and AWS closed the request on
-  2026-12-24. On-Demand's was filed on 2026-12-27 at 16:32 UTC, still read
-  32 at 17:23, and was applied and closed by 23:20. At that reading the
-  region held one runner of RunsOn's, of two vCPUs, and its Spot request, and
-  nothing else. The readings below are from before, when both quotas were 32
-  vCPUs. Asking for an increase is a change of its own, made only once the
-  maintainer authorizes it.
+  2026-12-24. On-Demand's was filed on 2026-12-27 at 16:32 UTC, after a
+  reading that found no instance and no Spot request in the region, and
+  closed at 20:57 UTC that day. The reading of 23:16 UTC found RunsOn's
+  seven runners of a merge to `main`, 14 vCPUs, all on Spot, and no other
+  instance. Spot had held 56 vCPUs at most by then, more than its old quota,
+  and the trial of the sizes below filled the new one. The readings below
+  are from before, when both quotas were 32 vCPUs. Asking for an increase is
+  a change of its own, made only once the maintainer authorizes it.
 - **The reading of 2026-12-22 found the same,** as QUA-680 moved its
   jobs: both quotas at 32 vCPUs, no request in the history of either,
   and no instance and no Spot request in the region but RunsOn's runners of
@@ -394,22 +397,30 @@ returned are attached to each issue. The table is QUA-713's reading, of
   AWS had not decided (`CASE_OPENED`). The region held RunsOn's runners of
   one other pull request's run, 18 vCPUs, and nothing else.
 
-**A third quota dropped some of RunsOn's webhooks, until it was raised.**
-RunsOn hears of a job queued for it from GitHub's `workflow_job` webhook,
-which a Lambda function of its stack takes in. The account ran at most 10
-Lambda executions at once in the region (`L-B99A9384`), shared by RunsOn's
-six functions, and a push sends more webhooks at once than that: in the push
+**A third quota dropped some of RunsOn's webhooks until 2026-12-27.** RunsOn
+hears of a job queued for it from GitHub's `workflow_job` webhook, which a
+Lambda function of its stack takes in. The account ran at most 10 Lambda
+executions at once in the region (`L-B99A9384`), shared by RunsOn's six
+functions, and a push sends more webhooks at once than that: in the push
 QUA-683 measured on 2026-12-22, ten ran at once and six were throttled, four
 of them a job's `queued`. GitHub does not send a webhook again that it could
-not deliver. RunsOn found `postgres 16`, whose webhook was lost, 25 seconds
-into that run, but `analyze`, the one job of its run, only at its sweep of
-the repositories active of late, which comes at most five minutes apart: 4
-minutes 12 seconds after GitHub queued it. The quota read 1,000, AWS's
-default, on 2026-12-27 at 23:20 UTC, as the maintainer had asked that day.
-In the three hours around the trial of the sizes below, whose rounds asked
-for 14 to 27 runners within a minute or so, at most 12 executions ran at
-once, more than the old quota let through, none was throttled, and no job
-waited more than 28 seconds for its runner.
+not deliver. The function, which takes every job's webhook, GitHub's
+runners' too, was throttled 140 times in the 72 hours to that day, from
+2026-12-20 on. RunsOn found `postgres 16`, whose webhook was lost, 25
+seconds into that run, but `analyze`, the one job of its run, only at its
+sweep of the repositories active of late, which comes at most five minutes
+apart: 4 minutes 12 seconds after GitHub queued it. So a run of one job, as
+`analyze`, `scan` and `testnet` are, can wait five minutes more for its
+runner where its webhook is lost, and a required check with it.
+
+**That quota is 1,000 now,** AWS's default. The maintainer had the increase
+filed on 2026-12-27 with On-Demand's, and AWS closed the request at 21:50 UTC
+that day. From then to 23:17 UTC, over four pushes to pull requests, two of
+them 20 seconds apart, and two merges to `main`, the functions ran 241 times,
+12 at once at most, and none was throttled. Each of those pushes' and merges'
+50 jobs had its runner within 26 seconds. None was throttled either in the
+trial of the sizes below, whose rounds asked for up to 27 runners within a
+minute or so.
 
 **A Linux job takes two vCPUs, or the runner this table gives it.** Without
 a row, it takes `runner=2cpu-linux-x64`, RunsOn's default runner: two vCPUs
@@ -514,9 +525,9 @@ at the same time.
 
 **No job caps its legs with `max-parallel`.** Until QUA-710 `postgres` ran
 two legs at a time, a cap that held back the third leg and not its vCPUs:
-RunsOn starts an instance for each job queued for it, and GitHub lists a
-leg that waits for its turn as queued from the start of its run. So a push
-held the same 18 vCPUs, on two each, the third leg's runner idle among them, and
+RunsOn starts an instance for each job queued for it, and GitHub lists a leg
+that waits for its turn as queued from the start of its run. So a push held
+the same 18 vCPUs, on two each, the third leg's runner idle among them, and
 `postgres 18` waited 16 minutes at the median ([Moving a job to
 RunsOn](#moving-a-job-to-runson) has the runs that showed it).
 
@@ -674,7 +685,9 @@ them:
 ```bash
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --region eu-central-1
 aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08 --region eu-central-1
+aws service-quotas get-service-quota --service-code lambda --quota-code L-B99A9384 --region eu-central-1
 aws service-quotas list-requested-service-quota-change-history --service-code ec2 --region eu-central-1
+aws service-quotas list-requested-service-quota-change-history --service-code lambda --region eu-central-1
 aws ec2 describe-instances --region eu-central-1 --filters Name=instance-state-name,Values=pending,running
 aws ec2 describe-spot-instance-requests --region eu-central-1 --filters Name=state,Values=open,active
 ```
