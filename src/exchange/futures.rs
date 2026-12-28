@@ -204,16 +204,18 @@ impl FuturesGateway {
         Ok(self.line(category)?.on(lane).instruments)
     }
 
-    /// The candles of `category`'s line and their stream, read in `lane`:
-    /// public data, asked for without credentials, through the port data
-    /// sync reads any exchange's candles by. A symbol is held to the line's
-    /// own listing before anything is asked for it. Refuses Spot.
-    pub fn market_data(
-        &self,
-        category: Category,
-        lane: Lane,
-    ) -> Result<FuturesMarketData, ExchangeError> {
-        let ports = self.line(category)?.on(lane);
+    /// The candles of `category`'s line and their stream: public data,
+    /// asked for without credentials, through the port data sync reads any
+    /// exchange's candles by. A symbol is held to the line's own listing
+    /// before anything is asked for it. Refuses Spot.
+    ///
+    /// They are read in [`Lane::Monitoring`], and a caller chooses no
+    /// other: a history is read by the thousand pages, and the lane that
+    /// stops soonest leaves the venue's request weight to whatever trades.
+    /// The room kept for reconciling an account, repairing a stop and
+    /// closing a position is never a backfill's to take.
+    pub fn market_data(&self, category: Category) -> Result<FuturesMarketData, ExchangeError> {
+        let ports = self.line(category)?.on(Lane::Monitoring);
         Ok(FuturesMarketData::new(ports.instruments, ports.candles))
     }
 

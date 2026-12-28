@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use quantforge::exchange::{FuturesGateway, Lane};
+use quantforge::exchange::FuturesGateway;
 use quantforge::{
     Candle, Category, Environment, ExchangeErrorKind, Interval, KlinePages, KlineRequest,
     MarketDataConnector, Symbol, Venue, now_utc_ms,
@@ -69,9 +69,7 @@ async fn asked(environment: Environment, line: (Category, &str, &str, &str)) -> 
     let (category, own, theirs, volume_unit) = line;
     let what = format!("{environment} {category}");
     let gateway = FuturesGateway::new(Venue::Binance, environment).expect("a gateway");
-    let market = gateway
-        .market_data(category, Lane::Monitoring)
-        .expect("the line's candles");
+    let market = gateway.market_data(category).expect("the line's candles");
 
     // The listing says whose a contract is, and what its candles count.
     let instrument = market.instrument(&symbol(own)).await.expect("its listing");

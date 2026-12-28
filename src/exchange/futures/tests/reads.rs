@@ -132,6 +132,36 @@ async fn a_route_reads_its_own_account_on_its_own_line_and_carries_every_port_of
     }
 }
 
+// A history is read by the thousand pages, so no caller chooses the lane a
+// line's candles go in: it is the monitoring one, which stops soonest. Two
+// readers of one gateway that look a contract up within a second are
+// answered by one read of its listing, as monitors are and no other lane is.
+#[tokio::test]
+async fn a_lines_candles_are_read_in_the_monitoring_lane_which_no_caller_chooses() {
+    let stand_in = StandIn::answering(|_| (200, Vec::new(), listing())).await;
+    let gateway = demo_at(&stand_in);
+    let perpetual = crate::model::Symbol::new("BTCUSD_PERP").expect("a symbol");
+    for (category, _) in LINES {
+        for _ in 0..2 {
+            let candles = gateway.market_data(category).expect("the line's candles");
+            // The coin-margined contract is the inverse line's alone: the
+            // linear line reads its listing as well, and refuses it.
+            let listed = candles.instrument(&perpetual).await.is_ok();
+            assert_eq!(listed, category == Category::Inverse, "{category}");
+        }
+    }
+    assert_eq!(
+        stand_in.paths(),
+        ["GET /fapi/v1/exchangeInfo", "GET /dapi/v1/exchangeInfo"]
+    );
+    // An ordinary reader of the same listing asks the venue itself.
+    let ordinary = gateway
+        .instruments(Category::Linear, Lane::Ordinary)
+        .expect("a connector");
+    ordinary.instruments().await.expect("the instruments");
+    assert_eq!(stand_in.paths().len(), 3);
+}
+
 // A stream's URL is what a log shows of a connection.
 #[tokio::test]
 async fn a_stand_ins_stream_endpoints_leave_a_user_name_and_a_password_behind() {

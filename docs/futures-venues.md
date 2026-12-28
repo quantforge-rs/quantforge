@@ -338,7 +338,11 @@ nothing.
 
 `exchange::FuturesGateway::market_data` gives a line's candles to anyone,
 unsigned: the pages of a contract's klines and its kline stream, behind the
-port data sync reads Spot's candles by (`ports::MarketDataConnector`). So
+port data sync reads Spot's candles by (`ports::MarketDataConnector`). They
+are read in the `Monitoring` [lane](#limits), and a caller chooses no
+other: a history is read by the thousand pages, and the room kept for
+reconciling an account, repairing a stop and closing a position is never a
+backfill's to take. So
 `data sync --category linear` and `--category inverse` store a futures
 line's candles as they store Spot's, on SQLite and on PostgreSQL, and the
 server and the Python reader serve them under the same key: product line,
@@ -377,7 +381,9 @@ lists its own line alone. So the listing says whose a symbol is:
   unknown symbol, whatever its host would have answered;
 - nothing is taken from how a symbol is spelt. `BTCUSDT` is a Spot market
   and a USDⓈ-M contract: two series, `binance_spot` and `binance_linear`,
-  which a store, a segment and a job keep apart;
+  which a store, a segment and a job keep apart. A sync whose source is of
+  another product line than its market key is refused before it asks, so
+  that neither is ever written under the other's;
 - a kline row and a kline event name no line. The `st` of
   [Routes](#routes) marks trades, quotes and mark prices, and is on no
   kline stream; an event that carries one all the same is held to its

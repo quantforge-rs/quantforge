@@ -9,7 +9,7 @@ use std::any::Any;
 use std::str::FromStr;
 use std::time::Duration;
 
-use quantforge::exchange::{FuturesGateway, Lane};
+use quantforge::exchange::FuturesGateway;
 use quantforge::{
     Candle, CandleQuery, CandleStore, Category, DataSyncConfig, DataSyncEngine, EngineError,
     Environment, ExchangeId, Interval, MarketId, SegmentPlan, SegmentStore, SqliteStore, Symbol,
@@ -205,9 +205,7 @@ async fn replay(case: &Case, backend: &Backend) -> (Vec<Row>, SegmentPlan) {
     let gateway = FuturesGateway::at_stand_in(Venue::Binance, Environment::Demo, &venue.url)
         .expect("a gateway");
     let category = category(&case.line);
-    let market_data = gateway
-        .market_data(category, Lane::Monitoring)
-        .expect("the line's candles");
+    let market_data = gateway.market_data(category).expect("the line's candles");
     let symbol = Symbol::new(&case.symbol).expect("a symbol");
     let interval = Interval::from_str(&case.interval).expect("an interval");
     let line = ExchangeId::from_parts(Venue::Binance, category);

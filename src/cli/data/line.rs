@@ -4,7 +4,7 @@
 
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, anyhow, bail};
-use quantforge::exchange::{self, FuturesGateway, FuturesMarketData, Lane};
+use quantforge::exchange::{self, FuturesGateway, FuturesMarketData};
 use quantforge::model::futures::{FuturesInstrument, TradingStatus};
 use quantforge::{ExchangeId, ms_to_rfc3339};
 use tracing::warn;
@@ -15,8 +15,9 @@ use tracing::warn;
 /// and where `--base-url` names anything but a stand-in on this machine for
 /// a test environment, which is how the tests play a venue.
 ///
-/// They are read in the monitoring lane, which stops soonest: a sync leaves
-/// the venue's request weight to whatever trades from the same address.
+/// The gateway reads them in its monitoring lane, which stops soonest: a
+/// sync leaves the venue's request weight to whatever trades from the same
+/// address.
 pub(crate) fn futures_market_data(ctx: &AppContext, line: ExchangeId) -> Result<FuturesMarketData> {
     let venue = line.venue();
     let (name, category) = (exchange::name(line), line.category());
@@ -47,7 +48,7 @@ pub(crate) fn futures_market_data(ctx: &AppContext, line: ExchangeId) -> Result<
         })?
     };
     gateway
-        .market_data(category, Lane::Monitoring)
+        .market_data(category)
         .with_context(|| format!("failed to reach {name}'s {category} line"))
 }
 

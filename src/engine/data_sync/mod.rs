@@ -134,8 +134,20 @@ impl<'a> DataSyncEngine<'a> {
     /// that follows, the transport `cfg` names until the window is complete,
     /// the iterations are spent, or the run is asked to stop. A sync that
     /// would follow a stream the exchange does not push is refused before
-    /// its first request.
+    /// its first request, and so is one whose source is of another product
+    /// line than its market: a symbol of one name trades on several lines,
+    /// and one line's candles are never stored under another's key.
     pub async fn run(&self, cfg: &DataSyncConfig) -> Result<DataSyncSummary, EngineError> {
+        if self.source.exchange_id() != cfg.market.exchange {
+            return Err(EngineError::InvalidConfig(format!(
+                "{} {} {} cannot be synced from {}: a sync's source and its market are of one \
+                 product line",
+                cfg.market.exchange,
+                cfg.market.symbol,
+                cfg.market.interval,
+                self.source.exchange_id()
+            )));
+        }
         if cfg.transport == SyncTransport::Stream && !self.source.capabilities().streams.klines {
             return Err(EngineError::InvalidConfig(format!(
                 "{} pushes no candles, so {} {} cannot be followed by its stream: follow it \
