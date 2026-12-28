@@ -22,7 +22,7 @@ use crate::model::futures::{
     OrderLookup, OrderLookupGuarantee, PositionSnapshot, PriceSnapshot, PrivateEvent, Rejection,
     StopLookup, StopOrder, StopPlacement, StopRef, StopRequest, TimeWindow,
 };
-use crate::model::{Environment, ExchangeId, InstrumentId, Leverage};
+use crate::model::{AccountRef, Environment, ExchangeId, InstrumentId, Leverage};
 use async_trait::async_trait;
 use std::fmt;
 use std::sync::Arc;
@@ -108,6 +108,18 @@ pub trait FuturesConnector: Send + Sync {
     fn environment(&self) -> Environment;
 
     fn capabilities(&self) -> FuturesCapabilities;
+}
+
+/// Whose account the connector's credentials open: signed, read only. A
+/// profile's identity is created from it, and held to it again before the
+/// profile is routed, so it comes before [`FuturesConnectors`] and is no
+/// part of them.
+#[async_trait]
+pub trait AccountIdentityConnector: FuturesConnector {
+    /// The account in the connector's environment, under the ID the venue
+    /// gives it. Outside mainnet, where the venue gives none, a fingerprint
+    /// of the API key stands in; on mainnet that is an error.
+    async fn account_ref(&self) -> Result<AccountRef, ExchangeError>;
 }
 
 /// Instrument metadata and prices: public data, read from the connector's

@@ -19,26 +19,13 @@ use tracing::{debug, warn};
 use url::Url;
 use uuid::Uuid;
 
-use super::super::errors;
 use super::super::signing;
 use super::super::socket::{Limits, Read, Socket, Unopened, lost, served_from};
 use super::super::types::{BinanceWsApiError, BinanceWsApiFrame};
+use super::budget::Spent;
 use super::{Effect, REQUEST_TIMEOUT, Transport, answer};
-use crate::exchange::ApiCredentials;
+use crate::exchange::{ApiCredentials, Lane};
 use crate::{ExchangeError, ExchangeErrorKind};
-
-/// Binance's REST hosts, each beside the host that serves its WebSocket API:
-/// the Spot testnet's and the demo's by their names, and the production
-/// systems' by their domains.
-const WS_API_HOSTS: [(&str, &str); 4] = [
-    (
-        "testnet.binance.vision",
-        "wss://ws-api.testnet.binance.vision/",
-    ),
-    ("demo-api.binance.com", "wss://demo-ws-api.binance.com/"),
-    (".binance.com", "wss://ws-api.binance.com/"),
-    (".binance.us", "wss://ws-api.binance.us/"),
-];
 
 /// Where a host serves its WebSocket API.
 const WS_API_PATH: &str = "ws-api/v3";
@@ -80,7 +67,7 @@ impl Transport {
         limits: Limits,
     ) -> Result<Socket, ExchangeError> {
         let url = self.ws_api_url(what)?;
-        let clock_read = self.shared().clock.is_read();
+        let clock_read = self.clock().is_read();
         if !clock_read && let Err(err) = self.read_clock().await {
             // A pause or a ban refuses the connection too.
             if err.kind() == ExchangeErrorKind::RateLimited {
@@ -92,7 +79,8 @@ impl Transport {
                  local clock: {err}"
             );
         }
-        self.wait_turn(Effect::Read, true).await?;
+        self.wait_turn(self.turn(Effect::Read, Lane::Ordinary))
+            .await?;
         debug!(product = self.product.name, url = %url, "opening binance's {what}");
         let unopened = match Socket::open(&url, what.to_string(), limits).await {
             Ok(socket) => return Ok(socket),
@@ -104,16 +92,29 @@ impl Transport {
             body,
         } = &unopened
         {
-            self.keep_limit(answer::read(*status, headers, body.clone(), self.now()).limit);
+            let classify = self.product.classify;
+            let refusal = answer::read(*status, headers, body.clone(), self.now(), classify);
+            self.keep_limit(refusal.limit, Spent::default());
         }
         Err(unopened.into_error(what))
     }
 
     /// Where the WebSocket API of the REST endpoint is served, for `what`:
-    /// Binance's own host for each of its REST hosts ([`WS_API_HOSTS`]), and
-    /// for any other host that host itself.
+    /// Binance's own host for each of its product's REST hosts
+    /// ([`super::Product::ws_api_hosts`]), and for any other host that host
+    /// itself. A product that names no hosts has its calls refused, so that
+    /// its credentials never reach another product's.
     pub(super) fn ws_api_url(&self, what: &str) -> Result<Url, ExchangeError> {
-        served_from(&self.base_url, &WS_API_HOSTS, what)?
+        let hosts = self.product.ws_api_hosts;
+        if hosts.is_empty() {
+            return Err(ExchangeError::InvalidRequest {
+                message: format!(
+                    "no websocket api is called for binance's {}, so it serves no {what}",
+                    self.product.name
+                ),
+            });
+        }
+        served_from(&self.base_url, hosts, what)?
             .join(WS_API_PATH)
             .map_err(|err| ExchangeError::InvalidRequest {
                 message: format!("the path {WS_API_PATH} could not be joined to a URL: {err}"),
@@ -135,7 +136,8 @@ impl Transport {
             .ok_or(ExchangeError::MissingCredentials)?;
         let mut resynced = false;
         loop {
-            self.wait_turn(Effect::Read, true).await?;
+            self.wait_turn(self.turn(Effect::Read, Lane::Ordinary))
+                .await?;
             let call = self.signed_call(credentials, method)?;
             debug!(
                 product = self.product.name,
@@ -214,10 +216,7 @@ impl Transport {
                 && limit.interval_num == 1
         });
         if let Some(weight) = weight {
-            let now = self.now();
-            self.shared()
-                .budget
-                .record_used(now, now.steady_ms, weight.count);
+            self.with_budget(|budget, now| budget.record_used(now, now.steady_ms, weight.count));
         }
         let result = if status.is_success() {
             Ok(frame.result.unwrap_or(Value::Null))
@@ -234,17 +233,18 @@ impl Transport {
     fn refused_call(&self, status: StatusCode, error: Option<BinanceWsApiError>) -> ExchangeError {
         let Some(error) = error else {
             let message = format!("http {status}, with no error to say why");
-            return ExchangeError::api(errors::classify(status, None, &message), None, message);
+            let kind = (self.product.classify)(status, None, &message);
+            return ExchangeError::api(kind, None, message);
         };
         let now = self.now();
         let pause_ms = error.data.and_then(|data| {
             let answered_ms = data.server_time.unwrap_or(now.exchange_ms);
             Some(data.retry_after?.saturating_sub(answered_ms).max(0))
         });
-        let kind = errors::classify(status, Some(error.code), &error.msg);
+        let kind = (self.product.classify)(status, Some(error.code), &error.msg);
         let (limit, message) =
             answer::announced_limit(status, Some(error.code), error.msg, pause_ms, now);
-        self.keep_limit(limit);
+        self.keep_limit(limit, Spent::default());
         ExchangeError::api(kind, Some(error.code), message)
     }
 

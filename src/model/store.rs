@@ -224,7 +224,7 @@ impl FromStr for IdentitySource {
 /// account. For a live Spot run the account is the fingerprint of the API
 /// key in use on every environment, which identifies the key, not the
 /// account: two keys of one account read as two accounts, and nothing arms
-/// on it (ADR 0002 §2; ALG-759 brings the venue-issued IDs).
+/// on it (ADR 0002 §2). An automation profile holds the ID its venue issued.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunIdentity {
     pub environment: Option<Environment>,

@@ -1,0 +1,148 @@
+//! `docs/futures-venues.md` held to what the adapter is held to: its
+//! endpoints, its limits, its changes and the day they were read, to the
+//! transcription; and its lanes, to the shares the transport gives each. A
+//! table sits between `<!-- begin: name -->` and `<!-- end: name -->`.
+
+use std::path::Path;
+
+use super::super::super::transport::tests::{
+    ENTRY_SHARE_PERCENT, MONITORING_SHARE_PERCENT, READ_SHARE_PERCENT,
+};
+use super::{Row, documented};
+use crate::exchange::Lane;
+
+/// Which of a row's endpoints a line of the page's table gives.
+type Endpoint = fn(&Row) -> &str;
+
+fn page() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("docs")
+        .join("futures-venues.md");
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// The rows of the page's table `name`, cell by cell, without its header. The
+/// page is read by lines, which a Windows checkout ends with a carriage
+/// return as well.
+fn table(name: &str) -> Vec<Vec<String>> {
+    let page = page();
+    let lines: Vec<&str> = page.lines().collect();
+    let at = |edge: &str| {
+        let marker = format!("<!-- {edge}: {name} -->");
+        lines
+            .iter()
+            .position(|line| *line == marker)
+            .unwrap_or_else(|| panic!("docs/futures-venues.md has no {marker}"))
+    };
+    let rows = lines[at("begin") + 1..at("end")].iter().skip(2);
+    rows.map(|row| {
+        let cells = row
+            .strip_prefix("| ")
+            .and_then(|row| row.strip_suffix(" |"))
+            .unwrap_or_else(|| panic!("no row of {name}: {row}"));
+        cells.split(" | ").map(str::to_string).collect()
+    })
+    .collect()
+}
+
+#[test]
+fn the_page_lists_each_documented_endpoint_under_its_line_and_environment() {
+    let documented = documented();
+    let routes: [(&str, Endpoint); 5] = [
+        ("REST", |row| &row.rest),
+        ("Public streams", |row| &row.public_stream),
+        ("Market streams", |row| &row.market_stream),
+        ("Private streams", |row| &row.private_stream),
+        ("Order WebSocket API", |row| &row.order_api),
+    ];
+    let mut expected = Vec::new();
+    for (what, url) in routes {
+        for environment in ["mainnet", "demo"] {
+            let mut cells = vec![format!("{what}, {environment}")];
+            for line in ["linear", "inverse"] {
+                let row = documented
+                    .endpoints
+                    .iter()
+                    .find(|row| row.line == line && row.environment == environment)
+                    .expect("a documented row");
+                cells.push(format!("`{}`", url(row)));
+            }
+            expected.push(cells);
+        }
+    }
+    assert_eq!(table("endpoints"), expected);
+}
+
+#[test]
+fn the_page_states_the_documented_limits() {
+    let limits = documented().limits;
+    let weight = std::iter::once(("Request weight", &limits.weight));
+    let orders = limits.orders.iter().map(|window| ("New orders", window));
+    let expected: Vec<Vec<String>> = weight
+        .chain(orders)
+        .map(|(what, limit)| {
+            let counted_for = match limit.scope.as_str() {
+                "ip" => "an IP",
+                "account" => "an account",
+                other => panic!("a limit counted for {other}"),
+            };
+            vec![
+                what.to_string(),
+                counted_for.to_string(),
+                format!("{} s", limit.seconds),
+                limit.limit.to_string(),
+                format!("`{}`", limit.header),
+            ]
+        })
+        .collect();
+    assert_eq!(table("limits"), expected);
+}
+
+#[test]
+fn the_page_states_the_share_each_lane_may_see_used() {
+    let read = |share: u64| format!("{share} % of the weight is used");
+    let entry = format!("{ENTRY_SHARE_PERCENT} % of either window is");
+    let unheld = "Binance itself refuses it".to_string();
+    let expected = [
+        (
+            Lane::Monitoring,
+            read(MONITORING_SHARE_PERCENT),
+            entry.clone(),
+        ),
+        (Lane::Ordinary, read(READ_SHARE_PERCENT), entry),
+        (Lane::Protective, unheld.clone(), unheld),
+    ];
+    let listed = table("lanes");
+    assert_eq!(listed.len(), expected.len());
+    for (row, (lane, read, order)) in listed.iter().zip(expected) {
+        assert_eq!(row[0], format!("`{lane:?}`"));
+        assert_eq!(row[2..], [read, order], "{lane:?}");
+    }
+}
+
+#[test]
+fn the_page_lists_each_documented_change_by_its_day_and_line_and_says_when_it_was_read() {
+    let documented = documented();
+    let expected: Vec<(String, &str)> = documented
+        .changes
+        .iter()
+        .map(|change| {
+            let lines: Vec<&str> = change.lines.iter().map(String::as_str).collect();
+            let line = match lines.as_slice() {
+                ["linear"] => "USDⓈ-M",
+                ["inverse"] => "COIN-M",
+                ["linear", "inverse"] => "both",
+                other => panic!("a change to {other:?}"),
+            };
+            (change.effective.clone(), line)
+        })
+        .collect();
+    let listed = table("changes");
+    let listed: Vec<(String, &str)> = listed
+        .iter()
+        .map(|row| (row[0].clone(), row[1].as_str()))
+        .collect();
+    assert_eq!(listed, expected);
+    let read = format!("were read again on {}.", documented.read);
+    assert!(page().contains(&read), "the page does not say: {read}");
+}

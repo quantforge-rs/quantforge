@@ -1,7 +1,7 @@
 {
   "format": 1,
   "written_by": "spikes/binance-signing/signing_cases.py",
-  "note": "Binance Spot's signing sequence since 2026-01-15: each name and value percent-encoded as an RFC 3986 component, joined in order with recvWindow and timestamp last, and signed as that string; and, under calls, its WebSocket API's: the parameters sorted by name, their own text joined and signed. Regenerate with the script, never from the Rust code.",
+  "note": "Binance's signing sequence, Spot's since 2026-01-15 and its futures': each name and value percent-encoded as an RFC 3986 component, joined in order with recvWindow and timestamp last, and signed as that string; and, under calls, Spot's WebSocket API's: the parameters sorted by name, their own text joined and signed. Regenerate with the script, never from the Rust code.",
   "cases": [
     {
       "name": "binance_documented_ascii",
@@ -74,6 +74,42 @@
       "timestamp_ms": 1499827319559,
       "payload": "symbol=%EF%BC%91%EF%BC%92%EF%BC%93%EF%BC%94%EF%BC%95%EF%BC%96&side=BUY&type=LIMIT&timeInForce=GTC&quantity=1&price=0.1&recvWindow=5000&timestamp=1499827319559",
       "signature": "e1353ec6b14d888f1164ae9af8228a3dbd508bc82eb867db8ab6046442f33ef3"
+    },
+    {
+      "name": "binance_documented_linear",
+      "what": "Binance's worked example of a USDⓈ-M order",
+      "source": "Binance USDⓈ-M futures docs, General Info, SIGNED Endpoint Examples for POST /fapi/v1/order, as a query string; read 2026-12-27",
+      "signer": "2b5eb11e18796d12d88f13dc27dbbd02c2cc51ff7059765ed9821957d82bb4d9",
+      "params": [
+        [
+          "symbol",
+          "BTCUSDT"
+        ],
+        [
+          "side",
+          "BUY"
+        ],
+        [
+          "type",
+          "LIMIT"
+        ],
+        [
+          "quantity",
+          "1"
+        ],
+        [
+          "price",
+          "9000"
+        ],
+        [
+          "timeInForce",
+          "GTC"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1591702613943,
+      "payload": "symbol=BTCUSDT&side=BUY&type=LIMIT&quantity=1&price=9000&timeInForce=GTC&recvWindow=5000&timestamp=1591702613943",
+      "signature": "3c661234138461fcc7a7d8746c6558c9842d4e10870d2ecbedf7777cad694af9"
     },
     {
       "name": "testnet_unicode_symbol",
@@ -234,6 +270,70 @@
       "timestamp_ms": 1765000000007,
       "payload": "s%C3%BDmbol=BTCUSDT&recvWindow=5000&timestamp=1765000000007",
       "signature": "335623d2c6dda936c647e2eda118fee2ccb4a48f1e74feeb1215b8fa23077284"
+    },
+    {
+      "name": "linear_unicode_symbol",
+      "what": "a USDⓈ-M perpetual whose symbol is Chinese, listed on mainnet and on demo (universe-2026-10-22.json): signed over the bytes that are sent",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "币安人生USDT"
+        ],
+        [
+          "side",
+          "BUY"
+        ],
+        [
+          "type",
+          "MARKET"
+        ],
+        [
+          "quantity",
+          "10"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000011,
+      "payload": "symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT&side=BUY&type=MARKET&quantity=10&recvWindow=5000&timestamp=1765000000011",
+      "signature": "46260854010b8a35920bac93e16698913a209048059ceec30ed675ff7e62de32"
+    },
+    {
+      "name": "inverse_order",
+      "what": "a COIN-M order, whose symbol holds an underscore and whose quantity is in contracts",
+      "source": "this model, from the signing sequence above",
+      "signer": "quantforge-signing-model",
+      "params": [
+        [
+          "symbol",
+          "BTCUSD_PERP"
+        ],
+        [
+          "side",
+          "SELL"
+        ],
+        [
+          "type",
+          "MARKET"
+        ],
+        [
+          "quantity",
+          "1"
+        ],
+        [
+          "reduceOnly",
+          "true"
+        ],
+        [
+          "newClientOrderId",
+          "qf-close-1"
+        ]
+      ],
+      "recv_window_ms": 5000,
+      "timestamp_ms": 1765000000012,
+      "payload": "symbol=BTCUSD_PERP&side=SELL&type=MARKET&quantity=1&reduceOnly=true&newClientOrderId=qf-close-1&recvWindow=5000&timestamp=1765000000012",
+      "signature": "9f4699c9406b258d3b2c805ff4df2737b16d136946855fb81ad91b50465a4796"
     }
   ],
   "calls": [

@@ -6,6 +6,7 @@
 use serde_json::Value;
 use url::Url;
 
+use super::errors;
 use super::transport::{Effect, Product, Request, Signing, Transport};
 use crate::exchange::ApiCredentials;
 use crate::{ExchangeError, TimestampMs};
@@ -13,13 +14,26 @@ use crate::{ExchangeError, TimestampMs};
 /// Binance Spot as the transport sees it: its clock at `GET /api/v3/time`,
 /// the IP's request weight in `X-MBX-USED-WEIGHT-1M` against a limit of
 /// 6000 a minute (the `REQUEST_WEIGHT` its `exchangeInfo` states), and the
-/// percent-encoded signing sequence Spot requires since 2026-01-15.
+/// percent-encoded signing sequence Spot requires since 2026-01-15. Its
+/// WebSocket API is served beside each of its REST hosts: the testnet's and
+/// the demo's by their names, and the production systems' by their domains.
 pub(super) const SPOT: Product = Product {
     name: "spot",
     time_path: "api/v3/time",
     used_weight_header: "x-mbx-used-weight-1m",
     weight_per_minute: 6_000,
     signing: Signing::PercentEncodedQuery,
+    classify: errors::classify,
+    ws_api_hosts: &[
+        (
+            "testnet.binance.vision",
+            "wss://ws-api.testnet.binance.vision/",
+        ),
+        ("demo-api.binance.com", "wss://demo-ws-api.binance.com/"),
+        (".binance.com", "wss://ws-api.binance.com/"),
+        (".binance.us", "wss://ws-api.binance.us/"),
+    ],
+    futures: None,
 };
 
 #[derive(Clone, Debug)]

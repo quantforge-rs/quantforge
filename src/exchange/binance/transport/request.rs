@@ -1,9 +1,13 @@
 //! What a request is: the [`Product`] it goes to, which names what differs
-//! between Binance's REST products, how that product signs, and the
-//! [`Effect`] the request has at the exchange, which decides what may hold
-//! it back and what may send it again.
+//! between Binance's REST products; how that product signs; the [`Effect`]
+//! the request has at the exchange; and the [`Lane`] it goes in. A [`Turn`]
+//! is what those decide together: what may hold the request back, and what
+//! may send it again.
 
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
+
+use crate::ExchangeErrorKind;
+use crate::exchange::Lane;
 
 /// What tells one Binance REST product from another, as the transport sees
 /// it.
@@ -20,15 +24,48 @@ pub(in crate::exchange::binance) struct Product {
     pub(in crate::exchange::binance) weight_per_minute: u32,
     /// How the product signs a request.
     pub(in crate::exchange::binance) signing: Signing,
+    /// What a refusal means, by the product's own documentation.
+    pub(in crate::exchange::binance) classify: Classify,
+    /// Its REST hosts, each beside the host that serves its WebSocket API
+    /// ([`super::ws_api`]); empty where that API is not called.
+    pub(in crate::exchange::binance) ws_api_hosts: &'static [(&'static str, &'static str)],
+    /// What a futures product adds, and `None` for Spot.
+    pub(in crate::exchange::binance) futures: Option<FuturesRules>,
 }
+
+/// The kind of a refusal of `status`, with Binance's error code and message
+/// where its body carried them, and the raw body as the message otherwise.
+pub(in crate::exchange::binance) type Classify =
+    fn(StatusCode, Option<i64>, &str) -> ExchangeErrorKind;
 
 /// How a product signs a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::exchange::binance) enum Signing {
     /// The parameters percent-encoded into the query, `recvWindow` and
     /// `timestamp` last, then `signature`, the HMAC-SHA256 of exactly that
-    /// query: Spot's sequence since 2026-01-15 ([`super::signing`]).
+    /// query: Spot's sequence since 2026-01-15 ([`super::super::signing`]).
     PercentEncodedQuery,
+}
+
+/// What holds for a futures product and not for Spot. Its orders and
+/// cancels never wait ([`Turn::may_wait`]), its account's new orders are
+/// counted, and it sends nothing but reads before the account behind the
+/// credentials is confirmed ([`super::Transport::confirm`]).
+#[derive(Debug)]
+pub(in crate::exchange::binance) struct FuturesRules {
+    /// The windows Binance counts an account's new orders in.
+    pub(in crate::exchange::binance) order_windows: &'static [OrderWindow],
+}
+
+/// One window an account's new orders are counted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::exchange::binance) struct OrderWindow {
+    pub(in crate::exchange::binance) length_ms: i64,
+    /// The most new orders Binance takes from an account in one window.
+    pub(in crate::exchange::binance) limit: u32,
+    /// The header that reports how many the account has placed in the
+    /// current one.
+    pub(in crate::exchange::binance) count_header: &'static str,
 }
 
 /// What a request does at the exchange, which decides what may hold it back
@@ -53,16 +90,61 @@ impl Effect {
     }
 }
 
+/// What decides whether a request waits, is refused, or goes again: what it
+/// does, the lane it goes in, and whether it goes to a futures product.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Turn {
+    pub(super) effect: Effect,
+    pub(super) lane: Lane,
+    pub(super) futures: bool,
+}
+
+impl Turn {
+    /// Whether the request may be held until it can go. A futures order or
+    /// cancel never is: what it was decided on grows stale, and a
+    /// protective one has seconds to act (ADR 0002 §8), so it goes at once
+    /// or fails, and its caller decides anew.
+    pub(super) fn may_wait(self) -> bool {
+        self.effect == Effect::Read || !self.futures
+    }
+
+    /// Whether it is a futures order that may open exposure, as every one
+    /// outside the protective lane is.
+    pub(super) fn is_entry(self) -> bool {
+        self.futures && self.effect == Effect::Order && self.lane != Lane::Protective
+    }
+
+    /// The share of the minute's request weight, in percent, past which the
+    /// request waits for the next minute; `None` where the weight never
+    /// holds it back.
+    pub(super) fn weight_share(self) -> Option<u64> {
+        match (self.effect, self.lane) {
+            (Effect::Read, Lane::Monitoring) => Some(MONITORING_SHARE_PERCENT),
+            (Effect::Read, Lane::Ordinary) => Some(READ_SHARE_PERCENT),
+            (Effect::Read, Lane::Protective) | (Effect::Order | Effect::Cancel, _) => None,
+        }
+    }
+}
+
+/// The share of a minute's request weight that monitoring may see used
+/// before it waits, in percent.
+pub(in crate::exchange::binance) const MONITORING_SHARE_PERCENT: u64 = 50;
+
+/// The share of a minute's request weight that an ordinary read may see
+/// used before it waits, in percent.
+pub(in crate::exchange::binance) const READ_SHARE_PERCENT: u64 = 90;
+
 /// One request: what it does, its path under the base URL, its parameters
-/// in the order they are sent, whether it is signed, whether a failed send
-/// may go again where [`super::retry`] allows, and whether a refusal
-/// that carries `data` is its answer.
+/// in the order they are sent, whether it is signed, the lane it goes in,
+/// whether a failed send may go again where [`super::retry`] allows, and
+/// whether a refusal that carries `data` is its answer.
 #[derive(Debug)]
 pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) effect: Effect,
     pub(super) path: &'a str,
     pub(super) params: Vec<(&'a str, String)>,
     pub(super) signed: bool,
+    pub(super) lane: Lane,
     pub(super) resend: bool,
     pub(super) data_answers: bool,
 }
@@ -78,6 +160,7 @@ impl<'a> Request<'a> {
             path,
             params,
             signed: false,
+            lane: Lane::default(),
             resend: true,
             data_answers: false,
         }
@@ -94,9 +177,15 @@ impl<'a> Request<'a> {
             path,
             params,
             signed: true,
+            lane: Lane::default(),
             resend: true,
             data_answers: false,
         }
+    }
+
+    /// The same request, in `lane`.
+    pub(in crate::exchange::binance) fn on(self, lane: Lane) -> Self {
+        Self { lane, ..self }
     }
 
     /// The same request, sent once: its first failure is final, whatever

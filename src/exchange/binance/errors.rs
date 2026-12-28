@@ -1,5 +1,6 @@
-//! Binance's error codes and HTTP statuses, classified as the
-//! exchange-neutral kinds callers branch on. A few codes carry several
+//! Binance Spot's error codes and HTTP statuses, classified as the
+//! exchange-neutral kinds callers branch on. The futures lines have codes of
+//! their own ([`super::futures`]). A few codes carry several
 //! distinct refusals — -2010, -2011 and -1013 among them — and for those
 //! the message decides.
 

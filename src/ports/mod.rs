@@ -148,8 +148,8 @@ pub enum ExchangeErrorKind {
     RateLimited,
     /// The exchange refused the request without processing it, because it
     /// is overloaded or shutting down; sending it again is safe. Reported
-    /// only when the exchange guarantees nothing was done, so never for a
-    /// server error.
+    /// only when the exchange guarantees nothing was done, so for a server
+    /// error only where its documentation says that error did nothing.
     Unavailable,
     /// The exchange failed while handling the request, or no answer came
     /// back to an order or a cancel that may have reached it: the request

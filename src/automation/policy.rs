@@ -24,7 +24,7 @@ use crate::model::futures::{
     ProfilePolicy, RiskPercent, StopFallback,
 };
 use crate::model::{AccountRef, Category, Leverage, ModelError, Symbol};
-use crate::ports::futures::InstrumentConnector;
+use crate::ports::futures::{AccountIdentityConnector, InstrumentConnector};
 use crate::ports::{Clock, ExchangeError, PolicyStore, StorageError};
 
 /// How many times a change that names no revision is applied again when
@@ -158,6 +158,33 @@ impl<'a> PolicyService<'a> {
         let policy = ProfilePolicy::new(identity).supported()?;
         self.store.create_profile(&policy, self.clock.now_ms())?;
         Ok(policy)
+    }
+
+    /// [`PolicyService::create_profile`] for the account that `venue`'s
+    /// credentials open and the product line it trades: the venue is asked
+    /// whose account it is, so no part of the identity is typed in, or read
+    /// from a signal. Refuses a Bybit connector before it is asked, and an
+    /// account that is not of the connector's own venue and environment.
+    pub async fn create_profile_on(
+        &self,
+        id: ProfileId,
+        venue: &dyn AccountIdentityConnector,
+    ) -> Result<ProfilePolicy, PolicyError> {
+        let (line, environment) = (venue.exchange_id(), venue.environment());
+        line.venue().supported()?;
+        let account = venue.account_ref().await?;
+        if (account.venue(), account.environment()) != (line.venue(), environment) {
+            return Err(PolicyError::Exchange(ExchangeError::InvalidResponse {
+                message: format!(
+                    "a {} {} connector for {environment} named an account of {} on {}",
+                    line.venue(),
+                    line.category(),
+                    account.venue(),
+                    account.environment()
+                ),
+            }));
+        }
+        self.create_profile(id, account, line.category())
     }
 
     /// Every profile of the store, in the byte order of their IDs.

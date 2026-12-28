@@ -1131,7 +1131,7 @@ One Cargo package, layered as modules, innermost first:
 | --- | --- |
 | `model` | markets, candles, orders, decimals and timestamps; `model::futures`, the futures contract, with its [risk sizing](https://github.com/quantforge-rs/quantforge/blob/main/docs/risk-sizing.md) |
 | `ports` | the connector and storage traits every adapter implements |
-| `exchange` | the registry behind `--exchange`, one adapter per exchange (`binance` today), and the conformance checks every adapter passes ([feature matrix](https://github.com/quantforge-rs/quantforge/blob/main/docs/exchange-feature-matrix.md)) |
+| `exchange` | the registry behind `--exchange`, one adapter per exchange (`binance` today), the gateway to a venue's futures, which no command uses yet, and the conformance checks every Spot adapter passes ([feature matrix](https://github.com/quantforge-rs/quantforge/blob/main/docs/exchange-feature-matrix.md)) |
 | `storage` | the `sqlite` and `postgres` backends, and the [segment format](https://github.com/quantforge-rs/quantforge/blob/main/docs/segment-spec.md) both pack candles into |
 | `sdk` | the `Strategy` trait a Python strategy is run behind, and indicator math |
 | `engine` | the drivers: `backtest`, `data_sync` and `live` |

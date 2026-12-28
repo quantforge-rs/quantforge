@@ -28,6 +28,7 @@ signal is ALG-743's.
 - [What an entry is held to](#what-an-entry-is-held-to)
 - [The venue's say](#the-venues-say)
 - [The service](#the-service)
+- [The way to an account](#the-way-to-an-account)
 - [What a store keeps](#what-a-store-keeps)
 - [The shared cases](#the-shared-cases)
 - [What this leaves to later stories](#what-this-leaves-to-later-stories)
@@ -447,6 +448,7 @@ connection nor a credential of its own.
 | Call | What it does |
 | --- | --- |
 | `create_profile(id, account, category)` | Records a profile with a fresh owner tag and an empty policy: revision 1, no settings, no capital, nothing enabled |
+| `create_profile_on(id, venue)` | The same for the account the venue says the connector's credentials open, on the connector's product line and environment: nothing of the identity is typed in ([The way to an account](#the-way-to-an-account)) |
 | `profiles()` | Every profile's identity, by ID, byte by byte |
 | `policy(profile)` | The newest revision |
 | `policy_at(profile, revision)` | The policy as it stood at a revision |
@@ -457,11 +459,12 @@ connection nor a credential of its own.
 | `check(profile, venue)` | The problems that keep the profile from executing, and the revision checked |
 | `entry(profile, instrument)` | The snapshot an entry is admitted under, or why the policy refuses the entry, for the listing its caller read from the venue: no venue is asked; the entry's stop is then the snapshot's to answer (`stop_for`) |
 
-Before anything is stored or asked of a venue, `create_profile`, `change`,
-`change_checked`, `add_asset` and `check` refuse a profile on a venue
-QuantForge 0.3 does not trade on, with `Bybit is not supported in QuantForge
-0.3`. That is the one venue check, `Venue::supported`, which the commands
-that save and arm a profile ask too (ALG-750, ALG-767).
+Before anything is stored or asked of a venue, `create_profile`,
+`create_profile_on`, `change`, `change_checked`, `add_asset` and `check`
+refuse a profile on a venue QuantForge 0.3 does not trade on, with `Bybit is
+not supported in QuantForge 0.3`. That is the one venue check,
+`Venue::supported`, which the commands that save and arm a profile ask too
+(ALG-750, ALG-767).
 
 A change answers the policy it left and whether it made a revision. What a
 call refuses is a `PolicyError`: a profile or a revision the store does not
@@ -471,6 +474,55 @@ connector of another product line or environment than the profile's
 the venue does not take (`Rejected`, with each problem), an entry the policy
 refuses (`Refused`), or a failure of the model, the store or the venue under
 it, each with its own error.
+
+## The way to an account
+
+A profile holds no credential, so whoever acts for one brings its credentials
+each time, and reaches its account through `exchange::FuturesGateway`. A
+gateway is one venue in one environment, both named by whoever makes it, with
+the venue's linear and inverse lines bound to the endpoints the venue
+documents for that environment
+([futures-venues.md](futures-venues.md#routes)). Nothing of it is read from a
+URL, a symbol or an alert.
+
+- **A profile is created on the venue's word.** `connect(category,
+  credentials)` gives the connector of one line, and
+  `PolicyService::create_profile_on` asks it whose account the credentials
+  open. That account, with the line and the environment, is the identity the
+  store keeps. On mainnet the account's ID is the venue's own; elsewhere the
+  fingerprint of the API key stands in where the venue gives none.
+- **A profile opens its own account alone.** `open(profile, credentials)`
+  takes the line and the environment from the profile, and proves whose
+  account the credentials open before it gives the profile's route. Where the
+  profile holds the ID its venue issued, the venue is asked for it again, by
+  one signed read. Where it holds the fingerprint of an API key, that key
+  alone opens it, and nothing is sent.
+- **Until then a line is sent nothing but reads.** The transport refuses an
+  order or a cancel, whoever asks for it, while the account behind its
+  credentials is not proved.
+
+What `open` refuses, before anything could trade:
+
+- a profile of another venue or environment, before any request: `profile
+  swing trades on binance mainnet, and this gateway leads to binance demo`;
+- the credentials of another account: `the credentials open account FzFz, and
+  profile swing was created for account SgsR: use the credentials of that
+  account`;
+- credentials the venue refuses, with the venue's own error.
+
+It does not ask what kind of account that is. Portfolio margin and hedge mode
+are refused by the checks before a profile arms (ADR 0002 §4), once a
+connector reads them ([below](#what-this-leaves-to-later-stories)).
+
+A route gives the profile's connector for one purpose at a time, its `Lane`:
+watching the account, entering, or protecting what it holds. What the venue
+counts against an IP and an account is shared by every profile of a gateway,
+and each lane may use its share of it
+([futures-venues.md](futures-venues.md#limits)).
+
+Which backend keeps the profile changes none of this: SQLite and PostgreSQL
+give back the identity that was stored, and what a line can do is its
+adapter's to say (`FuturesConnector::capabilities`), never the store's.
 
 ## What a store keeps
 
@@ -546,6 +598,11 @@ restart, and `docs.rs` holds this page.
   confirms (ALG-750). Until then every profile is unarmed.
 - **The commands.** `quantforge` has no policy command yet; ALG-750 puts
   one over the service above.
+- **What a route carries.** A Binance connector says whose account it opens,
+  and nothing else yet: the account's kind and modes, its balances,
+  instruments and brackets come with ALG-760, prices and candles with
+  ALG-761, orders with ALG-762, stops with ALG-763 and the account's events
+  with ALG-764.
 - **Sizing.** Turning a snapshot, a price and a stop into a quantity is
   [risk-sizing.md](risk-sizing.md)'s, which takes the snapshot as it was
   admitted. Calling it for an admitted entry, and sending what it sizes, is

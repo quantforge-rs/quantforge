@@ -1839,8 +1839,11 @@ started again after orders were filled and cancelled by hand
 `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside an account's keys in
 `QF_API_KEY` and `QF_API_SECRET`; no job sets it or holds such keys, so
 these tests skip in every job, and are run by hand
-([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). Every other
-live test trades at an exchange of the test's own. Only the conformance
+([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). So does the
+policy tests' one signed look at Binance's futures demo
+(`tests/policy/routes.rs`), which places no order and runs where
+`QUANTFORGE_TEST_FUTURES_DEMO=1` is set beside such an account's keys. Every
+other live test trades at an exchange of the test's own. Only the conformance
 suite's `testnet` job trades: on its schedule or a maintainer's dispatch,
 its step that runs the suite is handed its environment's testnet keys, and
 places orders on that testnet

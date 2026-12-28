@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::cases::{Case, Fixture, Line, change, fixture};
 
-fn read(path: &str) -> String {
+pub fn read(path: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
@@ -322,5 +322,5 @@ fn the_doc_lists_every_call_the_service_has() {
         .filter_map(|row| row.split('(').next().map(str::to_string))
         .collect();
     assert_eq!(documented, calls);
-    assert_eq!(calls.len(), 10, "{calls:?}");
+    assert_eq!(calls.len(), 11, "{calls:?}");
 }

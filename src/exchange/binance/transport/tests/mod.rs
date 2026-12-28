@@ -1,13 +1,20 @@
 //! The transport against a scripted server in this process, on a paused
 //! clock: here, when it reads the clock and how it times and signs by it;
 //! in `limits`, what it waits for and what it refuses; in `wire`, what it
-//! sends again and what goes on the wire and into its errors.
+//! sends again and what goes on the wire and into its errors; in
+//! `futures`, what differs on the futures products; and in `reads`, what a
+//! monitoring read is answered with.
 
+mod futures;
 mod limits;
+mod reads;
 mod wire;
 mod ws_api;
 
 use std::collections::{HashMap, VecDeque};
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,16 +23,23 @@ use axum::Router;
 use axum::extract::Request as Incoming;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
+/// The shares each lane may see used, for the test of the page that states
+/// them.
+pub(in crate::exchange::binance) use super::{
+    budget::ENTRY_SHARE_PERCENT,
+    request::{MONITORING_SHARE_PERCENT, READ_SHARE_PERCENT},
+};
 use crate::exchange::binance::client::SPOT;
+use crate::exchange::binance::signing;
 use crate::{ExchangeErrorKind, TimestampMs};
 
 /// The time the server's clock answers with unless a test scripts another:
 /// 20 s into a minute, and ten minutes ahead of the paused local clock.
 const SERVER_MS: TimestampMs = 1_800_000_020_000;
-const LOCAL_MS: TimestampMs = SERVER_MS - 600_000;
+pub(super) const LOCAL_MS: TimestampMs = SERVER_MS - 600_000;
 const API_KEY: &str = "key-sentinel";
 const SECRET: &str = "secret-sentinel";
 
@@ -37,7 +51,7 @@ struct Answer {
 }
 
 impl Answer {
-    fn json(body: serde_json::Value) -> Self {
+    fn json(body: Value) -> Self {
         Self {
             status: 200,
             headers: Vec::new(),
@@ -80,7 +94,7 @@ fn script(answers: Vec<(&'static str, &'static str, Answer)>) -> Script {
     script
 }
 
-/// Serves `script` on a free loopback port. The clock answers
+/// Serves `script` on a free loopback port. Each product's clock answers
 /// [`SERVER_MS`] once its queue is empty; any other request without an
 /// answer gets a 500. A body's `{query}` and `{key}` are the request's own.
 async fn serve(script: Script) -> (Url, Server) {
@@ -123,7 +137,9 @@ fn answer(server: &Mutex<Script>, request: &Incoming) -> Response {
         .find(|((m, p), _)| *m == method && *p == path)
         .and_then(|(_, queue)| queue.pop_front());
     let answer = queued.unwrap_or_else(|| match path.as_str() {
-        "/api/v3/time" => Answer::json(json!({ "serverTime": SERVER_MS })),
+        "/api/v3/time" | "/fapi/v1/time" | "/dapi/v1/time" => {
+            Answer::json(json!({ "serverTime": SERVER_MS }))
+        }
         _ => Answer::error(500, -1000, "unscripted"),
     });
     let body = answer
@@ -159,14 +175,14 @@ fn paths(server: &Server) -> Vec<String> {
 /// The test's clocks: the local one, which a test may set, and the steady
 /// one, which starts at 0. A sleep moves both at once, and is recorded.
 #[derive(Debug)]
-struct Paused {
+pub(super) struct Paused {
     now_ms: Mutex<TimestampMs>,
     steady_ms: Mutex<i64>,
     slept: Mutex<Vec<u64>>,
 }
 
 impl Paused {
-    fn at(now_ms: TimestampMs) -> Arc<Self> {
+    pub(super) fn at(now_ms: TimestampMs) -> Arc<Self> {
         Arc::new(Self {
             now_ms: Mutex::new(now_ms),
             steady_ms: Mutex::new(0),
@@ -201,6 +217,35 @@ impl Pause for Paused {
         *self.steady_ms.lock().expect("the steady clock") += elapsed;
         self.slept.lock().expect("the pauses").push(ms);
     }
+}
+
+/// A clock that stands still, by which no pause ends: what goes on was told
+/// to.
+#[derive(Debug)]
+struct Still;
+
+#[async_trait]
+impl Pause for Still {
+    fn now_ms(&self) -> TimestampMs {
+        LOCAL_MS
+    }
+
+    fn steady_ms(&self) -> i64 {
+        0
+    }
+
+    async fn sleep(&self, _ms: u64) {
+        std::future::pending().await
+    }
+}
+
+/// Runs `asked` as far as it gets, which is not to an answer.
+pub(super) async fn under_way(mut asked: Pin<&mut impl Future>) {
+    poll_fn(|cx| {
+        assert!(asked.as_mut().poll(cx).is_pending(), "it is answered");
+        Poll::Ready(())
+    })
+    .await;
 }
 
 async fn start(

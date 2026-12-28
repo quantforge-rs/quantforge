@@ -35,7 +35,7 @@ venue.
 | `Venue` (`binance`, and `bybit`, a name reserved for a release after 0.3) and `Category` (`spot`, `linear`, `inverse`) | `quantforge::{Venue, Category}` | `Category` only, and only as `spot` for candle strategies |
 | `ExchangeId` gains the product lines `BinanceLinear`, `BinanceInverse`, `BybitSpot`, `BybitLinear` and `BybitInverse`, spelled as in ADR 0002 §2, and becomes `#[non_exhaustive]`. Bybit's three are reserved names, with no adapter, until a release after 0.3 | `quantforge::ExchangeId` | Yes: it is the exchange a market names |
 | `MarketId::category()`. A market is ADR 0002's data-series key: product line, symbol and interval, with no settlement asset | `quantforge::MarketId` | Yes |
-| The registry selects a venue's Spot line by the venue's name, and `connect` refuses a line without an adapter | `quantforge::exchange` | No |
+| The registry selects a venue's Spot line by the venue's name, and `connect` refuses a line without an adapter, and since QUA-192 a futures line, which a `FuturesGateway` connects | `quantforge::exchange` | No |
 | Execution identity:<ul><li>`Environment`, `InstrumentId`, `AccountRef` and `VenueAccountId`, an `IssuedAccountId` or a `KeyFingerprint`;</li><li>venue IDs as text: `VenueOrderId`, `VenueAlgoId` and `VenueTradeId`;</li><li>`OperationId`.</li></ul> | `quantforge::model` | No |
 | Units:<ul><li>`Price`, `BaseQty`, `Contracts`, `Quantity` and `FaceValue`;</li><li>`Leverage` and `PositionSide`;</li><li>`Asset` and `Money`.</li></ul>Also the shared `Refusal` | `quantforge::model` | No |
 | The futures contract:<ul><li>instruments and universe rule 1;</li><li>accounts and positions;</li><li>orders, stops and their coverage;</li><li>the ledger and private events;</li><li>intents and position cycles, with their state machines;</li><li>`RealizedPnl`.</li></ul> | `quantforge::model::futures` | No |
@@ -83,6 +83,16 @@ venue.
 | `ExternalSignal`, `SignalAction` and `SignalRefusal` are stored as part of a signal's record, and `SignalHash::of` hashes a canonical payload | `quantforge::model::futures` | No |
 | `ExternalIntent::on_fill_of` takes a fill through the order it belongs to, by the venue's order ID, since a trade record carries a client ID only on some venues | `quantforge::model::futures` | No |
 | `ExecutionLedger`: a delivery admitted, an order's attempt recorded before it is sent, and an unknown outcome asked of the venue before anything is sent again | `quantforge::automation` | No |
+
+## Changed by QUA-192
+
+| Change | Where | Reaches the Python FFI |
+| --- | --- | --- |
+| `FuturesGateway`, the way to a venue's futures in one environment ([automation-policy.md](automation-policy.md#the-way-to-an-account)):<ul><li>`FuturesEndpoints`, where each line is served there;</li><li>`FuturesRoute`, a profile's way to its own account, opened once the credentials are proved to open it, or a `RouteError`;</li><li>`Lane`, what a request is for, which decides how much of the venue's limits it may see used.</li></ul> | `quantforge::exchange` | No |
+| `lookup_line`, a product line by its venue's name and its category, and `registered_futures` | `quantforge::exchange` | No |
+| `AccountIdentityConnector`, the port that says whose account the credentials open, which Binance's two futures lines implement | `quantforge::ports::futures` | No |
+| `PolicyService::create_profile_on`, a profile created for the account the venue names | `quantforge::automation` | No |
+| `ExchangeErrorKind::Unavailable` is reported for a server error too, where the venue documents that it did nothing, as Binance's futures do of three of their 503s. Spot's never is | `quantforge::ExchangeErrorKind` | No |
 
 ## Bound to Python by QUA-469
 
@@ -289,5 +299,5 @@ Decided on 2026-10-22, when ALG-733 was planned:
 - **Stop ownership.** Deciding which stop covering a position is QuantForge's belongs to ALG-746: the ledger, the owner tag, the epoch, and a second writer. `CoveredStop` checks only the coverage.
 - **A profile's ports.** ALG-767 hands each profile the ports it may use: no entry port and no leverage port while the profile is not armed.
 - **Sizing.** ALG-736 refuses a stop on the wrong side, and converts USD margin pools at the venue's index price. It is handed that price with its source and time, and an adapter is where it is read.
-- **Registration.** ALG-759 registers Binance's futures lines and decides how `--exchange` selects a category. ALG-693 registers Bybit's lines; scope change SC-3 deferred it, with Bybit, to a release after 0.3.
+- **Registration.** ALG-759, now QUA-192, registered Binance's futures lines ([above](#changed-by-qua-192)). `--exchange` goes on naming a venue, whose Spot line it is for a Spot command; a command for futures names the category beside it, and never takes one for granted. ALG-693 registers Bybit's lines; scope change SC-3 deferred it, with Bybit, to a release after 0.3.
 - **Exit attempts.** Once an exit has retried, its latest attempt decides whether it ended unfilled or rejected; an earlier attempt's order or refusal that executed nothing says nothing, and late evidence that an earlier attempt filled is reported as an invalid transition. ALG-745, which owns the retry loop, records per-attempt outcomes if it needs more than that.

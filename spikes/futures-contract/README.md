@@ -1,12 +1,21 @@
 # Futures contract evidence
 
-Two scripts back the numbers in
+The scripts here back the numbers in
 [ADR 0002](../../docs/adr/0002-automation-architecture.md) and
-[futures-venues.md](../../docs/futures-venues.md), one of which also writes
-the shared cases risk sizing is held to, a third writes the shared
-cases of a profile's policy, and a fourth those of a TradingView alert's
-payload. All use the Python standard library only. Run them with `python3 -I`, which ignores the environment and the
-current directory, from the repository root.
+[futures-venues.md](../../docs/futures-venues.md), and write what the Rust is
+held to:
+
+| Script | What it is | What it writes for the tests |
+| --- | --- | --- |
+| [`universe.py`](#universepy-the-product-universe) | which contracts rule 1 keeps | the parity matrix's dated list |
+| [`endpoints.py`](#endpointspy-where-binances-futures-are-served) | where Binance's futures are served, their limits and what changed | `binance_futures_endpoints.json` |
+| [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with) | what each line's error codes and answers mean | `binance_futures_errors.json` |
+| [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
+| [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
+| [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
+
+All use the Python standard library only. Run them with `python3 -I`, which
+ignores the environment and the current directory, from the repository root.
 
 No script here is built, tested or shipped by the crate: `Cargo.toml`
 excludes `spikes/` from the package.
@@ -48,6 +57,51 @@ Bybit answers 403 to some regions.
 
 The counts change as venues list and delist contracts. A later run is expected
 to differ from the committed one; the rule is the contract, not the count.
+
+## `endpoints.py`: where Binance's futures are served
+
+```bash
+python3 -I spikes/futures-contract/endpoints.py --write tests/fixtures/binance_futures_endpoints.json
+python3 -I spikes/futures-contract/endpoints.py --probe spikes/futures-contract/endpoints-YYYY-MM-DD.json
+```
+
+Binance's documentation of its USDⓈ-M and COIN-M futures, transcribed on the
+day `READ` names: every REST, stream and order API endpoint on mainnet and on
+demo, the limits both lines share, the change log's entries an adapter has to
+follow, and each page that was read with the day it says it was last
+modified. `--write` checks the transcription against itself (each row whole,
+no two rows sharing a URL that an account's requests or events go by, no
+change after the day it was read) and writes it as the fixture. The Rust
+adapter's tests hold its endpoints and limits to it, and
+[futures-venues.md](../../docs/futures-venues.md#routes) as well.
+
+`--probe` asks the hosts themselves, unsigned, without an API key and for
+public data alone: whether the two lines count one request weight, how far
+each clock is from this machine's, and so from the other line's, the limits
+`exchangeInfo` states, and which streams each route and host serves. It
+changes nothing in the fixture, and exits non-zero where a host contradicts
+it, or where the two lines' clocks are more than half a second apart: the
+adapter times both by one reading.
+[`endpoints-2026-12-27.json`](endpoints-2026-12-27.json) is the run the docs
+quote.
+
+When Binance changes a page, read it again: correct the script, set `READ`,
+write the fixture and probe again, and bring the adapter and the page to it in
+the same change.
+
+## `error_cases.py`: what Binance's futures refuse with
+
+```bash
+python3 -I spikes/futures-contract/error_cases.py --write tests/fixtures/binance_futures_errors.json
+```
+
+The error page of each line, transcribed code by code, 207 for USDⓈ-M and 155
+for COIN-M, each with the kind it means to a caller; and the answers the
+General Info pages describe by status and message, among them the 503 whose
+outcome is unknown beside those that did nothing. The two pages give three
+numbers different meanings, −4087, −4088 and −4202, so every code is held to
+its own line's page. `src/exchange/binance/futures/errors.rs` is held to every
+row.
 
 ## `sizing.py`: risk sizing and accounting
 

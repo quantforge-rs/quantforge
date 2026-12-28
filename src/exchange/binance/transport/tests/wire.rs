@@ -2,6 +2,10 @@
 //! the wire and into its errors.
 
 use super::*;
+use crate::exchange::FuturesGateway;
+use crate::exchange::binance::futures::tests::LINEAR;
+use crate::exchange::futures::tests::{StandIn, credentials};
+use crate::model::{Category, Environment, Venue};
 
 #[tokio::test]
 async fn a_read_with_an_unknown_outcome_goes_three_times_at_most() {
@@ -209,6 +213,70 @@ async fn a_redirect_is_never_followed_so_the_api_key_stays_with_the_base_url() {
     assert!(seen(&other).is_empty());
 }
 
+/// Set for the child: the URL of the futures stand-in it asks.
+const BEHIND_A_PROXY: &str = "QF_TEST_BEHIND_A_PROXY";
+
+/// Not a test: the child the test below starts, which returns at once
+/// everywhere else. It asks a futures stand-in whose account a key opens,
+/// then a futures line over `https`, as its own hosts are asked, and Spot
+/// over `http`.
+#[tokio::test]
+async fn reader_behind_a_proxy() {
+    let Ok(stand_in) = std::env::var(BEHIND_A_PROXY) else {
+        return;
+    };
+    let url = Url::parse(&stand_in).expect("a url");
+    let gateway = FuturesGateway::at_stand_in(Venue::Binance, Environment::Demo, &url);
+    let line = gateway
+        .expect("a gateway")
+        .connect(Category::Linear, credentials(API_KEY));
+    let account = line.expect("a line").account_ref().await;
+    account.expect("an account");
+    for (product, url) in [
+        (&LINEAR.product, "https://127.0.0.1:9/"),
+        (&SPOT, "http://127.0.0.1:9/"),
+    ] {
+        let transport = Transport::new(product, Url::parse(url).expect("a url"));
+        let read = Request::public("asked", Vec::new()).once();
+        transport.send(read).await.expect_err("the proxy's refusal");
+    }
+}
+
+// A proxy reads what goes over http, so one that the environment names is
+// never asked for a futures stand-in, which is on this machine. It is asked
+// for a tunnel to a line's own host, in which it reads nothing, and for
+// Spot's requests, as docs/configuration.md says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proxy_of_the_environment_is_never_asked_for_a_futures_stand_in() {
+    let stand_in = StandIn::of(&[(API_KEY, "SgsR")]).await;
+    let (url, proxy) = serve(Script::default()).await;
+    let mut child = std::process::Command::new(std::env::current_exe().expect("the test binary"));
+    child
+        .args([
+            "exchange::binance::transport::tests::wire::reader_behind_a_proxy",
+            "--exact",
+        ])
+        .env(BEHIND_A_PROXY, stand_in.url.as_str());
+    for variable in ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"] {
+        child.env(variable, url.as_str());
+    }
+    for variable in ["NO_PROXY", "no_proxy", "REQUEST_METHOD"] {
+        child.env_remove(variable);
+    }
+    // The servers answer on the runtime's threads while this one waits.
+    let output = child.output().expect("the test binary runs");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{text}"
+    );
+    assert_eq!(
+        stand_in.paths(),
+        ["GET /fapi/v1/time", "GET /fapi/v3/balance"]
+    );
+    assert_eq!(paths(&proxy), ["CONNECT ", "GET /asked"]);
+}
+
 /// A transport that sends to `url`, giving up on an answer after 200 ms,
 /// and whose clock was read from a scripted server, so that a signed
 /// request goes straight to `url`.
@@ -219,7 +287,7 @@ async fn synced_to(url: Url) -> (Transport, Server) {
     timed.set_pause(paused.clone());
     timed.read_clock().await.expect("the clock");
     let mut transport = Transport::new(&SPOT, url);
-    transport.shared = timed.shared.clone();
+    transport.quota.clock = timed.quota.clock.clone();
     transport.set_pause(paused);
     transport.set_credentials(ApiCredentials {
         api_key: API_KEY.into(),
