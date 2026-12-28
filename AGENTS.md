@@ -160,10 +160,10 @@ turns need a group in `.config/nextest.toml`. `docs/ci.md` lists every check.
   checks"): a renamed job blocks every merge, and an added PostgreSQL major
   blocks none until it is added there. A leg's runner goes beside its `os`
   in the matrix, never in its place.
-- Every job states `timeout-minutes`, and a RunsOn runner is
-  `runner=2cpu-linux-x64`, or on Windows
-  `image=windows25-full-x64/cpu=4/family=m8i`, and no other: more vCPUs at
-  once wait for a new reading of the quotas (`docs/ci.md`, "Capacity").
+- Every job states `timeout-minutes`, and takes the RunsOn runner that the
+  table of sizes in `docs/ci.md` ("Capacity") gives it, else
+  `runner=2cpu-linux-x64` or its one Windows runner: another size needs a
+  measurement and a reading of the quotas.
 - A new job runs on RunsOn, a fork's pull request on GitHub's runners: a leg
   on a runner GitHub hosts, or one the test does not know, fails `checks`
   unless `docs/ci.md` ("GitHub's runners") lists it with its issue.

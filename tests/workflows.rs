@@ -3,10 +3,11 @@
 //! `workflow_run`, a workflow's token reads unless a job asks for more, and
 //! every job of a workflow that can run a fork's code sends a fork's pull
 //! request to GitHub's runners. And to its capacity ("Capacity"): every job
-//! states how long it may run, every RunsOn runner a job can take has two
-//! vCPUs of Linux or is the one Windows runner, and the page's table states
-//! each job's `max-parallel` and `timeout-minutes` as its workflow sets
-//! them. And to its move ("Moving
+//! states how long it may run, every RunsOn runner a job can take is the one
+//! the page's table of sizes gives that job, or has two vCPUs of Linux or is
+//! the one Windows runner, two pushes at once fit the quotas the page states,
+//! and its table states each job's `max-parallel` and `timeout-minutes` as its
+//! workflow sets them. And to its move ("Moving
 //! a job to RunsOn"): the page's table states what each job on RunsOn asks
 //! of it, as the job's `runs-on` does, and a job that checks the repository
 //! out there fails first where its runner holds an exchange's keys ("The
@@ -87,17 +88,26 @@ const CHECKED_EVENTS: [&str; 2] = ["pull_request", "workflow_call"];
 /// can write, on behalf of a fork's pull request.
 const PRIVILEGED_TRIGGERS: [&str; 2] = ["pull_request_target", "workflow_run"];
 
-/// The one Linux runner of RunsOn's a job may take, as `docs/ci.md` counts
-/// each of them against the account's vCPU quotas ("Capacity"): two vCPUs on
-/// x86-64. A larger runner joins this rule only once the page has read the
-/// quotas again and holds it.
+/// The Linux runner of RunsOn's a job takes where the table of sizes of
+/// `docs/ci.md` ("Capacity") gives it no other: two vCPUs on x86-64. The page
+/// counts each runner against the account's vCPU quotas, so a job takes
+/// another only by a row of that table ([`Sizes`]).
 const RUNS_ON_RUNNER: &str = "2cpu-linux-x64";
+
+/// The vCPUs a runner of the table of sizes may have, by RunsOn's names for
+/// its Linux runners on x86-64.
+const RUNNER_SIZES: [(&str, u32); 4] = [
+    ("2cpu-linux-x64", 2),
+    ("4cpu-linux-x64", 4),
+    ("8cpu-linux-x64", 8),
+    ("16cpu-linux-x64", 16),
+];
 
 /// The one Windows runner of RunsOn's a job may take, which the page counts
 /// beside the Linux ones. RunsOn has no name for a Windows runner, so a label
 /// asks for it by these three parts, all in the one label: the image, the
-/// vCPUs and the family. Another size joins this rule as a larger Linux
-/// runner does.
+/// vCPUs and the family. Another size joins this rule only once the page has
+/// read the quotas again and holds it.
 const WINDOWS_RUNNER: [(&str, &str); 3] = [
     ("image", "windows25-full-x64"),
     ("cpu", "4"),
@@ -933,9 +943,22 @@ fn written(parts: &[(&str, &str)]) -> String {
 /// [`RUNS_ON_RUNNER`] and [`WINDOWS_RUNNER`], by a size, or by a pool. A label
 /// that boots Windows is one of `WINDOWS_RUNNER`'s three parts and no other,
 /// in any order, or a breach whole: a part of it alone, such as `cpu=4`, sizes
-/// a runner of another system.
-fn label_breaches(label: &str) -> Vec<String> {
+/// a runner of another system. A job the page sizes takes the runner `sized`
+/// gives and no other: all of its parts, in any order, in the one label.
+fn label_breaches(label: &str, sized: Option<&str>) -> Vec<String> {
     let asked: Vec<(&str, &str)> = runs_on_labels(label).collect();
+    if let Some(sized) = sized {
+        let parts: Vec<(&str, &str)> = runs_on_labels(sized).collect();
+        let kept = asked.len() == parts.len() && parts.iter().all(|part| asked.contains(part))
+            || asked.is_empty() && !label.starts_with("runs-on");
+        let breach = || {
+            format!(
+                "asks for the RunsOn runner `{}`, not `{sized}`",
+                written(&asked)
+            )
+        };
+        return (!kept).then(breach).into_iter().collect();
+    }
     if asked.iter().any(windows_image) {
         let kept = asked.len() == WINDOWS_RUNNER.len()
             && WINDOWS_RUNNER.iter().all(|part| asked.contains(part));
@@ -961,12 +984,18 @@ fn label_breaches(label: &str) -> Vec<String> {
 
 /// Whether a text holds nothing but what RunsOn's labels are written in:
 /// ASCII letters, digits and the marks of `runs-on=1-2/family=m8a+m8i-flex`
-/// and `volume=80gb:gp3`. What YAML or GitHub reads as more than text, such
+/// and `volume=80gb:gp3`, and the `.*` that ends a family, as in
+/// `family=m8a.*+c8a.*`. What YAML or GitHub reads as more than text, such
 /// as an escape, a quote, an alias, a tag, a flow collection or an
-/// expression, fails it, and so do a space and a `#`.
+/// expression, fails it, and so do a space, a `#` and any other `*`.
 fn plain_label(text: &str) -> bool {
-    text.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_./=,+:".contains(c))
+    let family_ends = |at: usize| {
+        text[..at].ends_with('.')
+            && (at + 1 == text.len() || text[at + 1..].starts_with(['+', '/', ',']))
+    };
+    text.char_indices().all(|(at, c)| {
+        c.is_ascii_alphanumeric() || "-_./=,+:".contains(c) || c == '*' && family_ends(at)
+    })
 }
 
 /// An expression's parts, without the spaces around them: it is cut at each
@@ -1130,10 +1159,11 @@ fn runner_labels(line: &str, below: &[&str], job: &[&str]) -> Result<Vec<String>
 }
 
 /// How a job breaks the fifth rule: with a label its `runs-on` can give
-/// ([`runner_labels`]) that asks for another RunsOn runner than the rule's
-/// two ([`label_breaches`]), or with a runner the check cannot read, which
-/// could be any.
-fn runner_breaches(job: &[&str]) -> Vec<String> {
+/// ([`runner_labels`]) that asks for another RunsOn runner than the page
+/// gives it, `sized`, or, where that is none, than the rule's two
+/// ([`label_breaches`]), or with a runner the check cannot read, which could
+/// be any.
+fn runner_breaches(job: &[&str], sized: Option<&str>) -> Vec<String> {
     let keys = entries(job);
     let key = |name: &str| keys.iter().find(|(key, _, _)| *key == name);
     let labels = if let Some((_, line, below)) = key("runs-on") {
@@ -1160,7 +1190,7 @@ fn runner_breaches(job: &[&str]) -> Vec<String> {
     };
     let mut breaches: Vec<String> = labels
         .iter()
-        .flat_map(|label| label_breaches(label))
+        .flat_map(|label| label_breaches(label, sized))
         .collect();
     // two operands, or two of a matrix's legs, can give one label
     breaches.sort();
@@ -1168,14 +1198,33 @@ fn runner_breaches(job: &[&str]) -> Vec<String> {
     breaches
 }
 
-/// The workflow's breaches of the fifth rule, job by job
-/// ([`runner_breaches`]), and jobs the reader cannot read. Nothing else in a
-/// workflow chooses a runner, so nothing else is read for one: a step's
-/// `cpu=4` is its own.
+/// The page's table of sizes: each job that takes another Linux runner than
+/// [`RUNS_ON_RUNNER`], by its workflow and its id, with the parts of a label
+/// that ask for it, such as `runner=4cpu-linux-x64/family=m8a.*+c8a.*`.
+type Sizes = Vec<(String, String, String)>;
+
+/// The runner the page gives a job, if it is not the one every other takes.
+fn sized<'a>(sizes: &'a Sizes, workflow: &str, job: &str) -> Option<&'a str> {
+    sizes
+        .iter()
+        .find(|row| row.0 == workflow && row.1 == job)
+        .map(|row| row.2.as_str())
+}
+
+/// The workflow's breaches of the fifth rule where the page sizes none of its
+/// jobs.
 fn runner_sizes(text: &str) -> Vec<String> {
+    sized_runners("", text, &Vec::new())
+}
+
+/// The breaches of the fifth rule of the workflow of that file name, job by
+/// job ([`runner_breaches`]), and jobs the reader cannot read. Nothing else in
+/// a workflow chooses a runner, so nothing else is read for one: a step's
+/// `cpu=4` is its own.
+fn sized_runners(workflow: &str, text: &str, sizes: &Sizes) -> Vec<String> {
     let (jobs, mut breaches) = jobs(text);
     breaches.extend(jobs.into_iter().flat_map(|(job, _, lines)| {
-        runner_breaches(&lines)
+        runner_breaches(&lines, sized(sizes, workflow, job))
             .into_iter()
             .map(move |breach| format!("job `{job}` {breach}"))
     }));
@@ -1222,10 +1271,121 @@ fn every_job_states_how_long_it_may_run_in_whole_minutes() {
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
 }
 
+/// `docs/ci.md`, which the packaged crate has too.
+fn ci_page() -> String {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("docs")
+        .join("ci.md");
+    std::fs::read_to_string(page).expect("docs/ci.md")
+}
+
+/// The page's table of sizes, each cell without its code span.
+fn page_sizes(page: &str) -> Sizes {
+    page_rows(page, "sizes")
+        .into_iter()
+        .map(|row| {
+            let [workflow, job, runner, _] = row.as_slice() else {
+                panic!("a row of a workflow, a job, its runner and why, not {row:?}");
+            };
+            let quoted = |cell: &str| cell.trim_matches('`').to_string();
+            (quoted(workflow), quoted(job), quoted(runner))
+        })
+        .collect()
+}
+
+/// The vCPUs of a runner of the table of sizes, or what is wrong with it: it
+/// is one of [`RUNNER_SIZES`] and then two families or more, so that Spot has
+/// a choice, and nothing else.
+fn vcpus(runner: &str) -> Result<u32, String> {
+    let parts: Vec<(&str, &str)> = runner
+        .split('/')
+        .filter_map(|part| part.split_once('='))
+        .collect();
+    let [("runner", name), ("family", families)] = parts.as_slice() else {
+        return Err(format!("`{runner}` is not a runner and its families"));
+    };
+    let Some((_, vcpus)) = RUNNER_SIZES.iter().find(|(size, _)| size == name) else {
+        return Err(format!("`{runner}` names no Linux runner the check knows"));
+    };
+    let mut families: Vec<&str> = families.split('+').collect();
+    families.sort_unstable();
+    families.dedup();
+    if families.len() < 2 || families.contains(&"") || written(&parts) != runner {
+        return Err(format!("`{runner}` does not name two families"));
+    }
+    Ok(*vcpus)
+}
+
 #[test]
-fn every_runs_on_runner_a_job_can_take_has_two_vcpus_of_linux_or_is_the_one_windows_runner() {
-    let breaches = breaches(runner_sizes);
+fn every_runs_on_runner_a_job_can_take_is_the_one_the_page_gives_it_two_vcpus_or_the_windows_one() {
+    let sizes = page_sizes(&ci_page());
+    let breaches: Vec<String> = workflows()
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|(name, text)| {
+            sized_runners(name, text, &sizes)
+                .into_iter()
+                .map(move |breach| format!("{name}: {breach}"))
+        })
+        .collect();
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+#[test]
+fn each_row_of_the_table_of_sizes_is_a_known_runner_of_two_families_that_its_one_job_takes() {
+    let Some(workflows) = workflows() else {
+        return;
+    };
+    let sizes = page_sizes(&ci_page());
+    for (at, (workflow, job, runner)) in sizes.iter().enumerate() {
+        assert_eq!(vcpus(runner).err(), None, "{workflow}: job `{job}`");
+        let again = sizes[..at]
+            .iter()
+            .any(|row| row.0 == *workflow && row.1 == *job);
+        assert!(!again, "{workflow}: job `{job}` has two rows");
+        let taken = workflows
+            .iter()
+            .filter(|(name, _)| name == workflow)
+            .flat_map(|(_, text)| jobs(text).0)
+            .filter(|(name, _, _)| name == job)
+            .flat_map(|(_, _, lines)| runs_on_asks(&lines).unwrap_or_default())
+            .any(|ask| label_breaches(&ask, Some(runner)).is_empty());
+        assert!(taken, "{workflow}: no job `{job}` takes `{runner}`");
+    }
+}
+
+/// The vCPUs one push holds at once: a runner for each check the page
+/// requires of a job, of the size it gives that job, or of two.
+fn push_vcpus(page: &str) -> u32 {
+    let sizes = page_sizes(page);
+    page_rows(page, "required checks")
+        .iter()
+        .filter(|row| row[1] != "None")
+        .map(|row| {
+            let quoted = |cell: &str| cell.trim_matches('`').to_string();
+            sized(&sizes, &quoted(&row[1]), &quoted(&row[2]))
+                .map_or(2, |runner| vcpus(runner).expect("a runner of the table"))
+        })
+        .sum()
+}
+
+#[test]
+fn two_pushes_at_once_fit_each_vcpu_quota_the_page_states() {
+    let page = ci_page();
+    let push = push_vcpus(&page);
+    let quotas: Vec<u32> = page
+        .lines()
+        .filter(|line| line.contains("`L-1216C47A` |") || line.contains("`L-34B43A08` |"))
+        .map(|line| {
+            let applied = line.split('|').nth(3).expect("an applied quota").trim();
+            let vcpus = applied.strip_suffix(" vCPUs").expect("a quota of vcpus");
+            vcpus.parse().expect("a whole number of vcpus")
+        })
+        .collect();
+    assert_eq!(quotas.len(), 2, "docs/ci.md states both quotas once");
+    for quota in quotas {
+        assert!(2 * push <= quota, "two pushes of {push} vCPUs in {quota}");
+    }
 }
 
 /// The rows of a table of `docs/ci.md` marked `<!-- begin: name -->` and
@@ -1258,12 +1418,7 @@ fn the_capacity_table_states_each_jobs_cap_and_timeout_as_its_workflow_sets_them
     let Some(workflows) = workflows() else {
         return;
     };
-    let page = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs")
-            .join("ci.md"),
-    )
-    .expect("docs/ci.md");
+    let page = ci_page();
     // Each job of each workflow, with its `max-parallel` and its
     // `timeout-minutes` as written, or `none`.
     let mut set = Vec::new();
@@ -1342,12 +1497,7 @@ fn the_runs_on_table_states_what_each_job_asks_of_runs_on_as_its_workflow_sets_i
     let Some(workflows) = workflows() else {
         return;
     };
-    let page = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs")
-            .join("ci.md"),
-    )
-    .expect("docs/ci.md");
+    let page = ci_page();
     // Each job that can take a runner of RunsOn's, with what it asks of it.
     let mut set = Vec::new();
     for (name, text) in &workflows {
@@ -1948,7 +2098,7 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
             _ => format!("{line}\n"),
         })
         .collect();
-    assert!(!rolled_back.contains("2cpu-linux-x64"));
+    assert!(!rolled_back.contains("cpu-linux-x64"));
     assert_eq!(unseeded(&rolled_back, &seed), Vec::<String>::new());
 
     let hit = "        if: steps.cache.outputs.cache-hit != 'true'\n";
@@ -2065,6 +2215,10 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
         (false, "\n  python:\n", "\n  snake:\n", "no job restores"),
     ] {
         let text = if in_ci { &ci } else { &seed };
+        // a rollback's own `ci.yml` has no label to take the bucket from
+        if in_ci && written.contains("s3-cache") && !ci.contains("cpu-linux-x64") {
+            continue;
+        }
         assert!(text.contains(written), "`{written}` is in the workflow");
         let other = text.replace(written, changed);
         let found = if in_ci {
@@ -3647,6 +3801,14 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
             "job `nightly` sizes a RunsOn runner by a label: `family=m8i`",
         ]
     );
+    // a `*` that ends no family, or stands for a whole one
+    for label in ["family=*", "family=m8a*", "family=m8.*a", "family=m8a.**"] {
+        let label = format!("runs-on/{label}");
+        let expected = [format!(
+            "job `nightly` takes a runner from `{label}`, which the check cannot read"
+        )];
+        assert_eq!(runner_sizes(&nightly(&label)), expected);
+    }
     // GitHub's runners, the two-vCPU one and the Windows one, its parts in any
     // order and case, keep the rule: as RunsOn's
     // documentation writes its label, with a number for the run and the leg, or
@@ -3698,6 +3860,105 @@ fn the_runner_rule_reads_every_label_a_runs_on_can_give_and_fails_one_it_cannot_
         ),
     ] {
         assert_eq!(runner_sizes(&workflow), Vec::<String>::new(), "{workflow}");
+    }
+}
+
+#[test]
+fn a_job_the_page_sizes_takes_that_runner_whole_and_no_other_job_does() {
+    const SIZED: &str = "runner=4cpu-linux-x64/family=m8a.*+c8a.*";
+    let sizes: Sizes = vec![("ci.yml".into(), "build".into(), SIZED.into())];
+    let takes = |job: &str, label: &str| {
+        format!(
+            "name: sized\n\non: push\n\npermissions:\n  contents: read\n\njobs:\n  {job}:\n    timeout-minutes: 30\n    runs-on: {label}\n    steps:\n      - run: cargo test\n"
+        )
+    };
+    // its parts in any order and case, beside others that size nothing, or
+    // one of GitHub's runners
+    for label in [
+        "runs-on=1-build/runner=4cpu-linux-x64/family=m8a.*+c8a.*/volume=80gb",
+        "runs-on=1-build/Family=M8a.*+c8a.*/extras=s3-cache/runner=4cpu-linux-x64",
+        "${{ github.ref == 'a' && 'ubuntu-latest' || format('runs-on={0}-build/runner=4cpu-linux-x64/family=m8a.*+c8a.*', github.run_id) }}",
+    ] {
+        let found = sized_runners("ci.yml", &takes("build", label), &sizes);
+        assert_eq!(found, Vec::<String>::new(), "{label}");
+    }
+    // another size, the one of two vCPUs too, none, the Windows runner, a
+    // family less, or two in another order, a part twice, one beside them, and a label for each part
+    for (label, asked) in [
+        ("runner=2cpu-linux-x64", "runner=2cpu-linux-x64"),
+        ("extras=s3-cache", ""),
+        (
+            "image=windows25-full-x64/cpu=4/family=m8i",
+            "image=windows25-full-x64/cpu=4/family=m8i",
+        ),
+        ("runner=4cpu-linux-x64", "runner=4cpu-linux-x64"),
+        (
+            "runner=8cpu-linux-x64/family=m8a.*+c8a.*",
+            "runner=8cpu-linux-x64/family=m8a.*+c8a.*",
+        ),
+        (
+            "runner=4cpu-linux-x64/family=m8a.*",
+            "runner=4cpu-linux-x64/family=m8a.*",
+        ),
+        (
+            "runner=4cpu-linux-x64/family=c8a.*+m8a.*",
+            "runner=4cpu-linux-x64/family=c8a.*+m8a.*",
+        ),
+        (
+            "runner=4cpu-linux-x64/family=m8a.*+c8a.*/cpu=8",
+            "runner=4cpu-linux-x64/family=m8a.*+c8a.*/cpu=8",
+        ),
+        (
+            "runner=4cpu-linux-x64/runner=4cpu-linux-x64",
+            "runner=4cpu-linux-x64/runner=4cpu-linux-x64",
+        ),
+        (
+            "runner=4cpu-linux-x64/family=m8a.*+c8a.*/pool=warm",
+            "runner=4cpu-linux-x64/family=m8a.*+c8a.*/pool=warm",
+        ),
+    ] {
+        let workflow = takes("build", &format!("runs-on=1-build/{label}"));
+        let expected = [format!(
+            "job `build` asks for the RunsOn runner `{asked}`, not `{SIZED}`"
+        )];
+        let found = sized_runners("ci.yml", &workflow, &sizes);
+        assert_eq!(found, expected, "{label}");
+    }
+    let listed = takes(
+        "build",
+        "[runs-on, runner=4cpu-linux-x64, \"family=m8a.*+c8a.*\"]",
+    );
+    assert_eq!(sized_runners("ci.yml", &listed, &sizes).len(), 3);
+    // the runner on another job of the workflow, or on that job of another
+    for (workflow, job) in [("ci.yml", "test"), ("codeql.yml", "build")] {
+        let label = format!("runs-on=1/{SIZED}");
+        let found = sized_runners(workflow, &takes(job, &label), &sizes);
+        let expected = [
+            format!("job `{job}` names the RunsOn runner `4cpu-linux-x64`, not `2cpu-linux-x64`"),
+            format!("job `{job}` sizes a RunsOn runner by a label: `family=m8a.*+c8a.*`"),
+        ];
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
+fn a_row_of_the_table_of_sizes_names_a_size_the_check_knows_and_two_families() {
+    assert_eq!(vcpus("runner=2cpu-linux-x64/family=m8a.*+c8a.*"), Ok(2));
+    assert_eq!(vcpus("runner=16cpu-linux-x64/family=m8+c8+r8"), Ok(16));
+    for runner in [
+        "",
+        "runner=4cpu-linux-x64",
+        "family=m8a.*+c8a.*",
+        "cpu=4/family=m8a.*+c8a.*",
+        "runner=32cpu-linux-x64/family=m8a.*+c8a.*",
+        "runner=4cpu-linux-arm64/family=m8g+c8g",
+        "runner=4cpu-linux-x64/family=m8a.*",
+        "runner=4cpu-linux-x64/family=m8a.*+m8a.*",
+        "runner=4cpu-linux-x64/family=m8a.*+",
+        "runner=4cpu-linux-x64/family=m8a.*+c8a.*/spot=false",
+        "runner=4cpu-linux-x64/large/family=m8a.*+c8a.*",
+    ] {
+        assert!(vcpus(runner).is_err(), "{runner}");
     }
 }
 
@@ -6154,12 +6415,7 @@ fn no_job_takes_a_runner_github_hosts_or_one_the_check_does_not_know_but_a_forks
     let Some(workflows) = workflows() else {
         return;
     };
-    let page = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("docs")
-            .join("ci.md"),
-    )
-    .expect("docs/ci.md");
+    let page = ci_page();
     let mut breaches = hosted_breaches(&workflows, &listed_off_runs_on(&page));
     breaches.extend(rows_without_issue(&page));
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
