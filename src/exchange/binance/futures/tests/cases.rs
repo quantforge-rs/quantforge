@@ -69,7 +69,7 @@ pub(super) struct Case {
 pub(super) struct Asked {
     host: String,
     method: String,
-    path: String,
+    pub(super) path: String,
     query: String,
     signed: bool,
     status: u16,

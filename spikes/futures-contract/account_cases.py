@@ -683,35 +683,42 @@ def call_set_leverage(venue, instrument, asked):
         raise Unreadable("no bracket")
     if decimal.Decimal(asked) > max(decimal.Decimal(tier["max_leverage"]) for tier in tiers):
         raise Refusal("invalid_request")
-    if call_position(venue, instrument)["ok"]["exposure"] is not None:
-        raise Refusal("invalid_request")
-    for role in ("open_orders", "open_stops"):
+    # A conditional order can only become an order, and an order a position.
+    # Asked for in that order, one that moves on between two answers is met
+    # by the later answer, so the three say that the symbol is flat with no
+    # order open as the last one comes, unless an order was placed meanwhile.
+    for role in ("open_stops", "open_orders"):
         listed = venue.ask(role, by_symbol(instrument))
         if not isinstance(listed, list):
             raise Unreadable("no list of orders")
         if listed:
             raise Refusal("invalid_request")
+    if call_position(venue, instrument)["ok"]["exposure"] is not None:
+        raise Refusal("invalid_request")
     change = by_symbol(instrument) + [("leverage", str(int(decimal.Decimal(asked))))]
-    lost = None
+    unknown = None
     try:
         answer = venue.ask("leverage", change, method="POST")
-        if answer["symbol"] != instrument["symbol"]:
-            raise Unreadable("another symbol's leverage")
-        if decimal.Decimal(whole(answer["leverage"])) != decimal.Decimal(asked):
+        if not isinstance(answer, dict) or answer.get("symbol") != instrument["symbol"]:
+            raise Unreadable("another symbol's leverage, or none")
+        if decimal.Decimal(whole(answer.get("leverage"))) != decimal.Decimal(asked):
             raise Refusal("rejected")
+    except Unreadable:
+        # Binance answered, and not with a refusal: the change may stand.
+        unknown = Refusal("outcome_unknown")
     except Refusal as refusal:
         if refusal.kind != "outcome_unknown":
             raise
-        lost = refusal
+        unknown = refusal
     try:
         held = mode_of(venue, instrument)["leverage"]
     except (Refusal, Unreadable):
-        # The change may stand, lost or answered: a reading that failed says
-        # nothing of it, and its own kind would say that nothing was done.
+        # The change may stand, whatever its answer was: a reading that failed
+        # says nothing of it, and its own kind would say that nothing was done.
         raise Refusal("outcome_unknown")
     if decimal.Decimal(held) == decimal.Decimal(asked):
         return {"ok": held}
-    raise lost if lost else Refusal("rejected")
+    raise unknown if unknown else Refusal("rejected")
 
 
 CALLS = {
@@ -1224,15 +1231,18 @@ def CASES(record):
          "linear", "demo", "set_leverage",
          [given("linear", "brackets", [um_brackets("SOLUSDT", [])], symbol_of("SOLUSDT"))],
          instrument=SOL, leverage="20")
-    case("set-leverage-while-a-position-is-open", "A position that holds something keeps its leverage",
+    case("set-leverage-while-a-stop-is-open", "A symbol with a conditional order open keeps its leverage: that "
+         "is asked first, since such an order can become an order, and an order a position",
          "linear", "demo", "set_leverage",
-         [sol_brackets, given("linear", "positions", [sol_long], symbol_of("SOLUSDT")), sol_flat[1]],
+         [sol_brackets, given("linear", "open_stops", [OPEN_STOP], symbol_of("SOLUSDT"))],
          instrument=SOL, leverage="20")
-    case("set-leverage-while-an-order-is-open", "So does a flat one with an order open", "linear", "demo",
-         "set_leverage", [sol_brackets, *sol_flat, given("linear", "open_orders", [OPEN_ORDER], symbol_of("SOLUSDT"))],
+    case("set-leverage-while-an-order-is-open", "So does one with an order open, asked next", "linear", "demo",
+         "set_leverage",
+         [sol_brackets, no_orders[1], given("linear", "open_orders", [OPEN_ORDER], symbol_of("SOLUSDT"))],
          instrument=SOL, leverage="20")
-    case("set-leverage-while-a-stop-is-open", "Or with a conditional order open", "linear", "demo", "set_leverage",
-         [sol_brackets, *sol_flat, no_orders[0], given("linear", "open_stops", [OPEN_STOP], symbol_of("SOLUSDT"))],
+    case("set-leverage-while-a-position-is-open", "And a position that holds something, asked last: an order "
+         "that was filled before the orders were listed is met here", "linear", "demo", "set_leverage",
+         [sol_brackets, *no_orders, given("linear", "positions", [sol_long], symbol_of("SOLUSDT")), sol_flat[1]],
          instrument=SOL, leverage="20")
     lost = given("linear", "leverage", UNKNOWN, change, status=503, method="POST")
     case("set-leverage-whose-answer-is-lost-and-was-made", "An answer that leaves the outcome unknown is settled "
@@ -1248,6 +1258,19 @@ def CASES(record):
     case("set-leverage-that-cannot-be-read-back", "Answered as set, and not read back: the change stands "
          "unverified, which is an unknown outcome and no refusal", "linear", "demo", "set_leverage",
          [sol_brackets, *sol_flat, *no_orders, changed, unread], instrument=SOL, leverage="20")
+    another = given("linear", "leverage", {"leverage": 20, "maxNotionalValue": "250000", "symbol": "ETHUSDT"},
+                    change, method="POST")
+    case("set-leverage-whose-answer-cannot-be-read-and-was-made", "Binance took the change, and its answer is "
+         "another symbol's: no refusal, so the leverage is read back, and is the answer", "linear", "demo",
+         "set_leverage", [sol_brackets, *sol_flat, *no_orders, another, reads_back(20)],
+         instrument=SOL, leverage="20")
+    case("set-leverage-whose-answer-cannot-be-read-and-was-not-made", "Read back unchanged after such an answer, "
+         "the outcome is unknown, and the call does not fail as an answer that could not be read",
+         "linear", "demo", "set_leverage",
+         [sol_brackets, *sol_flat, *no_orders,
+          given("linear", "leverage", {"leverage": "20", "maxNotionalValue": "250000", "symbol": "SOLUSDT"},
+                change, method="POST"), reads_back(5)],
+         instrument=SOL, leverage="20")
     case("set-leverage-binance-says-it-did-not-make", "A change Binance answers as not made fails with that "
          "answer, once: it is not sent again on checks a backoff has left stale, and nothing is read back",
          "linear", "demo", "set_leverage",

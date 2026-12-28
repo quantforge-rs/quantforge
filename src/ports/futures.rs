@@ -187,9 +187,9 @@ pub trait LeverageConnector: FuturesConnector {
     /// and the change is not seen.
     ///
     /// An error of kind [`ExchangeErrorKind::OutcomeUnknown`] says the
-    /// change may stand: the venue's answer was lost, or what it then holds
-    /// could not be read back. The caller reads the instrument's settings
-    /// before it relies on either leverage.
+    /// change may stand: the venue's answer was lost or could not be read,
+    /// or what it then holds could not be read back. The caller reads the
+    /// instrument's settings before it relies on either leverage.
     async fn set_leverage(
         &self,
         instrument: &InstrumentId,

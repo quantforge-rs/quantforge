@@ -288,14 +288,17 @@ changed, which on a quiet market is long ago though the quote stands.
 only once three things hold, each checked before Binance is asked:
 - it is a whole number, no higher than the highest leverage of the brackets
   Binance gives this account for this symbol;
-- the symbol is flat, with no ordinary and no conditional order open;
+- the symbol is flat, with no ordinary and no conditional order open. The
+  conditional orders are read first, then the orders, then the position:
+  each can only become the next, so one that triggers or fills between two
+  reads is met by the later one;
 - the account behind the credentials is the profile's own, as for an order.
 
 What Binance then holds is read back, and is the answer. A change whose own
-answer is lost is settled by that reading, and never sent again. Where the
-reading fails as well, the change may stand, so the call fails as an unknown
-outcome, never with the kind of the failed reading, which would say that
-nothing was done.
+answer is lost, or cannot be read, is settled by that reading, and never
+sent again. Where the reading fails as well, the change may stand, so the
+call fails as an unknown outcome, never with the kind of the failed reading,
+which would say that nothing was done.
 
 It goes at once or fails. It never waits for a rate limit to pass, and is
 not sent again after a refusal that asks to be retried, since the checks
@@ -306,8 +309,10 @@ its timestamp, with the clock read again.
 that sets a leverage only while a symbol is flat, and changes that of an
 open position as readily. The checks hold against what QuantForge itself
 sends, whose writers take turns by the position's lease (ADR 0002 §2), which
-whoever sets a leverage holds. An order that reaches the account from
-elsewhere between the two, by hand or from another program, is not seen.
+whoever sets a leverage holds: with no order placed since the first read,
+the symbol is flat with no order open when the change goes. An order that
+reaches the account from elsewhere after that read, by hand or from another
+program, is not seen.
 
 **The book ticker's weight header counts that read alone,** on both lines,
 where every other answer counts the minute: USDⓈ-M's page says to ignore it

@@ -435,29 +435,71 @@ async fn set_and_read_back(
     Ok(())
 }
 
-/// Puts `before` back unless the account is read to hold it still, as it
-/// does where the change was refused, and tries where that cannot be read.
+/// Whether the test owes the account a change back to `before`, once it has
+/// asked it to hold `set` instead: only a leverage the account is read to
+/// hold from this test is undone. One that somebody else has set since, or
+/// that cannot be read, is left as it is, and said.
+fn owed(held: Result<Leverage, String>, before: Leverage, set: Leverage) -> Result<bool, String> {
+    match held {
+        Ok(held) if held == before => Ok(false),
+        Ok(held) if held == set => Ok(true),
+        Ok(held) => Err(format!(
+            "the account holds {held}, which this test neither found nor set: left as it is"
+        )),
+        Err(err) => Err(format!(
+            "what the account holds could not be read, so nothing was written: {err}"
+        )),
+    }
+}
+
+/// Puts `before` back where the account still holds `set`, the leverage
+/// this test asked for.
 async fn put_back(
     route: &FuturesRoute,
     instrument: &InstrumentId,
     before: Leverage,
+    set: Leverage,
 ) -> Result<(), String> {
     let held = route
         .account(Lane::Ordinary)
         .instrument_settings(instrument)
         .await;
-    if held.is_ok_and(|held| held.leverage == before) {
-        return Ok(());
+    let held = held
+        .map(|held| held.leverage)
+        .map_err(|err| err.to_string());
+    if owed(held, before, set)? {
+        set_and_read_back(route, instrument, before).await?;
     }
-    set_and_read_back(route, instrument, before).await
+    Ok(())
+}
+
+// The demo test below cleans up after itself, and after nobody else: an
+// operator, or another run, may have set a leverage since it read its own.
+#[test]
+fn the_demo_tests_cleanup_puts_back_only_a_leverage_the_test_set_itself() {
+    let [before, set, another] =
+        [20, 2, 7].map(|times| Leverage::new(whole(times)).expect("a leverage"));
+    assert_eq!(owed(Ok(before), before, set), Ok(false));
+    assert_eq!(owed(Ok(set), before, set), Ok(true));
+    let left = owed(Ok(another), before, set).expect_err("a leverage of somebody else's");
+    assert!(
+        left.contains("holds 7") && left.contains("left as it is"),
+        "{left}"
+    );
+    let unread = owed(Err("no answer".to_string()), before, set).expect_err("no reading");
+    assert!(
+        unread.contains("nothing was written: no answer"),
+        "{unread}"
+    );
 }
 
 // The one change this adapter makes, on a run told to twice: a leverage set
-// on each line's reference contract, read back, and put back whatever came
-// of the change, with what failed of each said apart. It needs the contract
-// flat with no order open, as the adapter does. A run that is cut short
-// leaves the leverage it set: the line it writes first, which `cargo test`
-// shows as it is written, says what to put back by hand.
+// on each line's reference contract, read back, and put back where the
+// account still holds what the test set, with what failed of each said
+// apart. It needs the contract flat with no order open, as the adapter
+// does. A run that is cut short leaves the leverage it set: the line it
+// writes first, which `cargo test` shows as it is written, says what to put
+// back by hand.
 #[tokio::test]
 async fn on_the_futures_demo_a_leverage_is_set_read_back_and_put_back() {
     let _turn = turn().await;
@@ -495,7 +537,7 @@ async fn on_the_futures_demo_a_leverage_is_set_read_back_and_put_back() {
         )
         .expect("the line written");
         let changed = set_and_read_back(&route, instrument, other).await;
-        let restored = put_back(&route, instrument, before).await;
+        let restored = put_back(&route, instrument, before, other).await;
         assert!(
             changed.is_ok() && restored.is_ok(),
             "{name}: {traded} was at a leverage of {before}; the change to {other}: {changed:?}; \

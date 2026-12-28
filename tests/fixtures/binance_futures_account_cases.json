@@ -9669,6 +9669,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -9691,24 +9709,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -9801,6 +9801,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -9823,24 +9841,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -9933,6 +9933,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/dapi/v1/openAlgoOrders",
+     "query": "symbol=BTCUSD_PERP",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/dapi/v1/openOrders",
+     "query": "symbol=BTCUSD_PERP",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/dapi/v1/positionRisk",
      "query": "marginAsset=BTC",
      "signed": true,
@@ -9988,24 +10006,6 @@
       "feeTier": 2,
       "updateTime": 0
      }
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/dapi/v1/openOrders",
-     "query": "symbol=BTCUSD_PERP",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/dapi/v1/openAlgoOrders",
-     "query": "symbol=BTCUSD_PERP",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -10183,6 +10183,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -10205,24 +10223,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -10293,8 +10293,8 @@
    }
   },
   {
-   "name": "set-leverage-while-a-position-is-open",
-   "what": "A position that holds something keeps its leverage",
+   "name": "set-leverage-while-a-stop-is-open",
+   "what": "A symbol with a conditional order open keeps its leverage: that is asked first, since such an order can become an order, and an order a position",
    "line": "linear",
    "environment": "demo",
    "call": "set_leverage",
@@ -10344,6 +10344,196 @@
        ]
       }
      ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "algoId": 2146760,
+       "symbol": "SOLUSDT",
+       "algoType": "CONDITIONAL",
+       "orderType": "STOP_MARKET",
+       "algoStatus": "NEW",
+       "side": "SELL",
+       "positionSide": "BOTH",
+       "triggerPrice": "200.00",
+       "closePosition": true,
+       "workingType": "MARK_PRICE",
+       "priceProtect": false
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "error": "invalid_request"
+   }
+  },
+  {
+   "name": "set-leverage-while-an-order-is-open",
+   "what": "So does one with an order open, asked next",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "orderId": 1917641,
+       "symbol": "SOLUSDT",
+       "status": "NEW",
+       "type": "LIMIT",
+       "side": "BUY",
+       "positionSide": "BOTH",
+       "price": "210.00",
+       "origQty": "1.00",
+       "executedQty": "0",
+       "reduceOnly": false,
+       "closePosition": false,
+       "time": 1579276756075
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "error": "invalid_request"
+   }
+  },
+  {
+   "name": "set-leverage-while-a-position-is-open",
+   "what": "And a position that holds something, asked last: an order that was filled before the orders were listed is met here",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
     },
     {
      "host": "rest",
@@ -10391,230 +10581,6 @@
        "isAutoAddMargin": false,
        "leverage": 5,
        "maxNotionalValue": "1000000"
-      }
-     ]
-    }
-   ],
-   "expected": {
-    "error": "invalid_request"
-   }
-  },
-  {
-   "name": "set-leverage-while-an-order-is-open",
-   "what": "So does a flat one with an order open",
-   "line": "linear",
-   "environment": "demo",
-   "call": "set_leverage",
-   "instrument": {
-    "exchange": "BinanceLinear",
-    "symbol": "SOLUSDT",
-    "settle": "USDT"
-   },
-   "leverage": "20",
-   "account": "SgsR",
-   "venue": [
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/leverageBracket",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": [
-      {
-       "symbol": "SOLUSDT",
-       "brackets": [
-        {
-         "bracket": 1,
-         "initialLeverage": 100,
-         "notionalCap": 5000,
-         "notionalFloor": 0,
-         "maintMarginRatio": 0.005,
-         "cum": 0
-        },
-        {
-         "bracket": 2,
-         "initialLeverage": 75,
-         "notionalCap": 10000,
-         "notionalFloor": 5000,
-         "maintMarginRatio": 0.0065,
-         "cum": 7.5
-        },
-        {
-         "bracket": 3,
-         "initialLeverage": 50,
-         "notionalCap": 50000,
-         "notionalFloor": 10000,
-         "maintMarginRatio": 0.01,
-         "cum": 42.5
-        }
-       ]
-      }
-     ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v3/positionRisk",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/symbolConfig",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": [
-      {
-       "symbol": "SOLUSDT",
-       "marginType": "ISOLATED",
-       "isAutoAddMargin": false,
-       "leverage": 5,
-       "maxNotionalValue": "1000000"
-      }
-     ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": [
-      {
-       "orderId": 1917641,
-       "symbol": "SOLUSDT",
-       "status": "NEW",
-       "type": "LIMIT",
-       "side": "BUY",
-       "positionSide": "BOTH",
-       "price": "210.00",
-       "origQty": "1.00",
-       "executedQty": "0",
-       "reduceOnly": false,
-       "closePosition": false,
-       "time": 1579276756075
-      }
-     ]
-    }
-   ],
-   "expected": {
-    "error": "invalid_request"
-   }
-  },
-  {
-   "name": "set-leverage-while-a-stop-is-open",
-   "what": "Or with a conditional order open",
-   "line": "linear",
-   "environment": "demo",
-   "call": "set_leverage",
-   "instrument": {
-    "exchange": "BinanceLinear",
-    "symbol": "SOLUSDT",
-    "settle": "USDT"
-   },
-   "leverage": "20",
-   "account": "SgsR",
-   "venue": [
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/leverageBracket",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": [
-      {
-       "symbol": "SOLUSDT",
-       "brackets": [
-        {
-         "bracket": 1,
-         "initialLeverage": 100,
-         "notionalCap": 5000,
-         "notionalFloor": 0,
-         "maintMarginRatio": 0.005,
-         "cum": 0
-        },
-        {
-         "bracket": 2,
-         "initialLeverage": 75,
-         "notionalCap": 10000,
-         "notionalFloor": 5000,
-         "maintMarginRatio": 0.0065,
-         "cum": 7.5
-        },
-        {
-         "bracket": 3,
-         "initialLeverage": 50,
-         "notionalCap": 50000,
-         "notionalFloor": 10000,
-         "maintMarginRatio": 0.01,
-         "cum": 42.5
-        }
-       ]
-      }
-     ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v3/positionRisk",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/symbolConfig",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": [
-      {
-       "symbol": "SOLUSDT",
-       "marginType": "ISOLATED",
-       "isAutoAddMargin": false,
-       "leverage": 5,
-       "maxNotionalValue": "1000000"
-      }
-     ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": [
-      {
-       "algoId": 2146760,
-       "symbol": "SOLUSDT",
-       "algoType": "CONDITIONAL",
-       "orderType": "STOP_MARKET",
-       "algoStatus": "NEW",
-       "side": "SELL",
-       "positionSide": "BOTH",
-       "triggerPrice": "200.00",
-       "closePosition": true,
-       "workingType": "MARK_PRICE",
-       "priceProtect": false
       }
      ]
     }
@@ -10679,6 +10645,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -10701,24 +10685,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -10810,6 +10776,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -10832,24 +10816,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -10941,6 +10907,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -10963,24 +10947,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -11067,6 +11033,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -11092,24 +11076,6 @@
     },
     {
      "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
      "method": "POST",
      "path": "/fapi/v1/leverage",
      "query": "symbol=SOLUSDT&leverage=20",
@@ -11132,6 +11098,270 @@
       "code": -2015,
       "msg": "Invalid API-key, IP, or permissions for action."
      }
+    }
+   ],
+   "expected": {
+    "error": "outcome_unknown"
+   }
+  },
+  {
+   "name": "set-leverage-whose-answer-cannot-be-read-and-was-made",
+   "what": "Binance took the change, and its answer is another symbol's: no refusal, so the leverage is read back, and is the answer",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v3/positionRisk",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 5,
+       "maxNotionalValue": "1000000"
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "POST",
+     "path": "/fapi/v1/leverage",
+     "query": "symbol=SOLUSDT&leverage=20",
+     "signed": true,
+     "status": 200,
+     "answer": {
+      "leverage": 20,
+      "maxNotionalValue": "250000",
+      "symbol": "ETHUSDT"
+     }
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 20,
+       "maxNotionalValue": "1000000"
+      }
+     ]
+    }
+   ],
+   "expected": {
+    "ok": "20"
+   }
+  },
+  {
+   "name": "set-leverage-whose-answer-cannot-be-read-and-was-not-made",
+   "what": "Read back unchanged after such an answer, the outcome is unknown, and the call does not fail as an answer that could not be read",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v3/positionRisk",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 5,
+       "maxNotionalValue": "1000000"
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "POST",
+     "path": "/fapi/v1/leverage",
+     "query": "symbol=SOLUSDT&leverage=20",
+     "signed": true,
+     "status": 200,
+     "answer": {
+      "leverage": "20",
+      "maxNotionalValue": "250000",
+      "symbol": "SOLUSDT"
+     }
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 5,
+       "maxNotionalValue": "1000000"
+      }
+     ]
     }
    ],
    "expected": {
@@ -11194,6 +11424,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -11216,24 +11464,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -11308,6 +11538,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -11330,24 +11578,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -11422,6 +11652,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -11444,24 +11692,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",
@@ -11537,6 +11767,24 @@
     {
      "host": "rest",
      "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
      "path": "/fapi/v3/positionRisk",
      "query": "symbol=SOLUSDT",
      "signed": true,
@@ -11559,24 +11807,6 @@
        "maxNotionalValue": "1000000"
       }
      ]
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
-    },
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/openAlgoOrders",
-     "query": "symbol=SOLUSDT",
-     "signed": true,
-     "status": 200,
-     "answer": []
     },
     {
      "host": "rest",

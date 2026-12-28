@@ -1,23 +1,28 @@
 //! Where a line asks, held to the paths and hosts the cases were written
 //! for; which instruments a listing leaves out; and that the one setting a
-//! line changes goes nowhere before its account is proved.
+//! line changes goes nowhere before its account is proved, nor while an
+//! order moves on between the reads it is decided on.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rust_decimal::Decimal;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::client::lines;
 use super::super::endpoints::endpoints;
 use super::super::instruments;
 use super::super::products::{ACCOUNT_INFO_PATH, Line};
-use super::cases::{environment, fixture};
+use super::cases::{Fixture, environment, fixture};
 use super::{LINES, line_of, played};
 use crate::ExchangeErrorKind;
 use crate::exchange::Lane;
 use crate::exchange::futures::tests::{API_KEY, StandIn, credentials};
 use crate::exchange::futures::{ByLine, FuturesEndpoints};
-use crate::model::{Asset, Environment, ExchangeId, InstrumentId, Leverage, Symbol};
+use crate::model::{
+    Asset, Environment, ExchangeId, InstrumentId, Leverage, Symbol, VenueAccountId,
+};
 
 // The port warns of what it leaves out, and the cases name it.
 #[test]
@@ -134,12 +139,112 @@ async fn a_line_whose_account_is_not_confirmed_reads_for_a_leverage_and_sets_non
         [
             "GET /fapi/v1/time",
             "GET /fapi/v1/leverageBracket",
+            "GET /fapi/v1/openAlgoOrders",
+            "GET /fapi/v1/openOrders",
             "GET /fapi/v3/positionRisk",
             "GET /fapi/v1/symbolConfig",
-            "GET /fapi/v1/openOrders",
-            "GET /fapi/v1/openAlgoOrders",
         ]
     );
+}
+
+/// What the case `name` has its venue answer the request at `path` with.
+fn answer_of(fixture: &Fixture, name: &str, path: &str) -> Value {
+    let case = fixture.cases.iter().find(|case| case.name == name);
+    let case = case.unwrap_or_else(|| panic!("no case {name}"));
+    let asked = case.venue.iter().find(|asked| asked.path.ends_with(path));
+    let asked = asked.unwrap_or_else(|| panic!("{name} asks no {path}"));
+    asked.answer.clone()
+}
+
+// What a leverage is refused for moves on while the adapter reads: a
+// conditional order triggers into an order, and an order fills into a
+// position. The venue here holds exactly one of the three at any moment,
+// and the two steps come before each request in turn, or never. Whenever
+// they come, one read meets what is there, and the change is not sent.
+#[tokio::test]
+async fn an_order_that_triggers_or_fills_between_a_leverage_changes_reads_is_met_by_one_of_them() {
+    // What the checks send before the change: the brackets, the conditional
+    // orders, the orders, and the position's two requests.
+    const CHECKS: usize = 5;
+    let fixture = fixture();
+    let of = |name: &str, path: &str| answer_of(&fixture, name, path);
+    let (stopped, ordered, held) = (
+        "set-leverage-while-a-stop-is-open",
+        "set-leverage-while-an-order-is-open",
+        "set-leverage-while-a-position-is-open",
+    );
+    let brackets = of(held, "/leverageBracket");
+    let config = of(held, "/symbolConfig");
+    let open = [
+        of(stopped, "/openAlgoOrders"),
+        of(ordered, "/openOrders"),
+        of(held, "/positionRisk"),
+    ];
+    let set = of("linear-set-leverage", "/leverage");
+    for rows in &open {
+        assert_ne!(rows, &json!([]), "a case that lists what is open");
+    }
+    let account = VenueAccountId::issued("SgsR").expect("an account");
+    let instrument = InstrumentId::new(
+        ExchangeId::BinanceLinear,
+        Symbol::new("SOLUSDT").expect("a symbol"),
+        Asset::new("USDT").expect("an asset"),
+    );
+    let twenty = Leverage::new(Decimal::from(20)).expect("a leverage");
+    for triggers_at in 0..=CHECKS {
+        for fills_at in triggers_at..=CHECKS {
+            let answered = Arc::new(AtomicUsize::new(0));
+            let (brackets, config, open, set) =
+                (brackets.clone(), config.clone(), open.clone(), set.clone());
+            let stand_in = StandIn::answering(move |request| {
+                if request.path.ends_with("/time") {
+                    let now = json!({ "serverTime": 1_800_000_020_000_i64 });
+                    return (200, Vec::new(), now);
+                }
+                // How many requests the venue had answered as this one came.
+                let before = answered.fetch_add(1, Ordering::SeqCst);
+                let there = [
+                    before < triggers_at,
+                    (triggers_at..fills_at).contains(&before),
+                    before >= fills_at,
+                ];
+                let listed = |what: usize| match there[what] {
+                    true => open[what].clone(),
+                    false => json!([]),
+                };
+                let body = match request.path.as_str() {
+                    "/fapi/v1/leverageBracket" => brackets.clone(),
+                    "/fapi/v1/openAlgoOrders" => listed(0),
+                    "/fapi/v1/openOrders" => listed(1),
+                    "/fapi/v3/positionRisk" => listed(2),
+                    "/fapi/v1/symbolConfig" => config.clone(),
+                    "/fapi/v1/leverage" => set.clone(),
+                    _ => return (500, Vec::new(), json!({})),
+                };
+                (200, Vec::new(), body)
+            })
+            .await;
+            let lines = played(Environment::Demo, &stand_in.url);
+            let line = line_of(&lines, "linear")
+                .signing_with(credentials(API_KEY))
+                .confirmed(&account);
+            let outcome = line
+                .on(Lane::Ordinary)
+                .leverage
+                .set_leverage(&instrument, twenty)
+                .await;
+            let when = format!("triggered before request {triggers_at}, filled before {fills_at}");
+            let error = outcome.expect_err(&when);
+            assert_eq!(
+                error.kind(),
+                ExchangeErrorKind::InvalidRequest,
+                "{when}: {error}"
+            );
+            let asked = stand_in.paths();
+            let sent = asked.iter().any(|request| request.starts_with("POST"));
+            assert!(!sent, "{when}: the change was sent: {asked:?}");
+        }
+    }
 }
 
 // Both lines ask one wallet API from one IP: what it limits, it limits for

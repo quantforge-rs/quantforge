@@ -167,10 +167,12 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 \
 The third changes a setting of that account, and so needs
 `QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS=1` as well: it sets the leverage of
 `BTCUSDT` and of `BTCUSD_PERP` to another value, reads it back, and puts it
-back, whatever came of the change. Each has to be flat with no order open,
-as the adapter requires. Before it changes a leverage it writes the one it
-found, since a run that is cut short between the two leaves the one it set:
-put that back by hand, or the next run takes it for the account's own.
+back where the account still holds what the test set: a leverage somebody
+else has set since is left as it is, and the test fails and says so. Each
+has to be flat with no order open, as the adapter requires. Before it
+changes a leverage it writes the one it found, since a run that is cut short
+between the two leaves the one it set: put that back by hand, or the next
+run takes it for the account's own.
 
 ## The conformance suite
 

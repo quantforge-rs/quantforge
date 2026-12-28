@@ -133,9 +133,10 @@ to, in the shared model's stored form, digit for digit. The cases cover:
   says in its account alone;
 - an instrument's settings in either position mode, brackets in each line's
   unit, and fee rates;
-- a leverage set and read back, each condition it is refused on, an answer
-  that is lost, a reading back that fails, a change Binance says it did not
-  make, which is sent once, and Binance's own refusal.
+- a leverage set and read back, each condition it is refused on, in the
+  order they are asked, an answer that is lost or cannot be read, a reading
+  back that fails, a change Binance says it did not make, which is sent
+  once, and Binance's own refusal.
 
 Where the answers come from:
 
