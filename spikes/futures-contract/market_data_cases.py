@@ -110,8 +110,10 @@ INVERSE_WINDOW_DAYS = 200
 # No page says: the recording measures how long they took to hold the row
 # the stream closed, and for how long after a close they still served
 # another row than their last. The adapter waits at least twice the longest
-# of either.
-PAGES_SETTLE_MS = 120_000
+# of either, and no longer than the shortest interval a line serves: a sync
+# that follows the stream reads the candle before the stream's from the
+# pages an interval after its close, whatever wait is stated.
+PAGES_SETTLE_MS = 60_000
 
 # The intervals QuantForge has, and which of them the lines serve.
 INTERVALS = {
@@ -1377,6 +1379,9 @@ def check_cases(listed):
                     request = step.get("rest") or step
                     if "path" in request and not request["path"].startswith("/" + PATHS[line]["klines"][:4]):
                         fail(f"{case['name']}: a request goes to the other line's API")
+    shortest = min(step for step in INTERVALS.values() if step is not None)
+    if PAGES_SETTLE_MS > shortest:
+        fail(f"the pages' wait of {PAGES_SETTLE_MS} ms is longer than the shortest interval served, {shortest} ms")
     calls = {case["call"] for case in listed}
     if calls != {"instrument", "klines", "walk", "stream", "sync"}:
         fail(f"the cases call {sorted(calls)}")

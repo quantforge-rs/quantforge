@@ -160,7 +160,7 @@ mod tests {
                         symbol_rules: false,
                         server_time: true,
                         top_of_book: false,
-                        klines_settle_ms: 120_000,
+                        klines_settle_ms: 60_000,
                     },
                     streams: StreamCapabilities {
                         klines: true,

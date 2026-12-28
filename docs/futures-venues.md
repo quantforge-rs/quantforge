@@ -457,9 +457,16 @@ than the stream's closed candle and sometimes another close, and now one
 row and now the other: for up to 7 seconds after the close on mainnet and
 up to 12 on the demo, over seven closes of each line
 ([`market-data-2026-12-28.json`](../spikes/futures-contract/market-data-2026-12-28.json)).
-So a futures line says its pages may still change a row for two minutes
+So a futures line says its pages may still change a row for a minute
 (`MarketDataCapabilities::klines_settle_ms`), and a sync stores no candle
 of the pages sooner after its close, where Spot's wait a second (item 25).
+A minute is five times the longest lag seen, and the shortest interval a
+line serves, which is what lets the wait hold on both of a sync's paths:
+- a pass over the pages waits it;
+- the candles before one the stream closes are read from the pages on the
+  stream's word, and closed at least an interval, so a minute or more,
+  before the stream closed the later one.
+
 The stream's closed candle was the pages' last row every time, so a candle
 the stream closes is stored at once.
 
@@ -737,7 +744,7 @@ their numbers are not reused.
 | 22 | Whether `isPortfolioMarginRetailEnabled` is set for every account with portfolio margin: `GET /sapi/v1/portfolio/account` tells a Portfolio Margin Pro account (`accountType` `PM_1`, `PM_3`) from a Portfolio Margin one (`PM_2`), and no page says which of them the wallet API's flag covers, nor what either portfolio read answers an account without portfolio margin | What the wallet API flags is refused, and nothing else is. A read that cannot tell "none" from a refusal is not used to tell. It needs a mainnet account of each kind | ALG-760 |
 | 23 | Whether the caps of `leverageBracket` already include an account's `notionalCoef`, the multiplier Binance lists where it adjusted an account's brackets: neither line's page says | The caps are taken as listed, and the multiplier is not applied. Where it is above 1 and not included, an entry Binance would take is refused as `above_leverage_bracket`; where a listed cap is too large, Binance's own refusal stands. It needs an account with adjusted brackets | ALG-760 |
 | 24 | How COIN-M answers a window: its klines page allows 200 days between `startTime` and `endTime`, and says the most recent `limit` rows before `endTime` are returned | Its hosts answered a window of 300 days whole and oldest first on 2026-12-28, on mainnet and on demo. The adapter asks for 200 days at a time, and relies on oldest first, as a walk over pages has to: `market_data_cases.py --record` fails where a host answers otherwise, and the conformance gate walks a window live | ALG-765 |
-| 25 | How long after its close a futures page may still change a candle's row: no page says | Measured on 2026-12-28 as up to 7 seconds on mainnet and 12 on the demo, over seven closes of one contract of each line. A sync waits two minutes before it stores a candle of the pages, and at once for one the stream closed, which was the pages' last row every time. A longer lag than the wait would store a row short of its last trades: the recording fails where it sees more than half the wait | ALG-765 |
+| 25 | How long after its close a futures page may still change a candle's row: no page says | Measured on 2026-12-28 as up to 7 seconds on mainnet and 12 on the demo, over seven closes of one contract of each line. A sync waits a minute before it stores a candle of the pages, on a pass and before a stream's candle alike, and stores at once one the stream closed, which was the pages' last row every time. A longer lag than the wait would store a row short of its last trades: the recording fails where it sees more than half the wait | ALG-765 |
 | 26 | Whether a kline stream closes a candle for an interval in which nothing traded, on either line | A candle the stream does not bring is filled from the pages before the next one it does bring is stored, so nothing is lost either way; a contract that does not trade for nine minutes may have its connection taken for lost and opened again | ALG-765 |
 | 27 | How a stream is named for a symbol outside ASCII, such as `币安人生USDT`: Spot's page says Binance reads the name percent-encoded since 2025-12-02, and neither futures page says | The name goes percent-encoded, as the URL library writes it. A name Binance does not know opens and stays silent, so such a contract's stream would bring nothing, and its candles would come from the pages alone | ALG-765 |
 

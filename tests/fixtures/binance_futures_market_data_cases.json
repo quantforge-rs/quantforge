@@ -88,7 +88,7 @@
       "linear": null,
       "inverse": 200
     },
-    "settle_ms": 120000,
+    "settle_ms": 60000,
     "intervals": {
       "1s": false,
       "1m": true,

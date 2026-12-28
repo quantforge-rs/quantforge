@@ -51,10 +51,16 @@ pub(super) const MAX_PER_REQUEST: u16 = 1_500;
 /// serving other rows, with fewer trades than the stream's closed candle
 /// and sometimes another close, now one row and now the other: for up to 7
 /// seconds after the close on mainnet and up to 12 on the demo, over seven
-/// closes of each line. Two minutes is ten times the longest of them. A
-/// candle the stream closed is stored at once: it was the pages' last row
-/// every time.
-pub(super) const PAGES_SETTLE_MS: u32 = 120_000;
+/// closes of each line.
+///
+/// A minute is five times the longest of them, and the shortest interval a
+/// line serves. A pass over the pages waits it; and the candles before one
+/// the stream closes, which a sync reads from the pages on the stream's
+/// word, closed at least that long before, since the stream closes a
+/// candle an interval after the one before it. A longer wait would hold on
+/// the first path alone. A candle the stream closed is stored at once: it
+/// was the pages' last row every time.
+pub(super) const PAGES_SETTLE_MS: u32 = 60_000;
 
 /// The longest window COIN-M's page allows one request: 200 days.
 const INVERSE_WINDOW_MS: TimestampMs = 200 * 86_400_000;
@@ -311,6 +317,21 @@ mod tests {
             assert_eq!(error.kind(), ExchangeErrorKind::InvalidResponse, "{error}");
             assert!(error.to_string().contains(said), "{error}");
         }
+    }
+
+    // A sync that follows the stream reads the candle before the stream's
+    // from the pages an interval after its close, whatever wait is stated:
+    // so the wait is no longer than the shortest interval a line serves.
+    #[test]
+    fn the_pages_settle_within_the_shortest_interval_a_line_serves() {
+        let shortest = Interval::ALL
+            .into_iter()
+            .filter(|interval| *interval != Interval::S1)
+            .map(Interval::step_ms)
+            .min()
+            .expect("an interval");
+        assert_eq!(shortest, 60_000);
+        assert!(TimestampMs::from(PAGES_SETTLE_MS) <= shortest);
     }
 
     #[test]

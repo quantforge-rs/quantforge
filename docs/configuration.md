@@ -424,10 +424,11 @@ quantforge data validate --category inverse --symbol BTCUSD_PERP
   `candles_end` says when that is. The sync warns that the contract no
   longer trades. A sync that follows such a contract past its delisting
   finds nothing more, and runs until it is stopped.
-- **A candle of the pages is stored two minutes after its close,** where
+- **A candle of the pages is stored a minute after its close,** where
   Spot's is stored after a second: Binance's futures pages may still
   change a closed candle's row for some seconds. With `--transport ws` a
-  candle is stored as the stream closes it.
+  candle is stored as the stream closes it, and the ones before it, which
+  come from the pages, are a minute old or more by then.
 - **The stream** is the contract's kline stream on the line's market
   route. Binance pings a futures connection every three minutes, so one on
   which nothing has come for nine is given up for lost, where Spot's is

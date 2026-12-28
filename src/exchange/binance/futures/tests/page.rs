@@ -240,8 +240,8 @@ fn the_page_says_where_each_line_is_asked_for_its_candles_and_what_a_page_weighs
             fixture.klines.window_days["inverse"].expect("a window")
         ),
         format!(
-            "may still change a row for {} minutes",
-            words(fixture.klines.settle_ms / 60_000)
+            "may still change a row for {}",
+            minutes(fixture.klines.settle_ms / 60_000)
         ),
     ] {
         assert!(page.contains(&said), "the page does not say: {said}");
@@ -253,12 +253,12 @@ fn grouped(count: u32) -> String {
     format!("{},{:03}", count / 1_000, count % 1_000)
 }
 
-/// A small count as the page writes one, in a word.
-fn words(count: u32) -> &'static str {
+/// A small count of minutes as the page writes one, in words.
+fn minutes(count: u32) -> &'static str {
     match count {
-        1 => "one",
-        2 => "two",
-        3 => "three",
-        other => panic!("the page has no word for {other}"),
+        1 => "a minute",
+        2 => "two minutes",
+        3 => "three minutes",
+        other => panic!("the page has no words for {other} minutes"),
     }
 }
