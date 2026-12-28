@@ -339,14 +339,17 @@ src/
 │       │   ├── answer.rs       an answer read: its JSON or its failure, the weight used, a 429's pause, a 418's ban; a lost one; what is left of a wait
 │       │   ├── answer/         its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    each answer read, a pause's or a ban's end by either clock, what is left of a 429's pause, the signature taken out
-│       │   ├── budget.rs       Budget: a read waits at its lane's share of a minute's weight; pauses and bans by the steady clock, and a limit whose body is on its way; an account's new orders, their pause, and the places entries leave to protective ones
-│       │   ├── budget/         its refusals, its windows, and its unit tests, beside it for the line budget
+│       │   ├── budget.rs       Budget: a read waits at its lane's share of a minute's weight; pauses and bans by the steady clock, and a limit whose body is on its way; the pause of an account's new orders, and the places entries leave to protective ones
+│       │   ├── budget/         an account's orders, its refusals, the pause of a 429 that names none, its windows, and its unit tests, beside it for the line budget
+│       │   │   ├── orders.rs   Orders: an account's new orders in each window, as many as Binance's answers report and beside them the ones that no answer has counted
 │       │   │   ├── refusals.rs what a request the budget refuses fails with, and until when
+│       │   │   ├── unstated.rs Spent: what the order counts say as a 429's headers arrive; which window it holds an entry or a protective order for, where it names no pause
 │       │   │   ├── window.rs   Window: a count Binance keeps over windows of its own clock, by the latest reading of it
 │       │   │   ├── tests.rs    the read share, a weight's minute by the latest clock reading, a pause of a minute and a longer one, a ban, an account's pause of orders
 │       │   │   └── tests/      the rest of them
-│       │   │       └── futures.rs each lane's share, entries refused while protective orders go, orders counted before their answers, an account counted whichever key signs, a limit that names no pause, and one whose body is on its way
+│       │   │       └── futures.rs each lane's share, entries refused while protective orders go, orders counted before their answers and beside another process's, an account counted whichever key signs, a limit that names no pause, and one whose body is on its way
 │       │   ├── clock.rs        ServerClock: the exchange's clock offset and its drift warning; Now; Pause and its steady clock; the read of Binance's clock
+│       │   ├── pending.rs      what stays open until an answer comes, and is settled though its caller gives up: an order on its way, and a limit whose body is
 │       │   ├── reads.rs        SharedReads: a monitoring read sent once for everyone who asks at once, or within a second of its answer
 │       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, where it goes, whether it goes again; Turn, what those and its lane decide
 │       │   ├── retry.rs        what is sent again: proven unprocessed, but no order after a 429, and a futures entry only for its timestamp; or a read; at most three sends
@@ -356,6 +359,7 @@ src/
 │       │       ├── mod.rs      the server, the clock it is read and signed by
 │       │       ├── futures.rs  both futures lines: reads alone before the account is confirmed, and one weight, one account's orders and one clock between them
 │       │       ├── futures/    the rest of them
+│       │       │   ├── on_their_way.rs an order keeps its place until its answer comes, whatever the answers to others report, or until its window ends where its caller gives it up
 │       │       │   └── refusals.rs what follows a refusal: an order that never waits, a limit that names no pause or whose body is on its way, and what goes again
 │       │       ├── limits.rs   a 429's pause, a 418's ban, the body that says what they limit, the minute's weight, and the clocks they keep
 │       │       ├── reads.rs    a monitoring read shared by who asks at once, a failure too, and by no other line, credentials or lane

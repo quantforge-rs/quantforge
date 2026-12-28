@@ -187,8 +187,11 @@ Binance counts the two lines together, since 2026-06-30:
 environment, and every profile's connector, of either line, draws on that
 gateway's one count. The count is Binance's own, from the headers of each
 answer, so what another process on the IP or the account has used shows with
-the next answer. An order is counted as it is sent, before an answer can
-report it, so that entries sent at once see each other.
+the next answer. An order is counted from the moment it is sent, beside what
+the answers report, until its own answer reports a count: entries sent at once
+see each other, and an answer that shows another process's orders hides none
+that is on its way. One whose answer states no count, or never comes, is
+counted until its window ends, since Binance may have taken it.
 
 **One clock for both lines.** Both sign, and tell when a window ends, by one
 reading of Binance's clock, which the first signed request takes from its own
@@ -228,11 +231,13 @@ for, and what matters less stops sooner:
   because the request was given up before it, holds back every request:
   sending on past the IP's limit ends in a ban.
 - **A 429 that names no pause** lasts until the window it was answered in
-  ends. For new orders that is the window whose limit Binance's message names,
-  or whose count is full. Where neither tells, an entry is refused until the
-  minute ends, and an order that protects a position only until the ten
-  seconds do: Binance may refuse it once more, but no guess holds it back for
-  longer.
+  ends. For new orders that is the minute where a count shows it full, or else
+  the window whose limit Binance's message names. Where neither tells, an
+  order that protects a position is refused only until the ten seconds end:
+  Binance may refuse it once more, but no guess holds it back for longer. An
+  entry is refused until the minute ends, unless the answer itself shows room
+  left in the minute alone. The counts are taken as they stood when the
+  answer's headers came, however late its body is.
 - **A 418 refuses every request** until the ban ends.
 
 ## Changes the adapters must follow

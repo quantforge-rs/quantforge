@@ -1,15 +1,15 @@
 //! What differs on the futures products: nothing but a read goes before the
-//! account is confirmed, and the two lines draw on one quota; in `refusals`,
-//! an order or a cancel never waits, and an entry never goes again by
-//! itself.
+//! account is confirmed, and the two lines draw on one quota; in
+//! `on_their_way`, an order keeps its place until its answer comes; and in
+//! `refusals`, an order or a cancel never waits, and an entry never goes again
+//! by itself.
 
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 use super::*;
 use crate::exchange::binance::futures::tests::{INVERSE, LINEAR};
 
+mod on_their_way;
 mod refusals;
 
 const WEIGHT: &str = "x-mbx-used-weight-1m";
@@ -269,52 +269,6 @@ async fn both_lines_count_an_accounts_orders_whichever_of_its_keys_signs() {
         ]
     );
     assert!(lines.paused.slept().is_empty(), "an order waited");
-}
-
-// Two places are left for entries when five go at once: the server answers
-// none of them before three were refused.
-#[tokio::test]
-async fn entries_sent_at_once_see_each_other_before_any_is_answered() {
-    let release = Arc::new(Semaphore::new(0));
-    let taken = Arc::new(Mutex::new(0_u32));
-    let (released, count) = (release.clone(), taken.clone());
-    let router = Router::new().fallback(move |request: Incoming| {
-        let (release, taken) = (released.clone(), count.clone());
-        async move {
-            if request.uri().path().ends_with("/time") {
-                return respond(Answer::json(json!({ "serverTime": SERVER_MS })));
-            }
-            *taken.lock().expect("the count") += 1;
-            release.acquire().await.expect("a permit").forget();
-            respond(ok())
-        }
-    });
-    let (mut linear, mut inverse, _) = both_at(&listen(router).await);
-    linear.confirm(&account());
-    inverse.confirm(&account());
-    linear.with_budget(|budget, now| {
-        budget.record_placed(now, now.steady_ms, &linear.accounts, &[None, Some(958)]);
-    });
-
-    let mut sent = JoinSet::new();
-    for transport in [&linear, &inverse, &linear, &inverse, &linear] {
-        let transport = transport.clone();
-        sent.spawn(async move { transport.send(entry("fapi/v1/order")).await });
-    }
-    for _ in 0..3 {
-        let refused = timeout(Duration::from_secs(10), sent.join_next())
-            .await
-            .expect("a refusal while the others are out")
-            .expect("an entry")
-            .expect("its task")
-            .expect_err("no place left");
-        assert_eq!(refused.kind(), ExchangeErrorKind::RateLimited);
-    }
-    release.add_permits(2);
-    while let Some(answered) = sent.join_next().await {
-        answered.expect("its task").expect("an entry");
-    }
-    assert_eq!(*taken.lock().expect("the count"), 2);
 }
 
 // The order API of the futures lines is another story's: until it comes,

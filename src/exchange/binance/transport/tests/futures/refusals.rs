@@ -130,6 +130,40 @@ async fn a_read_that_waits_for_the_other_lines_429_goes_as_soon_as_it_is_of_new_
     asked.await.expect("its task").expect_err("limited");
 }
 
+// The body comes in the next ten seconds, and after an answer that counts
+// them afresh.
+#[tokio::test]
+async fn a_1015_goes_by_what_was_counted_as_its_headers_came_however_late_its_body_is() {
+    let head = "HTTP/1.1 429 Too Many Requests\r\nx-mbx-used-weight-1m: 2400\r\n\
+                x-mbx-order-count-10s: 300\r\nx-mbx-order-count-1m: 300\r\n\
+                connection: close\r\n\r\n{\"code\":-1015,\"msg\":\"Too many new orders.\"}";
+    let release = Arc::new(Notify::new());
+    let (url, _) = cut_short(head.to_string(), Some(release.clone())).await;
+    let (mut linear, mut inverse, paused) = both_at(&url);
+    linear.confirm(&account());
+    inverse.confirm(&account());
+    let asked = tokio::spawn(async move {
+        let prices = Request::public("fapi/v1/premiumIndex", Vec::new());
+        linear.send(prices.once()).await
+    });
+    weight_is_stated(&inverse).await;
+    paused.sleep(10_000).await;
+    inverse.with_budget(|budget, now| {
+        let placed = [Some(1), Some(301)];
+        budget.record_placed(now, now.steady_ms, &inverse.accounts, &placed);
+    });
+    release.notify_one();
+    asked.await.expect("its task").expect_err("limited");
+    for lane in [Lane::Ordinary, Lane::Protective] {
+        let order = entry("dapi/v1/order").on(lane);
+        let error = inverse.send(order).await.expect_err("held back");
+        assert!(
+            error.to_string().contains("until 2027-01-15T07:50:30.5Z"),
+            "{error}"
+        );
+    }
+}
+
 // 40.5 s are left of the pause as the headers arrive. The body, whole,
 // takes 10 s of them, or longer than all of them.
 #[tokio::test]

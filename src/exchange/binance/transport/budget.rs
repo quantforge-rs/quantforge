@@ -23,13 +23,15 @@
 //! of the API key that signs, and the venue's own ID once it is confirmed.
 //! An entry is refused once either order window has [`ENTRY_SHARE_PERCENT`]
 //! of its limit, so that an order that protects a position still has room;
-//! that one is refused by Binance alone.
+//! that one is refused by Binance alone. An order counts from the moment it
+//! is sent, beside what Binance reports ([`Orders`]).
 
 use std::collections::HashMap;
 
 use crate::ExchangeError;
 use crate::model::VenueAccountId;
 
+use self::orders::Orders;
 use self::refusals::{banned, held_back, kept_for_protection, never_held};
 use self::window::{Window, left_ms, until_next_ms};
 use super::answer::Limit;
@@ -37,8 +39,12 @@ use super::clock::Now;
 use super::request::{OrderWindow, Turn};
 use super::{Effect, Product};
 
+mod orders;
 mod refusals;
+mod unstated;
 mod window;
+
+pub(super) use self::unstated::Spent;
 
 /// The share of an order window that entries may see placed before one is
 /// refused, in percent.
@@ -69,18 +75,6 @@ pub(super) struct Budget {
     order_windows: &'static [OrderWindow],
     /// Each account's new orders, under every ID it is known by.
     accounts: HashMap<VenueAccountId, Orders>,
-}
-
-/// An account's new orders.
-#[derive(Debug)]
-struct Orders {
-    /// The end of a -1015's pause of them, by the steady clock.
-    held_until_ms: Option<i64>,
-    /// The end of its pause of entries, which is later where nothing says
-    /// which window is spent.
-    entries_held_until_ms: Option<i64>,
-    /// How many were placed, in each of the product's windows.
-    placed: Vec<Window>,
 }
 
 /// What a 429 holds back.
@@ -154,11 +148,7 @@ impl Budget {
             return;
         }
         for account in accounts {
-            for (window, placed) in self.orders_of(account).placed.iter_mut().zip(placed) {
-                if let Some(placed) = placed {
-                    window.record(now, answered_ms, *placed);
-                }
-            }
+            self.orders_of(account).record(now, answered_ms, placed);
         }
     }
 
@@ -170,7 +160,7 @@ impl Budget {
     pub(super) fn announce(&mut self, now: Now, limit: Limit) -> i64 {
         let until_ms = match limit {
             Limit::Hold { until_ms, .. } | Limit::Ban { until_ms } => until_ms,
-            Limit::Unstated { answered_ms, .. } => unstated_end_ms(now, answered_ms, MINUTE_MS),
+            Limit::Unstated { answered_ms, .. } => unstated::end_ms(now, answered_ms, MINUTE_MS),
         };
         self.announced.push(until_ms);
         until_ms
@@ -198,50 +188,6 @@ impl Budget {
         }
     }
 
-    /// Records the pause of a 429 that names none, whose headers arrived at
-    /// steady time `answered_ms`: what `scope` limits is held back until the
-    /// window they found spent ends, and no longer than [`MAX_WAIT_MS`] from
-    /// then. For new orders that is the longest window whose limit Binance
-    /// `named`, or whose count shows no place left. Where neither tells which
-    /// it was, an entry is held until the longest window ends, and an order
-    /// that protects a position only until the shortest does: Binance may
-    /// refuse that one again, but no guess holds it back for longer.
-    pub(super) fn hold_spent(
-        &mut self,
-        now: Now,
-        answered_ms: i64,
-        scope: Scope,
-        named: Option<u32>,
-        accounts: &[VenueAccountId],
-    ) {
-        let until_ms = |length_ms| unstated_end_ms(now, answered_ms, length_ms);
-        if scope == Scope::All {
-            return self.hold(until_ms(MINUTE_MS));
-        }
-        let answered = now.at(answered_ms);
-        let lengths = self.order_windows.iter().map(|window| window.length_ms);
-        let spent = self
-            .order_windows
-            .iter()
-            .enumerate()
-            .filter(|(index, window)| {
-                named == Some(window.limit)
-                    || self.placed(answered, accounts, *index) >= window.limit
-            })
-            .map(|(_, window)| window.length_ms)
-            .max();
-        let (shortest, longest) = (lengths.clone().min(), lengths.max());
-        if let Some(length_ms) = spent.or(shortest) {
-            self.hold_orders(accounts, until_ms(length_ms));
-        }
-        if let Some(length_ms) = spent.or(longest) {
-            for account in accounts {
-                let entries = &mut self.orders_of(account).entries_held_until_ms;
-                extend(entries, until_ms(length_ms));
-            }
-        }
-    }
-
     /// Records a 418's ban, until steady time `until_ms`.
     pub(super) fn ban(&mut self, until_ms: i64) {
         extend(&mut self.banned_until_ms, until_ms);
@@ -255,10 +201,9 @@ impl Budget {
         if let Some(until_ms) = self.banned_until_ms.filter(|until| steady_ms < *until) {
             return Gate::Refuse(banned(now.on_exchange(until_ms)));
         }
-        let orders_held = accounts
-            .iter()
+        let orders_held = self
+            .orders(accounts)
             .filter(|_| turn.effect == Effect::Order)
-            .filter_map(|account| self.accounts.get(account))
             .flat_map(|orders| {
                 let entries = orders.entries_held_until_ms.filter(|_| turn.is_entry());
                 orders.held_until_ms.into_iter().chain(entries)
@@ -310,7 +255,8 @@ impl Budget {
     /// Counts a new order of a futures product as it is about to go, if the
     /// gate still lets it: `false`, and nothing counted, where another took
     /// the last place meanwhile. An order is counted before its answer can
-    /// report it, so that several sent at once see each other.
+    /// report it, so that several sent at once see each other, and is on its
+    /// way until [`Self::land_order`] takes it off.
     pub(super) fn count_order(
         &mut self,
         now: Now,
@@ -321,20 +267,38 @@ impl Budget {
             return false;
         }
         for account in accounts {
-            for window in &mut self.orders_of(account).placed {
-                window.add(now);
-            }
+            self.orders_of(account).depart();
         }
         true
+    }
+
+    /// Takes an order that [`Self::count_order`] counted off its way, at
+    /// `now`: its answer came and states `placed`, or nobody waits for it,
+    /// and nothing is stated.
+    pub(super) fn land_order(
+        &mut self,
+        now: Now,
+        accounts: &[VenueAccountId],
+        placed: &[Option<u32>],
+    ) {
+        for account in accounts {
+            self.orders_of(account).land(now, placed);
+        }
     }
 
     /// The refusal of an entry, where the account's orders leave none of
     /// the places entries may take: it names the window that ends last.
     fn no_room_for_an_entry(&self, now: Now, accounts: &[VenueAccountId]) -> Option<ExchangeError> {
+        let placed = |index| {
+            let counts = self
+                .orders(accounts)
+                .map(|orders| orders.placed(now, index));
+            counts.max().unwrap_or(0)
+        };
         self.order_windows
             .iter()
             .enumerate()
-            .map(|(index, window)| (window, self.placed(now, accounts, index)))
+            .map(|(index, window)| (window, placed(index)))
             .filter(|(window, placed)| reaches(*placed, ENTRY_SHARE_PERCENT, window.limit))
             .map(|(window, placed)| (left_ms(window.length_ms, now), window, placed))
             .max_by_key(|(left_ms, _, _)| *left_ms)
@@ -343,43 +307,25 @@ impl Budget {
             })
     }
 
-    /// The new orders placed in the current one of the windows at `index`,
-    /// by the account `accounts` name.
-    fn placed(&self, now: Now, accounts: &[VenueAccountId], index: usize) -> u32 {
+    /// The new orders of the account `accounts` name, under each ID that any
+    /// are kept for.
+    fn orders<'a>(&'a self, accounts: &'a [VenueAccountId]) -> impl Iterator<Item = &'a Orders> {
         accounts
             .iter()
-            .filter_map(|account| self.accounts.get(account)?.placed.get(index))
-            .map(|window| window.count(now))
-            .max()
-            .unwrap_or(0)
+            .filter_map(|account| self.accounts.get(account))
     }
 
     fn orders_of(&mut self, account: &VenueAccountId) -> &mut Orders {
         let windows = self.order_windows;
         self.accounts
             .entry(account.clone())
-            .or_insert_with(|| Orders {
-                held_until_ms: None,
-                entries_held_until_ms: None,
-                placed: windows
-                    .iter()
-                    .map(|window| Window::new(window.length_ms))
-                    .collect(),
-            })
+            .or_insert_with(|| Orders::new(windows))
     }
 }
 
 /// Whether `count` is `share` percent of `limit` or more.
 fn reaches(count: u32, share: u64, limit: u32) -> bool {
     u64::from(count) * 100 >= u64::from(limit) * share
-}
-
-/// The end, by the steady clock, of the pause of a 429 that names none, whose
-/// headers arrived at steady time `answered_ms`: the end of the window of
-/// `length_ms` they arrived in, and no more than [`MAX_WAIT_MS`] from then.
-fn unstated_end_ms(now: Now, answered_ms: i64, length_ms: i64) -> i64 {
-    let pause_ms = until_next_ms(length_ms, now.at(answered_ms)).min(MAX_WAIT_MS);
-    answered_ms.saturating_add(pause_ms)
 }
 
 /// Moves the end of a pause or a ban to `until_ms` where that is later: a

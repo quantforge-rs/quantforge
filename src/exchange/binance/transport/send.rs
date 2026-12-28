@@ -10,7 +10,8 @@ use url::Url;
 
 use super::super::signing;
 use super::answer::{self, Failure, Limit};
-use super::budget::{Cause, Gate, Scope};
+use super::budget::{Cause, Gate, Scope, Spent};
+use super::pending::{Announced, OnItsWay};
 use super::reads::Key;
 use super::request::Turn;
 use super::retry::{self, Next};
@@ -99,13 +100,14 @@ impl Transport {
                 }
                 continue;
             }
-            if turn.futures
-                && request.effect == Effect::Order
-                && !self.with_budget(|budget, now| budget.count_order(now, turn, &self.accounts))
-            {
-                // Another order took the last place, or met a pause.
-                continue;
-            }
+            let order = if turn.futures && request.effect == Effect::Order {
+                let Some(order) = self.count_order(turn) else {
+                    continue;
+                };
+                Some(order)
+            } else {
+                None
+            };
             let query = match credentials {
                 Some(credentials) => self.signed_query(credentials, &request.params)?,
                 None => signing::encode_query(&request.params),
@@ -118,6 +120,7 @@ impl Transport {
                     &query,
                     credentials,
                     request.data_answers,
+                    order,
                 )
                 .await
             {
@@ -223,7 +226,7 @@ impl Transport {
     /// every request, and one whose caller gives the request up meanwhile is
     /// kept as one whose body is lost. Where `data_answers`, a 400 or a 409
     /// whose body carries `data` is the answer, its weight recorded all the
-    /// same.
+    /// same. A futures `order` is on its way until those headers arrive.
     pub(super) async fn send_once(
         &self,
         effect: Effect,
@@ -231,6 +234,7 @@ impl Transport {
         query: &str,
         credentials: Option<&ApiCredentials>,
         data_answers: bool,
+        order: Option<OnItsWay<'_>>,
     ) -> Result<Value, Failure> {
         let method = effect.method();
         let mut url = url.clone();
@@ -273,7 +277,7 @@ impl Transport {
             .flat_map(|rules| rules.order_windows)
             .map(|window| answer::stated_count(&headers, window.count_header))
             .collect();
-        let held_until_ms = self.with_budget(|budget, latest| {
+        let (held_until_ms, spent) = self.with_budget(|budget, latest| {
             if let Some(until_ms) = ban {
                 budget.ban(until_ms);
             }
@@ -281,12 +285,20 @@ impl Transport {
                 budget.record_used(latest, now.steady_ms, weight);
             }
             budget.record_placed(latest, now.steady_ms, &self.accounts, &placed);
-            limit.map(|limit| budget.announce(latest, limit))
+            let answered = latest.at(now.steady_ms);
+            if let Some(order) = order {
+                order.land(budget, answered, &placed);
+            }
+            (
+                limit.map(|limit| budget.announce(latest, limit)),
+                budget.spent(answered, &self.accounts, &placed),
+            )
         });
         let mut announced = Announced {
             transport: self,
             limit,
             held_until_ms,
+            spent,
         };
         let api_key = credentials.map(|credentials| credentials.api_key.as_str());
         let body = match response.text().await {
@@ -321,8 +333,9 @@ impl Transport {
     }
 
     /// Keeps the pause or the ban an answer announced, which holds back what
-    /// every clone sends from now on.
-    pub(super) fn keep_limit(&self, limit: Option<Limit>) {
+    /// every clone sends from now on. `spent` is what the counts of new
+    /// orders said as its headers arrived.
+    pub(super) fn keep_limit(&self, limit: Option<Limit>, spent: Spent) {
         let Some(limit) = limit.filter(|limit| self.holds_back(*limit)) else {
             return;
         };
@@ -339,7 +352,7 @@ impl Transport {
                 answered_ms,
                 scope,
                 named,
-            } => budget.hold_spent(now, answered_ms, scope, named, &self.accounts),
+            } => budget.hold_spent(now, answered_ms, scope, named, spent, &self.accounts),
             Limit::Ban { until_ms } => budget.ban(until_ms),
         });
     }
@@ -357,28 +370,6 @@ impl Transport {
                 self.recv_window_ms,
                 timestamp_ms,
             ),
-        }
-    }
-}
-
-/// The pause or the ban that an answer announces while its body is on its
-/// way, kept as this is dropped: once the body has said which it is, or
-/// before, where the request's caller gives it up. Until then the budget
-/// holds back every request, as far as `held_until_ms`, and what waits for
-/// the body goes on from here.
-struct Announced<'a> {
-    transport: &'a Transport,
-    limit: Option<Limit>,
-    held_until_ms: Option<i64>,
-}
-
-impl Drop for Announced<'_> {
-    fn drop(&mut self) {
-        self.transport.keep_limit(self.limit);
-        if let Some(until_ms) = self.held_until_ms {
-            self.transport
-                .with_budget(|budget, _| budget.settle(until_ms));
-            self.transport.quota.settled.notify_waiters();
         }
     }
 }

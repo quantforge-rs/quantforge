@@ -11,12 +11,13 @@
 //! signs it by the exchange's clock when it is signed, or by the local one
 //! where the exchange's could not be read ([`clock`], [`super::signing`]),
 //! sends it, reads the answer, with the counts it reports and any pause or
-//! ban ([`answer`]), and sends it again only where [`retry`] allows. A
-//! monitoring read is sent once for everyone who asks at once ([`reads`]).
-//! It logs a request's method and path, never its query, which carries the
-//! signature: a transport error loses its URL for the same reason, and an
-//! answer that echoes the signature or the API key has them taken out
-//! before its text reaches an error.
+//! ban ([`answer`]), and sends it again only where [`retry`] allows. What is
+//! open while an answer is on its way is settled even where the caller gives
+//! the request up ([`pending`]). A monitoring read is sent once for everyone
+//! who asks at once ([`reads`]). It logs a request's method and path, never
+//! its query, which carries the signature: a transport error loses its URL
+//! for the same reason, and an answer that echoes the signature or the API
+//! key has them taken out before its text reaches an error.
 //!
 //! A [`Product`] names what differs between Binance's REST products. Spot's
 //! is `super::client::SPOT`, and the two futures products' are in
@@ -26,6 +27,7 @@
 mod answer;
 mod budget;
 mod clock;
+mod pending;
 mod reads;
 mod request;
 mod retry;

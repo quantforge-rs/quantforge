@@ -93,6 +93,17 @@ fn an_entry_is_refused_at_four_fifths_of_either_order_window_and_a_protective_or
     }
 }
 
+/// The answer to an order of `trader` comes at `now_ms` and states `placed`.
+fn answer(budget: &mut Budget, now_ms: i64, trader: &[VenueAccountId], placed: [Option<u32>; 2]) {
+    budget.record_placed(at(now_ms), now_ms, trader, &placed);
+    budget.land_order(at(now_ms), trader, &placed);
+}
+
+/// What an entry of `trader` is refused with.
+fn refused(budget: &Budget, now_ms: i64, trader: &[VenueAccountId]) -> String {
+    refusal(budget.gate(at(now_ms), ENTRY, trader)).expect("a refusal")
+}
+
 #[test]
 fn orders_on_their_way_count_before_an_answer_reports_them() {
     let trader = account("key", "SgsR");
@@ -103,16 +114,72 @@ fn orders_on_their_way_count_before_an_answer_reports_them() {
     assert!(!budget.count_order(at(NOW), ENTRY, &trader));
     // An order that protects goes on, and is counted with the entries.
     assert!(budget.count_order(at(NOW), CLOSE, &trader));
-    // The answers report what is counted already, in any order.
-    budget.record_placed(at(NOW), NOW, &trader, &[Some(240), Some(240)]);
-    budget.record_placed(at(NOW), NOW, &trader, &[Some(239), Some(239)]);
-    let message = refusal(budget.gate(at(NOW), ENTRY, &trader)).expect("a refusal");
-    assert!(message.contains("placed 241 of the 300"), "{message}");
+    for placed in [239, 240, 241] {
+        answer(&mut budget, NOW, &trader, [Some(placed); 2]);
+        let message = refused(&budget, NOW, &trader);
+        assert!(message.contains("placed 241 of the 300"), "{message}");
+    }
     // The next ten seconds start afresh, and the minute goes on.
-    let next = at(NOW + 10_000);
-    assert!(budget.count_order(next, ENTRY, &trader));
-    budget.record_placed(next, NOW + 10_000, &trader, &[None, Some(960)]);
-    assert!(!budget.count_order(next, ENTRY, &trader));
+    let next = NOW + 10_000;
+    assert!(budget.count_order(at(next), ENTRY, &trader));
+    answer(&mut budget, next, &trader, [None, Some(960)]);
+    assert!(!budget.count_order(at(next), ENTRY, &trader));
+}
+
+// Two keys of one account send an order each, beside a process that placed
+// 238. Whichever Binance takes first, and whichever answer comes first, the
+// other one keeps its place, and in the end the count is Binance's.
+#[test]
+fn an_order_on_its_way_counts_beside_what_another_process_is_seen_to_have_placed() {
+    let (one, two) = (account("one", "SgsR"), account("two", "SgsR"));
+    for keys in [[&one, &two], [&two, &one]] {
+        // What each answer states, and what is counted once it has come.
+        for answers in [[(239, 240), (240, 240)], [(240, 241), (239, 240)]] {
+            let mut budget = budget();
+            for key in keys {
+                assert!(budget.count_order(at(NOW), ENTRY, key));
+            }
+            for (key, (placed, counted)) in keys.into_iter().zip(answers) {
+                answer(&mut budget, NOW, key, [Some(placed); 2]);
+                let counted = format!("placed {counted} of the 300");
+                for key in keys {
+                    let message = refused(&budget, NOW, key);
+                    assert!(message.contains(&counted), "{message}");
+                }
+            }
+        }
+    }
+}
+
+// The answer to an order that Binance rejected need not carry the counts, and
+// one that never comes carries none. Binance may have taken it, before or
+// after what the next answer reports.
+#[test]
+fn an_order_that_its_own_answer_does_not_count_counts_beside_the_others_until_its_window_ends() {
+    let trader = account("key", "SgsR");
+    let (ten_seconds, a_minute) = ("placed 240 of the 300", "placed 960 of the 1200");
+    for (stated, others, refusal) in [
+        (&[][..], [Some(238), Some(238)], ten_seconds),
+        (&[None, None], [Some(238), Some(238)], ten_seconds),
+        (&[None, Some(1)], [Some(238), Some(238)], ten_seconds),
+        (&[], [Some(7), Some(958)], a_minute),
+        (&[Some(1), None], [Some(7), Some(958)], a_minute),
+    ] {
+        let mut budget = budget();
+        for _ in 0..2 {
+            assert!(budget.count_order(at(NOW), ENTRY, &trader));
+            budget.record_placed(at(NOW), NOW, &trader, stated);
+            budget.land_order(at(NOW), &trader, stated);
+        }
+        assert!(matches!(budget.gate(at(NOW), ENTRY, &trader), Gate::Go));
+        budget.record_placed(at(NOW), NOW, &trader, &others);
+        let message = refused(&budget, NOW, &trader);
+        assert!(message.contains(refusal), "{stated:?}: {message}");
+        // Neither is on its way any longer.
+        let next = NOW + 60_000;
+        budget.record_placed(at(next), next, &trader, &[Some(239), Some(959)]);
+        assert!(matches!(budget.gate(at(next), ENTRY, &trader), Gate::Go));
+    }
 }
 
 // Binance counts by account, whichever of its keys signs.
@@ -159,7 +226,8 @@ fn a_429_for_the_weight_that_names_no_pause_holds_until_the_minute_ends() {
         (NEXT_MINUTE, 60_000),
     ] {
         let mut budget = budget();
-        budget.hold_spent(at(now_ms), now_ms, Scope::All, None, &[]);
+        let spent = Spent::default();
+        budget.hold_spent(at(now_ms), now_ms, Scope::All, None, spent, &[]);
         let gate = budget.gate(at(now_ms), turn(Effect::Read, Lane::Protective), &[]);
         assert_eq!(wait_ms(gate), Some(wait));
         assert!(refusal(budget.gate(at(now_ms), CLOSE, &[])).is_some());
@@ -184,8 +252,9 @@ fn a_429_that_names_no_pause_ends_with_the_window_of_its_headers_however_late_it
     ] {
         let mut budget = budget();
         budget.record_placed(at(NOW), NOW, &trader, &placed);
+        let spent = budget.spent(at(NOW), &trader, &placed);
         let read = at(NOW + read_after_ms);
-        budget.hold_spent(read, NOW, scope, None, &trader);
+        budget.hold_spent(read, NOW, scope, None, spent, &trader);
         // A Spot order waits for what would refuse one of the futures'.
         let order = Turn {
             futures: false,
@@ -203,27 +272,55 @@ fn a_1015_that_names_no_pause_holds_new_orders_until_the_window_they_spent_ends(
         "until 2027-01-15T08:00:30.5Z",
         "until 2027-01-15T08:01:00.5Z",
     );
-    for (placed, named, close_until, entry_until) in [
-        ([Some(300), Some(300)], None, ten_seconds, ten_seconds),
-        ([Some(300), Some(1_200)], None, a_minute, a_minute),
-        ([Some(7), Some(1_200)], None, a_minute, a_minute),
+    let nothing = [None, None];
+    for (known, stated, named, close_until, entry_until) in [
+        (
+            nothing,
+            [Some(300), Some(300)],
+            None,
+            ten_seconds,
+            ten_seconds,
+        ),
+        (nothing, [Some(300), Some(1_200)], None, a_minute, a_minute),
+        (nothing, [Some(7), Some(1_200)], None, a_minute, a_minute),
         // Another process placed them, and Binance's message says which.
-        ([None, None], Some(300), ten_seconds, ten_seconds),
-        ([None, None], Some(1_200), a_minute, a_minute),
-        ([Some(300), Some(300)], Some(1_200), a_minute, a_minute),
-        ([Some(7), Some(1_200)], Some(300), a_minute, a_minute),
-        // Nothing says which window is spent: a close asks Binance again
-        // once the shorter one is over, and an entry waits for both.
-        ([None, None], None, ten_seconds, a_minute),
-        ([Some(7), Some(7)], None, ten_seconds, a_minute),
-        ([None, None], Some(50), ten_seconds, a_minute),
+        (nothing, nothing, Some(300), ten_seconds, ten_seconds),
+        (nothing, nothing, Some(1_200), a_minute, a_minute),
+        (
+            nothing,
+            [Some(300), Some(300)],
+            Some(1_200),
+            a_minute,
+            a_minute,
+        ),
+        (
+            nothing,
+            [Some(7), Some(1_200)],
+            Some(300),
+            a_minute,
+            a_minute,
+        ),
+        // The answer does not say that the minute has room: an entry waits
+        // for it to end, and a close only where it is known to be full.
+        (nothing, nothing, None, ten_seconds, a_minute),
+        (nothing, nothing, Some(50), ten_seconds, a_minute),
+        (nothing, [Some(300), None], None, ten_seconds, a_minute),
+        ([Some(300), Some(300)], nothing, None, ten_seconds, a_minute),
+        ([Some(7), Some(1_200)], nothing, None, a_minute, a_minute),
+        // It says that both have, which cannot be.
+        (nothing, [Some(7), Some(7)], None, ten_seconds, a_minute),
     ] {
         let mut budget = budget();
-        budget.record_placed(at(NOW), NOW, &trader, &placed);
-        budget.hold_spent(at(NOW), NOW, Scope::Orders, named, &trader);
+        budget.record_placed(at(NOW), NOW, &trader, &known);
+        budget.record_placed(at(NOW), NOW, &trader, &stated);
+        let spent = budget.spent(at(NOW), &trader, &stated);
+        budget.hold_spent(at(NOW), NOW, Scope::Orders, named, spent, &trader);
         for (turn, until) in [(CLOSE, close_until), (ENTRY, entry_until)] {
             let message = refusal(budget.gate(at(NOW), turn, &trader)).expect("a refusal");
-            assert!(message.contains(until), "{placed:?} {named:?}: {message}");
+            assert!(
+                message.contains(until),
+                "{known:?} {stated:?} {named:?}: {message}"
+            );
         }
         for free in [
             turn(Effect::Cancel, Lane::Ordinary),
@@ -234,6 +331,25 @@ fn a_1015_that_names_no_pause_holds_new_orders_until_the_window_they_spent_ends(
         let other = account("other", "FzFz");
         assert!(matches!(budget.gate(at(NOW), CLOSE, &other), Gate::Go));
     }
+}
+
+// Binance reported 1,199. It may refuse the one on its way too, and has
+// refused the other, for the limit of the ten seconds.
+#[test]
+fn an_order_that_no_answer_counted_is_no_sign_that_the_minute_is_full() {
+    let trader = account("key", "SgsR");
+    let mut budget = budget();
+    budget.record_placed(at(NOW), NOW, &trader, &[Some(7), Some(1_199)]);
+    assert!(budget.count_order(at(NOW), CLOSE, &trader));
+    assert!(budget.count_order(at(NOW), CLOSE, &trader));
+    budget.land_order(at(NOW), &trader, &[None, None]);
+    let spent = budget.spent(at(NOW), &trader, &[None, None]);
+    budget.hold_spent(at(NOW), NOW, Scope::Orders, None, spent, &trader);
+    let message = refusal(budget.gate(at(NOW), CLOSE, &trader)).expect("a refusal");
+    assert!(
+        message.contains("until 2027-01-15T08:00:30.5Z"),
+        "{message}"
+    );
 }
 
 // Its headers say until when, and only its body for whom: a pause may be of

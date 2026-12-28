@@ -22,6 +22,7 @@ use uuid::Uuid;
 use super::super::signing;
 use super::super::socket::{Limits, Read, Socket, Unopened, lost, served_from};
 use super::super::types::{BinanceWsApiError, BinanceWsApiFrame};
+use super::budget::Spent;
 use super::{Effect, REQUEST_TIMEOUT, Transport, answer};
 use crate::exchange::{ApiCredentials, Lane};
 use crate::{ExchangeError, ExchangeErrorKind};
@@ -93,7 +94,7 @@ impl Transport {
         {
             let classify = self.product.classify;
             let refusal = answer::read(*status, headers, body.clone(), self.now(), classify);
-            self.keep_limit(refusal.limit);
+            self.keep_limit(refusal.limit, Spent::default());
         }
         Err(unopened.into_error(what))
     }
@@ -243,7 +244,7 @@ impl Transport {
         let kind = (self.product.classify)(status, Some(error.code), &error.msg);
         let (limit, message) =
             answer::announced_limit(status, Some(error.code), error.msg, pause_ms, now);
-        self.keep_limit(limit);
+        self.keep_limit(limit, Spent::default());
         ExchangeError::api(kind, Some(error.code), message)
     }
 
