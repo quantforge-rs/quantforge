@@ -1859,7 +1859,10 @@ policy tests' signed looks at Binance's futures demo
 (`tests/policy/routes.rs`, `tests/policy/account.rs`), which place no order
 and run where `QUANTFORGE_TEST_FUTURES_DEMO=1` is set beside such an
 account's keys; the one of them that changes a setting, a leverage it puts
-back, only where `QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS=1` is set too. Every
+back, only where `QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS=1` is set too. One
+test asks Binance's public futures hosts for candles, with no key
+(`tests/futures_data/live.rs`), only where
+`QUANTFORGE_TEST_FUTURES_MARKET_DATA=1` is set, which no job sets. Every
 other live test trades at an exchange of the test's own. Only the conformance
 suite's `testnet` job trades: on its schedule or a maintainer's dispatch,
 its step that runs the suite is handed its environment's testnet keys, and

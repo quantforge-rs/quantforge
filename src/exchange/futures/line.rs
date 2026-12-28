@@ -13,7 +13,7 @@ use crate::model::{Environment, VenueAccountId};
 use crate::ports::futures::{
     AccountIdentityConnector, AccountStateConnector, InstrumentConnector, LeverageConnector,
 };
-use crate::ports::{Clock, ExchangeError};
+use crate::ports::{Clock, ExchangeError, MarketDataConnector};
 
 /// Where one product line is served in one environment, as its venue
 /// documents it. A stream's path is joined to its route's base.
@@ -39,7 +39,7 @@ pub struct FuturesEndpoints {
 
 impl FuturesEndpoints {
     /// The same paths at `stand_in`, an http server of this machine.
-    pub(super) fn played_by(&self, stand_in: &Url) -> Self {
+    pub(crate) fn played_by(&self, stand_in: &Url) -> Self {
         let rest = |endpoint: &Url| {
             let mut url = stand_in.clone();
             url.set_path(endpoint.path());
@@ -47,8 +47,12 @@ impl FuturesEndpoints {
         };
         let socket = |endpoint: &Url| {
             let mut url = rest(endpoint);
-            // From one special scheme to another, which cannot fail.
+            // From one special scheme to another, which cannot fail; nor
+            // can taking the user and the password out of a URL with a
+            // host, which a stream's URL, as logs show it, leaves behind.
             let _ = url.set_scheme("ws");
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
             url
         };
         Self {
@@ -91,11 +95,15 @@ pub(crate) struct LinePorts {
     pub(crate) instruments: Arc<dyn InstrumentConnector>,
     pub(crate) account: Arc<dyn AccountStateConnector>,
     pub(crate) leverage: Arc<dyn LeverageConnector>,
+    /// The line's candles, their stream and its clock, for whatever symbol
+    /// it is asked: [`super::FuturesMarketData`] holds a symbol to the
+    /// line's listing before it asks here.
+    pub(crate) candles: Arc<dyn MarketDataConnector>,
 }
 
 impl LinePorts {
-    /// Every port `connector` carries.
-    pub(crate) fn of<C>(connector: C) -> Self
+    /// Every port `connector` carries, with the line's `candles`.
+    pub(crate) fn of<C>(connector: C, candles: Arc<dyn MarketDataConnector>) -> Self
     where
         C: AccountIdentityConnector
             + InstrumentConnector
@@ -109,6 +117,7 @@ impl LinePorts {
             instruments: connector.clone(),
             account: connector.clone(),
             leverage: connector,
+            candles,
         }
     }
 }

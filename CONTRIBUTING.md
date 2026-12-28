@@ -164,6 +164,17 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 \
   cargo test --test policy on_the_futures_demo
 ```
 
+One more asks Binance's futures for public data alone, with no key: each
+line's candles through the gateway `data sync --category` uses, on mainnet
+and on the demo, a window walked a page at a time, a start before a
+contract's first bar, and a minute its stream closes, which the pages have
+to come to hold (`tests/futures_data/live.rs`). It takes a few minutes, and
+runs only where `QUANTFORGE_TEST_FUTURES_MARKET_DATA=1` is set:
+
+```bash
+QUANTFORGE_TEST_FUTURES_MARKET_DATA=1 cargo test --test futures_data on_binances_futures -- --nocapture
+```
+
 The third changes a setting of that account, and so needs
 `QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS=1` as well: it sets the leverage of
 `BTCUSDT` and of `BTCUSD_PERP` to another value, reads it back, and puts it

@@ -35,6 +35,7 @@ mod order;
 mod policy;
 mod position;
 mod protection_state;
+mod series;
 mod signal;
 mod sizing;
 mod stop;
@@ -75,6 +76,7 @@ pub use policy::{
 };
 pub use position::{CloseReason, OperatorRemoval, PositionCycle};
 pub use protection_state::ProtectionState;
+pub use series::{CandleUnits, VolumeUnit};
 pub use signal::{
     Delivery, ExternalSignal, NamedInstrument, PERPETUAL_SUFFIX, ResolvedSignal,
     SIGNAL_FUTURE_ALLOWANCE_MS, SignalAction, SignalAgeLimit, SignalHash, SignalRefusal,

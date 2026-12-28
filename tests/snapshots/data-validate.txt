@@ -5,6 +5,7 @@ Usage: quantforge data validate [OPTIONS] --symbol <SYMBOL>
 Options:
       --symbol <SYMBOL>        
       --interval <INTERVAL>    [default: 1m]
+      --category <CATEGORY>    Product line of the exchange: spot, or its linear or inverse futures [default: spot] [possible values: spot, linear, inverse]
       --start <START>          
       --end <END>              
       --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]

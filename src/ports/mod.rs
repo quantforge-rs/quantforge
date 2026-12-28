@@ -283,6 +283,18 @@ pub struct MarketDataCapabilities {
     pub server_time: bool,
     /// [`MarketDataConnector::top_of_book`]: a market's best bid and ask.
     pub top_of_book: bool,
+    /// How long after a candle's close the exchange's pages may still
+    /// change its row, in milliseconds, where that is longer than the
+    /// second every sync waits before it stores a candle; 0 where the pages
+    /// hold a candle's last row as it closes. A pass over the pages stores
+    /// no candle sooner after its close, since a stored candle is final.
+    ///
+    /// A sync that follows the exchange's stream reads the candles before
+    /// one the stream closes from the pages on the stream's word, each at
+    /// least one interval after its own close and however long this says.
+    /// So a connector states no longer a time than the shortest interval it
+    /// streams: the wait then holds on both paths.
+    pub klines_settle_ms: u32,
 }
 
 /// Pushed updates, as opposed to polling.

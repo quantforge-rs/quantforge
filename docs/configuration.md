@@ -81,13 +81,14 @@ Explanations belong in the Setting cell.
 | PostgreSQL URL, `postgres://USER:PASSWORD@HOST:PORT/DATABASE` with optional `sslmode` and `sslrootcert`; prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value | `--postgres-url <url>` | `QF_POSTGRES_URL` | none | global |
 | Most PostgreSQL connections the process opens; omitted, 2, or 8 for `serve run`; from 1 to 262143, the most a PostgreSQL server serves | `--postgres-pool-size <count>` | `QF_POSTGRES_POOL_SIZE` | none | global |
 | Seconds opening a PostgreSQL connection, TLS included, may take; at least 1 | `--postgres-connect-timeout-secs <seconds>` | `QF_POSTGRES_CONNECT_TIMEOUT_SECS` | `5` | global |
-| Exchange to connect to, by its registry name; `binance` (Binance Spot) is the only one, and output names it by its storage name, `binance_spot` | `--exchange <name>` | `QF_EXCHANGE` | `binance` | global |
-| Exchange API base URL; omitted, the exchange's production endpoint — `https://api.binance.com/` for `binance`, whose Spot testnet is `https://testnet.binance.vision/` | `--base-url <url>` | `QF_BASE_URL` | none | global |
+| Exchange to connect to, by its registry name; `binance` is the only one, and names its Spot line unless `--category` names another; output names a product line by its storage name, such as `binance_spot` | `--exchange <name>` | `QF_EXCHANGE` | `binance` | global |
+| Exchange API base URL; omitted, the exchange's production endpoint — `https://api.binance.com/` for `binance`, whose Spot testnet is `https://testnet.binance.vision/`; it is the Spot line's, and a futures line takes none ([Futures lines in the data commands](#futures-lines-in-the-data-commands)) | `--base-url <url>` | `QF_BASE_URL` | none | global |
 | Log filter: `trace`, `debug`, `info`, `warn`, `error`, or a full tracing filter expression; log lines go to stdout | `--log-level <filter>` | `QF_LOG` | `info` | global |
 | API key for the exchange's signed endpoints (`monitor`, `trade close`, `trade run --mode live`); set both credentials or neither, and prefer the variable, since command-line values can land in shell history and process listings | `--api-key <key>` | `QF_API_KEY` | none | global |
 | API secret paired with the key; same rules | `--api-secret <secret>` | `QF_API_SECRET` | none | global |
 | Trading pair such as `BTCUSDT`, trimmed and uppercased | `--symbol <symbol>` | — | required | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch`, `monitor orders`, `monitor trades`, `monitor place-order`, `monitor replace-order`, `monitor cancel-order`, `monitor close-position`, `monitor order-history` |
 | Candle interval: `1s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `8h`, `12h`, `1d`, `3d`, or `1w`; with `--entry` it also selects the run that `trade close`, `monitor status`, and `monitor watch` act on, while one that `--run-id` names is found whatever its interval | `--interval <interval>` | — | `1m` | `data sync`, `data validate`, `backtest`, `trade run`, `trade close`, `monitor status`, `monitor watch` |
+| Product line of the exchange whose candles are read: `spot`, or its `linear` or `inverse` futures, which serve every interval but `1s`; see [Futures lines in the data commands](#futures-lines-in-the-data-commands) | `--category <category>` | — | `spot` | `data sync`, `data validate` |
 | RFC3339 time to start syncing from; omitted, syncing starts at the current time with no backfill | `--start <rfc3339>` | — | none | `data sync` |
 | RFC3339 time to stop syncing at; omitted, syncing runs until Ctrl-C or SIGTERM | `--end <rfc3339>` | — | none | `data sync` |
 | RFC3339 start of the window over stored candles; omitted, from the first one | `--start <rfc3339>` | — | none | `data validate`, `backtest` |
@@ -365,6 +366,78 @@ pages alone and opens no stream.
 
 - **An exchange that pushes no candles** refuses `--transport ws` before
   the sync's first request, and names `--transport rest`.
+
+What this section says of waits and hosts is Spot's. A futures line's
+stream is its own ([below](#futures-lines-in-the-data-commands)).
+
+## Futures lines in the data commands
+
+`data sync` and `data validate` take `--category`: `spot`, the default,
+which every other command reads alone, or `linear` or `inverse`, one of the
+exchange's futures lines, Binance's USDⓈ-M and COIN-M. A futures line's
+candles are stored, validated, packed into segments and served as Spot's
+are, on either backend, under their own key: `binance_linear BTCUSDT 1m` is
+another market than `binance_spot BTCUSDT 1m`, and no command reads one for
+the other. Candle strategies stay on Spot: `backtest` and `trade run` take
+no `--category`.
+
+```bash
+quantforge store bind --environment mainnet --yes
+quantforge data sync --category linear --symbol BTCUSDT --start 2026-12-01T00:00:00Z --end 2026-12-02T00:00:00Z
+quantforge data sync --category inverse --symbol BTCUSD_PERP --start 2026-12-01T00:00:00Z --follow --transport ws
+quantforge data validate --category inverse --symbol BTCUSD_PERP
+```
+
+- **The store's environment names the hosts.** A futures line is told an
+  environment, never a URL: `data sync` reads the one the store is bound
+  to (`store bind`), `mainnet` or `demo`, and asks the hosts Binance
+  documents for it ([futures-venues.md](futures-venues.md#routes)). A store
+  bound to none is refused before any request, with the command that binds
+  it, and so is one bound to `testnet`, which Binance's futures do not
+  have.
+- **`--base-url` is Spot's.** Named beside a futures category, by the flag
+  or by `QF_BASE_URL`, it is refused before any request, so that a URL
+  exported for Spot never decides where a futures line is read from. The
+  one exception is for tests: an `http` URL at a loopback address puts a
+  stand-in on this machine in the place of a test environment's hosts.
+- **The contract is looked up in the line's own listing** before a candle
+  is asked for. Binance's futures hosts each answer for the other line's
+  symbols, so a symbol the line does not list is refused as unknown, and
+  so is a contract outside the universe: a dated or a TradFi contract, or a
+  USDⓈ-M one not settled in USDT.
+- **What the candles are measured in is printed first,** before the lines
+  a Spot sync prints:
+
+  ```text
+  instrument: binance_inverse BTCUSD_PERP
+  settle: BTC
+  price_unit: USD
+  volume_unit: contracts of 100 USD
+  candles_end: none
+  ```
+
+  A USDⓈ-M candle's volume is in base asset, as Spot's is. A COIN-M one's
+  is a count of contracts, each worth what `volume_unit` says, and is
+  stored as Binance counts it, never converted.
+- **A delisted contract's candles end at its delisting.** Binance goes on
+  serving flat bars for one; none that opens from then on is stored, and
+  `candles_end` says when that is. The sync warns that the contract no
+  longer trades. A sync that follows such a contract past its delisting
+  finds nothing more, and runs until it is stopped.
+- **A candle of the pages is stored a minute after its close,** where
+  Spot's is stored after a second: Binance's futures pages may still
+  change a closed candle's row for some seconds. With `--transport ws` a
+  candle is stored as the stream closes it, and the ones before it, which
+  come from the pages, are a minute old or more by then.
+- **The stream** is the contract's kline stream on the line's market
+  route. Binance pings a futures connection every three minutes, so one on
+  which nothing has come for nine is given up for lost, where Spot's is
+  after sixty seconds.
+- **Neither line serves `1s` candles:** the interval is refused once the
+  contract's listing is read, before a candle is asked for.
+
+[futures-venues.md](futures-venues.md#candles) has what each line is asked,
+and what was measured of it.
 
 ## Following a live run's account
 

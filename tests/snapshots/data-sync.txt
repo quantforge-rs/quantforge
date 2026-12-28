@@ -5,14 +5,15 @@ Usage: quantforge data sync [OPTIONS] --symbol <SYMBOL>
 Options:
       --symbol <SYMBOL>        
       --interval <INTERVAL>    [default: 1m]
+      --category <CATEGORY>    Product line of the exchange: spot, or its linear or inverse futures, read from the hosts of the environment the store is bound to [default: spot] [possible values: spot, linear, inverse]
       --start <START>          RFC3339 start time. Omit to begin syncing from the current time
       --end <END>              RFC3339 end time. Omit to keep syncing indefinitely
-      --limit <LIMIT>          [default: 1000]
       --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
-      --follow                 When --end is set, keep polling until that end boundary is reached
+      --limit <LIMIT>          [default: 1000]
       --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
-      --transport <TRANSPORT>  How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes [env: QF_TRANSPORT=] [default: rest] [possible values: rest, ws]
+      --follow                 When --end is set, keep polling until that end boundary is reached
       --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
+      --transport <TRANSPORT>  How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes [env: QF_TRANSPORT=] [default: rest] [possible values: rest, ws]
       --poll-secs <POLL_SECS>  [default: 5]
       --max-loops <MAX_LOOPS>  
   -h, --help                   Print help

@@ -11,6 +11,7 @@ held to:
 | [`endpoints.py`](#endpointspy-where-binances-futures-are-served) | where Binance's futures are served, their limits and what changed | `binance_futures_endpoints.json` |
 | [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with) | what each line's error codes and answers mean | `binance_futures_errors.json` |
 | [`account_cases.py`](#account_casespy-what-a-futures-line-reads) | what each line answers a read with, and what the shared contract holds of it | `binance_futures_account_cases.json` |
+| [`market_data_cases.py`](#market_data_casespy-a-futures-lines-candles) | what each line answers when asked for candles, over REST and on its streams, and what a sync stores of it | `binance_futures_market_data_cases.json` |
 | [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
 | [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
 | [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
@@ -174,6 +175,81 @@ Change a case here, never in the fixture, and write the fixture again. When
 Binance changes a page or a listing, read and record again: correct the
 script, set `READ` and `RECORD`, and bring the adapter and the page to it in
 the same change.
+
+## `market_data_cases.py`: a futures line's candles
+
+```bash
+python3 -I spikes/futures-contract/market_data_cases.py --write tests/fixtures/binance_futures_market_data_cases.json
+python3 -I spikes/futures-contract/market_data_cases.py --record spikes/futures-contract/market-data-YYYY-MM-DD.json
+```
+
+An independent model of the candles of Binance's futures lines
+(`src/exchange/binance/futures/`, `src/exchange/futures/market.rs`) and of a
+sync that stores them, the contract of
+[futures-venues.md](../../docs/futures-venues.md#candles). It shares no code
+with the Rust. A case is one call: the requests it must send, in order and
+without a key, each with its query as it is encoded; the stream connections
+it must open, each with the frames Binance pushes on it and whether it then
+closes or breaks off; and what the call must come to, every decimal as its
+text. The cases cover:
+
+- what a listing says of a contract's candles: the asset of their prices,
+  what their volume counts, the 100 USD and the 10 USD contract among it,
+  and where a delisted contract's history ends; the other line's symbol,
+  and a dated, a TradFi and a USDC-margined contract, each refused;
+- one page: the recorded candles of each line's reference contracts, both
+  ends of a window, an empty page, a limit above Binance's, weekly bars, a
+  candle still forming, COIN-M's window of 200 days walked to a contract's
+  first bar, and every page that is not what Binance says of one, out of
+  order, with a bar twice, off the grid, outside the window, or with a
+  number for an amount;
+- a window walked a page at a time: each candle once, an overlapping
+  window, a gap in the history, and a walk that ends at a delisting;
+- one connection of a kline stream: the frames each line's stream sent,
+  forming and closed candles, one that comes twice or late, a mark price's
+  and an index's bars, another stream's events, a candle marked as the
+  other line's, and a connection that breaks off;
+- a sync into a store, over the pages and from the stream, on both lines:
+  a window across a midnight beside Spot's candles of the same symbol,
+  overlapping windows, a gap, the two inverse contracts, a delisted
+  contract, a page out of order, a skipped candle filled from the pages, a
+  connection that ends and one that breaks off, with what validation says
+  of what was stored and how many windows it packed.
+
+Where the answers come from:
+
+- **The listings and the reference contracts' candles and frames** are the
+  hosts' own. `--record` asks, unsigned and without an API key, for each
+  line's listing and candles on mainnet and on the demo, how a window, a
+  limit and a refusal are answered, the other line's symbol on each host,
+  and a delisted contract's candles; it listens to each line's kline stream
+  until a minute closes, to the other line's stream on the same route, to a
+  stream nothing is called, and to a mark price for the field that marks
+  its line; and it reads the pages again and again after a close, for how
+  long they still serve another row than their last.
+  [`market-data-2026-12-28.json`](market-data-2026-12-28.json) is the run
+  the cases and the docs quote. It exits non-zero where a host contradicts
+  what the cases take for granted: that each host answers for the other
+  line's contract as that line's own does while each listing holds its own
+  alone, that a window is inclusive and oldest first, that 1,500 candles
+  come and 1,501 are refused, that a kline event states no line, that a
+  delisted contract's later candles are flat, that the pages come to hold
+  the candle the stream closed, and that they settle in less than half the
+  time the adapter waits.
+- **Every other candle** is made up to the shape the hosts gave: a gap, a
+  delisting or a page out of order cannot be asked for.
+- **Refusals** mean what [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with)
+  says the code means on that line.
+
+The script checks itself: the cases cover what the story's acceptance list
+names, on both lines and for every kind of call, no amount is a number, no
+request goes to the other line's API, and the recording bears out what the
+cases take for granted. It exits non-zero otherwise.
+
+Change a case here, never in the fixture, and write the fixture again. When
+Binance changes a page or a host answers otherwise, read and record again:
+correct the script, set `READ` and `RECORD`, and bring the adapter and the
+page to it in the same change.
 
 ## `sizing.py`: risk sizing and accounting
 

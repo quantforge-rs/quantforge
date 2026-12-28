@@ -44,8 +44,10 @@
 //!   module names it. [`exchange::conformance`] writes down what every
 //!   adapter must do, as checks each one passes. A venue's futures are
 //!   reached through an [`exchange::FuturesGateway`] instead, which is told
-//!   an environment, never a URL, and opens an automation profile's route
-//!   once its credentials are proved to open the profile's account.
+//!   an environment, never a URL, gives a line's candles behind the market
+//!   data port ([`exchange::FuturesMarketData`]), and opens an automation
+//!   profile's route once its credentials are proved to open the profile's
+//!   account.
 //! - [`storage`] — persistence adapters, one namespace per backend,
 //!   [`storage::sqlite`] and `storage::postgres`; and [`storage::segments`], the
 //!   format every backend packs a market's closed candles into, window by
@@ -232,8 +234,9 @@ pub use ports::{
 /// itself — `exchange::lookup`, `exchange::name`, `exchange::registered`,
 /// `exchange::default_base_url`, `exchange::DEFAULT_EXCHANGE`,
 /// `exchange::connect`, and `exchange::factory` — is used through its
-/// module, and so is `exchange::FuturesGateway`; the adapters stay behind
-/// both.
+/// module, and so are `exchange::FuturesGateway` and what it gives, such as
+/// `exchange::FuturesMarketData`, by the commands too; the adapters stay
+/// behind both.
 pub use exchange::{ApiCredentials, ConnectorConfig, ExchangeConnectors};
 
 /// The persistence adapter, named for the same reason. The schema and the

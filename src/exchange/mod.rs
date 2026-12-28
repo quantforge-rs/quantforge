@@ -12,7 +12,7 @@
 //! [`lookup`] and [`connect`] are for a venue's Spot line. Its futures lines
 //! ([`registered_futures`]) are found by the venue's name with a category
 //! ([`lookup_line`]) and reached through a [`FuturesGateway`], for one
-//! environment at a time.
+//! environment at a time, their candles among it ([`FuturesMarketData`]).
 
 pub mod binance;
 mod cache;
@@ -23,7 +23,9 @@ mod registry;
 
 pub use cache::{RULES_TTL, RulesCache};
 pub use credentials::ApiCredentials;
-pub use futures::{FuturesEndpoints, FuturesGateway, FuturesRoute, Lane, RouteError};
+pub use futures::{
+    FuturesEndpoints, FuturesGateway, FuturesMarketData, FuturesRoute, Lane, RouteError,
+};
 pub use registry::{
     ConnectorConfig, ConnectorFactory, DEFAULT_EXCHANGE, ExchangeConnectors, connect,
     default_base_url, factory, lookup, lookup_line, name, registered, registered_futures,

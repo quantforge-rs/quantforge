@@ -131,6 +131,11 @@ async fn a_monitoring_read_is_answered_for_a_second_and_every_other_lane_asks_bi
     assert_eq!(read_number(monitor()).await, 1);
     paused.sleep(1).await;
     assert_eq!(read_number(monitor()).await, 4);
+    // One that asks alone is sent each time, and leaves no answer behind
+    // for the next monitor: that one is still answered with the fourth.
+    assert_eq!(read_number(monitor().alone()).await, 5);
+    assert_eq!(read_number(monitor().alone()).await, 6);
+    assert_eq!(read_number(monitor()).await, 4);
 }
 
 // What differs in any part is another read: under a key beside another

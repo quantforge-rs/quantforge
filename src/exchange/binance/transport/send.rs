@@ -22,12 +22,13 @@ use crate::{ExchangeError, ExchangeErrorKind};
 impl Transport {
     /// Sends `request` and returns its answer's JSON. A read in the
     /// monitoring lane is answered with every other one like it
-    /// ([`super::reads`]).
+    /// ([`super::reads`]), unless it asks alone.
     pub(in super::super) async fn send(
         &self,
         request: Request<'_>,
     ) -> Result<Value, ExchangeError> {
-        if request.effect != Effect::Read || request.lane != Lane::Monitoring {
+        let shared = request.effect == Effect::Read && request.lane == Lane::Monitoring;
+        if !shared || request.alone {
             return self.send_alone(request).await;
         }
         let signer = match &self.credentials {

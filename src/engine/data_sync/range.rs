@@ -16,6 +16,15 @@ use crate::{
 /// candle is final: a segment packs it for good.
 pub(crate) const SETTLE_MS: TimestampMs = 1_000;
 
+/// How long after its close a candle of `source`'s pages is stored:
+/// [`SETTLE_MS`], or as much longer as the exchange says its pages may
+/// still change a closed candle's row
+/// ([`crate::MarketDataCapabilities::klines_settle_ms`]).
+fn settle_ms(source: &dyn MarketDataConnector) -> TimestampMs {
+    let stated = source.capabilities().market_data.klines_settle_ms;
+    SETTLE_MS.max(TimestampMs::from(stated))
+}
+
 /// Coverage achieved by a single `sync_market_range` call.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SyncRangeOutcome {
@@ -29,15 +38,19 @@ pub(crate) struct SyncRangeOutcome {
 
 /// How many of `batch`'s leading candles had settled by `cutoff_ms`, the
 /// clock read before the batch was requested: those whose close time plus
-/// [`SETTLE_MS`] lies before it. Candles come oldest first, so the rest have
+/// `settle_ms` lies before it. Candles come oldest first, so the rest have
 /// not settled either.
-pub(crate) fn settled_len(batch: &[Candle], cutoff_ms: TimestampMs) -> usize {
+pub(crate) fn settled_len(
+    batch: &[Candle],
+    cutoff_ms: TimestampMs,
+    settle_ms: TimestampMs,
+) -> usize {
     batch
         .iter()
         .take_while(|candle| {
             candle
                 .close_time_ms
-                .checked_add(SETTLE_MS)
+                .checked_add(settle_ms)
                 .is_some_and(|settled_ms| settled_ms < cutoff_ms)
         })
         .count()
@@ -98,10 +111,15 @@ struct Fetch<'a> {
 }
 
 /// The clock a candle is held to as a page is asked for at `now_ms`: one
-/// that closed by `closed_through_ms` has settled whatever the clock says.
-fn cutoff_ms(now_ms: TimestampMs, closed_through_ms: Option<TimestampMs>) -> TimestampMs {
+/// that closed by `closed_through_ms` has settled whatever the clock says,
+/// since the exchange has closed a later candle by then.
+fn cutoff_ms(
+    now_ms: TimestampMs,
+    closed_through_ms: Option<TimestampMs>,
+    settle_ms: TimestampMs,
+) -> TimestampMs {
     closed_through_ms.map_or(now_ms, |closed_ms| {
-        now_ms.max(closed_ms.saturating_add(SETTLE_MS + 1))
+        now_ms.max(closed_ms.saturating_add(settle_ms.saturating_add(1)))
     })
 }
 
@@ -118,6 +136,7 @@ async fn fetch_range(
         closed_through_ms,
     } = fetch;
     let (start_ms, end_ms) = range.into_inner();
+    let settle_ms = settle_ms(source);
     let mut outcome = SyncRangeOutcome::default();
     let mut pages = KlinePages::new(
         source,
@@ -131,11 +150,11 @@ async fn fetch_range(
     while !interrupts.asked() {
         // Read before the request: the exchange may read a candle that
         // closes while the request is in flight before it closes.
-        let cutoff_ms = cutoff_ms(now_utc_ms(), closed_through_ms);
+        let cutoff_ms = cutoff_ms(now_utc_ms(), closed_through_ms, settle_ms);
         let Some(batch) = pages.next_page().await? else {
             break;
         };
-        let (settled, unsettled) = batch.split_at(settled_len(&batch, cutoff_ms));
+        let (settled, unsettled) = batch.split_at(settled_len(&batch, cutoff_ms, settle_ms));
         if let (Some(first), Some(last)) = (settled.first(), settled.last()) {
             outcome.written += store.upsert_candles(market, settled)?;
             outcome.first_open_time_ms.get_or_insert(first.open_time_ms);

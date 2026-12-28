@@ -142,8 +142,9 @@ pub(in crate::exchange::binance) const READ_SHARE_PERCENT: u64 = 90;
 
 /// One request: what it does, its path under the base URL, its parameters
 /// in the order they are sent, whether it is signed, the lane it goes in,
-/// whether a failed send may go again where [`super::retry`] allows, and
-/// whether a refusal that carries `data` is its answer.
+/// whether a failed send may go again where [`super::retry`] allows,
+/// whether a refusal that carries `data` is its answer, and whether it is
+/// answered for its caller alone.
 #[derive(Debug)]
 pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) effect: Effect,
@@ -153,6 +154,7 @@ pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) lane: Lane,
     pub(super) resend: bool,
     pub(super) data_answers: bool,
+    pub(super) alone: bool,
 }
 
 impl<'a> Request<'a> {
@@ -169,6 +171,7 @@ impl<'a> Request<'a> {
             lane: Lane::default(),
             resend: true,
             data_answers: false,
+            alone: false,
         }
     }
 
@@ -186,6 +189,7 @@ impl<'a> Request<'a> {
             lane: Lane::default(),
             resend: true,
             data_answers: false,
+            alone: false,
         }
     }
 
@@ -199,6 +203,18 @@ impl<'a> Request<'a> {
     pub(in crate::exchange::binance) fn once(self) -> Self {
         Self {
             resend: false,
+            ..self
+        }
+    }
+
+    /// The same request, answered for its caller alone, whatever its lane:
+    /// never with the answer another read like it was given
+    /// ([`super::reads`]). A page of candles is asked for to learn what the
+    /// exchange holds now, and a sync that asks twice for one window means
+    /// to.
+    pub(in crate::exchange::binance) fn alone(self) -> Self {
+        Self {
+            alone: true,
             ..self
         }
     }

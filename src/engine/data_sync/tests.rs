@@ -164,3 +164,41 @@ async fn bounded_sync_reports_covered_range_when_exchange_runs_dry() {
     assert_eq!(summary.first_synced_open_time_ms, Some(0));
     assert_eq!(summary.last_open_time_ms, Some(60_000));
 }
+
+// The same symbol trades on several lines, and a caller builds the source
+// and the market key apart: a line's candles under another line's key would
+// replace that market's history, so the sync is refused before it asks.
+#[tokio::test]
+async fn a_sync_whose_source_is_of_another_product_line_than_its_market_is_refused_unasked() {
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let store = SqliteStore::new(tempdir.path().join("market.sqlite"));
+    CandleStore::init(&store).expect("init");
+    let source = ScriptedSource {
+        batches: Mutex::new(VecDeque::from([vec![candle(0)]])),
+    };
+    let mut linear = market();
+    linear.exchange = ExchangeId::BinanceLinear;
+    let refused = DataSyncEngine::new(&source, &store)
+        .run(&DataSyncConfig {
+            market: linear.clone(),
+            start_time_ms: Some(0),
+            end_time_ms: Some(60_000),
+            batch_limit: 1000,
+            follow: false,
+            poll_interval: Duration::from_millis(1),
+            max_loops: Some(1),
+            transport: SyncTransport::Rest,
+        })
+        .await
+        .expect_err("another line's source");
+    assert_eq!(
+        refused.to_string(),
+        "invalid configuration: binance_linear BTCUSDT 1m cannot be synced from binance_spot: a \
+         sync's source and its market are of one product line"
+    );
+    // Nothing was asked for, and nothing stored under either key.
+    assert_eq!(source.batches.lock().expect("lock").len(), 1);
+    for market in [linear, market()] {
+        assert_eq!(store.max_open_time_ms(&market).expect("the newest"), None);
+    }
+}

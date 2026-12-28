@@ -1,8 +1,10 @@
 //! `docs/futures-venues.md` held to what the adapter is held to: its
 //! endpoints, its limits, its changes and the day they were read, to the
 //! transcription; what each line is asked, and at what weight, to the cases;
-//! and its lanes, to the shares the transport gives each. A table sits
-//! between `<!-- begin: name -->` and `<!-- end: name -->`.
+//! where it is asked for its candles, and what a page of them weighs, to
+//! the cases of its market data; and its lanes, to the shares the transport
+//! gives each. A table sits between `<!-- begin: name -->` and
+//! `<!-- end: name -->`.
 
 use std::path::Path;
 
@@ -202,4 +204,61 @@ fn the_page_lists_each_documented_change_by_its_day_and_line_and_says_when_it_wa
     assert_eq!(listed, expected);
     let read = format!("were read again on {}.", documented.read);
     assert!(page().contains(&read), "the page does not say: {read}");
+}
+
+#[test]
+fn the_page_says_where_each_line_is_asked_for_its_candles_and_what_a_page_weighs() {
+    let fixture = super::market::fixture();
+    let asked = |what: &str, path: fn(&super::market::Paths) -> &str| {
+        let mut cells = vec![what.to_string()];
+        for line in ["linear", "inverse"] {
+            cells.push(format!("`GET /{}`", path(&fixture.paths[line])));
+        }
+        cells
+    };
+    assert_eq!(
+        table("candles"),
+        [
+            asked("The candles of a contract's trades", |paths| &paths.klines),
+            asked("The line's clock", |paths| &paths.time),
+            asked("The contract's listing", |paths| &paths.instruments),
+        ]
+    );
+    let weights: Vec<Vec<String>> = fixture
+        .klines
+        .weights
+        .iter()
+        .map(|(from, to, weight)| vec![format!("{from} to {to}"), weight.to_string()])
+        .collect();
+    assert_eq!(table("kline weights"), weights);
+    // What the page says in words of a page, a window and a settled row.
+    let page = page();
+    for said in [
+        format!("at most {} come", grouped(fixture.klines.max_limit.into())),
+        format!(
+            "COIN-M's page allows a window of {} days",
+            fixture.klines.window_days["inverse"].expect("a window")
+        ),
+        format!(
+            "may still change a row for {}",
+            minutes(fixture.klines.settle_ms / 60_000)
+        ),
+    ] {
+        assert!(page.contains(&said), "the page does not say: {said}");
+    }
+}
+
+/// A count as the page writes one: `1,500`.
+fn grouped(count: u32) -> String {
+    format!("{},{:03}", count / 1_000, count % 1_000)
+}
+
+/// A small count of minutes as the page writes one, in words.
+fn minutes(count: u32) -> &'static str {
+    match count {
+        1 => "a minute",
+        2 => "two minutes",
+        3 => "three minutes",
+        other => panic!("the page has no words for {other} minutes"),
+    }
 }

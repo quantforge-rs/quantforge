@@ -105,6 +105,17 @@ venue.
 | `LiquidationGap::NoPosition`: a flat position has no liquidation price because nothing is held, told apart from an open one its venue reports 0 for | `quantforge::model::futures` | No |
 | The ports' contract says two things more: `instruments` leaves out an instrument whose listing cannot be read, with a warning, and `set_leverage` refuses, before the venue is asked, a leverage the account's brackets do not allow and an instrument that is not flat with no orders open | `quantforge::ports::futures` | No |
 
+## Changed by QUA-48
+
+| Change | Where | Reaches the Python FFI |
+| --- | --- | --- |
+| `FuturesGateway::market_data` gives a futures line's candles and their stream as a `FuturesMarketData`, which implements `MarketDataConnector`: data sync reads a futures line through the port it reads Spot through ([futures-venues.md](futures-venues.md#candles)). Before a candle is asked for, the contract is looked up in the line's own listing, held to universe rule 1 by its kind and settlement asset, and its series cut where its history ends. `FuturesMarketData::instrument` gives the contract it found. A line's candles are read in `Lane::Monitoring`, and `market_data` takes no lane: a backfill never takes the room kept for protective work | `quantforge::exchange` | No |
+| `DataSyncEngine::run` refuses a sync whose source is of another product line than its market, as an `EngineError::InvalidConfig`, before any request: a symbol of one name trades on several lines, and one line's candles are never stored under another's key | `quantforge::DataSyncEngine` | No |
+| `CandleUnits` and `VolumeUnit`, from `FuturesInstrument::candle_units`: the asset a contract's candles are priced in, and what their volume counts, base asset for a linear contract and whole contracts of its face value for an inverse one. A stored `Candle` is unchanged: its `volume` is the venue's own figure in its product line's unit, which the series key's `ExchangeId` names, and nothing is converted | `quantforge::model::futures` | No |
+| `FuturesInstrument::history_universe`, rule 1 without its word on the status, since a perpetual that stopped trading keeps its history; and `candles_end_ms`, the open time from which a delisted contract's candles are no history of it | `quantforge::model::futures` | No |
+| `MarketDataCapabilities::klines_settle_ms`: how long after a candle's close an exchange's pages may still change its row. Data sync, and a live run's own sync, store no candle of the pages sooner; one a stream closed is stored at once. A sync that follows a stream reads the candles before one the stream closes from the pages, each at least an interval after its close, so a connector states no longer a time than the shortest interval it streams. Binance Spot states none, and is synced as it was; Binance's futures lines state a minute | `quantforge::MarketDataCapabilities` | No |
+| A candle's prices are those of its trades. A venue's bars of its mark price, of an index or of a continuous contract are other series, which no connector reads into a candle store; the mark and the index stay a `PriceSnapshot`'s | `quantforge::ports`, by its contract | No |
+
 ## Bound to Python by QUA-469
 
 What the tables above mark as reaching the Python FFI, as the Python

@@ -3,10 +3,12 @@
 //! and what every error code and answer means, on both lines. And whose
 //! account a key opens, asked of a server on this machine. `cases` holds
 //! what it reads to the cases an independent model wrote, `reads` where it
-//! asks to the same cases, and `page` the venue's page in `docs/` to both
-//! transcriptions.
+//! asks to the same cases, `market` its candles and their stream to the
+//! cases of another model, and `page` the venue's page in `docs/` to all of
+//! them.
 
 mod cases;
+mod market;
 mod page;
 mod reads;
 
@@ -119,6 +121,20 @@ fn line_of<'a, T>(lines: &'a ByLine<T>, name: &str) -> &'a T {
         "inverse" => &lines.inverse,
         other => panic!("no line is called {other}"),
     }
+}
+
+/// Both lines of `environment`, played by the server of this machine at
+/// `url`: each endpoint keeps the path it is documented at, its streams
+/// over `ws` there.
+pub(super) fn lines_at(environment: Environment, url: &Url) -> ByLine<Arc<dyn FuturesLine>> {
+    let documented = endpoints(environment).expect("the endpoints");
+    lines(
+        environment,
+        ByLine {
+            linear: documented.linear.played_by(url),
+            inverse: documented.inverse.played_by(url),
+        },
+    )
 }
 
 #[test]

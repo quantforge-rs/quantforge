@@ -64,8 +64,9 @@ src/
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch
-│   │   ├── sync.rs             quantforge data sync: pull klines from the exchange into the store
-│   │   ├── validate.rs         quantforge data validate: check stored candles
+│   │   ├── sync.rs             quantforge data sync: pull klines from the exchange into the store, of the product line --category names
+│   │   ├── validate.rs         quantforge data validate: check stored candles, of the product line --category names
+│   │   ├── line.rs             a futures line's candles from the hosts of the store's environment, and what a contract's candles are measured in, printed
 │   │   └── migrate.rs          quantforge data migrate: copy a SQLite store into PostgreSQL, and verify it
 │   ├── backtest/               a command that runs, and holds the jobs group
 │   │   ├── mod.rs              quantforge backtest: simulate a Python strategy on stored candles, in a worker of the command's own or on a --remote server
@@ -277,6 +278,7 @@ src/
 │       │       ├── tickers.rs  the two spellings a ticker names an instrument by, and which comes first
 │       │       └── records.rs  a resolved signal, a delivery sent again, an exit's position, an entry's held side
 │       ├── protection_state.rs ProtectionState: the futures_position machine, gated on evidence
+│       ├── series.rs           CandleUnits and VolumeUnit: what an instrument's candles are measured in, whether rule 1 keeps its history, and where that ends
 │       ├── position.rs         PositionCycle, CloseReason, OperatorRemoval
 │       └── accounting.rs       RealizedPnl and AccountingStatus: net PnL per settlement asset
 ├── ports/                      the seams: connector and storage traits, capabilities, error kinds
@@ -298,6 +300,9 @@ src/
 │   ├── futures.rs              FuturesGateway: a venue's futures in one environment, a line's public data, whose account credentials open, and a profile's route once its account is proved, with what it reads; Lane, what a request is for
 │   ├── futures/                what an adapter gives it, and its unit tests
 │   │   ├── line.rs             FuturesEndpoints, the wallet API's host among them; FuturesLine, a line as its adapter gives it; LinePorts, the ports its connector carries
+│   │   ├── market.rs           FuturesMarketData: a line's candles and their stream, each contract held to the line's own listing, to universe rule 1 and to where its history ends
+│   │   ├── market/             its unit tests, beside it for the line budget
+│   │   │   └── tests.rs        another line's symbol and a contract outside the universe refused before a candle is asked for, a delisted contract's end, and how long a listing is kept
 │   │   ├── tests.rs            each line and environment at hosts of its own, a route opened on the account proved, every other refused with reads alone sent, a ban both lines keep
 │   │   └── tests/              the rest of them, and what they run against
 │   │       ├── reads.rs        a line's instruments read without credentials, and a route's account on its own line, each by the gateway's clock
@@ -330,7 +335,9 @@ src/
 │       │   ├── endpoints.rs    each line's hosts in each environment, written out whole, mainnet's with the wallet API's; no testnet
 │       │   ├── errors.rs       each line's error codes and HTTP statuses to ExchangeErrorKind
 │       │   ├── instruments.rs  exchangeInfo to FuturesInstrument: kind, status, assets, face value and rules; an unreadable listing left out with a warning
+│       │   ├── klines.rs       a line's klines to candles, digit for digit: a page held to what Binance says of one, COIN-M's window of 200 days, and how long a page's row may still change
 │       │   ├── leverage.rs     the one setting that is changed: a leverage within the account's brackets, on a flat instrument with no order open, read back
+│       │   ├── market.rs       a line's candles, their stream and its clock behind the market data port, and what a line declares of them
 │       │   ├── positions.rs    positionRisk to PositionSnapshot, joined with what each line says elsewhere; hedge-mode rows refused
 │       │   ├── positions/      its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    a row's side, size and money on each line, a flat one, COIN-M's join, and a hedge-mode account's rows
@@ -338,10 +345,12 @@ src/
 │       │   ├── products.rs     the two futures products and the wallet API's, the limits the lines share, and the paths each line is asked at
 │       │   ├── reads.rs        the instrument and account ports: each read's requests in their order, and what each weighs
 │       │   ├── settings.rs     the position mode, an instrument's margin mode and leverage, the account's brackets and its fee rates
+│       │   ├── stream.rs       a contract's kline stream on its line's route: the candles that close, and an event marked as the other line's refused
 │       │   ├── wire.rs         Binance's amounts read exactly from their strings, and whole numbers as integers: never a float
 │       │   ├── tests.rs        the endpoints, limits, paths and error codes held to the documentation as it was transcribed, and an account read, signed
 │       │   └── tests/          the rest of them
 │       │       ├── cases.rs    every read and the leverage change held to the cases an independent model wrote: the requests in order, and the answer digit for digit
+│       │       ├── market.rs   a line's candles and their stream held to the cases of another model: each request and connection, and every candle digit for digit
 │       │       ├── page.rs     docs/futures-venues.md held to both transcriptions
 │       │       └── reads.rs    the paths and the wallet API's host held to the cases, what a listing leaves out, and no leverage set before the account is proved, in the monitoring lane, or while an order triggers or fills between the reads
 │       ├── orders.rs           the trading connector: market and limit orders, cancel-replace half by half, cancels, queries
@@ -742,9 +751,12 @@ fails if anything does. The futures contract of ADR 0002 is types in
 `model::futures` and ports in `ports::futures`;
 [shared-model.md](shared-model.md) says what it changes for Spot, the Python
 bindings and the wire. A futures line is reached through
-`exchange::FuturesGateway`, which no command uses yet: one venue in one
+`exchange::FuturesGateway`: one venue in one
 environment, never a URL, with both its lines drawing on one count of what
-the venue lets this process send. It says whose account an API key opens,
+the venue lets this process send. `data sync --category` reads a line's
+candles through it, the first command to use it: a contract is looked up
+in the line's own listing first, since a venue's hosts need not tell its
+lines apart ([futures-venues.md](futures-venues.md#candles)). It says whose account an API key opens,
 from which `automation::PolicyService` creates a profile, and opens a kept
 profile's route once its credentials are proved to open that account
 ([automation-policy.md](automation-policy.md#the-way-to-an-account)).
@@ -913,6 +925,16 @@ code.
 - `tests/futures_contract.rs`: the futures contract end to end against a
   hand-written fake venue: every port implemented outside the crate, and
   intents and positions that move only on the venue's evidence
+- `tests/futures_data/`: a futures line's candles from a venue played on
+  this machine into a store, against
+  [futures-venues.md](futures-venues.md#candles): the sync cases of
+  `tests/fixtures/binance_futures_market_data_cases.json`, pages and
+  streams on both lines, through the gateway and data sync on SQLite and,
+  with `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL, each store held to
+  the candles, the gaps and the packed windows the model wrote and the two
+  to each other down to a segment's name; and `data sync` and `data
+  validate` with `--category`, from what refuses a futures line before any
+  request to the rows a sync leaves
 - `tests/policy/`: an automation profile's policy against
   [automation-policy.md](automation-policy.md): the shared cases of
   `tests/fixtures/policy_cases.json` on all four futures product lines,
