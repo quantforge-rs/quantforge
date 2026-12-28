@@ -1335,7 +1335,9 @@ protection. QUA-684 rehearsed them, as the end of this section tells.
    - in this page, each of those legs gets a row in the table of
      [GitHub's runners](#githubs-runners), with the outage's issue in its
      last cell, and each of those jobs leaves the table of the jobs on
-     RunsOn ([Moving a job to RunsOn](#moving-a-job-to-runson)).
+     RunsOn ([Moving a job to RunsOn](#moving-a-job-to-runson)) and the
+     table of sizes ([Capacity](#capacity)), whose rows its workflow would
+     no longer keep.
 
    The jobs that no pull request runs, `testnet`, `publish`, the pilot and
    those of `cache.yml` and `windows.yml`, stay as they are: none blocks a
@@ -1354,21 +1356,21 @@ protection. QUA-684 rehearsed them, as the end of this section tells.
    rollback's commit, `git revert <commit>`, which takes its rows out of the
    table again, and whose checks run on RunsOn, as the move's did.
 
-**What the rehearsal found.** On 2026-12-22, while RunsOn ran, QUA-684
-opened a pull request whose one commit took step 2 as written above
-(#123), and closed it unmerged once its checks had run. `tests/workflows.rs`
-passed with the eleven rows the commit added. Each of the 18 required
-checks reported under its name, and passed. Every job ran on GitHub's
-runners, in the runner group `GitHub Actions`, and started 3 to 8 s after
-its run was created, but for `postgres 18`, which waited 403 s for its turn
-under the `max-parallel: 2` of that day. `python` took 33 minutes, the
-longest, against 24 to 28 on RunsOn the same day. `wheel (macos-latest)`
-failed once on a test that walks a scratch directory as the command removes
-it (QUA-704), a leg that runs on GitHub's runners either way, and passed on
-its re-run. The pull request then read mergeable, blocked by its review
-alone. With the `runner` lines gone, actionlint reads `matrix.runner` in the `runs-on` of
-`checks` and `wheel` as a property no leg defines: a lint, not a failure,
-which the revert takes away.
+**What the rehearsal found.** On 2026-12-22, while RunsOn ran and before the
+page had a table of sizes, QUA-684 opened a pull request whose one commit
+took step 2 as it was written then (#123), and closed it unmerged once its
+checks had run. `tests/workflows.rs` passed with the eleven rows the commit
+added. Each of the 18 required checks reported under its name, and passed.
+Every job ran on GitHub's runners, in the runner group `GitHub Actions`, and
+started 3 to 8 s after its run was created, but for `postgres 18`, which
+waited 403 s for its turn under the `max-parallel: 2` of that day. `python`
+took 33 minutes, the longest, against 24 to 28 on RunsOn the same day.
+`wheel (macos-latest)` failed once on a test that walks a scratch directory
+as the command removes it (QUA-704), a leg that runs on GitHub's runners
+either way, and passed on its re-run. The pull request then read mergeable,
+blocked by its review alone. With the `runner` lines gone, actionlint reads
+`matrix.runner` in the `runs-on` of `checks` and `wheel` as a property no
+leg defines: a lint, not a failure, which the revert takes away.
 
 ## Windows and macOS
 

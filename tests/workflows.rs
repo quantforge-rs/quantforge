@@ -947,18 +947,6 @@ fn written(parts: &[(&str, &str)]) -> String {
 /// gives and no other: all of its parts, in any order, in the one label.
 fn label_breaches(label: &str, sized: Option<&str>) -> Vec<String> {
     let asked: Vec<(&str, &str)> = runs_on_labels(label).collect();
-    if asked.iter().any(windows_image) {
-        let kept = asked.len() == WINDOWS_RUNNER.len()
-            && WINDOWS_RUNNER.iter().all(|part| asked.contains(part));
-        let breach = || {
-            format!(
-                "asks for the Windows runner `{}`, not `{}`",
-                written(&asked),
-                written(&WINDOWS_RUNNER)
-            )
-        };
-        return (!kept).then(breach).into_iter().collect();
-    }
     if let Some(sized) = sized {
         let parts: Vec<(&str, &str)> = runs_on_labels(sized).collect();
         let kept = asked.len() == parts.len() && parts.iter().all(|part| asked.contains(part))
@@ -967,6 +955,18 @@ fn label_breaches(label: &str, sized: Option<&str>) -> Vec<String> {
             format!(
                 "asks for the RunsOn runner `{}`, not `{sized}`",
                 written(&asked)
+            )
+        };
+        return (!kept).then(breach).into_iter().collect();
+    }
+    if asked.iter().any(windows_image) {
+        let kept = asked.len() == WINDOWS_RUNNER.len()
+            && WINDOWS_RUNNER.iter().all(|part| asked.contains(part));
+        let breach = || {
+            format!(
+                "asks for the Windows runner `{}`, not `{}`",
+                written(&asked),
+                written(&WINDOWS_RUNNER)
             )
         };
         return (!kept).then(breach).into_iter().collect();
@@ -2098,7 +2098,7 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
             _ => format!("{line}\n"),
         })
         .collect();
-    assert!(!rolled_back.contains("2cpu-linux-x64"));
+    assert!(!rolled_back.contains("cpu-linux-x64"));
     assert_eq!(unseeded(&rolled_back, &seed), Vec::<String>::new());
 
     let hit = "        if: steps.cache.outputs.cache-hit != 'true'\n";
@@ -2215,6 +2215,10 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
         (false, "\n  python:\n", "\n  snake:\n", "no job restores"),
     ] {
         let text = if in_ci { &ci } else { &seed };
+        // a rollback's own `ci.yml` has no label to take the bucket from
+        if in_ci && written.contains("s3-cache") && !ci.contains("cpu-linux-x64") {
+            continue;
+        }
         assert!(text.contains(written), "`{written}` is in the workflow");
         let other = text.replace(written, changed);
         let found = if in_ci {
@@ -3878,11 +3882,15 @@ fn a_job_the_page_sizes_takes_that_runner_whole_and_no_other_job_does() {
         let found = sized_runners("ci.yml", &takes("build", label), &sizes);
         assert_eq!(found, Vec::<String>::new(), "{label}");
     }
-    // another size, the one of two vCPUs too, none, a family less, or two in
-    // another order, a part twice, one beside them, and a label for each part
+    // another size, the one of two vCPUs too, none, the Windows runner, a
+    // family less, or two in another order, a part twice, one beside them, and a label for each part
     for (label, asked) in [
         ("runner=2cpu-linux-x64", "runner=2cpu-linux-x64"),
         ("extras=s3-cache", ""),
+        (
+            "image=windows25-full-x64/cpu=4/family=m8i",
+            "image=windows25-full-x64/cpu=4/family=m8i",
+        ),
         ("runner=4cpu-linux-x64", "runner=4cpu-linux-x64"),
         (
             "runner=8cpu-linux-x64/family=m8a.*+c8a.*",
