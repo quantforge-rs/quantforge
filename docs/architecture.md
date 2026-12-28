@@ -367,7 +367,7 @@ src/
 │       │   ├── pending.rs      what stays open until an answer comes, and is settled though its caller gives up: an order on its way, and a limit whose body is
 │       │   ├── reads.rs        SharedReads: a monitoring read sent once for everyone who asks at once, or within a second of its answer
 │       │   ├── request.rs      Product, Signing, Effect and Request: what a request is, what it does, a read, an order, a cancel or a setting change, where it goes, whether it goes again; Turn, what those and its lane decide
-│       │   ├── retry.rs        what is sent again: proven unprocessed, but no order or setting change after a 429, and a futures entry only for its timestamp; or a read; at most three sends
+│       │   ├── retry.rs        what is sent again: proven unprocessed, but no order or setting change after a 429, and a futures entry or a setting change only for its timestamp; or a read; at most three sends
 │       │   ├── send.rs         a request sent: wait, sign, send, read, and send again or fail; its answer's limit kept from its headers on, though its caller gives up; the local clock where Binance's cannot be read
 │       │   ├── ws_api.rs       the WebSocket API's calls: where it is served, a call signed and answered by its ID, its weight and its errors those of a REST request
 │       │   └── tests/          the transport against a scripted server, on a paused clock

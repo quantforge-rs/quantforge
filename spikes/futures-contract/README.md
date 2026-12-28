@@ -134,7 +134,8 @@ to, in the shared model's stored form, digit for digit. The cases cover:
 - an instrument's settings in either position mode, brackets in each line's
   unit, and fee rates;
 - a leverage set and read back, each condition it is refused on, an answer
-  that is lost, and Binance's own refusal.
+  that is lost, a reading back that fails, a change Binance says it did not
+  make, which is sent once, and Binance's own refusal.
 
 Where the answers come from:
 
@@ -148,19 +149,25 @@ Where the answers come from:
   exits non-zero where a host contradicts what the cases take for granted:
   that mainnet's wallet API says an account's kind, that the demo serves
   neither that path nor a portfolio-margin read, and that every path the
-  adapter reads with a key is served on both lines of both systems.
+  adapter reads with a key is served on both lines of both systems. A
+  refused key (-2014) is the evidence that a host serves a path and a 404
+  that it has none; any other answer, a rate limit's or a server error's,
+  settles neither, and fails the run as well.
 - **Signed requests** follow the response examples of Binance's pages, read
   on the day `READ` names, since no key was used: the fields and their
   spellings are the pages', and the figures are made up to fit each other.
   Binance's own Python client, at the commit the fixture names, carries each
   example in its tests, and was where they were taken from.
 - **Refusals** mean what [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with)
-  says the code means on that line.
+  says the code means on that line, and a server error what it says that
+  status and wording mean on both.
 
 The script checks itself: every case's venue is asked for all it holds and
 nothing else, no amount is a float, each time says after which answer it was
-read, a liquidation price is on its side of the entry, and the cases cover
-what the story's acceptance list names. It exits non-zero otherwise.
+read, a liquidation price is on its side of the entry, the cases cover what
+the story's acceptance list names, and the recording they rest on bears out
+what they take of every route by that evidence alone. It exits non-zero
+otherwise.
 
 Change a case here, never in the fixture, and write the fixture again. When
 Binance changes a page or a listing, read and record again: correct the

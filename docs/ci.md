@@ -1732,11 +1732,15 @@ time under `cargo test` can be used by two at once under nextest:
 | `restart-server` | The PostgreSQL server they stop and crash |
 | `weak-server` | The PostgreSQL server with `fsync = off`, which one of them turns on for a while |
 | `testnet-orders` | The testnet account they place orders on, which no pull request does |
+| `futures-demo-account` | The futures demo account whose leverage one of them changes and the other reads, which no pull request does |
 
 A test that takes what a group shares asks for the group by name, and fails
 under nextest where the group's filter does not name it. So in a leg that has
 the server, a test that is renamed or added fails each time until it is in the
-filter, rather than now and then beside another. `cargo test` keeps the locks.
+filter, rather than now and then beside another. The two of
+`futures-demo-account` ask before they look for their keys, so every leg
+holds their names to the filter, though each then skips. `cargo test` keeps
+the locks.
 
 ## PostgreSQL
 

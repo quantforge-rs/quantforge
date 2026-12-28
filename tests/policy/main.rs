@@ -22,6 +22,14 @@
 mod account;
 mod cases;
 mod docs;
+/// For its `takes_turns`, by which a test asks cargo-nextest for its group.
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the storage tests use the rest of it"
+)]
+#[path = "../storage/faults.rs"]
+mod faults;
 mod intent;
 mod model;
 mod races;

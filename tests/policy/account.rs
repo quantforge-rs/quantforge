@@ -7,9 +7,11 @@
 //!
 //! Two tests ask Binance's demo itself, on a run told to: one sends signed
 //! reads and nothing else, and one, told to once more, sets a leverage and
-//! puts it back.
+//! puts it back. They take turns, since the first reads the leverage the
+//! second changes.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 
 use quantforge::ExchangeErrorKind;
@@ -20,7 +22,8 @@ use quantforge::model::futures::{
     PositionMode, ProfileIdentity, ProfilePolicy, RiskPercent, StopFallback,
 };
 use quantforge::model::{
-    Asset, Category, Environment, ExchangeId, Leverage, Money, Refusal, Symbol, Venue as VenueName,
+    Asset, Category, Environment, ExchangeId, InstrumentId, Leverage, Money, Refusal, Symbol,
+    Venue as VenueName,
 };
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -262,6 +265,16 @@ async fn a_policy_is_held_to_the_listing_its_own_line_reads_and_its_account_to_t
 /// back.
 const DEMO_SETTINGS: &str = "QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS";
 
+/// The turn of a test that reads or changes the demo account's settings:
+/// one changes the leverage another compares across two reads. A test takes
+/// it before it looks for its keys, so that every run under cargo-nextest,
+/// the ones that skip included, holds the group's filter to the test's name.
+async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    crate::faults::takes_turns("futures-demo-account");
+    TURN.lock().await
+}
+
 /// The demo's gateway, and the route of an account's profile on `category`,
 /// made from what the venue itself says of the credentials.
 async fn demo_route(
@@ -295,6 +308,7 @@ async fn demo_route(
 // (12), and that a signed read by a symbol outside ASCII is accepted (21).
 #[tokio::test]
 async fn on_the_futures_demo_each_line_reads_its_instruments_its_account_and_its_positions() {
+    let _turn = turn().await;
     let Some(credentials) = demo_credentials() else {
         return;
     };
@@ -395,11 +409,58 @@ async fn on_the_futures_demo_each_line_reads_its_instruments_its_account_and_its
     }
 }
 
+/// Sets `asked` on `instrument` and reads it back, and says what went wrong
+/// in place of failing: its caller has a leverage to put back first.
+async fn set_and_read_back(
+    route: &FuturesRoute,
+    instrument: &InstrumentId,
+    asked: Leverage,
+) -> Result<(), String> {
+    let set = route
+        .leverage(Lane::Ordinary)
+        .set_leverage(instrument, asked)
+        .await
+        .map_err(|err| format!("setting {asked} failed: {err}"))?;
+    if set != asked {
+        return Err(format!("asked to set {asked}, the adapter answered {set}"));
+    }
+    let held = route
+        .account(Lane::Ordinary)
+        .instrument_settings(instrument)
+        .await
+        .map_err(|err| format!("{asked} was set and could not be read back: {err}"))?;
+    if held.leverage != asked {
+        return Err(format!("{asked} was set and {} is held", held.leverage));
+    }
+    Ok(())
+}
+
+/// Puts `before` back unless the account is read to hold it still, as it
+/// does where the change was refused, and tries where that cannot be read.
+async fn put_back(
+    route: &FuturesRoute,
+    instrument: &InstrumentId,
+    before: Leverage,
+) -> Result<(), String> {
+    let held = route
+        .account(Lane::Ordinary)
+        .instrument_settings(instrument)
+        .await;
+    if held.is_ok_and(|held| held.leverage == before) {
+        return Ok(());
+    }
+    set_and_read_back(route, instrument, before).await
+}
+
 // The one change this adapter makes, on a run told to twice: a leverage set
-// on each line's reference contract, read back, and put back. It needs the
-// contract flat with no order open, as the adapter does.
+// on each line's reference contract, read back, and put back whatever came
+// of the change, with what failed of each said apart. It needs the contract
+// flat with no order open, as the adapter does. A run that is cut short
+// leaves the leverage it set: the line it writes first, which `cargo test`
+// shows as it is written, says what to put back by hand.
 #[tokio::test]
 async fn on_the_futures_demo_a_leverage_is_set_read_back_and_put_back() {
+    let _turn = turn().await;
     let Some(credentials) = demo_credentials() else {
         return;
     };
@@ -427,19 +488,19 @@ async fn on_the_futures_demo_a_leverage_is_set_read_back_and_put_back() {
         let two = Leverage::new(whole(2)).expect("a leverage");
         let three = Leverage::new(whole(3)).expect("a leverage");
         let other = if before == two { three } else { two };
-        let leverage = route.leverage(Lane::Ordinary);
-        for asked in [other, before] {
-            let set = leverage
-                .set_leverage(instrument, asked)
-                .await
-                .unwrap_or_else(|err| panic!("{name}: {err}"));
-            assert_eq!(set, asked, "{name}");
-            let held = account
-                .instrument_settings(instrument)
-                .await
-                .expect("the settings");
-            assert_eq!(held.leverage, asked, "{name}");
-        }
+        writeln!(
+            std::io::stderr(),
+            "the futures demo holds a leverage of {before} for {traded}: setting {other}, then \
+             putting {before} back"
+        )
+        .expect("the line written");
+        let changed = set_and_read_back(&route, instrument, other).await;
+        let restored = put_back(&route, instrument, before).await;
+        assert!(
+            changed.is_ok() && restored.is_ok(),
+            "{name}: {traded} was at a leverage of {before}; the change to {other}: {changed:?}; \
+             putting {before} back: {restored:?}"
+        );
     }
 }
 

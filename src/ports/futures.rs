@@ -179,6 +179,17 @@ pub trait LeverageConnector: FuturesConnector {
     /// It is set only while the position is flat with no orders open, and
     /// only to a leverage the account's own brackets allow: an adapter
     /// refuses anything else before it asks the venue to change it.
+    ///
+    /// That is a check made before the change, and a venue may have no way
+    /// to make the two one step. So a caller holds the position's lease
+    /// while it sets a leverage, which keeps its store's other writers
+    /// away; an order sent to the account from elsewhere between the check
+    /// and the change is not seen.
+    ///
+    /// An error of kind [`ExchangeErrorKind::OutcomeUnknown`] says the
+    /// change may stand: the venue's answer was lost, or what it then holds
+    /// could not be read back. The caller reads the instrument's settings
+    /// before it relies on either leverage.
     async fn set_leverage(
         &self,
         instrument: &InstrumentId,

@@ -10886,6 +10886,373 @@
    }
   },
   {
+   "name": "set-leverage-whose-answer-is-lost-and-cannot-be-read-back",
+   "what": "Where the reading fails too, the outcome stays unknown: the failed reading's own kind would say that nothing was done",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v3/positionRisk",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 5,
+       "maxNotionalValue": "1000000"
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "POST",
+     "path": "/fapi/v1/leverage",
+     "query": "symbol=SOLUSDT&leverage=20",
+     "signed": true,
+     "status": 503,
+     "answer": {
+      "code": -1000,
+      "msg": "Unknown error, please check your request or try again later."
+     }
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 401,
+     "answer": {
+      "code": -2015,
+      "msg": "Invalid API-key, IP, or permissions for action."
+     }
+    }
+   ],
+   "expected": {
+    "error": "outcome_unknown"
+   }
+  },
+  {
+   "name": "set-leverage-that-cannot-be-read-back",
+   "what": "Answered as set, and not read back: the change stands unverified, which is an unknown outcome and no refusal",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v3/positionRisk",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 5,
+       "maxNotionalValue": "1000000"
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "POST",
+     "path": "/fapi/v1/leverage",
+     "query": "symbol=SOLUSDT&leverage=20",
+     "signed": true,
+     "status": 200,
+     "answer": {
+      "leverage": 20,
+      "maxNotionalValue": "250000",
+      "symbol": "SOLUSDT"
+     }
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 401,
+     "answer": {
+      "code": -2015,
+      "msg": "Invalid API-key, IP, or permissions for action."
+     }
+    }
+   ],
+   "expected": {
+    "error": "outcome_unknown"
+   }
+  },
+  {
+   "name": "set-leverage-binance-says-it-did-not-make",
+   "what": "A change Binance answers as not made fails with that answer, once: it is not sent again on checks a backoff has left stale, and nothing is read back",
+   "line": "linear",
+   "environment": "demo",
+   "call": "set_leverage",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "leverage": "20",
+   "account": "SgsR",
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/leverageBracket",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "brackets": [
+        {
+         "bracket": 1,
+         "initialLeverage": 100,
+         "notionalCap": 5000,
+         "notionalFloor": 0,
+         "maintMarginRatio": 0.005,
+         "cum": 0
+        },
+        {
+         "bracket": 2,
+         "initialLeverage": 75,
+         "notionalCap": 10000,
+         "notionalFloor": 5000,
+         "maintMarginRatio": 0.0065,
+         "cum": 7.5
+        },
+        {
+         "bracket": 3,
+         "initialLeverage": 50,
+         "notionalCap": 50000,
+         "notionalFloor": 10000,
+         "maintMarginRatio": 0.01,
+         "cum": 42.5
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v3/positionRisk",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/symbolConfig",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": [
+      {
+       "symbol": "SOLUSDT",
+       "marginType": "ISOLATED",
+       "isAutoAddMargin": false,
+       "leverage": 5,
+       "maxNotionalValue": "1000000"
+      }
+     ]
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/openAlgoOrders",
+     "query": "symbol=SOLUSDT",
+     "signed": true,
+     "status": 200,
+     "answer": []
+    },
+    {
+     "host": "rest",
+     "method": "POST",
+     "path": "/fapi/v1/leverage",
+     "query": "symbol=SOLUSDT&leverage=20",
+     "signed": true,
+     "status": 503,
+     "answer": {
+      "code": 0,
+      "msg": "Service Unavailable."
+     }
+    }
+   ],
+   "expected": {
+    "error": "unavailable"
+   }
+  },
+  {
    "name": "set-leverage-binance-refuses",
    "what": "Binance's own refusal is the answer, and nothing is read back",
    "line": "linear",

@@ -292,8 +292,22 @@ only once three things hold, each checked before Binance is asked:
 - the account behind the credentials is the profile's own, as for an order.
 
 What Binance then holds is read back, and is the answer. A change whose own
-answer is lost is settled by that reading, and never sent again. It never
-waits for a rate limit to pass: it goes at once or fails.
+answer is lost is settled by that reading, and never sent again. Where the
+reading fails as well, the change may stand, so the call fails as an unknown
+outcome, never with the kind of the failed reading, which would say that
+nothing was done.
+
+It goes at once or fails. It never waits for a rate limit to pass, and is
+not sent again after a refusal that asks to be retried, since the checks
+would be stale by then: it goes a second time only where Binance refused
+its timestamp, with the clock read again.
+
+**The checks and the change are separate requests.** Binance has no request
+that sets a leverage only while a symbol is flat, and changes that of an
+open position as readily. The checks hold against what QuantForge itself
+sends, whose writers take turns by the position's lease (ADR 0002 §2), which
+whoever sets a leverage holds. An order that reaches the account from
+elsewhere between the two, by hand or from another program, is not seen.
 
 **The book ticker's weight header counts that read alone,** on both lines,
 where every other answer counts the minute: USDⓈ-M's page says to ignore it

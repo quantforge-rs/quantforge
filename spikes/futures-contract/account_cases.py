@@ -22,7 +22,8 @@ from the Rust.
 `--record` asks for public data alone, unsigned and without an API key. It
 also asks each host for the paths a key would be needed for, to learn from
 the refusal whether the host serves them at all, and exits non-zero where a
-host contradicts what the cases take for granted.
+host contradicts what the cases take for granted, or answers with what says
+neither, as a rate limit does.
 
 Standard library only. Run it with `python3 -I`, from the repository root.
 """
@@ -430,12 +431,16 @@ class Venue:
         raise Refusal(self.kind_of(host, given))
 
     def kind_of(self, host, given):
-        """What a refusal means: the kind its line's error page gives the code.
-        The wallet API refuses in Spot's codes, of which the cases use one."""
+        """What a refusal means: the kind its line's error page gives the code,
+        and for a server error, which its status and wording decide on both
+        lines, the kind the errors' own oracle gives that answer. The wallet
+        API refuses in Spot's codes, of which the cases use one."""
         body = given["answer"]
         if given["status"] >= 500:
-            assert body.get("msg", "").startswith("Unknown error"), "a 5xx the cases do not model"
-            return "outcome_unknown"
+            kinds = [answer["kind"] for answer in self.errors["answers"]
+                     if answer["status"] == given["status"] and says(answer["body"], body)]
+            assert len(kinds) == 1, "a 5xx the errors' oracle does not model"
+            return kinds[0]
         assert given["status"] in (400, 401), "a refusal the cases do not model"
         if host == "account_info":
             assert (given["status"], body["code"]) == (401, -2015), "a wallet refusal the cases do not model"
@@ -447,6 +452,14 @@ class Venue:
 
     def public(self, role, params=()):
         return self.ask(role, params, signed=False)
+
+
+def says(text, body):
+    """Whether `text`, an answer's body as it was sent, is the JSON `body`."""
+    try:
+        return json.loads(text) == body
+    except ValueError:
+        return False
 
 
 def by_symbol(instrument):
@@ -690,7 +703,12 @@ def call_set_leverage(venue, instrument, asked):
         if refusal.kind != "outcome_unknown":
             raise
         lost = refusal
-    held = mode_of(venue, instrument)["leverage"]
+    try:
+        held = mode_of(venue, instrument)["leverage"]
+    except (Refusal, Unreadable):
+        # The change may stand, lost or answered: a reading that failed says
+        # nothing of it, and its own kind would say that nothing was done.
+        raise Refusal("outcome_unknown")
     if decimal.Decimal(held) == decimal.Decimal(asked):
         return {"ok": held}
     raise lost if lost else Refusal("rejected")
@@ -728,6 +746,12 @@ D = decimal.Decimal
 FIRST, SECOND = "SgsR", "FzFz"
 
 UNKNOWN = {"code": -1000, "msg": "Unknown error, please check your request or try again later."}
+
+# A 503 Binance's pages call a failure: nothing was done.
+NOT_DONE = {"code": 0, "msg": "Service Unavailable."}
+
+# A key Binance no longer takes.
+NO_KEY = {"code": -2015, "msg": "Invalid API-key, IP, or permissions for action."}
 
 
 def places(value, count=8):
@@ -1217,6 +1241,18 @@ def CASES(record):
     case("set-leverage-whose-answer-is-lost-and-was-not-made", "Read back unchanged, the outcome stays unknown",
          "linear", "demo", "set_leverage", [sol_brackets, *sol_flat, *no_orders, lost, reads_back(5)],
          instrument=SOL, leverage="20")
+    unread = given("linear", "symbol_config", NO_KEY, symbol_of("SOLUSDT"), status=401)
+    case("set-leverage-whose-answer-is-lost-and-cannot-be-read-back", "Where the reading fails too, the outcome "
+         "stays unknown: the failed reading's own kind would say that nothing was done", "linear", "demo",
+         "set_leverage", [sol_brackets, *sol_flat, *no_orders, lost, unread], instrument=SOL, leverage="20")
+    case("set-leverage-that-cannot-be-read-back", "Answered as set, and not read back: the change stands "
+         "unverified, which is an unknown outcome and no refusal", "linear", "demo", "set_leverage",
+         [sol_brackets, *sol_flat, *no_orders, changed, unread], instrument=SOL, leverage="20")
+    case("set-leverage-binance-says-it-did-not-make", "A change Binance answers as not made fails with that "
+         "answer, once: it is not sent again on checks a backoff has left stale, and nothing is read back",
+         "linear", "demo", "set_leverage",
+         [sol_brackets, *sol_flat, *no_orders, given("linear", "leverage", NOT_DONE, change, 503, "POST")],
+         instrument=SOL, leverage="20")
     case("set-leverage-binance-refuses", "Binance's own refusal is the answer, and nothing is read back",
          "linear", "demo", "set_leverage",
          [sol_brackets, *sol_flat, *no_orders,
@@ -1343,7 +1379,7 @@ def check_coverage(cases):
             assert any((case["call"], case["line"]) == (call, line) for case in cases), f"no {line} {call}"
     kinds = {case["expected"].get("error") for case in cases} - {None}
     assert {"invalid_response", "invalid_request", "unknown_symbol", "unauthorized", "outcome_unknown",
-            "rejected"} <= kinds, f"the errors cover {sorted(kinds)}"
+            "unavailable", "rejected"} <= kinds, f"the errors cover {sorted(kinds)}"
 
 
 def dump(document, path):
@@ -1372,7 +1408,8 @@ REST = {
 PRICED = {"linear": "BTCUSDT", "inverse": "BTCUSD_PERP"}
 
 # Paths a key is needed for, asked without one: a host that serves the path
-# refuses the key, with -2014, and one that does not has no such path.
+# refuses the key, with -2014, and one that does not has no such path, and
+# answers 404. `serves` reads an answer for which it is.
 ROUTES = [
     ("account info", "mainnet", "https://api.binance.com/sapi/v1/account/info", True),
     ("account info", "demo", "https://demo-api.binance.com/sapi/v1/account/info", False),
@@ -1384,6 +1421,45 @@ ROUTES = [
     if at and role not in ("instruments", "mark", "book", "usd_index", "leverage")
     for environment in ("mainnet", "demo")
 ]
+
+
+def serves(status, code):
+    """What the answer to a keyless request says of a path a key is needed
+    for: True where the host refused the key, False where it has no such
+    path, and None where it says neither, as a rate limit, a ban or a server
+    error does. Only the first two are evidence."""
+    if status in (400, 401) and code == -2014:
+        return True
+    if status == 404:
+        return False
+    return None
+
+
+def contradiction(url, served, status, code):
+    """What is wrong with an answer of a route the cases take to be `served`,
+    and None where it bears them out."""
+    found = serves(status, code)
+    if found is None:
+        return (f"{url} answered {status} {code}, which says neither that the host serves the path nor that "
+                "it has none: ask again")
+    if found != served:
+        return (f"{url} answered {status} {code}: the cases take it to be "
+                f"{'served' if served else 'no path of that host'}")
+    return None
+
+
+def check_routes(record):
+    """The recording the cases rest on, held to what they take of each route,
+    and the reading of an answer to the ones that settle nothing."""
+    taken = {url: served for _, _, url, served in ROUTES}
+    assert {route["url"] for route in record["routes"]} == set(taken), "the recording asked other routes"
+    for route in record["routes"]:
+        problem = contradiction(route["url"], taken[route["url"]], route["status"], route["code"])
+        assert problem is None, problem
+    for status, code in ((429, -1003), (418, -1003), (403, None), (503, None), (200, None), (400, -1102),
+                         (401, -2015), (404, -2014)):
+        expected = False if status == 404 else None
+        assert serves(status, code) is expected, f"{status} {code} is no evidence"
 
 
 def get(url):
@@ -1453,9 +1529,9 @@ def record():
         except ValueError:
             code = None
         out["routes"].append({"what": what, "environment": environment, "url": url, "status": status, "code": code})
-        if served != (code == -2014):
-            problems.append(f"{url} answered {status} {code}: the cases take it to be "
-                            f"{'served' if served else 'no path of that host'}")
+        problem = contradiction(url, served, status, code)
+        if problem:
+            problems.append(problem)
     return out, problems
 
 
@@ -1473,6 +1549,7 @@ def main():
             return 1
         print(f"recorded {len(recording['listings'])} listings and {len(recording['routes'])} routes at "
               f"{recording['recorded_at']}")
+    check_routes(load(RECORD))
     fixture = document(load(RECORD), load(ERRORS))
     if args.write:
         dump(fixture, args.write)
