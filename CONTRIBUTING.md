@@ -146,12 +146,16 @@ QUANTFORGE_TEST_TESTNET_ORDERS=1 \
   python -m pytest tests/test_cli_trade.py -k testnet
 ```
 
-One test asks Binance's futures demo, which its own keys open: it has a
+Three tests ask Binance's futures demo, which its own keys open. One has a
 profile of each futures line created on the venue's word and opened again
-(`tests/policy/routes.rs`). It sends signed reads and no order, only where
-`QUANTFORGE_TEST_FUTURES_DEMO=1` is set beside the keys of a futures demo
-account, made on demo.binance.com, and fails there without them. Run it
-alone, since every other test takes those variables for Spot testnet keys:
+(`tests/policy/routes.rs`). One reads each line as a route does: its
+instruments, prices and USD index, and, signed, the account, its positions,
+an instrument's settings, brackets and fee rates, and a position by a symbol
+outside ASCII (`tests/policy/account.rs`). Both send signed reads and no
+order, and change nothing, only where `QUANTFORGE_TEST_FUTURES_DEMO=1` is
+set beside the keys of a futures demo account, made on demo.binance.com, and
+fail there without them. Run them alone, since every other test takes those
+variables for Spot testnet keys:
 
 ```bash
 QUANTFORGE_TEST_FUTURES_DEMO=1 \
@@ -159,6 +163,11 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 \
   QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
   cargo test --test policy on_the_futures_demo
 ```
+
+The third changes a setting of that account, and so needs
+`QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS=1` as well: it sets the leverage of
+`BTCUSDT` and of `BTCUSD_PERP` to another value, reads it back, and puts it
+back. Each has to be flat with no order open, as the adapter requires.
 
 ## The conformance suite
 

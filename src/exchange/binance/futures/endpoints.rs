@@ -9,6 +9,13 @@
 //! without holding a stream to its own, so a wrong one shows on mainnet
 //! only. COIN-M's documentation names no route: its streams are under the
 //! host itself, on both systems.
+//!
+//! What kind of account an API key opens is not a futures line's to say:
+//! `GET /sapi/v1/account/info` of the wallet API does, on the host Spot is
+//! served at. Mainnet's lines are bound to that host for this one read. The
+//! demo system has no such host, and no portfolio margin to tell of: it
+//! serves neither that path nor `/fapi/v1/pmAccountInfo`, so an account
+//! there is a standard one.
 
 use url::Url;
 
@@ -24,7 +31,12 @@ struct Documented {
     market_stream: &'static str,
     private_stream: &'static str,
     order_api: &'static str,
+    /// The host of the wallet API, where the system has one.
+    account_info: Option<&'static str>,
 }
+
+/// The wallet API's host on mainnet.
+const WALLET_API: &str = "https://api.binance.com/";
 
 const MAINNET: ByLine<Documented> = ByLine {
     linear: Documented {
@@ -33,6 +45,7 @@ const MAINNET: ByLine<Documented> = ByLine {
         market_stream: "wss://fstream.binance.com/market/",
         private_stream: "wss://fstream.binance.com/private/",
         order_api: "wss://ws-fapi.binance.com/ws-fapi/v1",
+        account_info: Some(WALLET_API),
     },
     inverse: Documented {
         rest: "https://dapi.binance.com/",
@@ -40,6 +53,7 @@ const MAINNET: ByLine<Documented> = ByLine {
         market_stream: "wss://dstream.binance.com/",
         private_stream: "wss://dstream.binance.com/",
         order_api: "wss://ws-dapi.binance.com/ws-dapi/v1",
+        account_info: Some(WALLET_API),
     },
 };
 
@@ -52,6 +66,7 @@ const DEMO: ByLine<Documented> = ByLine {
         market_stream: "wss://demo-fstream.binance.com/market/",
         private_stream: "wss://demo-fstream.binance.com/private/",
         order_api: "wss://testnet.binancefuture.com/ws-fapi/v1",
+        account_info: None,
     },
     inverse: Documented {
         rest: "https://demo-dapi.binance.com/",
@@ -59,6 +74,7 @@ const DEMO: ByLine<Documented> = ByLine {
         market_stream: "wss://demo-dstream.binance.com/",
         private_stream: "wss://demo-dstream.binance.com/",
         order_api: "wss://testnet.binancefuture.com/ws-dapi/v1",
+        account_info: None,
     },
 };
 
@@ -98,6 +114,7 @@ impl Documented {
             market_stream: url(self.market_stream)?,
             private_stream: url(self.private_stream)?,
             order_api: url(self.order_api)?,
+            account_info: self.account_info.map(url).transpose()?,
         })
     }
 }

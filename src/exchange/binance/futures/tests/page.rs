@@ -1,7 +1,8 @@
 //! `docs/futures-venues.md` held to what the adapter is held to: its
 //! endpoints, its limits, its changes and the day they were read, to the
-//! transcription; and its lanes, to the shares the transport gives each. A
-//! table sits between `<!-- begin: name -->` and `<!-- end: name -->`.
+//! transcription; what each line is asked, and at what weight, to the cases;
+//! and its lanes, to the shares the transport gives each. A table sits
+//! between `<!-- begin: name -->` and `<!-- end: name -->`.
 
 use std::path::Path;
 
@@ -71,6 +72,62 @@ fn the_page_lists_each_documented_endpoint_under_its_line_and_environment() {
         }
     }
     assert_eq!(table("endpoints"), expected);
+}
+
+/// What `account_cases.py` transcribed of each line's reads.
+const CASES: &str =
+    include_str!("../../../../../tests/fixtures/binance_futures_account_cases.json");
+
+#[test]
+fn the_page_lists_what_each_line_is_asked_at_its_documented_path_and_weight() {
+    let cases: serde_json::Value = serde_json::from_str(CASES).expect("the cases");
+    let asked = [
+        ("The instruments", "instruments"),
+        ("The mark and index prices", "mark"),
+        ("The best bid and ask", "book"),
+        ("An asset's USD index", "usd_index"),
+        ("The wallets, and whose they are", "balance"),
+        ("The positions", "positions"),
+        ("The whole account", "account"),
+        ("The position mode", "modes"),
+        ("A symbol's margin type and leverage", "symbol_config"),
+        ("The leverage brackets", "brackets"),
+        ("The fee rates", "fees"),
+        ("A leverage, set", "leverage"),
+        ("The open orders", "open_orders"),
+        ("The open conditional orders", "open_stops"),
+    ];
+    let expected: Vec<Vec<String>> = asked
+        .into_iter()
+        .map(|(what, role)| {
+            let method = if role == "leverage" { "POST" } else { "GET" };
+            let mut cells = vec![what.to_string()];
+            for line in ["linear", "inverse"] {
+                let at = &cases["paths"][line][role];
+                match at["path"].as_str() {
+                    Some(path) => cells.extend([
+                        format!("`{method} /{path}`"),
+                        at["weight"].as_u64().expect("a weight").to_string(),
+                    ]),
+                    // COIN-M says them in each row of its positions.
+                    None => cells.extend(["with its positions".to_string(), "—".to_string()]),
+                }
+            }
+            cells
+        })
+        .collect();
+    assert_eq!(table("reads"), expected);
+    let roles = cases["paths"]["linear"].as_object().expect("the roles");
+    assert_eq!(roles.len(), asked.len(), "a read the page leaves out");
+    // However the page's lines are wrapped and ended.
+    let day = cases["read"].as_str().expect("the day");
+    let read = format!("with the account's kind, was read on {day}.");
+    let page = page();
+    let words: Vec<&str> = page.split_whitespace().collect();
+    assert!(
+        words.join(" ").contains(&read),
+        "the page does not say: {read}"
+    );
 }
 
 #[test]

@@ -1,10 +1,14 @@
 //! The adapter held to its documentation as `spikes/futures-contract/`
 //! transcribed it on the day it was read: every endpoint, limit and path,
 //! and what every error code and answer means, on both lines. And whose
-//! account a key opens, asked of a server on this machine. `page` holds the
-//! venue's page in `docs/` to the same transcription.
+//! account a key opens, asked of a server on this machine. `cases` holds
+//! what it reads to the cases an independent model wrote, `reads` where it
+//! asks to the same cases, and `page` the venue's page in `docs/` to both
+//! transcriptions.
 
+mod cases;
 mod page;
+mod reads;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -15,11 +19,12 @@ use serde_json::json;
 use url::Url;
 
 use super::super::types::BinanceApiError;
-/// The two products, which the transport's tests send for as well.
-pub(in crate::exchange::binance) use super::client::{INVERSE, LINEAR};
-use super::client::{Line, lines};
+use super::client::lines;
 use super::endpoints::endpoints;
 use super::errors::{classify_inverse, classify_linear};
+use super::products::Line;
+/// The two products, which the transport's tests send for as well.
+pub(in crate::exchange::binance) use super::products::{INVERSE, LINEAR};
 use crate::exchange::futures::tests::{API_KEY, SECRET, StandIn, credentials};
 use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine};
 use crate::exchange::{Lane, binance::signing};
@@ -253,6 +258,7 @@ fn played(environment: Environment, url: &Url) -> ByLine<Arc<dyn FuturesLine>> {
         market_stream: url.clone(),
         private_stream: url.clone(),
         order_api: url.clone(),
+        account_info: None,
     };
     lines(
         environment,
@@ -265,7 +271,7 @@ fn played(environment: Environment, url: &Url) -> ByLine<Arc<dyn FuturesLine>> {
 
 async fn account(line: &Arc<dyn FuturesLine>, api_key: &str) -> Result<AccountRef, ExchangeError> {
     let connector = line.signing_with(credentials(api_key)).on(Lane::Ordinary);
-    connector.account_ref().await
+    connector.identity.account_ref().await
 }
 
 #[tokio::test]
@@ -325,7 +331,7 @@ async fn a_line_without_credentials_asks_for_no_account() {
     let stand_in = StandIn::of(&[(API_KEY, "SgsR")]).await;
     let lines = played(Environment::Demo, &stand_in.url);
     for (name, _) in LINES {
-        let connector = line_of(&lines, name).on(Lane::Ordinary);
+        let connector = line_of(&lines, name).on(Lane::Ordinary).identity;
         let error = connector.account_ref().await.expect_err("no credentials");
         assert_eq!(error.kind(), ExchangeErrorKind::MissingCredentials);
         assert_eq!(

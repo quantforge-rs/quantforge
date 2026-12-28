@@ -817,10 +817,15 @@ And the reports after the fills:
   the same margin, are the execution store's
   ([execution-store.md](execution-store.md#reservations)).
 - **The venues' own figures.** The rules, the brackets, the fee rates, the
-  account's pools and the index prices come from each venue's adapter
-  (ALG-759, ALG-760 and ALG-762 for Binance). Until an adapter serves them, the cases are sized from values
-  recorded from the venues' public metadata, with illustrative fees and,
-  for Binance, illustrative brackets.
+  account's pools and the index prices come from each venue's adapter.
+  Binance's serves them since ALG-760
+  ([futures-venues.md](futures-venues.md#what-a-line-reads)): the caller dates
+  the brackets and the fee rates as it reads them, and asks
+  `InstrumentConnector::usd_index` for the index of an entry's settlement
+  asset where the account's pool is in USD. The cases here are still sized
+  from values recorded from the venues' public metadata, with illustrative
+  fees and, for Binance, illustrative brackets, which are an account's own
+  and need its keys.
 - **Evidence on live venues.** The parity matrix's cells for
   `futures.sizing` take their evidence from the conformance story
   (ALG-765).

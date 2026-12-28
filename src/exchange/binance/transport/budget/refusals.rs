@@ -1,7 +1,7 @@
 //! What a request that the budget refuses fails with: a rate limit, and the
 //! end of what refuses it, by the exchange's clock.
 
-use super::{ENTRY_SHARE_PERCENT, OrderWindow};
+use super::{ENTRY_SHARE_PERCENT, Effect, OrderWindow};
 use crate::{ExchangeError, ExchangeErrorKind, TimestampMs, ms_to_rfc3339};
 
 fn rate_limited(message: String) -> ExchangeError {
@@ -24,11 +24,16 @@ pub(super) fn held_back(until_ms: TimestampMs) -> ExchangeError {
     ))
 }
 
-/// The refusal of a futures order or cancel while a 429's pause lasts.
-pub(super) fn never_held(until_ms: TimestampMs) -> ExchangeError {
+/// The refusal of a futures request that does `effect`, and so never waits,
+/// while a 429's pause lasts.
+pub(super) fn never_held(until_ms: TimestampMs, effect: Effect) -> ExchangeError {
+    let what = match effect {
+        Effect::Setting => "setting change",
+        Effect::Read | Effect::Order | Effect::Cancel => "order or cancel",
+    };
     rate_limited(format!(
-        "binance's rate limit holds this back until {}, and a futures order or cancel never \
-         waits, so it was not sent",
+        "binance's rate limit holds this back until {}, and a futures {what} never waits, so it \
+         was not sent",
         ms_to_rfc3339(until_ms)
     ))
 }

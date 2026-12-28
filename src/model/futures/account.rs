@@ -152,11 +152,14 @@ pub struct Exposure {
 /// Why a venue gave no liquidation price.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LiquidationGap {
-    /// The venue reported 0, its way of saying there is none.
+    /// The venue reported 0 for an open position, its way of saying there
+    /// is none.
     ReportedZero,
     /// The venue left the field empty, as it does under portfolio margin
     /// or outside its price limits.
     ReportedEmpty,
+    /// No position is open, so there is nothing a price could liquidate.
+    NoPosition,
 }
 
 /// The venue's own liquidation price, or why it gave none. It is never
@@ -176,6 +179,9 @@ impl fmt::Display for Liquidation {
             }
             Self::Unavailable(LiquidationGap::ReportedEmpty) => {
                 f.write_str("N/A (the venue left it empty)")
+            }
+            Self::Unavailable(LiquidationGap::NoPosition) => {
+                f.write_str("N/A (no position is open)")
             }
         }
     }
@@ -277,6 +283,8 @@ mod tests {
         assert_eq!(zero.to_string(), "N/A (the venue reports none)");
         let empty = Liquidation::Unavailable(LiquidationGap::ReportedEmpty);
         assert_eq!(empty.to_string(), "N/A (the venue left it empty)");
+        let flat = Liquidation::Unavailable(LiquidationGap::NoPosition);
+        assert_eq!(flat.to_string(), "N/A (no position is open)");
     }
 
     #[test]

@@ -6,8 +6,8 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use async_trait::async_trait;
-use quantforge::model::futures::{FuturesInstrument, PriceSnapshot, ProfilePolicy};
-use quantforge::model::{Environment, ExchangeId, InstrumentId, TimestampMs};
+use quantforge::model::futures::{FuturesInstrument, PriceSnapshot, ProfilePolicy, UsdIndex};
+use quantforge::model::{Asset, Environment, ExchangeId, InstrumentId, TimestampMs};
 use quantforge::ports::futures::{FuturesCapabilities, FuturesConnector, InstrumentConnector};
 use quantforge::ports::{Clock, ExchangeError};
 use quantforge::{CandleStore, PolicyStore, SqliteStore, StoreControl};
@@ -166,6 +166,12 @@ impl InstrumentConnector for Venue {
     async fn prices(&self, instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError> {
         Err(ExchangeError::InvalidRequest {
             message: format!("no test asks the price of {instrument}"),
+        })
+    }
+
+    async fn usd_index(&self, asset: &Asset) -> Result<UsdIndex, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!("no test asks the usd index of {asset}"),
         })
     }
 }

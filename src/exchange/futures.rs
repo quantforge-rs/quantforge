@@ -5,23 +5,32 @@
 //! brings the credentials: none of them is read from a URL, a symbol or an
 //! alert.
 //!
+//! - [`FuturesGateway::instruments`] reads a line's instruments and prices,
+//!   which are public and need no credentials.
 //! - [`FuturesGateway::connect`] asks whose account the credentials open,
 //!   which is what a profile's identity is created from.
 //! - [`FuturesGateway::open`] opens the [`FuturesRoute`] of a profile the
 //!   store kept. It is refused, before anything could send an order, where
 //!   the profile is of another venue or environment, or the credentials
-//!   open another account than the profile's.
+//!   open another account than the profile's. A route reads the account,
+//!   its positions and its settings, and sets an instrument's leverage.
 //!
 //! Whatever is built from one gateway, or from its clones, shares what the
 //! venue counts against this process, by IP and by account: a process keeps
 //! one for each environment. A [`Lane`] says what a connector's requests are
 //! for, which decides how much of that they may use.
 
+mod line;
+
+pub use self::line::FuturesEndpoints;
+pub(crate) use self::line::{ByLine, FuturesLine, FuturesRegistration, LinePorts};
 use super::{ApiCredentials, registry};
 use crate::model::futures::{ProfileId, ProfileIdentity};
 use crate::model::{Category, Environment, Venue, VenueAccountId};
-use crate::ports::ExchangeError;
-use crate::ports::futures::AccountIdentityConnector;
+use crate::ports::futures::{
+    AccountIdentityConnector, AccountStateConnector, InstrumentConnector, LeverageConnector,
+};
+use crate::ports::{Clock, ExchangeError};
 use std::fmt;
 use std::sync::Arc;
 use thiserror::Error;
@@ -44,83 +53,6 @@ pub enum Lane {
     /// Reconciling an account, repairing a stop and closing a position.
     /// Held back by the venue's own refusals alone.
     Protective,
-}
-
-/// Where one product line is served in one environment, as its venue
-/// documents it. A stream's path is joined to its route's base.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FuturesEndpoints {
-    /// The REST API: the one host the line's signed requests go to.
-    pub rest: Url,
-    /// The streams of quotes and order books.
-    pub public_stream: Url,
-    /// The streams of trades, candles and mark prices.
-    pub market_stream: Url,
-    /// The stream of an account's orders and positions.
-    pub private_stream: Url,
-    /// The WebSocket API that takes orders.
-    pub order_api: Url,
-}
-
-impl FuturesEndpoints {
-    /// The same paths at `stand_in`, an http server of this machine.
-    fn played_by(&self, stand_in: &Url) -> Self {
-        let rest = |endpoint: &Url| {
-            let mut url = stand_in.clone();
-            url.set_path(endpoint.path());
-            url
-        };
-        let socket = |endpoint: &Url| {
-            let mut url = rest(endpoint);
-            // From one special scheme to another, which cannot fail.
-            let _ = url.set_scheme("ws");
-            url
-        };
-        Self {
-            rest: rest(&self.rest),
-            public_stream: socket(&self.public_stream),
-            market_stream: socket(&self.market_stream),
-            private_stream: socket(&self.private_stream),
-            order_api: socket(&self.order_api),
-        }
-    }
-}
-
-/// One futures line of a venue in one environment, as its adapter gives it
-/// to the gateway.
-pub(crate) trait FuturesLine: Send + Sync {
-    fn endpoints(&self) -> &FuturesEndpoints;
-
-    /// The line, signing with `credentials`, whose account is not confirmed
-    /// yet: until it is, it sends no order.
-    fn signing_with(&self, credentials: ApiCredentials) -> Arc<dyn FuturesLine>;
-
-    /// The line, once `account` is proved to be the account behind its
-    /// credentials.
-    fn confirmed(&self, account: &VenueAccountId) -> Arc<dyn FuturesLine>;
-
-    /// The line's connector, whose requests go in `lane`.
-    fn on(&self, lane: Lane) -> Arc<dyn AccountIdentityConnector>;
-}
-
-/// One of something for each futures line of a venue.
-#[derive(Clone, Debug)]
-pub(crate) struct ByLine<T> {
-    pub(crate) linear: T,
-    pub(crate) inverse: T,
-}
-
-/// A venue's futures lines, as its adapter declares them to the registry.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FuturesRegistration {
-    /// Where the venue documents both lines to be served in an environment,
-    /// or why it serves neither there.
-    pub(crate) endpoints: fn(Environment) -> Result<ByLine<FuturesEndpoints>, ExchangeError>,
-    /// Builds both lines for an environment at its endpoints, without
-    /// credentials and drawing on one quota. What they send over `http`,
-    /// which is to a stand-in alone, goes through no proxy.
-    pub(crate) factory: fn(Environment, ByLine<FuturesEndpoints>) -> ByLine<Arc<dyn FuturesLine>>,
 }
 
 /// Why a profile's route was not opened.
@@ -241,9 +173,30 @@ impl FuturesGateway {
         self.environment
     }
 
+    /// The same gateway, whose connectors time what they read by `clock`
+    /// and not by the system's: the clock its caller judges how fresh a
+    /// snapshot is by.
+    pub fn timed_by(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.lines = ByLine {
+            linear: self.lines.linear.timed_by(clock.clone()),
+            inverse: self.lines.inverse.timed_by(clock),
+        };
+        self
+    }
+
     /// Where `category`'s line is served in this environment. Refuses Spot.
     pub fn endpoints(&self, category: Category) -> Result<&FuturesEndpoints, ExchangeError> {
         Ok(self.line(category)?.endpoints())
+    }
+
+    /// The instruments and prices of `category`'s line, read in `lane`:
+    /// public data, asked for without credentials. Refuses Spot.
+    pub fn instruments(
+        &self,
+        category: Category,
+        lane: Lane,
+    ) -> Result<Arc<dyn InstrumentConnector>, ExchangeError> {
+        Ok(self.line(category)?.on(lane).instruments)
     }
 
     /// The connector that says whose account `credentials` open on
@@ -254,7 +207,7 @@ impl FuturesGateway {
         credentials: ApiCredentials,
     ) -> Result<Arc<dyn AccountIdentityConnector>, ExchangeError> {
         let line = self.line(category)?.signing_with(credentials);
-        Ok(line.on(Lane::default()))
+        Ok(line.on(Lane::default()).identity)
     }
 
     /// Opens `profile`'s route with `credentials`, once they are proved to
@@ -280,7 +233,7 @@ impl FuturesGateway {
         let of_the_key = VenueAccountId::KeyFingerprint(credentials.key_fingerprint());
         let line = line.signing_with(credentials);
         let found = if expected.is_venue_issued() {
-            let asked = line.on(Lane::Protective).account_ref().await?;
+            let asked = line.on(Lane::Protective).identity.account_ref().await?;
             asked.venue_account_id().clone()
         } else {
             of_the_key
@@ -338,7 +291,26 @@ impl FuturesRoute {
 
     /// The profile's connector, whose requests are for what `lane` says.
     pub fn on(&self, lane: Lane) -> Arc<dyn AccountIdentityConnector> {
-        self.line.on(lane)
+        self.line.on(lane).identity
+    }
+
+    /// The instruments and prices of the profile's line.
+    pub fn instruments(&self, lane: Lane) -> Arc<dyn InstrumentConnector> {
+        self.line.on(lane).instruments
+    }
+
+    /// The profile's account: its kind, wallets and margin, its positions,
+    /// and each instrument's modes, leverage, brackets and fees. Signed, and
+    /// reads alone.
+    pub fn account(&self, lane: Lane) -> Arc<dyn AccountStateConnector> {
+        self.line.on(lane).account
+    }
+
+    /// What sets an instrument's leverage on the profile's account: the one
+    /// setting QuantForge changes, and only while the instrument's position
+    /// is flat with no orders open.
+    pub fn leverage(&self, lane: Lane) -> Arc<dyn LeverageConnector> {
+        self.line.on(lane).leverage
     }
 }
 

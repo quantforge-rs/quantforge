@@ -23,7 +23,17 @@ from its public endpoints:
   [`binance_futures_endpoints.json`](../tests/fixtures/binance_futures_endpoints.json),
   to which a test holds the tables below and the adapter alike.
   [`endpoints-2026-12-27.json`](../spikes/futures-contract/endpoints-2026-12-27.json)
-  is what every host answered the same day, to an unsigned probe.
+  is what every host answered the same day, to an unsigned probe;
+- [what a line reads](#what-a-line-reads), with the account's kind, was read
+  on 2026-12-28. [`account_cases.py`](../spikes/futures-contract/account_cases.py)
+  transcribes each read's path, weight and answer, and models what the shared
+  contract holds of it, into
+  [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json),
+  to which a test holds the adapter and the table of reads below.
+  [`account-2026-12-28.json`](../spikes/futures-contract/account-2026-12-28.json)
+  is what the public hosts answered that day: the four listings, a
+  contract's prices, and whether each host serves the paths a key is needed
+  for.
 
 None were checked with signed requests.
 
@@ -57,6 +67,13 @@ The parity matrix keeps a dated record of what rule 1 selected, symbol by
 symbol: [parity/universe-v1-2026-10-22.json](parity/universe-v1-2026-10-22.json),
 written by `universe.py --list` later the same day. Its counts differ slightly
 from the table above because listings change.
+
+On 2026-12-28 rule 1, as the adapter reads a listing, kept 517 of 983 and 20
+of 30 on mainnet, and 528 of 746 and 20 of 56 on demo
+([`account-2026-12-28.json`](../spikes/futures-contract/account-2026-12-28.json)).
+Rule 1 goes by the contract type, the margin asset and the status alone, so it
+keeps a perpetual on an index, such as `BTCDOMUSDT`, and the demo's
+pre-market perpetuals.
 
 **Symbols are Unicode text.** Binance lists USDⓈ-M perpetuals whose symbols are
 not ASCII, such as `币安人生USDT`: five on mainnet and four on demo on
@@ -99,6 +116,25 @@ Reference instruments on mainnet:
 On Binance, use `PRICE_FILTER` and `LOT_SIZE`/`MARKET_LOT_SIZE` for the grid,
 never `pricePrecision` or `quantityPrecision`. Maximum quantities change, so
 they must not be cached indefinitely.
+
+**What a listing says of a contract,** as the adapter reads it:
+- **Its kind** is `contractType`: `PERPETUAL`, `TRADIFI_PERPETUAL`, or a
+  contract that delivers on its `deliveryDate`, by any other name. Beside the
+  quarters, the demo lists `CURRENT_WEEK`, `NEXT_WEEK` and `CURRENT_QUARTER
+  DELIVERING`.
+- **Its status** is `status` on USDⓈ-M and `contractStatus` on COIN-M. Only
+  `TRADING` trades; `PENDING_TRADING`, `PRE_SETTLE`, `SETTLING`, `DELIVERING`
+  and `TRADING_HALT` were all listed that day.
+- **A perpetual's `deliveryDate`** is the day it is delisted, and
+  2100-12-25T08:00:00Z while none is scheduled. The demo dates two of its
+  perpetuals later than that, `BTCUSDT` by two seconds and `FETUSDT` by an
+  hour, so any date from there on is none.
+- **Its settlement asset** is `marginAsset`, which is the quote asset of
+  every USDⓈ-M contract listed and the base coin of every COIN-M one.
+- **No leverage range** is listed: the brackets are an account's own.
+- **One that cannot be read is left out,** with a warning, and the rest are
+  listed: the demo lists `ELSAUSDT` with a tick of 0. A policy that names
+  such a contract is told the venue does not list it.
 
 ## Routes
 
@@ -153,18 +189,116 @@ goes by the symbol it asked for and by that field, never by the host.
 | Operation | Binance USDⓈ-M | Binance COIN-M |
 | --- | --- | --- |
 | Instruments | `GET /fapi/v1/exchangeInfo` | `GET /dapi/v1/exchangeInfo` |
-| Position mode | `GET/POST /fapi/v1/positionSide/dual` (shared with COIN-M) | `GET/POST /dapi/v1/positionSide/dual` (shared with USDⓈ-M) |
-| Account and margin mode | `GET /fapi/v1/multiAssetsMargin`; per-symbol `marginType` in `GET /fapi/v1/symbolConfig` | `marginType` in `GET /dapi/v1/positionRisk` |
-| Leverage | `POST /fapi/v1/leverage`; brackets `GET /fapi/v1/leverageBracket`, signed and per account, cap the notional in USDT (`notionalCap`) | `POST /dapi/v1/leverage`; brackets `GET /dapi/v2/leverageBracket`, signed and per account, cap the quantity in the coin (`qtyCap`) |
+| Position mode | `dualSidePosition` in `GET /fapi/v1/accountConfig`; changed, never by QuantForge, at `POST /fapi/v1/positionSide/dual` (shared with COIN-M) | `GET /dapi/v1/positionSide/dual`; `POST` there changes USDⓈ-M's too |
+| Account and margin mode | `multiAssetsMargin` in `GET /fapi/v1/accountConfig`; per-symbol `marginType` in `GET /fapi/v1/symbolConfig` | `marginType` in `GET /dapi/v1/positionRisk` |
+| Leverage | `POST /fapi/v1/leverage`, read back from `symbolConfig`; brackets `GET /fapi/v1/leverageBracket`, signed and per account, cap the notional in USDT (`notionalCap`) | `POST /dapi/v1/leverage`, read back from `positionRisk`; brackets `GET /dapi/v2/leverageBracket`, signed and per account, cap the quantity in the coin (`qtyCap`) |
 | Market entry | `POST /fapi/v1/order` | `POST /dapi/v1/order` |
 | Order query | `GET /fapi/v1/order` (by client id) | `GET /dapi/v1/order` |
 | Native stop | `POST /fapi/v1/algoOrder`: `CONDITIONAL`, `STOP_MARKET`, `closePosition`, `workingType=MARK_PRICE`, `priceProtect` | `POST /dapi/v1/algoOrder`; stops never go to the ordinary order endpoint |
 | Stop read-back | `GET /fapi/v1/algoOrder`, `GET /fapi/v1/openAlgoOrders` | `GET /dapi/v1/algoOrder`, `GET /dapi/v1/openAlgoOrders` |
-| Positions and liquidation | `GET /fapi/v3/positionRisk` | `GET /dapi/v1/positionRisk` |
-| Balances | `GET /fapi/v3/balance` (`accountAlias`) | `GET /dapi/v1/balance` (`accountAlias`) |
+| Positions and liquidation | `GET /fapi/v3/positionRisk`, with the leverage and margin type of `symbolConfig` | `GET /dapi/v1/positionRisk`, with the notional and cross margin of `GET /dapi/v1/account` |
+| Balances | `GET /fapi/v3/balance` (`accountAlias`); the USD pool of multi-assets mode in `GET /fapi/v3/account` | `GET /dapi/v1/balance` (`accountAlias`) |
+| Prices | `GET /fapi/v1/premiumIndex`, `GET /fapi/v1/ticker/bookTicker`; an asset's USD index in `GET /fapi/v1/assetIndex` | `GET /dapi/v1/premiumIndex`, by symbol and by pair; `GET /dapi/v1/ticker/bookTicker` |
+| Fee rates | `GET /fapi/v1/commissionRate` | `GET /dapi/v1/commissionRate` |
+| Account kind | `GET /sapi/v1/account/info` of the wallet API, on mainnet alone | the same |
 | Fills, fees, PnL | `GET /fapi/v1/userTrades` (`realizedPnl`, `commission`); `GET /fapi/v1/income` (`REALIZED_PNL`, `COMMISSION`, `FUNDING_FEE`) | `GET /dapi/v1/userTrades`; `GET /dapi/v1/income` |
 | Private events | `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ALGO_UPDATE` | `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ALGO_UPDATE` |
 | Account identity | `accountAlias`; spot `GET /api/v3/account` has `uid` | `accountAlias` |
+
+## What a line reads
+
+`exchange::FuturesGateway` gives a line's instruments and prices to anyone,
+unsigned, and a profile's route the account behind its credentials. Each read
+is the requests below, in one fixed order, and what the shared contract
+(`model::futures`) holds of their answers. The weights are each line's own
+pages', for one symbol where they depend on it:
+
+<!-- begin: reads -->
+| What is asked | USDⓈ-M | Weight | COIN-M | Weight |
+| --- | --- | --- | --- | --- |
+| The instruments | `GET /fapi/v1/exchangeInfo` | 1 | `GET /dapi/v1/exchangeInfo` | 1 |
+| The mark and index prices | `GET /fapi/v1/premiumIndex` | 1 | `GET /dapi/v1/premiumIndex` | 10 |
+| The best bid and ask | `GET /fapi/v1/ticker/bookTicker` | 2 | `GET /dapi/v1/ticker/bookTicker` | 2 |
+| An asset's USD index | `GET /fapi/v1/assetIndex` | 1 | `GET /dapi/v1/premiumIndex` | 10 |
+| The wallets, and whose they are | `GET /fapi/v3/balance` | 5 | `GET /dapi/v1/balance` | 1 |
+| The positions | `GET /fapi/v3/positionRisk` | 5 | `GET /dapi/v1/positionRisk` | 1 |
+| The whole account | `GET /fapi/v3/account` | 5 | `GET /dapi/v1/account` | 5 |
+| The position mode | `GET /fapi/v1/accountConfig` | 5 | `GET /dapi/v1/positionSide/dual` | 30 |
+| A symbol's margin type and leverage | `GET /fapi/v1/symbolConfig` | 5 | with its positions | — |
+| The leverage brackets | `GET /fapi/v1/leverageBracket` | 1 | `GET /dapi/v2/leverageBracket` | 1 |
+| The fee rates | `GET /fapi/v1/commissionRate` | 20 | `GET /dapi/v1/commissionRate` | 20 |
+| A leverage, set | `POST /fapi/v1/leverage` | 1 | `POST /dapi/v1/leverage` | 1 |
+| The open orders | `GET /fapi/v1/openOrders` | 1 | `GET /dapi/v1/openOrders` | 1 |
+| The open conditional orders | `GET /fapi/v1/openAlgoOrders` | 1 | `GET /dapi/v1/openAlgoOrders` | 1 |
+<!-- end: reads -->
+
+Every path of the table that is read with a key is served on mainnet and on
+demo, on both lines: asked without a key, each refuses the key and not the
+path ([`account-2026-12-28.json`](../spikes/futures-contract/account-2026-12-28.json)).
+The one that sets a leverage was not asked.
+
+**No one endpoint says all of a thing, so fields are joined.** A field one
+endpoint leaves out is looked for in another before it is called unreported:
+
+| Read | USDⓈ-M asks | COIN-M asks |
+| --- | --- | --- |
+| Prices | the mark and index, then the book | the same |
+| The account | the wallets, the position mode, and the whole account where it is in multi-assets mode | the wallets |
+| One position | its row, then the symbol's margin type and leverage | the rows margined in its coin, then the whole account |
+| Every open position | every row, and every symbol's margin type and leverage where one holds something | every row, and the whole account and the instruments where one holds something |
+| An instrument's settings | the symbol's margin type and leverage, then the position mode | the rows margined in its coin, then the position mode |
+
+On mainnet the account's kind is asked last, of the wallet API.
+
+**Amounts are exact.** Binance writes an amount as a string, and it is kept
+digit for digit, scale included. A leverage, a contract size and a bracket's
+cap are whole JSON numbers, and are read as integers. A number with a
+fraction where a string or a whole number belongs is an answer that cannot
+be read: nothing is ever a float.
+
+**Units and assets stay apart.** A USDⓈ-M quantity is base asset and a COIN-M
+one a count of whole contracts, each worth the listing's `contractSize` in
+USD: 100 for BTC and 10 for every other coin. Money is in the settlement
+asset, the margin asset on USDⓈ-M and the coin on COIN-M, and the USD pool
+of multi-assets mode is in USD. Nothing is converted or added across assets.
+
+**A position:**
+- **Its side** is the sign of `positionAmt` and its size the magnitude.
+  `positionSide` stays in the adapter: `BOTH` is one-way mode, and a row of
+  `LONG` or `SHORT` is a hedge-mode account's, of which no one-way position
+  is made.
+- **Its notional** is stated without a sign, since the side says which way.
+  COIN-M's is `notionalValue`, which the page of `positionRisk` does not
+  list: it is read there where it is given, and in the account's own list
+  of positions otherwise.
+- **Its margin** is `isolatedMargin` under isolated margin, and the
+  position's initial margin under cross.
+- **A flat one** is a symbol USDⓈ-M lists no row for, or a row with nothing
+  held. It still has the leverage and the margin type the symbol is
+  configured with.
+- **Its stop** is no part of it: the protection port reads that.
+
+**Times.** A snapshot is dated by the gateway's clock, as the first of its
+answers comes. The mark and the index are dated by Binance, with the `time`
+of their row, so that a mark price Binance has stopped computing grows old.
+The book is dated by when it was read: its own `time` is when it last
+changed, which on a quiet market is long ago though the quote stands.
+
+**The leverage** is the one setting QuantForge changes (ADR 0002 §4), and
+only once three things hold, each checked before Binance is asked:
+- it is a whole number, no higher than the highest leverage of the brackets
+  Binance gives this account for this symbol;
+- the symbol is flat, with no ordinary and no conditional order open;
+- the account behind the credentials is the profile's own, as for an order.
+
+What Binance then holds is read back, and is the answer. A change whose own
+answer is lost is settled by that reading, and never sent again. It never
+waits for a rate limit to pass: it goes at once or fails.
+
+**The book ticker's weight header counts that read alone,** on both lines,
+where every other answer counts the minute: USDⓈ-M's page says to ignore it
+there. The budget keeps the highest count of a minute, so it changes
+nothing.
 
 ## Limits
 
@@ -269,16 +403,35 @@ By the day each took effect:
 - **Account ID:** the `accountAlias` that every balance of a line carries. A
   profile is created from it, and its route opens only while the profile's own
   line still gives it
-  ([automation-policy.md](automation-policy.md#the-way-to-an-account)).
-- **Position mode:** one setting for USDⓈ-M and COIN-M.
-- **Multi-assets mode:** USDⓈ-M only; it requires cross margin.
-- **Margin type:** set per symbol.
+  ([automation-policy.md](automation-policy.md#the-way-to-an-account)). Each
+  read of the account names it again: balances that name another account
+  than the route was opened for are refused, and nothing is made of them.
+- **Position mode:** one setting for USDⓈ-M and COIN-M. Hedge mode is
+  reported as it is, so that the account is refused with what to change, and
+  QuantForge never switches it.
+- **Multi-assets mode:** USDⓈ-M only; it requires cross margin. The account
+  then has one margin pool, stated in USD: the `availableBalance` of
+  `GET /fapi/v3/account`. Otherwise, and on COIN-M, each asset is a pool of
+  its own, with the `availableBalance` of its wallet.
+- **Margin type:** set per symbol: `CROSSED` or `ISOLATED` on USDⓈ-M,
+  `cross` or `isolated` on COIN-M. Both are accepted.
 - **Portfolio margin:**
   - PM accounts trade through `papi` only.
   - Classic PM accounts keep using `fapi`/`dapi`, but with a separate user stream.
-  - They are detected through `/sapi/v1/account/info` and
-    `/sapi/v1/portfolio/account`, on Spot's REST host. No futures route leads
-    there, so nothing asks yet (item 12).
+  - **On mainnet** the account's kind is `isPortfolioMarginRetailEnabled` of
+    `GET /sapi/v1/account/info`, which the wallet API serves at
+    `https://api.binance.com/`, beside Spot. A mainnet gateway binds both
+    lines to that host for this one signed read, with the profile's own key,
+    and a line's transport for it sends nothing but reads. An answer that
+    does not say, or a key the wallet API refuses, fails the read of the
+    account: nothing is taken for standard on a guess.
+  - **The demo has none.** Its hosts serve neither that path nor
+    `/fapi/v1/pmAccountInfo`, mainnet's read of a classic portfolio-margin
+    account (asked unsigned on 2026-12-28). So nothing is asked there, and an
+    account on demo is a standard one.
+  - No page says what `/sapi/v1/portfolio/account` or `/fapi/v1/pmAccountInfo`
+    answer an account without portfolio margin, so neither is used to tell
+    (item 22).
 
 ## Order identity and retention
 
@@ -323,7 +476,9 @@ adapters measure it on demo (unverified item 15).
 - **Defaults:** `workingType` is `CONTRACT_PRICE` and `priceProtect` is `false`,
   so ADR 0002 sets both explicitly.
 - **Liquidation price:** `liquidationPrice` in `positionRisk`. It is `0` when
-  there is none, and `ACCOUNT_UPDATE` does not carry it.
+  there is none, and `ACCOUNT_UPDATE` does not carry it. A `0` on an open
+  position is read as none, reported as zero; a flat position has none
+  because nothing is held, which is its own reason.
 - **Order events:** a liquidation's order has client ID `autoclose-…`; an ADL
   order has `adl_autoclose`.
 - **Throttling:** reduce-only and close-position orders are exempt from −1008
@@ -384,10 +539,10 @@ their numbers are not reused.
 | 1 | COIN-M algo orders, documented whole since 2026-11-27: their full lifecycle on demo, `ALGO_UPDATE` on COIN-M, `clientAlgoId`, and when `/dapi/v1/order` starts refusing stops with −4120, which is still to be announced | ALG-763 proves the algo API on demo. If it cannot carry the whole lifecycle, the Binance inverse cells block the release until Marko decides. Stops never go to the ordinary order endpoint | ALG-763 |
 | 2 | Whether Binance refuses a second `closePosition` algo stop in the same direction (−4130) | A replacement bridges with a reduce-only stop for the current quantity (ADR 0002 §7). If a second `closePosition` stop is accepted, the bridge may be one | ALG-763 |
 | 3 | Whether Binance's `accountAlias` is stable and the same for USDⓈ-M and COIN-M, whose pages call it the account's unique code; spot `uid` with a futures-only or demo key | A profile holds the alias its own line gave, and its route opens only while that line still gives it, so an alias that changes stops the profile, and two lines that differ do not. Mainnet takes no profile without one. Elsewhere a key fingerprint stands in. One test asks the demo with an account's keys ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)); nothing reads the spot `uid` yet | ALG-759 |
-| 8 | Binance `liquidationPrice` of `0` on an open position | Shown as N/A, with a reason | ALG-760 |
+| 8 | Binance `liquidationPrice` of `0` on an open position | Shown as N/A, with a reason: `the venue reports none` on an open position, and `no position is open` on a flat one, which the adapter tells apart since ALG-760. Its demo test ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)) reads a flat position; an open one whose price is `0` is still to be seen on the demo | ALG-760 |
 | 9 | That `userTrades` and `allOrders` return both lines' data, as the change log has it since 2026-08-05 | Every query filters by symbol | ALG-764 |
 | 11 | Binance's private user stream: `/private` on demo, which opens and stays silent for a made-up listen key, and where COIN-M's is served, which no page names | ALG-764 records the working route of each line. Without one, the Binance monitoring cells block the release | ALG-764 |
-| 12 | The error a portfolio-margin key gets from `fapi`: no page says | Whatever it is, a key whose balances cannot be read creates no profile and opens no route. A classic portfolio-margin account keeps `fapi`, so it may do both: a route proves whose account it opens, not what kind. ALG-760 reads the kind, and portfolio margin is refused before a profile arms (ADR 0002 §4) | ALG-760 |
+| 12 | The error a portfolio-margin key gets from `fapi`: no page says | Whatever it is, a key whose balances cannot be read creates no profile and opens no route. A classic portfolio-margin account keeps `fapi`, so it may do both: a route proves whose account it opens, not what kind. Since ALG-760 the account's kind is read, on mainnet from the wallet API ([Accounts and modes](#accounts-and-modes)), and portfolio margin is refused before a profile arms (ADR 0002 §4). The error itself is still not known: it needs a portfolio-margin key | ALG-760 |
 | 14 | Whether `newOrderRespType=RESULT` still returns fills on Binance | Acknowledgements are never read as fills | ALG-762 |
 | 15 | How long an accepted order can stay invisible to a query by client ID, on each venue, family and environment | ADR 0002 §9's bounds apply, and the ADR says what changes if a venue exceeds them | ALG-762 |
 | 16 | Whether TradingView renders an alert's placeholders again when it resends a delivery: `{{timenow}}`, `{{close}}`, and `{{time}}` at a bar's edge | A signal's ID and payload hash leave the fire time out, so a resend that renders only that again is the same delivery. One that renders a price again is a conflict and is refused, the first standing. One whose bar time moved is a new signal: an entry meets the age limit and the position already held, and an exit can close a position of its side entered since the first send, which errs toward flat | ALG-754 |
@@ -395,7 +550,9 @@ their numbers are not reused.
 | 18 | What `{{plot_0}}` or `{{plot("name")}}` renders on a bar where the plot has no value | A stop that is not a price above zero refuses the alert as `invalid_value`. Nothing is read as "no stop", which would put the profile's fallback percentage in its place | ALG-754 |
 | 19 | Whether a strategy script can render a payload's ticker, times and prices exactly as the placeholders do, in the text it passes as `alert_message` | The payload is the same and is held to the same rules: a text that differs in any character is refused, or names nothing | ALG-754 |
 | 20 | That `{{time}}` is a bar's opening time on every chart type, and so never later than `{{timenow}}` | A payload whose bar time is after its fire time is refused as `bar_after_fire`: nothing is executed on times that are out of order | ALG-754 |
-| 21 | How a symbol outside ASCII is signed on the futures APIs, such as `币安人生USDT`: neither line's General Info says whether a parameter is percent-encoded before it is signed, as Spot's does | Both lines sign the encoded query they send, as Spot does ([the signing cases](../spikes/binance-signing/README.md)). A refused signature is an error, and nothing is executed on it | ALG-760, with its first signed read by symbol |
+| 21 | How a symbol outside ASCII is signed on the futures APIs, such as `币安人生USDT`: neither line's General Info says whether a parameter is percent-encoded before it is signed, as Spot's does | Both lines sign the encoded query they send, as Spot does ([the signing cases](../spikes/binance-signing/README.md)): a case of [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json) holds the adapter to `symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT`. A refused signature is an error, and nothing is executed on it. ALG-760's demo test reads a position by such a symbol, signed, and has not run yet | ALG-760 |
+| 22 | Whether `isPortfolioMarginRetailEnabled` is set for every account with portfolio margin: `GET /sapi/v1/portfolio/account` tells a Portfolio Margin Pro account (`accountType` `PM_1`, `PM_3`) from a Portfolio Margin one (`PM_2`), and no page says which of them the wallet API's flag covers, nor what either portfolio read answers an account without portfolio margin | What the wallet API flags is refused, and nothing else is. A read that cannot tell "none" from a refusal is not used to tell. It needs a mainnet account of each kind | ALG-760 |
+| 23 | Whether the caps of `leverageBracket` already include an account's `notionalCoef`, the multiplier Binance lists where it adjusted an account's brackets: neither line's page says | The caps are taken as listed, and the multiplier is not applied. Where it is above 1 and not included, an entry Binance would take is refused as `above_leverage_bracket`; where a listed cap is too large, Binance's own refusal stands. It needs an account with adjusted brackets | ALG-760 |
 
 ## Bybit, after 0.3
 
@@ -436,6 +593,12 @@ lists with their dates:
 - [COIN-M error codes](https://developers.binance.com/docs/derivatives/coin-margined-futures/error-code)
 - [USDⓈ-M leverage brackets](https://developers.binance.com/docs/derivatives/usds-margined-futures/account/rest-api/Notional-and-Leverage-Brackets)
 - [COIN-M leverage brackets](https://developers.binance.com/docs/derivatives/coin-margined-futures/account/rest-api/Notional-Bracket-for-Pair)
+- the market data, account and trade pages of each line, the wallet API's
+  account page and its general info, which
+  [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json)
+  lists: none states a day it was last modified
+- [Binance's Python connector](https://github.com/binance/binance-connector-python),
+  whose tests carry each page's response example
 
 **TradingView:**
 - [webhook alerts](https://www.tradingview.com/support/solutions/43000529348-how-to-configure-webhook-alerts/)

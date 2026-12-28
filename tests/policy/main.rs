@@ -14,8 +14,12 @@
 //! - `intent`: the policy an admitted entry keeps, and what never reaches it.
 //! - `routes`: a profile created on its venue's word, on each backend, and
 //!   the one way to its account that it opens after a restart.
+//! - `account`: the policy held to the listing Binance's own adapter reads,
+//!   and the account behind a route to the modes a profile may arm in, on
+//!   each backend.
 //! - `docs`: `docs/automation-policy.md` held to the code and to the cases.
 
+mod account;
 mod cases;
 mod docs;
 mod intent;

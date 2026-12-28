@@ -1,0 +1,3526 @@
+{
+ "recorded_at": "2026-12-28T10:19:41Z",
+ "by": "spikes/futures-contract/account_cases.py --record, unsigned",
+ "listings": {
+  "linear mainnet": {
+   "url": "https://fapi.binance.com/fapi/v1/exchangeInfo",
+   "symbols": 983,
+   "by_kind": {
+    "CURRENT_QUARTER | TRADING | USDT": 2,
+    "NEXT_QUARTER | TRADING | USDT": 2,
+    "PERPETUAL | PENDING_TRADING | USDT": 1,
+    "PERPETUAL | SETTLING | USDC": 2,
+    "PERPETUAL | SETTLING | USDT": 141,
+    "PERPETUAL | TRADING | BTC": 1,
+    "PERPETUAL | TRADING | U": 2,
+    "PERPETUAL | TRADING | USD1": 2,
+    "PERPETUAL | TRADING | USDC": 39,
+    "PERPETUAL | TRADING | USDT": 517,
+    "TRADIFI_PERPETUAL | SETTLING | USDT": 1,
+    "TRADIFI_PERPETUAL | TRADING | USD1": 1,
+    "TRADIFI_PERPETUAL | TRADING | USDC": 13,
+    "TRADIFI_PERPETUAL | TRADING | USDT": 259
+   },
+   "universe": {
+    "dated": 4,
+    "kept": 517,
+    "not_trading": 144,
+    "not_usdt_settled": 44,
+    "tradfi": 274
+   },
+   "left_out": [],
+   "undated_perpetuals": {
+    "count": 834,
+    "dates": [
+     4133404800000
+    ]
+   },
+   "rows": {
+    "BTCUSDT": {
+     "symbol": "BTCUSDT",
+     "pair": "BTCUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1567965300000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 2,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "PoW",
+      "Crypto"
+     ],
+     "triggerProtect": "0.0300",
+     "liquidationFee": "0.012500",
+     "marketTakeBound": "0.03",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "maxPrice": "4529764",
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.10",
+       "minPrice": "556.80"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "maxQty": "1000",
+       "stepSize": "0.001",
+       "minQty": "0.001"
+      },
+      {
+       "stepSize": "0.001",
+       "maxQty": "120",
+       "filterType": "MARKET_LOT_SIZE",
+       "minQty": "0.001"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "50"
+      },
+      {
+       "multiplierDecimal": "4",
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.0300",
+       "multiplierDown": "0.9700"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "SOLUSDT": {
+     "symbol": "SOLUSDT",
+     "pair": "SOLUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1600066800000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "SOL",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 4,
+     "quantityPrecision": 2,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "Layer-1",
+      "Crypto"
+     ],
+     "triggerProtect": "0.0300",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.03",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "tickSize": "0.0100",
+       "maxPrice": "6857",
+       "filterType": "PRICE_FILTER",
+       "minPrice": "0.4200"
+      },
+      {
+       "maxQty": "1000000",
+       "minQty": "0.01",
+       "stepSize": "0.01",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "stepSize": "0.01",
+       "minQty": "0.01",
+       "maxQty": "80000",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "multiplierDown": "0.9700",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.0300",
+       "filterType": "PERCENT_PRICE"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "币安人生USDT": {
+     "symbol": "币安人生USDT",
+     "pair": "币安人生USDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1760958000000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "币安人生",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 7,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "Chinese",
+      "Crypto"
+     ],
+     "triggerProtect": "0.1000",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "maxPrice": "200",
+       "minPrice": "0.0001000",
+       "tickSize": "0.0001000",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "maxQty": "2000000",
+       "stepSize": "1",
+       "minQty": "1",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "maxQty": "600000",
+       "filterType": "MARKET_LOT_SIZE",
+       "minQty": "1",
+       "stepSize": "1"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.9000",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.1000"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "RPI",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "TSLAUSDT": {
+     "symbol": "TSLAUSDT",
+     "pair": "TSLAUSDT",
+     "contractType": "TRADIFI_PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1769610600000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "TSLA",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 5,
+     "quantityPrecision": 2,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "EQUITY",
+     "underlyingSubType": [
+      "TradFi"
+     ],
+     "triggerProtect": "0.0300",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.03",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "minPrice": "0.01000",
+       "maxPrice": "100000",
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.01000"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "minQty": "0.01",
+       "stepSize": "0.01",
+       "maxQty": "20000"
+      },
+      {
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "2000",
+       "stepSize": "0.01",
+       "minQty": "0.01"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "5",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.0300",
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.9700"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "RPI",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "XAUUSDT": {
+     "symbol": "XAUUSDT",
+     "pair": "XAUUSDT",
+     "contractType": "TRADIFI_PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1765440300000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "XAU",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 2,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COMMODITY",
+     "underlyingSubType": [
+      "TradFi"
+     ],
+     "triggerProtect": "0.0200",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.02",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.01",
+       "minPrice": "0.01",
+       "maxPrice": "200000"
+      },
+      {
+       "stepSize": "0.001",
+       "filterType": "LOT_SIZE",
+       "maxQty": "10000",
+       "minQty": "0.001"
+      },
+      {
+       "stepSize": "0.001",
+       "maxQty": "1000",
+       "filterType": "MARKET_LOT_SIZE",
+       "minQty": "0.001"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.9800",
+       "multiplierUp": "1.0200",
+       "multiplierDecimal": "4"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "RPI",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "OMGUSDT": {
+     "symbol": "OMGUSDT",
+     "pair": "OMGUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 1738314000000,
+     "onboardDate": 1593680400000,
+     "status": "SETTLING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "OMG",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 4,
+     "quantityPrecision": 1,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "Layer-2"
+     ],
+     "triggerProtect": "0.1000",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "minPrice": "0.1060",
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.0001",
+       "maxPrice": "1000"
+      },
+      {
+       "stepSize": "0.1",
+       "filterType": "LOT_SIZE",
+       "minQty": "0.1",
+       "maxQty": "1000000"
+      },
+      {
+       "filterType": "MARKET_LOT_SIZE",
+       "minQty": "0.1",
+       "stepSize": "0.1",
+       "maxQty": "100000"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "multiplierDown": "0.9000",
+       "multiplierDecimal": "4",
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.1000"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA"
+     ]
+    },
+    "BTCUSDC": {
+     "symbol": "BTCUSDC",
+     "pair": "BTCUSDC",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1704285000000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USDC",
+     "marginAsset": "USDC",
+     "pricePrecision": 1,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "USDC",
+      "Crypto"
+     ],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.012500",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "filterType": "PRICE_FILTER",
+       "minPrice": "0.1",
+       "maxPrice": "500000",
+       "tickSize": "0.1"
+      },
+      {
+       "minQty": "0.001",
+       "maxQty": "800",
+       "stepSize": "0.001",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "minQty": "0.001",
+       "stepSize": "0.001",
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "50"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "50",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierUp": "1.0500",
+       "filterType": "PERCENT_PRICE",
+       "multiplierDecimal": "4",
+       "multiplierDown": "0.9500"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "RPI",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "ETHBTC": {
+     "symbol": "ETHBTC",
+     "pair": "ETHBTC",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1684972800000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "ETH",
+     "quoteAsset": "BTC",
+     "marginAsset": "BTC",
+     "pricePrecision": 6,
+     "quantityPrecision": 2,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "Cross Pair",
+      "Crypto"
+     ],
+     "triggerProtect": "0.1000",
+     "liquidationFee": "0.020000",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "minPrice": "0.000010",
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.000001",
+       "maxPrice": "200"
+      },
+      {
+       "maxQty": "10000",
+       "minQty": "0.01",
+       "stepSize": "0.01",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "filterType": "MARKET_LOT_SIZE",
+       "minQty": "0.01",
+       "maxQty": "60",
+       "stepSize": "0.01"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "0.001",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierUp": "1.1000",
+       "multiplierDecimal": "4",
+       "multiplierDown": "0.9000",
+       "filterType": "PERCENT_PRICE"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "DCA"
+     ]
+    },
+    "GAIBUSDT": {
+     "symbol": "GAIBUSDT",
+     "pair": "GAIBUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1763629200000,
+     "status": "PENDING_TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "GAIB",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 7,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.1500",
+     "liquidationFee": "0.020000",
+     "marketTakeBound": "0.15",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "tickSize": "0.0001000",
+       "maxPrice": "200",
+       "minPrice": "0.0001000",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "maxQty": "5000000",
+       "stepSize": "1",
+       "filterType": "LOT_SIZE",
+       "minQty": "1"
+      },
+      {
+       "maxQty": "500000",
+       "minQty": "1",
+       "filterType": "MARKET_LOT_SIZE",
+       "stepSize": "1"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "5",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierDown": "0.8500",
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.1500",
+       "multiplierDecimal": "4"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "BTCDOMUSDT": {
+     "symbol": "BTCDOMUSDT",
+     "pair": "BTCDOMUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1623913200000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTCDOM",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 1,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "INDEX",
+     "underlyingSubType": [
+      "Index",
+      "Crypto"
+     ],
+     "triggerProtect": "0.1000",
+     "liquidationFee": "0.020000",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "tickSize": "0.1",
+       "filterType": "PRICE_FILTER",
+       "minPrice": "10",
+       "maxPrice": "200000"
+      },
+      {
+       "stepSize": "0.001",
+       "maxQty": "300",
+       "minQty": "0.001",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "stepSize": "0.001",
+       "maxQty": "50",
+       "minQty": "0.001",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "notional": "5",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierUp": "1.1000",
+       "multiplierDecimal": "4",
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.9000"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "BTCUSDT_270326": {
+     "symbol": "BTCUSDT_270326",
+     "pair": "BTCUSDT",
+     "contractType": "CURRENT_QUARTER",
+     "deliveryDate": 1806048000000,
+     "onboardDate": 1790323200000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 1,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.012500",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "maxPrice": "1000000",
+       "minPrice": "576.3",
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.1"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "stepSize": "0.001",
+       "maxQty": "500",
+       "minQty": "0.001"
+      },
+      {
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "1",
+       "stepSize": "0.001",
+       "minQty": "0.001"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "multiplierDecimal": "4",
+       "multiplierDown": "0.9500",
+       "multiplierUp": "1.0500",
+       "filterType": "PERCENT_PRICE"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA"
+     ]
+    }
+   }
+  },
+  "inverse mainnet": {
+   "url": "https://dapi.binance.com/dapi/v1/exchangeInfo",
+   "symbols": 30,
+   "by_kind": {
+    "CURRENT_QUARTER | TRADING | BNB": 1,
+    "CURRENT_QUARTER | TRADING | BTC": 1,
+    "CURRENT_QUARTER | TRADING | ETH": 1,
+    "CURRENT_QUARTER | TRADING | SOL": 1,
+    "CURRENT_QUARTER | TRADING | XRP": 1,
+    "NEXT_QUARTER | TRADING | BNB": 1,
+    "NEXT_QUARTER | TRADING | BTC": 1,
+    "NEXT_QUARTER | TRADING | ETH": 1,
+    "NEXT_QUARTER | TRADING | SOL": 1,
+    "NEXT_QUARTER | TRADING | XRP": 1,
+    "PERPETUAL | TRADING | AAVE": 1,
+    "PERPETUAL | TRADING | ADA": 1,
+    "PERPETUAL | TRADING | AVAX": 1,
+    "PERPETUAL | TRADING | BCH": 1,
+    "PERPETUAL | TRADING | BNB": 1,
+    "PERPETUAL | TRADING | BTC": 1,
+    "PERPETUAL | TRADING | DOGE": 1,
+    "PERPETUAL | TRADING | DOT": 1,
+    "PERPETUAL | TRADING | ETC": 1,
+    "PERPETUAL | TRADING | ETH": 1,
+    "PERPETUAL | TRADING | FIL": 1,
+    "PERPETUAL | TRADING | LINK": 1,
+    "PERPETUAL | TRADING | LTC": 1,
+    "PERPETUAL | TRADING | NEAR": 1,
+    "PERPETUAL | TRADING | SOL": 1,
+    "PERPETUAL | TRADING | SUI": 1,
+    "PERPETUAL | TRADING | TRX": 1,
+    "PERPETUAL | TRADING | UNI": 1,
+    "PERPETUAL | TRADING | XLM": 1,
+    "PERPETUAL | TRADING | XRP": 1
+   },
+   "universe": {
+    "dated": 10,
+    "kept": 20
+   },
+   "left_out": [],
+   "undated_perpetuals": {
+    "count": 20,
+    "dates": [
+     4133404800000
+    ]
+   },
+   "rows": {
+    "BTCUSD_PERP": {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1597042800000,
+     "contractStatus": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USD",
+     "marginAsset": "BTC",
+     "pricePrecision": 1,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "PoW"
+     ],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 100,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "minPrice": "1000",
+       "filterType": "PRICE_FILTER",
+       "maxPrice": "4520958",
+       "tickSize": "0.1"
+      },
+      {
+       "minQty": "1",
+       "filterType": "LOT_SIZE",
+       "maxQty": "1000000",
+       "stepSize": "1"
+      },
+      {
+       "minQty": "1",
+       "maxQty": "60000",
+       "filterType": "MARKET_LOT_SIZE",
+       "stepSize": "1"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MAX_NUM_ALGO_ORDERS",
+       "limit": 20
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.0500",
+       "multiplierDown": "0.9500",
+       "multiplierDecimal": "4"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID"
+     ]
+    },
+    "ETHUSD_PERP": {
+     "symbol": "ETHUSD_PERP",
+     "pair": "ETHUSD",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1597734000000,
+     "contractStatus": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "ETH",
+     "quoteAsset": "USD",
+     "marginAsset": "ETH",
+     "pricePrecision": 2,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "Layer-1"
+     ],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 10,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "maxPrice": "306159",
+       "minPrice": "50",
+       "tickSize": "0.01",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "maxQty": "1000000",
+       "filterType": "LOT_SIZE",
+       "stepSize": "1",
+       "minQty": "1"
+      },
+      {
+       "minQty": "1",
+       "maxQty": "500000",
+       "filterType": "MARKET_LOT_SIZE",
+       "stepSize": "1"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "filterType": "MAX_NUM_ALGO_ORDERS",
+       "limit": 20
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.9500",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.0500"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID"
+     ]
+    },
+    "BTCUSD_270326": {
+     "symbol": "BTCUSD_270326",
+     "pair": "BTCUSD",
+     "contractType": "CURRENT_QUARTER",
+     "deliveryDate": 1806048000000,
+     "onboardDate": 1790323200000,
+     "contractStatus": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USD",
+     "marginAsset": "BTC",
+     "pricePrecision": 1,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.010000",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 100,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "tickSize": "0.1",
+       "filterType": "PRICE_FILTER",
+       "maxPrice": "4671848",
+       "minPrice": "1000"
+      },
+      {
+       "stepSize": "1",
+       "maxQty": "1000000",
+       "minQty": "1",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "stepSize": "1",
+       "maxQty": "1000",
+       "minQty": "1",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "limit": 20,
+       "filterType": "MAX_NUM_ALGO_ORDERS"
+      },
+      {
+       "multiplierDown": "0.9500",
+       "filterType": "PERCENT_PRICE",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.0500"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA"
+     ]
+    }
+   }
+  },
+  "linear demo": {
+   "url": "https://demo-fapi.binance.com/fapi/v1/exchangeInfo",
+   "symbols": 746,
+   "by_kind": {
+    "CURRENT_QUARTER DELIVERING | DELIVERING | USDT": 12,
+    "CURRENT_QUARTER | DELIVERING | USDT": 2,
+    "CURRENT_QUARTER | TRADING | USDT": 2,
+    "CURRENT_WEEK | TRADING | USDT": 1,
+    "NEXT_QUARTER | TRADING | USDT": 2,
+    "NEXT_WEEK | TRADING | USDT": 1,
+    "PERPETUAL | PENDING_TRADING | USDC": 1,
+    "PERPETUAL | PENDING_TRADING | USDT": 49,
+    "PERPETUAL | PRE_SETTLE | USDT": 1,
+    "PERPETUAL | SETTLING | USDT": 58,
+    "PERPETUAL | TRADING | BTC": 1,
+    "PERPETUAL | TRADING | U": 2,
+    "PERPETUAL | TRADING | USD1": 2,
+    "PERPETUAL | TRADING | USDC": 37,
+    "PERPETUAL | TRADING | USDT": 528,
+    "TRADIFI_PERPETUAL | PENDING_TRADING | USDT": 12,
+    "TRADIFI_PERPETUAL | SETTLING | USDT": 4,
+    "TRADIFI_PERPETUAL | TRADING | USDT": 30,
+    "TRADIFI_PERPETUAL | TRADING_HALT | USDT": 1
+   },
+   "universe": {
+    "dated": 20,
+    "kept": 528,
+    "not_trading": 108,
+    "not_usdt_settled": 42,
+    "tradfi": 47
+   },
+   "left_out": [
+    "ELSAUSDT"
+   ],
+   "undated_perpetuals": {
+    "count": 664,
+    "dates": [
+     4133404800000,
+     4133404802000,
+     4133408400000
+    ]
+   },
+   "rows": {
+    "BTCUSDT": {
+     "symbol": "BTCUSDT",
+     "pair": "BTCUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404802000,
+     "onboardDate": 1569398400000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 2,
+     "quantityPrecision": 4,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.020000",
+     "marketTakeBound": "0.30",
+     "maxMoveOrderLimit": 1000,
+     "filters": [
+      {
+       "filterType": "PRICE_FILTER",
+       "maxPrice": "809484",
+       "tickSize": "0.10",
+       "minPrice": "261.10"
+      },
+      {
+       "maxQty": "1000",
+       "filterType": "LOT_SIZE",
+       "minQty": "0.0001",
+       "stepSize": "0.0001"
+      },
+      {
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "120",
+       "minQty": "0.0001",
+       "stepSize": "0.0001"
+      },
+      {
+       "limit": 10000,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "50"
+      },
+      {
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.0500",
+       "multiplierDown": "0.9500",
+       "filterType": "PERCENT_PRICE"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "RPI"
+     ]
+    },
+    "ELSAUSDT": {
+     "symbol": "ELSAUSDT",
+     "pair": "ELSAUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1769066700000,
+     "status": "PENDING_TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "ELSA",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 0,
+     "quantityPrecision": 7,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.1500",
+     "liquidationFee": "0.020000",
+     "marketTakeBound": "0.15",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "maxPrice": "200",
+       "minPrice": "0",
+       "tickSize": "0",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "maxQty": "3500000",
+       "filterType": "LOT_SIZE",
+       "minQty": "1",
+       "stepSize": "1"
+      },
+      {
+       "minQty": "1",
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "350000",
+       "stepSize": "1"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.1500",
+       "multiplierDown": "0.8500",
+       "multiplierDecimal": "4"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "FLMUSDT": {
+     "symbol": "FLMUSDT",
+     "pair": "FLMUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 1763712000000,
+     "onboardDate": 1569398400000,
+     "status": "PRE_SETTLE",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "FLM",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 4,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [
+      "DEFI"
+     ],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.010000",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "tickSize": "0.0001",
+       "filterType": "PRICE_FILTER",
+       "minPrice": "0.0001",
+       "maxPrice": "1000"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "maxQty": "10000000",
+       "minQty": "1",
+       "stepSize": "1"
+      },
+      {
+       "maxQty": "10000000",
+       "minQty": "1",
+       "filterType": "MARKET_LOT_SIZE",
+       "stepSize": "1"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "notional": "5",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierDown": "0.9500",
+       "multiplierDecimal": "4",
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.0500"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA"
+     ]
+    },
+    "BTCUSDT_250627": {
+     "symbol": "BTCUSDT_250627",
+     "pair": "BTCUSDT",
+     "contractType": "CURRENT_QUARTER DELIVERING",
+     "deliveryDate": 1751011200000,
+     "onboardDate": 1735200000000,
+     "status": "DELIVERING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 1,
+     "quantityPrecision": 3,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.010000",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "minPrice": "576.3",
+       "maxPrice": "1000000",
+       "tickSize": "0.1",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "stepSize": "0.001",
+       "minQty": "0.001",
+       "maxQty": "500",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "filterType": "MARKET_LOT_SIZE",
+       "minQty": "0.001",
+       "maxQty": "500",
+       "stepSize": "0.001"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "5",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "multiplierDecimal": "4",
+       "multiplierDown": "0.9500",
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.0500"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA"
+     ]
+    },
+    "BSBUSDT_260618": {
+     "symbol": "BSBUSDT_260618",
+     "pair": "BSBUSDT",
+     "contractType": "CURRENT_WEEK",
+     "deliveryDate": 1781778600000,
+     "onboardDate": 1781091900000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BSB",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 7,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.1500",
+     "liquidationFee": "0.020000",
+     "marketTakeBound": "0.15",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "filterType": "PRICE_FILTER",
+       "maxPrice": "200",
+       "tickSize": "0.0000100",
+       "minPrice": "0.0000100"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "minQty": "1",
+       "maxQty": "9000000",
+       "stepSize": "1"
+      },
+      {
+       "minQty": "1",
+       "stepSize": "1",
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "900000"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDown": "0.8500",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.1500"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    },
+    "EPICUSDT": {
+     "symbol": "EPICUSDT",
+     "pair": "EPICUSDT",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1741852800000,
+     "status": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "EPIC",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 6,
+     "quantityPrecision": 1,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "PREMARKET",
+     "underlyingSubType": [],
+     "triggerProtect": "0.1500",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.15",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "maxPrice": "200",
+       "minPrice": "0.000100",
+       "tickSize": "0.000100",
+       "filterType": "PRICE_FILTER"
+      },
+      {
+       "stepSize": "0.1",
+       "maxQty": "500000",
+       "minQty": "0.1",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "stepSize": "0.1",
+       "filterType": "MARKET_LOT_SIZE",
+       "maxQty": "50000",
+       "minQty": "0.1"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "notional": "5",
+       "filterType": "MIN_NOTIONAL"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.0500",
+       "multiplierDown": "0.9500",
+       "multiplierDecimal": "4"
+      },
+      {
+       "filterType": "POSITION_RISK_CONTROL",
+       "positionControlSide": "NONE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA"
+     ]
+    },
+    "EFGUSDT": {
+     "symbol": "EFGUSDT",
+     "pair": "EFGUSDT",
+     "contractType": "TRADIFI_PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1793145600000,
+     "status": "TRADING_HALT",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "EFG",
+     "quoteAsset": "USDT",
+     "marginAsset": "USDT",
+     "pricePrecision": 5,
+     "quantityPrecision": 2,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "PREMARKET",
+     "underlyingSubType": [
+      "TradFi",
+      "Pre-IPO"
+     ],
+     "triggerProtect": "0.0300",
+     "liquidationFee": "0.015000",
+     "marketTakeBound": "0.30",
+     "maxMoveOrderLimit": 10000,
+     "filters": [
+      {
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.01000",
+       "maxPrice": "3000",
+       "minPrice": "0.01000"
+      },
+      {
+       "maxQty": "2000",
+       "minQty": "0.01",
+       "stepSize": "0.01",
+       "filterType": "LOT_SIZE"
+      },
+      {
+       "maxQty": "200",
+       "stepSize": "0.01",
+       "minQty": "0.01",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MIN_NOTIONAL",
+       "notional": "5"
+      },
+      {
+       "multiplierDown": "0.9700",
+       "filterType": "PERCENT_PRICE",
+       "multiplierUp": "1.0300",
+       "multiplierDecimal": "4"
+      },
+      {
+       "positionControlSide": "NONE",
+       "filterType": "POSITION_RISK_CONTROL"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX",
+      "GTD"
+     ],
+     "permissionSets": [
+      "GRID",
+      "COPY",
+      "DCA",
+      "PSB"
+     ]
+    }
+   }
+  },
+  "inverse demo": {
+   "url": "https://demo-dapi.binance.com/dapi/v1/exchangeInfo",
+   "symbols": 56,
+   "by_kind": {
+    "CURRENT_QUARTER DELIVERING | DELIVERING | BNB": 1,
+    "CURRENT_QUARTER DELIVERING | DELIVERING | BTC": 2,
+    "CURRENT_QUARTER DELIVERING | DELIVERING | ETH": 2,
+    "CURRENT_QUARTER DELIVERING | DELIVERING | SOL": 1,
+    "CURRENT_QUARTER DELIVERING | DELIVERING | XRP": 2,
+    "CURRENT_QUARTER | DELIVERING | BNB": 1,
+    "CURRENT_QUARTER | DELIVERING | BTC": 1,
+    "CURRENT_QUARTER | DELIVERING | ETH": 1,
+    "CURRENT_QUARTER | DELIVERING | SOL": 1,
+    "CURRENT_QUARTER | DELIVERING | XRP": 1,
+    "CURRENT_QUARTER | PENDING_TRADING | ETH": 1,
+    "CURRENT_QUARTER | PENDING_TRADING | SOL": 1,
+    "CURRENT_QUARTER | TRADING | BNB": 1,
+    "CURRENT_QUARTER | TRADING | BTC": 1,
+    "CURRENT_QUARTER | TRADING | ETH": 1,
+    "CURRENT_QUARTER | TRADING | SOL": 1,
+    "CURRENT_QUARTER | TRADING | XRP": 1,
+    "NEXT_QUARTER | PENDING_TRADING | EOS": 1,
+    "NEXT_QUARTER | PENDING_TRADING | ETC": 1,
+    "NEXT_QUARTER | TRADING | BNB": 1,
+    "NEXT_QUARTER | TRADING | BTC": 1,
+    "NEXT_QUARTER | TRADING | ETH": 1,
+    "NEXT_QUARTER | TRADING | SOL": 1,
+    "NEXT_QUARTER | TRADING | XRP": 1,
+    "PERPETUAL | PENDING_TRADING | ALGO": 1,
+    "PERPETUAL | PENDING_TRADING | AXS": 1,
+    "PERPETUAL | PENDING_TRADING | EGLD": 1,
+    "PERPETUAL | PENDING_TRADING | ENS": 1,
+    "PERPETUAL | PENDING_TRADING | MANA": 1,
+    "PERPETUAL | PENDING_TRADING | RUNE": 1,
+    "PERPETUAL | PENDING_TRADING | SAND": 1,
+    "PERPETUAL | PENDING_TRADING | THETA": 1,
+    "PERPETUAL | PENDING_TRADING | WLD": 1,
+    "PERPETUAL | TRADING | AAVE": 1,
+    "PERPETUAL | TRADING | ADA": 1,
+    "PERPETUAL | TRADING | AVAX": 1,
+    "PERPETUAL | TRADING | BCH": 1,
+    "PERPETUAL | TRADING | BNB": 1,
+    "PERPETUAL | TRADING | BTC": 1,
+    "PERPETUAL | TRADING | DOGE": 1,
+    "PERPETUAL | TRADING | DOT": 1,
+    "PERPETUAL | TRADING | ETC": 1,
+    "PERPETUAL | TRADING | ETH": 1,
+    "PERPETUAL | TRADING | FIL": 1,
+    "PERPETUAL | TRADING | LINK": 1,
+    "PERPETUAL | TRADING | LTC": 1,
+    "PERPETUAL | TRADING | NEAR": 1,
+    "PERPETUAL | TRADING | SOL": 1,
+    "PERPETUAL | TRADING | SUI": 1,
+    "PERPETUAL | TRADING | TRX": 1,
+    "PERPETUAL | TRADING | UNI": 1,
+    "PERPETUAL | TRADING | XLM": 1,
+    "PERPETUAL | TRADING | XRP": 1
+   },
+   "universe": {
+    "dated": 27,
+    "kept": 20,
+    "not_trading": 9
+   },
+   "left_out": [],
+   "undated_perpetuals": {
+    "count": 29,
+    "dates": [
+     4133404800000
+    ]
+   },
+   "rows": {
+    "BTCUSD_PERP": {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1597042800000,
+     "contractStatus": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USD",
+     "marginAsset": "BTC",
+     "pricePrecision": 1,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.007500",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 100,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "maxPrice": "2868732",
+       "filterType": "PRICE_FILTER",
+       "tickSize": "0.1",
+       "minPrice": "2099"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "minQty": "1",
+       "maxQty": "1000000",
+       "stepSize": "1"
+      },
+      {
+       "minQty": "1",
+       "maxQty": "30000",
+       "filterType": "MARKET_LOT_SIZE",
+       "stepSize": "1"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 200
+      },
+      {
+       "limit": 20,
+       "filterType": "MAX_NUM_ALGO_ORDERS"
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.1000",
+       "multiplierDown": "0.9000"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID"
+     ]
+    },
+    "ETHUSD_PERP": {
+     "symbol": "ETHUSD_PERP",
+     "pair": "ETHUSD",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1597647600000,
+     "contractStatus": "TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "ETH",
+     "quoteAsset": "USD",
+     "marginAsset": "ETH",
+     "pricePrecision": 2,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.007500",
+     "marketTakeBound": "0.10",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 10,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "minPrice": "63.58",
+       "filterType": "PRICE_FILTER",
+       "maxPrice": "105981.67",
+       "tickSize": "0.01"
+      },
+      {
+       "minQty": "1",
+       "stepSize": "1",
+       "filterType": "LOT_SIZE",
+       "maxQty": "10000000"
+      },
+      {
+       "maxQty": "100000",
+       "stepSize": "1",
+       "minQty": "1",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "filterType": "MAX_NUM_ORDERS",
+       "limit": 201
+      },
+      {
+       "filterType": "MAX_NUM_ALGO_ORDERS",
+       "limit": 20
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDecimal": "4",
+       "multiplierUp": "1.1000",
+       "multiplierDown": "0.9000"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID"
+     ]
+    },
+    "ALGOUSD_PERP": {
+     "symbol": "ALGOUSD_PERP",
+     "pair": "ALGOUSD",
+     "contractType": "PERPETUAL",
+     "deliveryDate": 4133404800000,
+     "onboardDate": 1646982000000,
+     "contractStatus": "PENDING_TRADING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "ALGO",
+     "quoteAsset": "USD",
+     "marginAsset": "ALGO",
+     "pricePrecision": 4,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.005000",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 10,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "filterType": "PRICE_FILTER",
+       "minPrice": "0.0025",
+       "tickSize": "0.0001",
+       "maxPrice": "4.3079"
+      },
+      {
+       "filterType": "LOT_SIZE",
+       "minQty": "1",
+       "maxQty": "100000",
+       "stepSize": "1"
+      },
+      {
+       "minQty": "1",
+       "maxQty": "100000",
+       "stepSize": "1",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MAX_NUM_ALGO_ORDERS",
+       "limit": 20
+      },
+      {
+       "multiplierUp": "1.0500",
+       "multiplierDown": "0.9500",
+       "multiplierDecimal": "4",
+       "filterType": "PERCENT_PRICE"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID"
+     ]
+    },
+    "BTCUSD_260626": {
+     "symbol": "BTCUSD_260626",
+     "pair": "BTCUSD",
+     "contractType": "CURRENT_QUARTER DELIVERING",
+     "deliveryDate": 1782460800000,
+     "onboardDate": 1766563200000,
+     "contractStatus": "DELIVERING",
+     "maintMarginPercent": "2.5000",
+     "requiredMarginPercent": "5.0000",
+     "baseAsset": "BTC",
+     "quoteAsset": "USD",
+     "marginAsset": "BTC",
+     "pricePrecision": 1,
+     "quantityPrecision": 0,
+     "baseAssetPrecision": 8,
+     "quotePrecision": 8,
+     "underlyingType": "COIN",
+     "underlyingSubType": [],
+     "triggerProtect": "0.0500",
+     "liquidationFee": "0.007500",
+     "marketTakeBound": "0.05",
+     "maxMoveOrderLimit": 10000,
+     "contractSize": 100,
+     "equalQtyPrecision": 4,
+     "filters": [
+      {
+       "maxPrice": "3515698.4",
+       "filterType": "PRICE_FILTER",
+       "minPrice": "2109.4",
+       "tickSize": "0.1"
+      },
+      {
+       "stepSize": "1",
+       "minQty": "1",
+       "filterType": "LOT_SIZE",
+       "maxQty": "1000000"
+      },
+      {
+       "minQty": "0",
+       "stepSize": "1",
+       "maxQty": "20000",
+       "filterType": "MARKET_LOT_SIZE"
+      },
+      {
+       "limit": 200,
+       "filterType": "MAX_NUM_ORDERS"
+      },
+      {
+       "filterType": "MAX_NUM_ALGO_ORDERS",
+       "limit": 20
+      },
+      {
+       "filterType": "PERCENT_PRICE",
+       "multiplierDecimal": "4",
+       "multiplierDown": "0.9500",
+       "multiplierUp": "1.0500"
+      }
+     ],
+     "orderTypes": [
+      "LIMIT",
+      "MARKET",
+      "STOP",
+      "STOP_MARKET",
+      "TAKE_PROFIT",
+      "TAKE_PROFIT_MARKET",
+      "TRAILING_STOP_MARKET"
+     ],
+     "timeInForce": [
+      "GTC",
+      "IOC",
+      "FOK",
+      "GTX"
+     ],
+     "permissionSets": [
+      "GRID"
+     ]
+    }
+   }
+  }
+ },
+ "prices": {
+  "linear mainnet": {
+   "mark": {
+    "symbol": "BTCUSDT",
+    "markPrice": "48293.42318841",
+    "indexPrice": "48320.11782609",
+    "estimatedSettlePrice": "48328.97264802",
+    "lastFundingRate": "-0.00003851",
+    "interestRate": "0.00010000",
+    "nextFundingTime": 1798473600000,
+    "time": 1798453181000
+   },
+   "book": {
+    "symbol": "BTCUSDT",
+    "bidPrice": "48292.10",
+    "bidQty": "0.394",
+    "askPrice": "48292.20",
+    "askQty": "11.684",
+    "time": 1798453181920,
+    "lastUpdateId": 12564504051558
+   },
+   "usd_index": {
+    "symbol": "USDTUSD",
+    "time": 1798453182000,
+    "index": "0.99905481",
+    "bidBuffer": "0.00010000",
+    "askBuffer": "0.00010000",
+    "bidRate": "0.99895490",
+    "askRate": "0.99915472",
+    "autoExchangeBidBuffer": "0.00010000",
+    "autoExchangeAskBuffer": "0.00010000",
+    "autoExchangeBidRate": "0.99895490",
+    "autoExchangeAskRate": "0.99915472"
+   }
+  },
+  "inverse mainnet": {
+   "mark": [
+    {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "markPrice": "48247.10000000",
+     "indexPrice": "48267.38130772",
+     "estimatedSettlePrice": "48279.83562969",
+     "lastFundingRate": "0.00000336",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453184000
+    }
+   ],
+   "book": [
+    {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "bidPrice": "48237.9",
+     "bidQty": "301",
+     "askPrice": "48238.0",
+     "askQty": "854",
+     "time": 1798453184941,
+     "lastUpdateId": 12564504272217
+    }
+   ],
+   "usd_index": [
+    {
+     "symbol": "XLMUSD_PERP",
+     "pair": "XLMUSD",
+     "markPrice": "0.11043145",
+     "indexPrice": "0.11053861",
+     "estimatedSettlePrice": "0.11049887",
+     "lastFundingRate": "0.00006724",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "NEARUSD_PERP",
+     "pair": "NEARUSD",
+     "markPrice": "2.09700000",
+     "indexPrice": "2.09748469",
+     "estimatedSettlePrice": "2.09988500",
+     "lastFundingRate": "0.00001689",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "ETHUSD_PERP",
+     "pair": "ETHUSD",
+     "markPrice": "1533.55459213",
+     "indexPrice": "1534.53279348",
+     "estimatedSettlePrice": "1534.76668859",
+     "lastFundingRate": "0.00001075",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "SOLUSD_270625",
+     "pair": "SOLUSD",
+     "markPrice": "59.30485003",
+     "indexPrice": "58.70305779",
+     "estimatedSettlePrice": "58.70799994",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BTCUSD_270326",
+     "pair": "BTCUSD",
+     "markPrice": "48715.52233198",
+     "indexPrice": "48265.64629508",
+     "estimatedSettlePrice": "48279.79929614",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "markPrice": "48247.10000000",
+     "indexPrice": "48265.64629508",
+     "estimatedSettlePrice": "48279.79929614",
+     "lastFundingRate": "0.00000336",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "SOLUSD_270326",
+     "pair": "SOLUSD",
+     "markPrice": "58.77218336",
+     "indexPrice": "58.70305779",
+     "estimatedSettlePrice": "58.70799994",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "UNIUSD_PERP",
+     "pair": "UNIUSD",
+     "markPrice": "4.40541117",
+     "indexPrice": "4.40545905",
+     "estimatedSettlePrice": "4.40898544",
+     "lastFundingRate": "-0.00005319",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "LINKUSD_PERP",
+     "pair": "LINKUSD",
+     "markPrice": "7.46500000",
+     "indexPrice": "7.47041516",
+     "estimatedSettlePrice": "7.46602583",
+     "lastFundingRate": "-0.00023426",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BNBUSD_PERP",
+     "pair": "BNBUSD",
+     "markPrice": "455.79686355",
+     "indexPrice": "455.54328370",
+     "estimatedSettlePrice": "455.14211624",
+     "lastFundingRate": "0.00021430",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BCHUSD_PERP",
+     "pair": "BCHUSD",
+     "markPrice": "181.28037648",
+     "indexPrice": "181.29059346",
+     "estimatedSettlePrice": "180.95728610",
+     "lastFundingRate": "-0.00000062",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BTCUSD_270625",
+     "pair": "BTCUSD",
+     "markPrice": "49221.74066532",
+     "indexPrice": "48265.64629508",
+     "estimatedSettlePrice": "48279.79929614",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "ETHUSD_270625",
+     "pair": "ETHUSD",
+     "markPrice": "1560.26392546",
+     "indexPrice": "1534.53279348",
+     "estimatedSettlePrice": "1534.76668859",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "XRPUSD_270326",
+     "pair": "XRPUSD",
+     "markPrice": "0.77533377",
+     "indexPrice": "0.76913836",
+     "estimatedSettlePrice": "0.76891761",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "AVAXUSD_PERP",
+     "pair": "AVAXUSD",
+     "markPrice": "5.56618984",
+     "indexPrice": "5.57525230",
+     "estimatedSettlePrice": "5.55457776",
+     "lastFundingRate": "0.00009999",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "XRPUSD_270625",
+     "pair": "XRPUSD",
+     "markPrice": "0.78093377",
+     "indexPrice": "0.76913836",
+     "estimatedSettlePrice": "0.76891761",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "ETCUSD_PERP",
+     "pair": "ETCUSD",
+     "markPrice": "4.68020867",
+     "indexPrice": "4.68147703",
+     "estimatedSettlePrice": "4.67157650",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "XRPUSD_PERP",
+     "pair": "XRPUSD",
+     "markPrice": "0.76890000",
+     "indexPrice": "0.76913836",
+     "estimatedSettlePrice": "0.76891761",
+     "lastFundingRate": "0.00005278",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BNBUSD_270625",
+     "pair": "BNBUSD",
+     "markPrice": "462.87536355",
+     "indexPrice": "455.54328370",
+     "estimatedSettlePrice": "455.14211624",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "BNBUSD_270326",
+     "pair": "BNBUSD",
+     "markPrice": "457.60536355",
+     "indexPrice": "455.54328370",
+     "estimatedSettlePrice": "455.14211624",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "AAVEUSD_PERP",
+     "pair": "AAVEUSD",
+     "markPrice": "91.25000000",
+     "indexPrice": "91.34744328",
+     "estimatedSettlePrice": "91.27482194",
+     "lastFundingRate": "-0.00006074",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "LTCUSD_PERP",
+     "pair": "LTCUSD",
+     "markPrice": "40.64816719",
+     "indexPrice": "40.65428706",
+     "estimatedSettlePrice": "40.73330395",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "ADAUSD_PERP",
+     "pair": "ADAUSD",
+     "markPrice": "0.12299843",
+     "indexPrice": "0.12309700",
+     "estimatedSettlePrice": "0.12294128",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "FILUSD_PERP",
+     "pair": "FILUSD",
+     "markPrice": "0.41600000",
+     "indexPrice": "0.41599439",
+     "estimatedSettlePrice": "0.41605689",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "TRXUSD_PERP",
+     "pair": "TRXUSD",
+     "markPrice": "0.28402839",
+     "indexPrice": "0.28430736",
+     "estimatedSettlePrice": "0.28438492",
+     "lastFundingRate": "-0.00013665",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "SOLUSD_PERP",
+     "pair": "SOLUSD",
+     "markPrice": "58.66000000",
+     "indexPrice": "58.70305779",
+     "estimatedSettlePrice": "58.70799994",
+     "lastFundingRate": "-0.00007909",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "DOTUSD_PERP",
+     "pair": "DOTUSD",
+     "markPrice": "0.51300000",
+     "indexPrice": "0.51374536",
+     "estimatedSettlePrice": "0.51379373",
+     "lastFundingRate": "-0.00020537",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "DOGEUSD_PERP",
+     "pair": "DOGEUSD",
+     "markPrice": "0.04711000",
+     "indexPrice": "0.04712555",
+     "estimatedSettlePrice": "0.04700880",
+     "lastFundingRate": "0.00005650",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "ETHUSD_270326",
+     "pair": "ETHUSD",
+     "markPrice": "1545.02125880",
+     "indexPrice": "1534.53279348",
+     "estimatedSettlePrice": "1534.76668859",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453185000
+    },
+    {
+     "symbol": "SUIUSD_PERP",
+     "pair": "SUIUSD",
+     "markPrice": "0.54690000",
+     "indexPrice": "0.54726766",
+     "estimatedSettlePrice": "0.54681361",
+     "lastFundingRate": "0.00006642",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453185000
+    }
+   ]
+  },
+  "linear demo": {
+   "mark": {
+    "symbol": "BTCUSDT",
+    "markPrice": "48319.15655143",
+    "indexPrice": "48315.73217391",
+    "estimatedSettlePrice": "48328.74875389",
+    "lastFundingRate": "0.00010000",
+    "interestRate": "0.00010000",
+    "nextFundingTime": 1798473600000,
+    "time": 1798453188000
+   },
+   "book": {
+    "symbol": "BTCUSDT",
+    "bidPrice": "48307.80",
+    "bidQty": "15.4423",
+    "askPrice": "48313.40",
+    "askQty": "0.0020",
+    "time": 1798453189567,
+    "lastUpdateId": 517675925676
+   },
+   "usd_index": {
+    "symbol": "USDTUSD",
+    "time": 1798453190000,
+    "index": "0.99901868",
+    "bidBuffer": "0.00010000",
+    "askBuffer": "0.00010000",
+    "bidRate": "0.99891878",
+    "askRate": "0.99911858",
+    "autoExchangeBidBuffer": "0.00010000",
+    "autoExchangeAskBuffer": "0.00010000",
+    "autoExchangeBidRate": "0.99891878",
+    "autoExchangeAskRate": "0.99911858"
+   }
+  },
+  "inverse demo": {
+   "mark": [
+    {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "markPrice": "48258.00000000",
+     "indexPrice": "48270.19798373",
+     "estimatedSettlePrice": "48282.00665579",
+     "lastFundingRate": "0.00008397",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453192000
+    }
+   ],
+   "book": [
+    {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "bidPrice": "48247.1",
+     "bidQty": "509",
+     "askPrice": "48258.0",
+     "askQty": "11",
+     "time": 1798453193437,
+     "lastUpdateId": 517675974049
+    }
+   ],
+   "usd_index": [
+    {
+     "symbol": "BTCUSD_260626",
+     "pair": "BTCUSD",
+     "markPrice": "48281.96010299",
+     "indexPrice": "48269.71461935",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BTCUSD_PERP",
+     "pair": "BTCUSD",
+     "markPrice": "48247.10000000",
+     "indexPrice": "48269.71461935",
+     "estimatedSettlePrice": "48281.96010299",
+     "lastFundingRate": "0.00008397",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SOLUSD_270326",
+     "pair": "SOLUSD",
+     "markPrice": "58.85223364",
+     "indexPrice": "58.70380114",
+     "estimatedSettlePrice": "58.70725188",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XRPUSD_260925",
+     "pair": "XRPUSD",
+     "markPrice": "0.76898211",
+     "indexPrice": "0.76923712",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETCUSD_210924",
+     "pair": "ETCUSD",
+     "markPrice": "4.67110292",
+     "indexPrice": "4.67535730",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BNBUSD_260925",
+     "pair": "BNBUSD",
+     "markPrice": "455.16865265",
+     "indexPrice": "455.54132584",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "NEARUSD_PERP",
+     "pair": "NEARUSD",
+     "markPrice": "2.09764239",
+     "indexPrice": "2.09774171",
+     "estimatedSettlePrice": "2.09988610",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XLMUSD_PERP",
+     "pair": "XLMUSD",
+     "markPrice": "0.11041000",
+     "indexPrice": "0.11054461",
+     "estimatedSettlePrice": "0.11049232",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BTCUSD_270326",
+     "pair": "BTCUSD",
+     "markPrice": "48727.05011316",
+     "indexPrice": "48269.71461935",
+     "estimatedSettlePrice": "48281.96010299",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SUIUSD_PERP",
+     "pair": "SUIUSD",
+     "markPrice": "0.54690000",
+     "indexPrice": "0.54720131",
+     "estimatedSettlePrice": "0.54679568",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ADAUSD_PERP",
+     "pair": "ADAUSD",
+     "markPrice": "0.12290000",
+     "indexPrice": "0.12309703",
+     "estimatedSettlePrice": "0.12297451",
+     "lastFundingRate": "0.00003863",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BNBUSD_270326",
+     "pair": "BNBUSD",
+     "markPrice": "457.92454262",
+     "indexPrice": "455.54132584",
+     "estimatedSettlePrice": "455.16865265",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SOLUSD_250926",
+     "pair": "SOLUSD",
+     "markPrice": "58.70725188",
+     "indexPrice": "58.70380114",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SOLUSD_261225",
+     "pair": "SOLUSD",
+     "markPrice": "58.70725188",
+     "indexPrice": "58.70380114",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_270625",
+     "pair": "ETHUSD",
+     "markPrice": "1561.68443143",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "1534.85331087",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "AVAXUSD_PERP",
+     "pair": "AVAXUSD",
+     "markPrice": "5.56000000",
+     "indexPrice": "5.57541690",
+     "estimatedSettlePrice": "5.55401898",
+     "lastFundingRate": "0.00005076",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "EGLDUSD_PERP",
+     "pair": "EGLDUSD",
+     "markPrice": "2.35668838",
+     "indexPrice": "2.35668838",
+     "estimatedSettlePrice": "2.35828076",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_260925",
+     "pair": "ETHUSD",
+     "markPrice": "1534.85331087",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XRPUSD_PERP",
+     "pair": "XRPUSD",
+     "markPrice": "0.76890000",
+     "indexPrice": "0.76923712",
+     "estimatedSettlePrice": "0.76898211",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_PERP",
+     "pair": "ETHUSD",
+     "markPrice": "1533.52526477",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "1534.85331087",
+     "lastFundingRate": "0.00003487",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "AAVEUSD_PERP",
+     "pair": "AAVEUSD",
+     "markPrice": "91.30411825",
+     "indexPrice": "91.35966670",
+     "estimatedSettlePrice": "91.27968588",
+     "lastFundingRate": "0.00009891",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "DOGEUSD_PERP",
+     "pair": "DOGEUSD",
+     "markPrice": "0.04711000",
+     "indexPrice": "0.04712427",
+     "estimatedSettlePrice": "0.04700877",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "WLDUSD_PERP",
+     "pair": "WLDUSD",
+     "markPrice": "0.23874357",
+     "indexPrice": "0.23874357",
+     "estimatedSettlePrice": "0.23905497",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XRPUSD_270625",
+     "pair": "XRPUSD",
+     "markPrice": "0.78099220",
+     "indexPrice": "0.76923712",
+     "estimatedSettlePrice": "0.76898211",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "FILUSD_PERP",
+     "pair": "FILUSD",
+     "markPrice": "0.41595503",
+     "indexPrice": "0.41592556",
+     "estimatedSettlePrice": "0.41616769",
+     "lastFundingRate": "0.00009624",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BNBUSD_PERP",
+     "pair": "BNBUSD",
+     "markPrice": "455.61912596",
+     "indexPrice": "455.54132584",
+     "estimatedSettlePrice": "455.16865265",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "LINKUSD_PERP",
+     "pair": "LINKUSD",
+     "markPrice": "7.46500000",
+     "indexPrice": "7.46966885",
+     "estimatedSettlePrice": "7.46588327",
+     "lastFundingRate": "0.00006988",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SOLUSD_270625",
+     "pair": "SOLUSD",
+     "markPrice": "59.34223364",
+     "indexPrice": "58.70380114",
+     "estimatedSettlePrice": "58.70725188",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BNBUSD_261225",
+     "pair": "BNBUSD",
+     "markPrice": "455.16865265",
+     "indexPrice": "455.54132584",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BTCUSD_260925",
+     "pair": "BTCUSD",
+     "markPrice": "48281.96010299",
+     "indexPrice": "48269.71461935",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "UNIUSD_PERP",
+     "pair": "UNIUSD",
+     "markPrice": "4.40600000",
+     "indexPrice": "4.40600790",
+     "estimatedSettlePrice": "4.40889424",
+     "lastFundingRate": "-0.00000707",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_261225",
+     "pair": "ETHUSD",
+     "markPrice": "1534.85331087",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "TRXUSD_PERP",
+     "pair": "TRXUSD",
+     "markPrice": "0.28395216",
+     "indexPrice": "0.28429646",
+     "estimatedSettlePrice": "0.28437393",
+     "lastFundingRate": "-0.00029660",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BTCUSD_270625",
+     "pair": "BTCUSD",
+     "markPrice": "49066.49177983",
+     "indexPrice": "48269.71461935",
+     "estimatedSettlePrice": "48281.96010299",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BCHUSD_PERP",
+     "pair": "BCHUSD",
+     "markPrice": "181.11547274",
+     "indexPrice": "181.32705352",
+     "estimatedSettlePrice": "180.97597830",
+     "lastFundingRate": "-0.00001975",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SOLUSD_260925",
+     "pair": "SOLUSD",
+     "markPrice": "58.70725188",
+     "indexPrice": "58.70380114",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "LTCUSD_PERP",
+     "pair": "LTCUSD",
+     "markPrice": "40.60000000",
+     "indexPrice": "40.64600423",
+     "estimatedSettlePrice": "40.73808701",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BTCUSD_261225",
+     "pair": "BTCUSD",
+     "markPrice": "48281.96010299",
+     "indexPrice": "48269.71461935",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_260626",
+     "pair": "ETHUSD",
+     "markPrice": "1534.85331087",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "BNBUSD_270625",
+     "pair": "BNBUSD",
+     "markPrice": "461.16129262",
+     "indexPrice": "455.54132584",
+     "estimatedSettlePrice": "455.16865265",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XRPUSD_260626",
+     "pair": "XRPUSD",
+     "markPrice": "0.76898211",
+     "indexPrice": "0.76923712",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_270326",
+     "pair": "ETHUSD",
+     "markPrice": "1545.50443143",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "1534.85331087",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "SOLUSD_PERP",
+     "pair": "SOLUSD",
+     "markPrice": "58.66000000",
+     "indexPrice": "58.70533346",
+     "estimatedSettlePrice": "58.70725380",
+     "lastFundingRate": "-0.00006723",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETCUSD_PERP",
+     "pair": "ETCUSD",
+     "markPrice": "4.67000000",
+     "indexPrice": "4.67535804",
+     "estimatedSettlePrice": "4.67110529",
+     "lastFundingRate": "0.00010000",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "ETHUSD_251226",
+     "pair": "ETHUSD",
+     "markPrice": "1534.85331087",
+     "indexPrice": "1534.57815204",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "DOTUSD_PERP",
+     "pair": "DOTUSD",
+     "markPrice": "0.51331556",
+     "indexPrice": "0.51375859",
+     "estimatedSettlePrice": "0.51387790",
+     "lastFundingRate": "-0.00028014",
+     "interestRate": "0.00010000",
+     "nextFundingTime": 1798473600000,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XRPUSD_261225",
+     "pair": "XRPUSD",
+     "markPrice": "0.76898211",
+     "indexPrice": "0.76923712",
+     "estimatedSettlePrice": "0.00000000",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    },
+    {
+     "symbol": "XRPUSD_270326",
+     "pair": "XRPUSD",
+     "markPrice": "0.77409220",
+     "indexPrice": "0.76923712",
+     "estimatedSettlePrice": "0.76898211",
+     "lastFundingRate": "0.00000000",
+     "interestRate": "0.00000000",
+     "nextFundingTime": 0,
+     "time": 1798453194000
+    }
+   ]
+  }
+ },
+ "routes": [
+  {
+   "what": "account info",
+   "environment": "mainnet",
+   "url": "https://api.binance.com/sapi/v1/account/info",
+   "status": 400,
+   "code": -2014
+  },
+  {
+   "what": "account info",
+   "environment": "demo",
+   "url": "https://demo-api.binance.com/sapi/v1/account/info",
+   "status": 404,
+   "code": null
+  },
+  {
+   "what": "classic portfolio margin",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/pmAccountInfo",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "classic portfolio margin",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/pmAccountInfo",
+   "status": 404,
+   "code": -5000
+  },
+  {
+   "what": "linear balance",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v3/balance",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear balance",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v3/balance",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear positions",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v3/positionRisk",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear positions",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v3/positionRisk",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear account",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v3/account",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear account",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v3/account",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear modes",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/accountConfig",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear modes",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/accountConfig",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear symbol_config",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/symbolConfig",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear symbol_config",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/symbolConfig",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear brackets",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/leverageBracket",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear brackets",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/leverageBracket",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear fees",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/commissionRate",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear fees",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/commissionRate",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear open_orders",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/openOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear open_orders",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/openOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear open_stops",
+   "environment": "mainnet",
+   "url": "https://fapi.binance.com/fapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "linear open_stops",
+   "environment": "demo",
+   "url": "https://demo-fapi.binance.com/fapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse balance",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/balance",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse balance",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/balance",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse positions",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/positionRisk",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse positions",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/positionRisk",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse account",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/account",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse account",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/account",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse modes",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/positionSide/dual",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse modes",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/positionSide/dual",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse brackets",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v2/leverageBracket",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse brackets",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v2/leverageBracket",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse fees",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/commissionRate",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse fees",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/commissionRate",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse open_orders",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/openOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse open_orders",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/openOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse open_stops",
+   "environment": "mainnet",
+   "url": "https://dapi.binance.com/dapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014
+  },
+  {
+   "what": "inverse open_stops",
+   "environment": "demo",
+   "url": "https://demo-dapi.binance.com/dapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014
+  }
+ ]
+}

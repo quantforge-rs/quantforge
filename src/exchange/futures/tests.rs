@@ -1,6 +1,7 @@
 //! The gateway against a venue played on this machine: which adapter,
 //! environment and address it takes, whose account opens a profile's route,
-//! and what is sent before one is refused.
+//! and what is sent before one is refused. `reads` has what a route and the
+//! gateway itself read.
 
 use serde_json::json;
 use url::Url;
@@ -10,12 +11,19 @@ use crate::ExchangeErrorKind;
 use crate::model::futures::{OwnerTag, ProfileId};
 use crate::model::{AccountRef, ExchangeId};
 
+mod reads;
 mod stand_in;
-pub(crate) use stand_in::StandIn;
+pub(crate) use stand_in::{Answer, StandIn, Taken};
 
 pub(crate) const API_KEY: &str = "key-sentinel";
 pub(crate) const SECRET: &str = "secret-sentinel";
 const FUTURES: [Category; 2] = [Category::Linear, Category::Inverse];
+
+/// Each futures category beside the line of it [`demo_at`] leads to.
+const LINES: [(Category, ExchangeId); 2] = [
+    (Category::Linear, ExchangeId::BinanceLinear),
+    (Category::Inverse, ExchangeId::BinanceInverse),
+];
 
 pub(crate) fn credentials(api_key: &str) -> ApiCredentials {
     ApiCredentials {

@@ -65,8 +65,12 @@ impl Transport {
         if turn.futures && request.effect != Effect::Read && !self.confirmed {
             return Err(ExchangeError::InvalidRequest {
                 message: format!(
-                    "no order or cancel goes to binance's {} before the account behind the \
-                     credentials is confirmed to be the profile's",
+                    "no {} goes to binance's {} before the account behind the credentials is \
+                     confirmed to be the profile's",
+                    match request.effect {
+                        Effect::Setting => "setting change",
+                        Effect::Read | Effect::Order | Effect::Cancel => "order or cancel",
+                    },
                     self.product.name
                 ),
             });

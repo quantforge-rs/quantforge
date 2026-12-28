@@ -47,10 +47,10 @@ pub(in crate::exchange::binance) enum Signing {
     PercentEncodedQuery,
 }
 
-/// What holds for a futures product and not for Spot. Its orders and
-/// cancels never wait ([`Turn::may_wait`]), its account's new orders are
-/// counted, and it sends nothing but reads before the account behind the
-/// credentials is confirmed ([`super::Transport::confirm`]).
+/// What holds for a futures product and not for Spot. Its orders, cancels
+/// and setting changes never wait ([`Turn::may_wait`]), its account's new
+/// orders are counted, and it sends nothing but reads before the account
+/// behind the credentials is confirmed ([`super::Transport::confirm`]).
 #[derive(Debug)]
 pub(in crate::exchange::binance) struct FuturesRules {
     /// The windows Binance counts an account's new orders in.
@@ -78,13 +78,17 @@ pub(in crate::exchange::binance) enum Effect {
     Order,
     /// Cancels an order, sent with DELETE.
     Cancel,
+    /// Changes a setting of the account, such as an instrument's leverage,
+    /// sent with POST. It is no order: nothing counts it as one, and it
+    /// opens no exposure.
+    Setting,
 }
 
 impl Effect {
     pub(super) fn method(self) -> Method {
         match self {
             Self::Read => Method::GET,
-            Self::Order => Method::POST,
+            Self::Order | Self::Setting => Method::POST,
             Self::Cancel => Method::DELETE,
         }
     }
@@ -103,7 +107,8 @@ impl Turn {
     /// Whether the request may be held until it can go. A futures order or
     /// cancel never is: what it was decided on grows stale, and a
     /// protective one has seconds to act (ADR 0002 §8), so it goes at once
-    /// or fails, and its caller decides anew.
+    /// or fails, and its caller decides anew. Nor is a futures setting
+    /// change, which is decided on a position read to be flat.
     pub(super) fn may_wait(self) -> bool {
         self.effect == Effect::Read || !self.futures
     }
@@ -121,7 +126,8 @@ impl Turn {
         match (self.effect, self.lane) {
             (Effect::Read, Lane::Monitoring) => Some(MONITORING_SHARE_PERCENT),
             (Effect::Read, Lane::Ordinary) => Some(READ_SHARE_PERCENT),
-            (Effect::Read, Lane::Protective) | (Effect::Order | Effect::Cancel, _) => None,
+            (Effect::Read, Lane::Protective)
+            | (Effect::Order | Effect::Cancel | Effect::Setting, _) => None,
         }
     }
 }

@@ -1,116 +1,75 @@
-//! Binance's futures client: the two products the shared
-//! [`super::super::transport`] sends for, and the type that is a line of
-//! either to the [`crate::exchange::FuturesGateway`].
+//! Binance's futures client: the type that is a line of either product
+//! ([`super::products`]) to the [`crate::exchange::FuturesGateway`], with the
+//! credentials, the lane and the clock of its requests. What it reads is in
+//! [`super::reads`] and the one setting it changes in [`super::leverage`].
 
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use serde_json::Value;
 
-use super::super::transport::{
-    Effect, FuturesRules, OrderWindow, Product, Quota, Request, Signing, Transport,
-};
-use super::{account, errors};
-use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine};
+use super::super::transport::{Effect, Quota, Request, Transport};
+use super::account;
+use super::products::{ACCOUNT_INFO_PATH, INVERSE, LINEAR, Line, WALLET};
+use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine, LinePorts};
 use crate::exchange::{ApiCredentials, Lane};
-use crate::model::{AccountRef, Environment, ExchangeId, VenueAccountId};
-use crate::ports::ExchangeError;
+use crate::model::futures::AccountKind;
+use crate::model::{
+    AccountRef, Category, Environment, ExchangeId, InstrumentId, TimestampMs, VenueAccountId,
+};
 use crate::ports::futures::{
     AccountIdSource, AccountIdentityConnector, FuturesCapabilities, FuturesConnector,
 };
-
-/// What tells one of Binance's futures lines from the other.
-#[derive(Debug)]
-pub(in crate::exchange::binance) struct Line {
-    exchange: ExchangeId,
-    pub(in crate::exchange::binance) product: Product,
-    /// The signed read whose balances name the account.
-    pub(super) balance_path: &'static str,
-}
-
-/// The header of the request weight the IP has used on both lines.
-const USED_WEIGHT_HEADER: &str = "x-mbx-used-weight-1m";
-
-/// The IP's request weight a minute, on both lines together. It is
-/// mainnet's; the demo system allows more, and is held to the same.
-const WEIGHT_PER_MINUTE: u32 = 2_400;
-
-/// The new orders Binance takes from an account, on both lines together.
-const ORDER_WINDOWS: &[OrderWindow] = &[
-    OrderWindow {
-        length_ms: 10_000,
-        limit: 300,
-        count_header: "x-mbx-order-count-10s",
-    },
-    OrderWindow {
-        length_ms: 60_000,
-        limit: 1_200,
-        count_header: "x-mbx-order-count-1m",
-    },
-];
-
-/// USDⓈ-M futures as the transport sees them. Neither futures API says how a
-/// parameter outside ASCII is encoded before it is signed, so both are
-/// signed as Spot is, over exactly what is sent.
-pub(in crate::exchange::binance) static LINEAR: Line = Line {
-    exchange: ExchangeId::BinanceLinear,
-    product: Product {
-        name: "usd-m futures",
-        time_path: "fapi/v1/time",
-        used_weight_header: USED_WEIGHT_HEADER,
-        weight_per_minute: WEIGHT_PER_MINUTE,
-        signing: Signing::PercentEncodedQuery,
-        classify: errors::classify_linear,
-        ws_api_hosts: &[],
-        futures: Some(FuturesRules {
-            order_windows: ORDER_WINDOWS,
-        }),
-    },
-    balance_path: "fapi/v3/balance",
-};
-
-/// COIN-M futures, counted together with [`LINEAR`].
-pub(in crate::exchange::binance) static INVERSE: Line = Line {
-    exchange: ExchangeId::BinanceInverse,
-    product: Product {
-        name: "coin-m futures",
-        time_path: "dapi/v1/time",
-        used_weight_header: USED_WEIGHT_HEADER,
-        weight_per_minute: WEIGHT_PER_MINUTE,
-        signing: Signing::PercentEncodedQuery,
-        classify: errors::classify_inverse,
-        ws_api_hosts: &[],
-        futures: Some(FuturesRules {
-            order_windows: ORDER_WINDOWS,
-        }),
-    },
-    balance_path: "dapi/v1/balance",
-};
+use crate::ports::{Clock, ExchangeError, ExchangeErrorKind, SystemClock};
 
 /// One line in one environment, with the credentials its clones share and
 /// the lane its requests go in.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct BinanceFuturesClient {
-    line: &'static Line,
+    pub(super) line: &'static Line,
     environment: Environment,
     endpoints: FuturesEndpoints,
-    lane: Lane,
-    transport: Transport,
+    pub(super) lane: Lane,
+    pub(super) transport: Transport,
+    /// The wallet API, where the environment has one.
+    wallet: Option<Transport>,
+    clock: Arc<dyn Clock>,
+    /// The account the line was confirmed to trade for.
+    confirmed: Option<VenueAccountId>,
 }
 
-/// Both lines at `endpoints`, whose requests Binance counts together.
+impl fmt::Debug for BinanceFuturesClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BinanceFuturesClient")
+            .field("line", &self.line.exchange)
+            .field("environment", &self.environment)
+            .field("lane", &self.lane)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Both lines at `endpoints`, whose requests Binance counts together, as it
+/// does what both ask of the wallet API.
 pub(super) fn lines(
     environment: Environment,
     endpoints: ByLine<FuturesEndpoints>,
 ) -> ByLine<Arc<dyn FuturesLine>> {
     let quota = Quota::of(&LINEAR.product);
+    let asked_of_the_wallet = Quota::of(&WALLET);
     let line = |line: &'static Line, endpoints: FuturesEndpoints| -> Arc<dyn FuturesLine> {
         let rest = endpoints.rest.clone();
+        let wallet = endpoints.account_info.clone();
         Arc::new(BinanceFuturesClient {
             line,
             environment,
             endpoints,
             lane: Lane::default(),
             transport: Transport::drawing_on(&line.product, rest, quota.clone()),
+            wallet: wallet
+                .map(|url| Transport::drawing_on(&WALLET, url, asked_of_the_wallet.clone())),
+            clock: Arc::new(SystemClock),
+            confirmed: None,
         })
     };
     ByLine {
@@ -123,7 +82,11 @@ impl BinanceFuturesClient {
     /// This line, signing with `credentials`, and sent nothing but reads.
     fn signed_by(&self, credentials: ApiCredentials) -> Self {
         let mut line = self.clone();
+        if let Some(wallet) = &mut line.wallet {
+            wallet.set_credentials(credentials.clone());
+        }
         line.transport.set_credentials(credentials);
+        line.confirmed = None;
         line
     }
 
@@ -132,7 +95,101 @@ impl BinanceFuturesClient {
     fn trading_for(&self, account: &VenueAccountId) -> Self {
         let mut line = self.clone();
         line.transport.confirm(account);
+        line.confirmed = Some(account.clone());
         line
+    }
+
+    pub(super) fn category(&self) -> Category {
+        self.line.exchange.category()
+    }
+
+    /// Now, by the clock what this line reads is timed by.
+    pub(super) fn now_ms(&self) -> TimestampMs {
+        self.clock.now_ms()
+    }
+
+    /// The symbol of `instrument`, which must be one of this line's.
+    pub(super) fn symbol_of<'a>(
+        &self,
+        instrument: &'a InstrumentId,
+    ) -> Result<&'a str, ExchangeError> {
+        if instrument.exchange == self.line.exchange {
+            return Ok(instrument.symbol.as_str());
+        }
+        Err(ExchangeError::InvalidRequest {
+            message: format!(
+                "{instrument} is no instrument of binance's {}",
+                self.line.product.name
+            ),
+        })
+    }
+
+    /// An unsigned read of `path`, in this line's lane.
+    pub(super) async fn public(
+        &self,
+        path: &str,
+        params: Vec<(&str, String)>,
+    ) -> Result<Value, ExchangeError> {
+        let request = Request::public(path, params).on(self.lane);
+        self.transport.send(request).await
+    }
+
+    /// A signed read of `path`, in this line's lane.
+    pub(super) async fn signed(
+        &self,
+        path: &str,
+        params: Vec<(&str, String)>,
+    ) -> Result<Value, ExchangeError> {
+        let request = Request::signed(Effect::Read, path, params).on(self.lane);
+        self.transport.send(request).await
+    }
+
+    /// The account the line's balances name, which must still be the one
+    /// the line was confirmed for.
+    pub(super) fn owner_of(&self, balances: &Value) -> Result<AccountRef, ExchangeError> {
+        let key = self
+            .transport
+            .key_fingerprint()
+            .ok_or(ExchangeError::MissingCredentials)?;
+        let found = account::account_of(balances, &key)?;
+        if let Some(confirmed) = self
+            .confirmed
+            .as_ref()
+            .filter(|confirmed| **confirmed != found)
+        {
+            return Err(ExchangeError::api(
+                ExchangeErrorKind::Unauthorized,
+                None,
+                format!(
+                    "the credentials now open {}, and this route was opened for {}: open the \
+                     profile's route again",
+                    named(&found),
+                    named(confirmed)
+                ),
+            ));
+        }
+        let venue = self.line.exchange.venue();
+        Ok(AccountRef::new(venue, self.environment, found)?)
+    }
+
+    /// What kind of account the credentials open: the wallet API's word
+    /// where the environment has one. Binance's demo system has none, and no
+    /// portfolio margin either, so an account there is a standard one.
+    pub(super) async fn kind(&self) -> Result<AccountKind, ExchangeError> {
+        let Some(wallet) = &self.wallet else {
+            return Ok(AccountKind::Standard);
+        };
+        let request = Request::signed(Effect::Read, ACCOUNT_INFO_PATH, Vec::new()).on(self.lane);
+        account::kind(wallet.send(request).await?)
+    }
+}
+
+fn named(account: &VenueAccountId) -> String {
+    match account {
+        VenueAccountId::Venue(id) => format!("account {id}"),
+        VenueAccountId::KeyFingerprint(fingerprint) => {
+            format!("the account of the api key with fingerprint {fingerprint}")
+        }
     }
 }
 
@@ -149,8 +206,15 @@ impl FuturesLine for BinanceFuturesClient {
         Arc::new(self.trading_for(account))
     }
 
-    fn on(&self, lane: Lane) -> Arc<dyn AccountIdentityConnector> {
+    fn timed_by(&self, clock: Arc<dyn Clock>) -> Arc<dyn FuturesLine> {
         Arc::new(Self {
+            clock,
+            ..self.clone()
+        })
+    }
+
+    fn on(&self, lane: Lane) -> LinePorts {
+        LinePorts::of(Self {
             lane,
             ..self.clone()
         })
@@ -179,15 +243,8 @@ impl FuturesConnector for BinanceFuturesClient {
 #[async_trait]
 impl AccountIdentityConnector for BinanceFuturesClient {
     async fn account_ref(&self) -> Result<AccountRef, ExchangeError> {
-        let key = self
-            .transport
-            .key_fingerprint()
-            .ok_or(ExchangeError::MissingCredentials)?;
-        let request =
-            Request::signed(Effect::Read, self.line.balance_path, Vec::new()).on(self.lane);
-        let account = account::account_of(self.transport.send(request).await?, &key)?;
-        let venue = self.line.exchange.venue();
-        Ok(AccountRef::new(venue, self.environment, account)?)
+        let balances = self.signed(self.line.balance_path, Vec::new()).await?;
+        self.owner_of(&balances)
     }
 }
 
@@ -197,19 +254,26 @@ mod tests {
     use crate::exchange::binance::futures::endpoints::endpoints;
     use crate::exchange::futures::tests::{API_KEY, StandIn, credentials};
 
-    // No connector sends an order yet, so only from here can it be seen
-    // whether the line behind a profile's route may.
-    #[tokio::test]
-    async fn a_line_trades_for_the_account_it_is_confirmed_for_and_not_with_other_credentials() {
-        let stand_in = StandIn::of(&[(API_KEY, "SgsR")]).await;
+    fn demo_line(stand_in: &StandIn) -> BinanceFuturesClient {
         let documented = endpoints(Environment::Demo).expect("the endpoints");
-        let line = BinanceFuturesClient {
+        BinanceFuturesClient {
             line: &LINEAR,
             environment: Environment::Demo,
             endpoints: documented.linear,
             lane: Lane::default(),
             transport: Transport::new(&LINEAR.product, stand_in.url.clone()),
-        };
+            wallet: None,
+            clock: Arc::new(SystemClock),
+            confirmed: None,
+        }
+    }
+
+    // No connector sends an order yet, so only from here can it be seen
+    // whether the line behind a profile's route may.
+    #[tokio::test]
+    async fn a_line_trades_for_the_account_it_is_confirmed_for_and_not_with_other_credentials() {
+        let stand_in = StandIn::of(&[(API_KEY, "SgsR")]).await;
+        let line = demo_line(&stand_in);
         let account = VenueAccountId::issued("SgsR").expect("an account");
         let signed = line.signed_by(credentials(API_KEY));
         let trading = signed.trading_for(&account);
@@ -224,6 +288,65 @@ mod tests {
         assert_eq!(
             stand_in.paths(),
             ["GET /fapi/v1/time", "POST /fapi/v1/order"]
+        );
+    }
+
+    // A route's reads name the account again each time, so a key that has
+    // come to open another account is found out before anything is decided
+    // on its balances.
+    #[tokio::test]
+    async fn a_confirmed_line_refuses_balances_that_name_another_account() {
+        let stand_in = StandIn::of(&[(API_KEY, "FzFz")]).await;
+        let line = demo_line(&stand_in).signed_by(credentials(API_KEY));
+        let other = VenueAccountId::issued("SgsR").expect("an account");
+        let error = line
+            .trading_for(&other)
+            .account_ref()
+            .await
+            .expect_err("another account");
+        assert_eq!(error.kind(), ExchangeErrorKind::Unauthorized);
+        assert!(
+            error.to_string().contains(
+                "the credentials now open account FzFz, and this route was opened for account \
+                 SgsR: open the profile's route again"
+            ),
+            "{error}"
+        );
+        let same = VenueAccountId::issued("FzFz").expect("an account");
+        line.trading_for(&same)
+            .account_ref()
+            .await
+            .expect("its own");
+    }
+
+    #[test]
+    fn a_line_answers_for_its_own_instruments_alone() {
+        use crate::model::{Asset, Symbol};
+        let stand_in_url = url::Url::parse("http://127.0.0.1:9/").expect("a url");
+        let documented = endpoints(Environment::Demo).expect("the endpoints");
+        let line = BinanceFuturesClient {
+            line: &LINEAR,
+            environment: Environment::Demo,
+            endpoints: documented.linear,
+            lane: Lane::default(),
+            transport: Transport::new(&LINEAR.product, stand_in_url),
+            wallet: None,
+            clock: Arc::new(SystemClock),
+            confirmed: None,
+        };
+        let instrument = |exchange| {
+            let symbol = Symbol::new("BTCUSD_PERP").expect("symbol");
+            InstrumentId::new(exchange, symbol, Asset::new("BTC").expect("asset"))
+        };
+        let own = instrument(ExchangeId::BinanceLinear);
+        assert_eq!(line.symbol_of(&own).expect("its own"), "BTCUSD_PERP");
+        let error = line
+            .symbol_of(&instrument(ExchangeId::BinanceInverse))
+            .expect_err("another line's");
+        assert_eq!(
+            error.to_string(),
+            "invalid request: binance_inverse BTCUSD_PERP is no instrument of binance's usd-m \
+             futures"
         );
     }
 }

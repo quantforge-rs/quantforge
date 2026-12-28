@@ -1,10 +1,19 @@
 //! Binance's futures adapter: its USDⓈ-M and COIN-M lines, over the
-//! transport Spot is sent through ([`super::transport`]). `client` names the
-//! two products and says whose account an API key opens; `endpoints` binds
-//! each line to its hosts, environment by environment; `errors` classifies
-//! what each line refuses; and `account` reads the account out of a balance.
-//! The registry reaches them through [`REGISTRATION`], and callers through a
+//! transport Spot is sent through ([`super::transport`]). `products` names
+//! the two products and the paths each is asked at; `client` is a line of
+//! either, and says whose account an API key opens; `endpoints` binds each
+//! line to its hosts, environment by environment; and `errors` classifies
+//! what each line refuses. The
+//! registry reaches them through [`REGISTRATION`], and callers through a
 //! [`crate::exchange::FuturesGateway`].
+//!
+//! What a line reads is the shared contract of [`crate::model::futures`],
+//! and nothing of Binance's own leaves here. `reads` asks: `instruments`
+//! reads the listing, `prices` the mark, the index and the book, `account`
+//! the wallets, the margin pools and the account's kind, `positions` each
+//! position, and `settings` an instrument's modes, brackets and fees.
+//! `leverage` changes the one setting QuantForge sets, and `wire` reads
+//! every amount exactly.
 //!
 //! The lines have an API each and one back end behind both since
 //! 2026-06-30: Binance counts their request weight by IP and their orders by
@@ -33,6 +42,10 @@
 //!   and the WebSocket API's general info of each line;
 //! - `GET /fapi/v3/balance` and `GET /dapi/v1/balance`, whose `accountAlias`
 //!   is the account's own code;
+//! - the market data, account and trade pages of each line, and the wallet
+//!   API's account page, read on 2026-12-28 for what `reads` asks: the
+//!   paths, the weights, and the fields of each answer. None of them states
+//!   a day it was last modified;
 //! - the [change log](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/change-log),
 //!   whose newest entry is of 2026-12-03.
 //!
@@ -40,12 +53,22 @@
 //! `docs/futures-venues.md`. `tests/fixtures/binance_futures_endpoints.json`
 //! and `tests/fixtures/binance_futures_errors.json` hold the endpoints, the
 //! limits and the error codes as `spikes/futures-contract/` transcribed them,
-//! and this module's tests hold the code to both.
+//! and `tests/fixtures/binance_futures_account_cases.json` what Binance
+//! answers each read with beside what an independent model makes of it. This
+//! module's tests hold the code to all three.
 
 mod account;
 mod client;
 mod endpoints;
 mod errors;
+mod instruments;
+mod leverage;
+mod positions;
+mod prices;
+mod products;
+mod reads;
+mod settings;
+mod wire;
 
 #[cfg(test)]
 pub(crate) mod tests;

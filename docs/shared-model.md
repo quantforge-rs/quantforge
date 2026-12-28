@@ -94,6 +94,17 @@ venue.
 | `PolicyService::create_profile_on`, a profile created for the account the venue names | `quantforge::automation` | No |
 | `ExchangeErrorKind::Unavailable` is reported for a server error too, where the venue documents that it did nothing, as Binance's futures do of three of their 503s. Spot's never is | `quantforge::ExchangeErrorKind` | No |
 
+## Changed by QUA-191
+
+| Change | Where | Reaches the Python FFI |
+| --- | --- | --- |
+| Binance's two futures lines implement `InstrumentConnector`, `AccountStateConnector` and `LeverageConnector` ([futures-venues.md](futures-venues.md#what-a-line-reads)). A `FuturesRoute` carries them (`instruments`, `account`, `leverage`); `FuturesGateway::instruments` gives a line's public data without credentials, and `FuturesGateway::timed_by` the clock a snapshot is dated by | `quantforge::exchange` | No |
+| `FuturesEndpoints::account_info`: the host that says what kind of account credentials open, where a venue serves that apart from its lines and the environment has it. Binance's mainnet has, and its demo has none | `quantforge::exchange` | No |
+| `InstrumentConnector::usd_index`: what an asset is worth in USD by the venue's own index, as the `UsdIndex` sizing measures a USD margin pool at. ALG-733's ports had no read for it | `quantforge::ports::futures` | No |
+| `ModeRefusal`, from `AccountSnapshot::arming_refusal` and `InstrumentSettings::arming_refusal`: the account kinds and the position mode ADR 0002 §4 refuses, as `portfolio_margin`, `unsupported_account` and `hedge_mode`, each with what to change | `quantforge::model::futures` | No |
+| `LiquidationGap::NoPosition`: a flat position has no liquidation price because nothing is held, told apart from an open one its venue reports 0 for | `quantforge::model::futures` | No |
+| The ports' contract says two things more: `instruments` leaves out an instrument whose listing cannot be read, with a warning, and `set_leverage` refuses, before the venue is asked, a leverage the account's brackets do not allow and an instrument that is not flat with no orders open | `quantforge::ports::futures` | No |
+
 ## Bound to Python by QUA-469
 
 What the tables above mark as reaching the Python FFI, as the Python

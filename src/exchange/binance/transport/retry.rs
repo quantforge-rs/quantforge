@@ -7,11 +7,13 @@
 //! cancel goes again once the pause it asks for has passed, counted from
 //! the moment its headers arrived, but an order fails with that refusal, as
 //! it did before this transport: a pause of up to a minute can leave stale
-//! what its caller decided it on, such as a balance read before it. A read
+//! what its caller decided it on, such as a balance read before it. So does
+//! a setting change, which is decided on a position read to be flat. A read
 //! is also sent again after a server error, an unknown-outcome code or a
-//! transport failure, since it changes nothing. An order or a cancel whose
-//! outcome is unknown never is: it may have been executed, and only looking
-//! it up can tell. Nor is a request its caller sends once
+//! transport failure, since it changes nothing. An order, a cancel or a
+//! setting change whose outcome is unknown never is: it may have been
+//! carried out, and only reading back can tell. Nor is a request its caller
+//! sends once
 //! ([`super::Request::once`]): a cancel that names its order by client
 //! order ID alone, since Binance lets that ID name a later order once this
 //! one closes. No request goes more than [`MAX_SENDS`] times.
@@ -65,7 +67,7 @@ pub(super) fn decide(turn: Turn, failure: &Failure, sends: u32, resynced: bool) 
         ExchangeErrorKind::ClockSkew if !resynced => Next::Resync,
         ExchangeErrorKind::RateLimited
             if failure.status == Some(StatusCode::TOO_MANY_REQUESTS)
-                && effect != Effect::Order
+                && !matches!(effect, Effect::Order | Effect::Setting)
                 && turn.may_wait() =>
         {
             match failure.retry_after_ms {
@@ -113,7 +115,7 @@ mod tests {
         }
     }
 
-    const ALL: [Effect; 3] = [Effect::Read, Effect::Order, Effect::Cancel];
+    const ALL: [Effect; 4] = [Effect::Read, Effect::Order, Effect::Cancel, Effect::Setting];
 
     fn spot(effect: Effect) -> Turn {
         Turn {
@@ -158,7 +160,14 @@ mod tests {
                 "{effect:?}"
             );
         }
-        assert_eq!(decide(spot(Effect::Order), &limited, 1, false), Next::Fail);
+        // Each was decided on what a pause leaves stale.
+        for effect in [Effect::Order, Effect::Setting] {
+            assert_eq!(
+                decide(spot(effect), &limited, 1, false),
+                Next::Fail,
+                "{effect:?}"
+            );
+        }
     }
 
     #[test]
@@ -216,8 +225,13 @@ mod tests {
                 Next::Resend { after_ms: 500 }
             );
             assert_eq!(decide(spot(Effect::Read), &unknown, 3, false), Next::Fail);
-            assert_eq!(decide(spot(Effect::Order), &unknown, 1, false), Next::Fail);
-            assert_eq!(decide(spot(Effect::Cancel), &unknown, 1, false), Next::Fail);
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
+                assert_eq!(
+                    decide(spot(effect), &unknown, 1, false),
+                    Next::Fail,
+                    "{effect:?}"
+                );
+            }
         }
     }
 
@@ -257,6 +271,7 @@ mod tests {
         for again in [
             futures(Effect::Order, Lane::Protective),
             futures(Effect::Cancel, Lane::Ordinary),
+            futures(Effect::Setting, Lane::Ordinary),
             futures(Effect::Read, Lane::Ordinary),
         ] {
             assert_eq!(
@@ -282,7 +297,7 @@ mod tests {
                 decide(read, &unstated, 1, false),
                 Next::Resend { after_ms: 0 }
             );
-            for effect in [Effect::Order, Effect::Cancel] {
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                 for limited in [&stated, &unstated] {
                     let turn = futures(effect, lane);
                     assert_eq!(decide(turn, limited, 1, false), Next::Fail, "{turn:?}");
@@ -292,13 +307,13 @@ mod tests {
     }
 
     #[test]
-    fn no_futures_order_or_cancel_goes_again_after_an_unknown_outcome() {
+    fn no_futures_order_cancel_or_setting_change_goes_again_after_an_unknown_outcome() {
         for unknown in [
             failure(ExchangeErrorKind::OutcomeUnknown, 503, None),
             transport(),
         ] {
             for lane in [Lane::Monitoring, Lane::Ordinary, Lane::Protective] {
-                for effect in [Effect::Order, Effect::Cancel] {
+                for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                     let turn = futures(effect, lane);
                     assert_eq!(decide(turn, &unknown, 1, false), Next::Fail, "{turn:?}");
                 }

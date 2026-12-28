@@ -302,8 +302,9 @@ async fn synced_to(url: Url) -> (Transport, Server) {
     (transport, server)
 }
 
-// The order and the cancel reach a server that never answers: either may
-// have been taken, and the error says so without the URL or the signature.
+// The order, the cancel and the setting change reach a server that never
+// answers: each may have been taken, and the error says so, and what to read
+// before it is sent again, without the URL or the signature.
 #[tokio::test]
 async fn an_order_or_a_cancel_that_no_answer_came_back_to_has_an_unknown_outcome() {
     let silent = listen(Router::new().fallback(|| async {
@@ -312,7 +313,11 @@ async fn an_order_or_a_cancel_that_no_answer_came_back_to_has_an_unknown_outcome
     .await;
     let (transport, server) = synced_to(silent).await;
 
-    for effect in [Effect::Order, Effect::Cancel] {
+    for (effect, look) in [
+        (Effect::Order, "look the order up"),
+        (Effect::Cancel, "look the order up"),
+        (Effect::Setting, "read the setting back"),
+    ] {
         let error = transport
             .send(Request::signed(effect, "api/v3/order", Vec::new()))
             .await
@@ -322,12 +327,8 @@ async fn an_order_or_a_cancel_that_no_answer_came_back_to_has_an_unknown_outcome
             ExchangeErrorKind::OutcomeUnknown,
             "{effect:?}"
         );
-        assert!(
-            error
-                .to_string()
-                .contains("look the order up before sending it again"),
-            "{error}"
-        );
+        let said = format!("{look} before sending it again");
+        assert!(error.to_string().contains(&said), "{error}");
         let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
         while let Some(err) = source {
             let text = format!("{err} {err:?}");
