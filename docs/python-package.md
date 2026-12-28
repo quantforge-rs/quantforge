@@ -1147,11 +1147,20 @@ and the newest, and has a PostgreSQL server for the reader's tests:
 the first run of the tests, as CI's `cache` workflow runs it
 ([ci.md](ci.md#the-build-cache)).
 
+It does one thing after another, and stops at the first that fails. With
+`QUANTFORGE_PY_CHECK_SIDE_BY_SIDE=1`, as in CI, it runs the lints and the
+builds side by side, and then every run of the tests, prints what each printed
+once they have ended, and names each that failed. That needs a machine with
+CPUs and memory for seven runs of the suite at once, as CI's runner of sixteen
+CPUs is; on a laptop, leave it unset.
+
 Both check scripts, this one and the wheel's below, run the tests on twice
 as many worker processes as the machine has CPUs and eight at most, or on as
-many as `QUANTFORGE_PY_TEST_WORKERS` says; `0` runs one test at a time. The
-wheel's, which tests every Python at once, shares them between its runs, and
-with `0` still runs those side by side: name one Python to run a test alone.
+many as `QUANTFORGE_PY_TEST_WORKERS` says; `0` runs one test at a time. Side
+by side, the runs of this one share twice the CPUs between them, and the
+variable says how many each has. The wheel's, which tests every Python at
+once, shares them between its runs, and with `0` still runs those side by
+side: name one Python to run a test alone.
 
 `scripts/python-wheel-check.sh` tests a wheel built for release, as CI's
 `wheel` legs test the wheel of each platform: the one wheel of the

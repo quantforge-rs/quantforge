@@ -249,12 +249,10 @@ jobs:
     # extension's builds and the virtualenvs, as checks has for its tests,
     # and a fork's pull request on github's (docs/ci.md, "Moving a job to
     # RunsOn")
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-python/runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb', github.run_id) }}
-    # seven runs of the package's suite took 23 to 34 minutes on github's
-    # four vcpus in the 30 days to 2026-12-20, on a warm cache or none, and
-    # the whole job 6 on eight of runs-on's on 2026-12-27 (docs/ci.md,
-    # "Capacity")
-    timeout-minutes: 90
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-python/runner=16cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb', github.run_id) }}
+    # a fork's, whose seven runs of the package's suite go one after another
+    # on github's four vcpus, is the longest (docs/ci.md, "Capacity")
+    timeout-minutes: 45
     services:
       # the candle reader's tests write a store here with the command line,
       # beside the sqlite one, and read both from python; the parity contract
@@ -296,10 +294,16 @@ jobs:
       - uses: runs-on/action@v2
       - uses: Swatinem/rust-cache@v2
         with:
+          # apart from the entries saved before the lints and the extension
+          # had a target directory each
+          prefix-key: v1-rust
           shared-key: python-${{ runner.environment }}
       - name: check
         run: ./scripts/python-package-check.sh python3.11 python3.15
         env:
+          # the builds, and then the seven runs of the tests, at once on the
+          # sixteen vcpus of runs-on's runner; one after another on github's
+          QUANTFORGE_PY_CHECK_SIDE_BY_SIDE: ${{ runner.environment == 'self-hosted' && '1' || '' }}
           QUANTFORGE_TEST_POSTGRES_REQUIRED: "1"
           QUANTFORGE_TEST_POSTGRES_URL: postgres://quant:test-pw@127.0.0.1:5432/postgres?sslmode=disable
           # the job workers' sandbox has to hold: a hostile bundle the

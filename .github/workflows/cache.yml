@@ -141,6 +141,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         id: cache
         with:
+          prefix-key: v1-rust
           shared-key: python-${{ runner.environment }}
           lookup-only: true
       - name: builds

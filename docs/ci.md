@@ -434,7 +434,7 @@ organization holds a RunsOn configuration that would define it otherwise.
 | `ci.yml` | `checks` | `runner=4cpu-linux-x64/family=m8a.*+c8a.*` | Eight vCPUs save 16 seconds |
 | `ci.yml` | `package` | `runner=2cpu-linux-x64/family=m8a.*+c8a.*` | It ends in under two minutes, long before the others |
 | `ci.yml` | `postgres` | `runner=4cpu-linux-x64/family=m8a.*+c8a.*` | Eight vCPUs save 8 seconds a leg |
-| `ci.yml` | `python` | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` | It saves 70 seconds over four |
+| `ci.yml` | `python` | `runner=16cpu-linux-x64/family=m8a.*+c8a.*` | Its seven runs of the suite share it, all at once |
 | `ci.yml` | `wheel` | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` | It saves 21 seconds over four |
 | `codeql.yml` | `analyze` | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` | It saves 52 seconds over four |
 <!-- end: sizes -->
@@ -463,17 +463,21 @@ smaller, unless the larger saves 20 seconds or more.
   the `m8i` types that `2cpu-linux-x64` got each time. A label names both, so
   that Spot has a choice, and ends each in `.*`: RunsOn reads `m8a` alone as
   every family that starts so, `m8azn` among them.
-- **A push's slowest job went from 936 seconds to 361,** and its nine jobs
-  from about $0.07 to $0.10 on Spot.
+- **A push's slowest job went from 936 seconds to 361** in the trial, and its
+  nine jobs from about $0.07 to $0.10 on Spot.
 - **`m8azn`, faster still on one core, is not worth its price.** On four
   vCPUs `wheel` took 216 seconds there, 16 less than on `m8a` and `c8a`, for
   $0.013.
 - **`package` stays on two vCPUs,** though four save it 26 seconds: no push
   waits for it. **`scan` keeps the default runner,** which no other makes
   faster by more than two seconds.
-- **`python` gains nothing from sixteen vCPUs yet:** its seven runs of the
-  suite go one after another, each on eight worker processes at most
-  ([The Python package](#the-python-package)).
+- **`python` has taken sixteen since QUA-714,** which the trial did not try:
+  its seven runs of the suite went one after another there, each on eight
+  worker processes at most, and would have gained nothing. They go at once
+  now, as its builds do ([The Python package](#the-python-package)). In nine
+  runs of the job on 2026-12-28 with a full cache entry, on `c8i`, `c8id` and
+  `m8i` types, before this table gave it the AMD ones, it took 207 to 214
+  seconds, where the trial had 361 on eight.
 - **`c8a` has half the memory of `m8a`.** On two vCPUs that is 4 GB, in which
   `analyze` ran out of memory in each of its three runs. On the sizes above,
   the most a job held was seven tenths of what its runner had: `package` 2.6
@@ -517,9 +521,9 @@ make another runner, though no leg has them together.
 push to a pull request starts all nine with its run: the Linux legs of
 `checks` and `wheel`, `package`, the three `postgres` legs, `python`,
 `analyze` and `scan`. None waits for another, so a run ends with its slowest
-job. Nine runners hold 44 vCPUs: eight each for `python`, `wheel` and
-`analyze`, four each for `checks` and the three `postgres` legs, and two each
-for `package` and `scan`. In the 30 days to 2026-12-20, nine Linux jobs at
+job. Nine runners hold 52 vCPUs: sixteen for `python`, eight each for `wheel`
+and `analyze`, four each for `checks` and the three `postgres` legs, and two
+each for `package` and `scan`. In the 30 days to 2026-12-20, nine Linux jobs at
 once was the most, all of one push, and no two pull requests' Linux jobs ran
 at the same time.
 
@@ -531,16 +535,16 @@ the same 18 vCPUs, on two each, the third leg's runner idle among them, and
 `postgres 18` waited 16 minutes at the median ([Moving a job to
 RunsOn](#moving-a-job-to-runson) has the runs that showed it).
 
-**Two pushes at once fit either quota.** They hold 88 of its 128 vCPUs, so
+**Two pushes at once fit either quota.** They hold 104 of its 128 vCPUs, so
 they fit On-Demand alone where Spot has no room. `tests/workflows.rs` counts
 them, a runner for each required check of a job, of the size the table of
 sizes gives it, and fails where two pushes hold more than a quota the page
-states. A third push, 132 vCPUs in all, goes past Spot's quota, and RunsOn
+states. A third push, 156 vCPUs in all, goes past Spot's quota, and RunsOn
 launches the last of it On-Demand, as "When there is no room" says below: so
 it did in the trial, where Spot's quota filled up, for 16 of its jobs, none
 of which waited longer for its runner.
 
-**What else runs fits beside them.** `analyze` and `scan` also run after a
+**What else runs beside them.** `analyze` and `scan` also run after a
 merge to `main` and on their schedules, the five jobs of `cache.yml` after a
 merge and once a day, `testnet` on its schedule, and `scan`, `testnet`,
 `publish` and the [runner pilot](#the-runner-pilot) on a dispatch, one runner
@@ -549,7 +553,8 @@ to a pull request cancels any of them. A merge to `main` starts seven
 runners, 20 vCPUs: `analyze`'s eight, and two each for `scan` and the five of
 `cache.yml`, which end without a build where `main` has their entries, as
 after most merges ([The build cache](#the-build-cache)). Beside two pushes
-that makes 108 vCPUs, and 116 with a run of both Windows jobs.
+that makes 124 vCPUs. A run of both Windows jobs as well makes 132, four more
+than one quota holds, and RunsOn launches the last of them On-Demand.
 
 <!-- begin: capacity -->
 | Workflow | Job | RunsOn runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
@@ -557,7 +562,7 @@ that makes 108 vCPUs, and 116 with a run of both Windows jobs.
 | `ci.yml` | `checks` | 1 of four vCPUs, the `ubuntu-latest` leg | none | 10 min | 60 |
 | `ci.yml` | `package` | 1 | none | 4 min | 30 |
 | `ci.yml` | `postgres` | 3 of four vCPUs, one for each leg | none | 9 min | 30 |
-| `ci.yml` | `python` | 1 of eight vCPUs | none | 34 min | 90 |
+| `ci.yml` | `python` | 1 of sixteen vCPUs | none | 34 min | 45 |
 | `ci.yml` | `wheel` | 1 of eight vCPUs, the `ubuntu-latest` leg | none | 16 min | 60 |
 | `cache.yml` | `checks` | 1, after a merge to `main` and once a day | none | it has not run | 45 |
 | `cache.yml` | `package` | 1, as `checks` | none | it has not run | 30 |
@@ -617,8 +622,10 @@ them.
   room for a cold cache and for a runner with half the vCPUs of GitHub's;
   `postgres`, `wheel` and `conformance` keep the timeouts they had.
   `python`'s went from 45 minutes to 90 as it moved to RunsOn's two vCPUs,
-  on which a job has taken up to 1.8 times as long as on GitHub's four, so
-  that its longest run there, 34 minutes, could pass 45.
+  and back to 45 as it took sixteen. The longest it now has to hold is a
+  fork's run on GitHub's four vCPUs, one suite after another: the 34 minutes
+  of the table are such a run's, from before its tests ran on more than one
+  process.
   `tests/workflows.rs` fails a job that states no timeout, or one of
   more than 120 minutes. A job that calls another workflow fails if it
   states one, since GitHub takes none there: the called workflow's jobs
@@ -899,7 +906,7 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `ci.yml` | `checks` | The `ubuntu-latest` leg | `runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb` |
 | `ci.yml` | `package` | The job | `runner=2cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache` |
 | `ci.yml` | `postgres` | Each leg | `runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb` |
-| `ci.yml` | `python` | The job | `runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
+| `ci.yml` | `python` | The job | `runner=16cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
 | `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `checks` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
@@ -1154,7 +1161,8 @@ serves the three `postgres` legs, which build the same. It runs:
   stable Rust, which every key names, and an entry's end, below;
 - **on a maintainer's dispatch,** `gh workflow run cache.yml`.
 
-**An entry's key** is `v0-rust-<job>-<kind of runner>-Linux-x64-` and two
+**An entry's key** is `v0-rust-<job>-<kind of runner>-Linux-x64-`, or
+`v1-rust-` and so on for `python`, and two
 hashes, which the action makes: of the toolchains and of the variables named
 `CARGO…`, `RUST…`, `CC…` and the like, and of `Cargo.lock` and each member's
 `Cargo.toml`, less the versions of the workspace's own crates. The first part
@@ -1215,8 +1223,11 @@ an entry of its own, and `macos.yml` and `windows.yml`, whose cache steps a
 test holds to `ci.yml`'s, save theirs when a maintainer starts them.
 
 To start every entry anew, as after a build that went wrong, give each cache
-step of the four files the same new `prefix-key`, such as `v1-rust`, in one
-pull request.
+step of the four files the same new `prefix-key`, such as `v2-rust`, in one
+pull request. `python`'s two steps have `v1-rust` since QUA-714: its lints,
+its check with Rust 1.89 and its extension moved to target directories of
+their own, which an entry saved before does not hold, and a job that finds an
+entry under its key saves none.
 
 ## GitHub's runners
 
@@ -1900,7 +1911,7 @@ acts on the `quantforge` crate alone. In `checks`, `cargo fmt --all` and
 the file-size budget read it, and neither builds it.
 
 The job is one script, `scripts/python-package-check.sh python3.11
-python3.15`, which runs, in order:
+python3.15`, which prints, in this order:
 
 - **Clippy for the crate**, with and without the default features, and
   `cargo check` with Rust 1.89.
@@ -1952,6 +1963,25 @@ python3.15`, which runs, in order:
 - **The in-place install**: `maturin develop --extras numpy,pandas` in a
   virtualenv, the import, and the tests again, as a contributor runs them.
 
+**It runs them side by side,** as `QUANTFORGE_PY_CHECK_SIDE_BY_SIDE=1` tells
+the script on RunsOn's sixteen vCPUs, in two rounds. In the first go the two
+clippy passes, the check with Rust 1.89, the binary and the two wheels: the
+passes, the check and the wheels build in `target/lints`, `target/msrv` and
+`target/extension`, since two Cargos that build into one directory wait for
+each other. In the second go the seven runs of the tests, each in a virtualenv
+of its own. Between the two `maturin develop` installs in place: it writes the
+extension into `quantforge-py/python/`, in the checkout that every run reads,
+so it is over before the first of them starts, and no run but its own imports
+the package from there. What each prints is kept apart and printed whole, in
+the order above, with the seconds it took, once all of its round have ended.
+One that fails stops no other of its round, and the script then names each
+that failed.
+
+**Without the variable one thing runs after another,** in the same order and
+the same directories, and the first that fails ends the script: on a
+contributor's machine, for a fork's pull request and after a rollback, whose
+runners at GitHub have four vCPUs, and in `cache.yml`'s job.
+
 The tests are the package's whole suite each time, but for the tests of
 the frames where there is no pandas, and of the arrays too where there is
 no NumPy. The golden parity test is among them
@@ -1966,13 +1996,15 @@ of the seven runs.
 **Each run is spread over worker processes** by pytest-xdist, here and in
 the `wheel` legs, whose two runs go side by side and share them: twice as
 many as the runner has vCPUs, since most tests wait for a process they
-started, and eight at most, as on RunsOn's eight, since on macOS each commit
-to SQLite waits for the disk, and more workers wait on one another.
-`QUANTFORGE_PY_TEST_WORKERS` names another number, and `0` runs one test at
-a time, which is how to tell a test that fails beside others from one that
-fails alone. The two Pythons of a `wheel` leg still run side by side then,
-so to run a test alone there, name one Python to the script. `--dist
-worksteal` hands a worker that is done the tests another has not begun.
+started, and eight at most, since on macOS each commit to SQLite waits for
+the disk, and more workers wait on one another. Here the runs that go at
+once share twice the runner's vCPUs between them, so each of the seven has
+four on sixteen vCPUs. `QUANTFORGE_PY_TEST_WORKERS` names another number,
+here for each run, and `0` runs one test at a time, which is how to tell a
+test that fails beside others from one that fails alone. The two Pythons of
+a `wheel` leg still run side by side then, so to run a test alone there,
+name one Python to the script. `--dist worksteal` hands a worker that is
+done the tests another has not begun.
 
 **The job has a PostgreSQL server,** one service container of
 `postgres:18`, for the tests of the candle reader

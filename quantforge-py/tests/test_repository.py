@@ -117,12 +117,12 @@ def test_ci_names_the_oldest_python_first_where_the_oldest_extras_are_tested(rep
     assert len(interpreters) >= 2, "the oldest Python and the newest"
     script = (repository / "scripts" / "python-package-check.sh").read_text(encoding="utf-8")
     assert 'if [[ $first_python == "$oldest_python" ]]; then' in script
-    assert 'tested "$1" "$work/wheel" oldest-extras' in script
+    assert 'suite "$1" "$work/wheel" oldest-extras' in script
     # That run installs both pins, and tells the tests of both.
     assert "requirements+=$'\\n'$oldest_numpy$'\\n'$oldest_pandas" in script
     assert (
         "QUANTFORGE_PY_TEST_OLDEST_NUMPY=1 QUANTFORGE_PY_TEST_OLDEST_PANDAS=1 \\\n"
-        '                "$work/test-$runs/bin/python" -m pytest "${parallel[@]}"'
+        '                "$environment/bin/python" -m pytest "${parallel[@]}"'
     ) in script
     assert sorted(pyproject["dependency-groups"]) == ["oldest-numpy", "oldest-pandas", "test"]
 
@@ -139,12 +139,12 @@ def test_the_check_script_tests_the_package_without_its_extras(repository, pypro
     # no pandas. Every other run installs it with the extras pyproject.toml
     # names, as the in-place install does.
     script = (repository / "scripts" / "python-package-check.sh").read_text(encoding="utf-8")
-    assert 'tested "$1" "$work/wheel" without-extras' in script
+    assert 'suite "$1" "$work/wheel" without-extras' in script
     assert (
         "QUANTFORGE_PY_TEST_WITHOUT_NUMPY=1 QUANTFORGE_PY_TEST_WITHOUT_PANDAS=1 \\\n"
-        '                "$work/test-$runs/bin/python" -m pytest "${parallel[@]}"'
+        '                "$environment/bin/python" -m pytest "${parallel[@]}"'
     ) in script
-    assert 'virtualenv "$python" "$work/test-$runs" "$requirements" "${wheel}[${extras}]"' in script
+    assert 'virtualenv "$python" "$environment" "$requirements" "${wheel}[${extras}]"' in script
     assert 'maturin develop --extras "$extras"' in script
     assert list(pyproject["project"]["optional-dependencies"]) == ["numpy", "pandas"]
     # Neither is ever compiled where the tests run: each comes as a wheel.
@@ -157,11 +157,11 @@ def test_the_check_script_tests_the_package_with_numpy_and_without_pandas(reposi
     # has no pandas: the tests of the frames are skipped there, and the rest
     # hold the package to working with NumPy and without pandas.
     script = (repository / "scripts" / "python-package-check.sh").read_text(encoding="utf-8")
-    assert 'tested "$1" "$work/wheel" without-pandas' in script
-    assert 'virtualenv "$python" "$work/test-$runs" "$requirements" "${wheel}[numpy]"' in script
+    assert 'suite "$1" "$work/wheel" without-pandas' in script
+    assert 'virtualenv "$python" "$environment" "$requirements" "${wheel}[numpy]"' in script
     assert (
         "        without-pandas)\n"
-        '            QUANTFORGE_PY_TEST_WITHOUT_PANDAS=1 "$work/test-$runs/bin/python" -m pytest '
+        '            QUANTFORGE_PY_TEST_WITHOUT_PANDAS=1 "$environment/bin/python" -m pytest '
         '"${parallel[@]}"\n'
     ) in script
     # The extra it names is the one that brings NumPy alone.
@@ -169,8 +169,11 @@ def test_the_check_script_tests_the_package_with_numpy_and_without_pandas(reposi
     # Seven runs of the tests in all, for two Pythons: each Python with both
     # extras, the oldest of both, NumPy alone, neither, the SQLite-only
     # wheel, and the in-place install.
-    assert script.count("\ntested ") + script.count("\n    tested ") == 5
+    assert script.count("\nsuite ") + script.count("\n    suite ") == 5
     assert script.count('    python -m pytest "${parallel[@]}"\n') == 1
+    # As many as share the workers where they go at once.
+    assert "\n    at_once=$(($# + 4))\n" in script
+    assert "        at_once=$((at_once + 1))\n" in script
 
 
 @pytest.mark.parametrize("name", ["python-package-check.sh", "python-wheel-check.sh"])
@@ -180,17 +183,30 @@ def test_the_check_scripts_spread_every_run_of_the_tests_over_worker_processes(
     script = (repository / "scripts" / name).read_text(encoding="utf-8")
     # Twice as many as the machine has CPUs and eight at most, or as many as
     # the variable says.
-    (count,) = re.findall(
-        r'^workers=\$\{QUANTFORGE_PY_TEST_WORKERS:-\$\("\$\w+" -c \'(.+)\'\)\}$', script, re.M
+    ((count, given),) = re.findall(
+        r'^workers=\$\{QUANTFORGE_PY_TEST_WORKERS:-\$\("\$\w+" -c \'(.+)\'( "\$at_once")?\)\}$',
+        script,
+        re.M,
     )
-    counted = subprocess.run(
-        [sys.executable, "-c", count], capture_output=True, text=True, check=True
-    )
-    assert int(counted.stdout) == min(8, 2 * (os.cpu_count() or 1))
+
+    def workers(*at_once) -> int:
+        counted = subprocess.run(
+            [sys.executable, "-c", count, *at_once], capture_output=True, text=True, check=True
+        )
+        return int(counted.stdout)
+
+    twice = 2 * (os.cpu_count() or 1)
     assert '\nparallel=(-n "$workers" --dist worksteal)\n' in script
-    # The wheel's runs go side by side, and share them.
+    # The wheel's runs go side by side, and share them, as the package's do
+    # where they go at once.
     shared = "\nworkers=$(((workers + $# - 1) / $#))\nparallel=" in script
-    assert shared == (name == "python-wheel-check.sh")
+    if name == "python-wheel-check.sh":
+        assert shared and not given
+        assert workers() == min(8, twice)
+    else:
+        assert given and not shared
+        assert workers("1") == min(8, twice)
+        assert workers("7") == max(1, min(8, twice // 7))
     # No run goes without them.
     assert script.count("-m pytest") == script.count('-m pytest "${parallel[@]}"\n') > 0
     # And only a script's: `pytest` alone runs one test at a time.
@@ -223,13 +239,108 @@ def test_a_line_a_test_measured_reaches_the_log_of_a_run_on_workers(tmp_path, pa
         assert ran.stdout.splitlines().count("job start: 15 ms") == 1, ran.stdout
 
 
+def test_the_check_script_goes_one_after_another_unless_it_is_told_to_go_side_by_side(
+    repository, page
+):
+    script = (repository / "scripts" / "python-package-check.sh").read_text(encoding="utf-8")
+    variable = "QUANTFORGE_PY_CHECK_SIDE_BY_SIDE"
+    assert f"\nside_by_side=${{{variable}:-}}\n" in script
+    # Neither the lints nor the oldest Rust nor the extension waits for the
+    # binary's build: each has a target directory of its own.
+    commands = script.replace("\\\n", " ")
+    cargos = re.findall(r"^ +(?:cargo |maturin |\S+/maturin\" ).+$", commands, re.M)
+    directories = [re.findall(r'--target-dir "\$target/(\w+)"', cargo) for cargo in cargos]
+    assert directories == [
+        ["lints"],
+        ["lints"],
+        ["msrv"],
+        [],
+        ["extension"],
+        ["extension"],
+        ["extension"],
+    ], cargos
+    # The in-place install writes into the checkout, so it is over before the
+    # first run of the tests starts, and after the builds it takes from.
+    built = script.index('\nbegin "the wheels" wheels "$1"\n')
+    in_place = script.index("    maturin develop ")
+    assert built < script.index("\nsettle\n") < in_place < script.index("\n    suite ")
+    # CI says so on RunsOn's runner alone: on GitHub's, a fork's or after a
+    # rollback, seven runs at once would share four CPUs.
+    said = f"          {variable}: ${{{{ runner.environment == 'self-hosted' && '1' || '' }}}}\n"
+    assert said in workflow_job(repository, "python")
+    assert variable not in workflow_job(repository, "python", "cache.yml")
+    assert variable in page(PAGE).text and variable in page(CI_PAGE).text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the script is for Linux and macOS")
+@pytest.mark.parametrize("side_by_side", ["", "1"])
+def test_what_the_check_script_runs_is_printed_in_order_and_fails_it_by_name(
+    repository, tmp_path, side_by_side
+):
+    # The script's own functions, over commands that take no time to speak of.
+    script = (repository / "scripts" / "python-package-check.sh").read_text(encoding="utf-8")
+    functions = script[script.index("\nwork=$(mktemp -d)\n") : script.index("\n# Where cargo puts")]
+    trial = tmp_path / "trial.sh"
+    trial.write_text(
+        "set -euo pipefail\nside_by_side=$1\n"
+        + functions
+        + """
+slow() { sleep 0.5; echo "slow is done"; }
+broken() { echo "broken starts"; false; echo "broken goes on"; }
+begin first slow
+settle
+begin second slow
+begin third broken
+begin fourth slow
+settle
+echo "the script goes on"
+""",
+        encoding="utf-8",
+    )
+    ran = subprocess.run(
+        ["bash", str(trial), side_by_side],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "TMPDIR": str(tmp_path)},
+    )
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    printed = [re.sub(r": \d+ s$", ": some s", line) for line in ran.stdout.splitlines()]
+    if side_by_side:
+        # One that fails stops no other, and the script names it.
+        assert printed == [
+            "== first: some s",
+            "slow is done",
+            "== second: some s",
+            "slow is done",
+            "== third: some s",
+            "broken starts",
+            "== fourth: some s",
+            "slow is done",
+        ]
+        assert ran.stderr == "error: 1 of 3 failed:\n  third (exit status 1)\n"
+    else:
+        # The first that fails ends it, as it always did.
+        assert printed == [
+            "== first",
+            "slow is done",
+            "== second",
+            "slow is done",
+            "== third",
+            "broken starts",
+        ]
+        assert ran.stderr == ""
+    # And it leaves nothing behind.
+    assert [path.name for path in tmp_path.iterdir()] == ["trial.sh"]
+
+
 def test_the_check_script_builds_the_binary_and_ci_has_the_server_the_readers_tests_need(
     repository,
 ):
     # The reader's tests read stores the command line wrote: the script
     # builds it before any run of the tests, and tells each where it is.
     script = (repository / "scripts" / "python-package-check.sh").read_text(encoding="utf-8")
-    built = "\ncargo build --locked\n"
+    built = "\n    cargo build --locked\n"
     named = f"\nexport {stores.CLI}=$target/debug/quantforge\n"
     assert built in script and named in script
     assert script.index(built) < script.index(named) < script.index('\nfor python in "$@"; do\n')
