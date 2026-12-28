@@ -13,9 +13,11 @@ use quantforge::PolicyStore;
 use quantforge::automation::{PolicyError, PolicyService, SignalError, SignalService};
 use quantforge::model::futures::{
     AssetEdit, FuturesInstrument, IntentKind, PolicyChange, PriceSnapshot, ProfileId,
-    ProfilePolicy, SignalAgeLimit,
+    ProfilePolicy, SignalAgeLimit, UsdIndex,
 };
-use quantforge::model::{Environment, ExchangeId, InstrumentId, Refusal, Symbol, TimestampMs};
+use quantforge::model::{
+    Asset, Environment, ExchangeId, InstrumentId, Refusal, Symbol, TimestampMs,
+};
 use quantforge::ports::futures::{FuturesCapabilities, FuturesConnector, InstrumentConnector};
 use quantforge::ports::{Clock, ExchangeError};
 
@@ -85,6 +87,12 @@ impl InstrumentConnector for Counted {
     async fn prices(&self, instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError> {
         Err(ExchangeError::InvalidRequest {
             message: format!("no test asks the price of {instrument}"),
+        })
+    }
+
+    async fn usd_index(&self, asset: &Asset) -> Result<UsdIndex, ExchangeError> {
+        Err(ExchangeError::InvalidRequest {
+            message: format!("no test asks the usd index of {asset}"),
         })
     }
 }

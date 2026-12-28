@@ -7,11 +7,15 @@
 //! cancel goes again once the pause it asks for has passed, counted from
 //! the moment its headers arrived, but an order fails with that refusal, as
 //! it did before this transport: a pause of up to a minute can leave stale
-//! what its caller decided it on, such as a balance read before it. A read
-//! is also sent again after a server error, an unknown-outcome code or a
-//! transport failure, since it changes nothing. An order or a cancel whose
-//! outcome is unknown never is: it may have been executed, and only looking
-//! it up can tell. Nor is a request its caller sends once
+//! what its caller decided it on, such as a balance read before it. So does
+//! a setting change, which is decided on a position read to be flat, and
+//! which the backoff before a retry leaves stale as well: it goes again
+//! for its timestamp alone, and after a refusal that asks to be retried its
+//! caller reads the position again before it asks again. A read is also
+//! sent again after a server error, an unknown-outcome code or a transport
+//! failure, since it changes nothing. An order, a cancel or a setting
+//! change whose outcome is unknown never is: it may have been carried out,
+//! and only reading back can tell. Nor is a request its caller sends once
 //! ([`super::Request::once`]): a cancel that names its order by client
 //! order ID alone, since Binance lets that ID name a later order once this
 //! one closes. No request goes more than [`MAX_SENDS`] times.
@@ -65,7 +69,7 @@ pub(super) fn decide(turn: Turn, failure: &Failure, sends: u32, resynced: bool) 
         ExchangeErrorKind::ClockSkew if !resynced => Next::Resync,
         ExchangeErrorKind::RateLimited
             if failure.status == Some(StatusCode::TOO_MANY_REQUESTS)
-                && effect != Effect::Order
+                && !matches!(effect, Effect::Order | Effect::Setting)
                 && turn.may_wait() =>
         {
             match failure.retry_after_ms {
@@ -77,7 +81,9 @@ pub(super) fn decide(turn: Turn, failure: &Failure, sends: u32, resynced: bool) 
                 _ => Next::Fail,
             }
         }
-        ExchangeErrorKind::Unavailable if !turn.is_entry() => {
+        // What an entry or a setting change was decided on is its caller's
+        // to read again before it asks again.
+        ExchangeErrorKind::Unavailable if !turn.is_entry() && effect != Effect::Setting => {
             backoff.map_or(Next::Fail, |after_ms| Next::Resend { after_ms })
         }
         ExchangeErrorKind::OutcomeUnknown | ExchangeErrorKind::Transport
@@ -113,7 +119,7 @@ mod tests {
         }
     }
 
-    const ALL: [Effect; 3] = [Effect::Read, Effect::Order, Effect::Cancel];
+    const ALL: [Effect; 4] = [Effect::Read, Effect::Order, Effect::Cancel, Effect::Setting];
 
     fn spot(effect: Effect) -> Turn {
         Turn {
@@ -158,7 +164,14 @@ mod tests {
                 "{effect:?}"
             );
         }
-        assert_eq!(decide(spot(Effect::Order), &limited, 1, false), Next::Fail);
+        // Each was decided on what a pause leaves stale.
+        for effect in [Effect::Order, Effect::Setting] {
+            assert_eq!(
+                decide(spot(effect), &limited, 1, false),
+                Next::Fail,
+                "{effect:?}"
+            );
+        }
     }
 
     #[test]
@@ -191,7 +204,7 @@ mod tests {
     #[test]
     fn a_refusal_binance_asks_to_retry_is_sent_again_after_a_backoff_orders_included() {
         let unavailable = failure(ExchangeErrorKind::Unavailable, 400, None);
-        for effect in ALL {
+        for effect in [Effect::Read, Effect::Order, Effect::Cancel] {
             assert_eq!(
                 decide(spot(effect), &unavailable, 1, false),
                 Next::Resend { after_ms: 500 }
@@ -201,6 +214,23 @@ mod tests {
                 Next::Resend { after_ms: 1_000 }
             );
             assert_eq!(decide(spot(effect), &unavailable, 3, false), Next::Fail);
+        }
+    }
+
+    // It was decided on a position read to be flat, which a backoff leaves
+    // as stale as the pause of a 429 does.
+    #[test]
+    fn a_setting_change_goes_again_for_its_timestamp_alone_and_never_after_a_backoff() {
+        let skew = failure(ExchangeErrorKind::ClockSkew, 400, None);
+        for status in [400, 503] {
+            let unavailable = failure(ExchangeErrorKind::Unavailable, status, None);
+            for lane in [Lane::Monitoring, Lane::Ordinary, Lane::Protective] {
+                for turn in [spot(Effect::Setting), futures(Effect::Setting, lane)] {
+                    assert_eq!(decide(turn, &unavailable, 1, false), Next::Fail, "{turn:?}");
+                    assert_eq!(decide(turn, &skew, 1, false), Next::Resync, "{turn:?}");
+                    assert_eq!(decide(turn, &skew, 2, true), Next::Fail, "{turn:?}");
+                }
+            }
         }
     }
 
@@ -216,8 +246,13 @@ mod tests {
                 Next::Resend { after_ms: 500 }
             );
             assert_eq!(decide(spot(Effect::Read), &unknown, 3, false), Next::Fail);
-            assert_eq!(decide(spot(Effect::Order), &unknown, 1, false), Next::Fail);
-            assert_eq!(decide(spot(Effect::Cancel), &unknown, 1, false), Next::Fail);
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
+                assert_eq!(
+                    decide(spot(effect), &unknown, 1, false),
+                    Next::Fail,
+                    "{effect:?}"
+                );
+            }
         }
     }
 
@@ -282,7 +317,7 @@ mod tests {
                 decide(read, &unstated, 1, false),
                 Next::Resend { after_ms: 0 }
             );
-            for effect in [Effect::Order, Effect::Cancel] {
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                 for limited in [&stated, &unstated] {
                     let turn = futures(effect, lane);
                     assert_eq!(decide(turn, limited, 1, false), Next::Fail, "{turn:?}");
@@ -292,13 +327,13 @@ mod tests {
     }
 
     #[test]
-    fn no_futures_order_or_cancel_goes_again_after_an_unknown_outcome() {
+    fn no_futures_order_cancel_or_setting_change_goes_again_after_an_unknown_outcome() {
         for unknown in [
             failure(ExchangeErrorKind::OutcomeUnknown, 503, None),
             transport(),
         ] {
             for lane in [Lane::Monitoring, Lane::Ordinary, Lane::Protective] {
-                for effect in [Effect::Order, Effect::Cancel] {
+                for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                     let turn = futures(effect, lane);
                     assert_eq!(decide(turn, &unknown, 1, false), Next::Fail, "{turn:?}");
                 }

@@ -20,9 +20,9 @@ use crate::model::futures::{
     AccountSnapshot, ClientOrderId, CloseOrder, EntryOrder, FeeRates, FuturesFill,
     FuturesInstrument, FuturesOrder, InstrumentSettings, LedgerRecord, LeverageBracket, OrderAck,
     OrderLookup, OrderLookupGuarantee, PositionSnapshot, PriceSnapshot, PrivateEvent, Rejection,
-    StopLookup, StopOrder, StopPlacement, StopRef, StopRequest, TimeWindow,
+    StopLookup, StopOrder, StopPlacement, StopRef, StopRequest, TimeWindow, UsdIndex,
 };
-use crate::model::{AccountRef, Environment, ExchangeId, InstrumentId, Leverage};
+use crate::model::{AccountRef, Asset, Environment, ExchangeId, InstrumentId, Leverage};
 use async_trait::async_trait;
 use std::fmt;
 use std::sync::Arc;
@@ -127,11 +127,21 @@ pub trait AccountIdentityConnector: FuturesConnector {
 #[async_trait]
 pub trait InstrumentConnector: FuturesConnector {
     /// Every instrument the product line lists, whether universe rule 1
-    /// keeps it or not.
+    /// keeps it or not. One whose listing cannot be read, or that the
+    /// contract refuses, is left out with a warning and never fails the
+    /// list: nothing trades on rules that were not read.
     async fn instruments(&self) -> Result<Vec<FuturesInstrument>, ExchangeError>;
 
-    /// The instrument's mark, index and book prices, fetched now.
+    /// The instrument's mark, index and book prices, fetched now. The mark
+    /// and the index carry the venue's own time where it states one, so
+    /// that a mark price the venue has stopped computing grows old; the
+    /// book carries the time it was read.
     async fn prices(&self, instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError>;
+
+    /// What one unit of `asset` is worth in USD by the venue's own index,
+    /// fetched now, with the venue's name for that index: what an entry's
+    /// margin is measured at where the account's margin is one USD pool.
+    async fn usd_index(&self, asset: &Asset) -> Result<UsdIndex, ExchangeError>;
 }
 
 /// The account's state: signed, read only.
@@ -166,7 +176,20 @@ pub trait AccountStateConnector: FuturesConnector {
 #[async_trait]
 pub trait LeverageConnector: FuturesConnector {
     /// Sets the instrument's leverage and returns what the venue reads back.
-    /// Callers set it only while the position is flat with no orders open.
+    /// It is set only while the position is flat with no orders open, and
+    /// only to a leverage the account's own brackets allow: an adapter
+    /// refuses anything else before it asks the venue to change it.
+    ///
+    /// That is a check made before the change, and a venue may have no way
+    /// to make the two one step. So a caller holds the position's lease
+    /// while it sets a leverage, which keeps its store's other writers
+    /// away; an order sent to the account from elsewhere between the check
+    /// and the change is not seen.
+    ///
+    /// An error of kind [`ExchangeErrorKind::OutcomeUnknown`] says the
+    /// change may stand: the venue's answer was lost or could not be read,
+    /// or what it then holds could not be read back. The caller reads the
+    /// instrument's settings before it relies on either leverage.
     async fn set_leverage(
         &self,
         instrument: &InstrumentId,

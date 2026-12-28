@@ -20,7 +20,7 @@ use quantforge::model::futures::{
     PositionSnapshot, PriceProtection, PriceSnapshot, PrivateEvent, ProfileId, ProfileIdentity,
     ProfilePolicy, ProtectionState, RecordSource, RecordedStop, RiskPercent, SignalId,
     StopFallback, StopLookup, StopOrder, StopPlacement, StopRef, StopRequest, StopScope,
-    StopStatus, TimeWindow, TradingStatus, TriggerBasis,
+    StopStatus, TimeWindow, TradingStatus, TriggerBasis, UsdIndex,
 };
 use quantforge::model::{
     AccountRef, Asset, Category, Environment, ExchangeId, InstrumentId, Leverage, Money,
@@ -275,6 +275,10 @@ impl InstrumentConnector for FakeVenue {
     }
 
     async fn prices(&self, _instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError> {
+        Err(Self::unscripted())
+    }
+
+    async fn usd_index(&self, _asset: &Asset) -> Result<UsdIndex, ExchangeError> {
         Err(Self::unscripted())
     }
 }

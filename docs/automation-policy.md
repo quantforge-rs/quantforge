@@ -510,9 +510,29 @@ What `open` refuses, before anything could trade:
   account`;
 - credentials the venue refuses, with the venue's own error.
 
-It does not ask what kind of account that is. Portfolio margin and hedge mode
-are refused by the checks before a profile arms (ADR 0002 §4), once a
-connector reads them ([below](#what-this-leaves-to-later-stories)).
+It does not ask what kind of account that is. The route's account connector
+reads that, and the position mode of each instrument, and the model says why
+an account as it stands may not arm (ADR 0002 §4):
+`AccountSnapshot::arming_refusal` for portfolio margin and an unsupported
+kind, `InstrumentSettings::arming_refusal` for hedge mode, each with what the
+operator has to change. Isolated and cross margin both pass, and QuantForge
+reads these modes and never sets one. Asking before a profile arms, at start
+and after a reconnect is the arming command's and the executor's
+([below](#what-this-leaves-to-later-stories)).
+
+**What a route carries,** beside the account's identity
+([futures-venues.md](futures-venues.md#what-a-line-reads)):
+
+- `instruments(lane)`: the line's instruments, an instrument's mark, index
+  and book prices, and the index a USD margin pool is measured at. They are
+  public, so `FuturesGateway::instruments` gives them without credentials
+  too, which is what `add_asset`, `change_checked` and `check` are handed.
+- `account(lane)`: the account's kind, wallets and margin pools, its
+  positions, and each instrument's position mode, margin mode, leverage,
+  leverage brackets and fee rates: signed reads alone.
+- `leverage(lane)`: sets an instrument's leverage, the one setting QuantForge
+  changes, and only on a flat instrument with no order open, to a leverage
+  the account's own brackets allow, read back afterwards.
 
 A route gives the profile's connector for one purpose at a time, its `Lane`:
 watching the account, entering, or protecting what it holds. What the venue
@@ -598,11 +618,13 @@ restart, and `docs.rs` holds this page.
   confirms (ALG-750). Until then every profile is unarmed.
 - **The commands.** `quantforge` has no policy command yet; ALG-750 puts
   one over the service above.
-- **What a route carries.** A Binance connector says whose account it opens,
-  and nothing else yet: the account's kind and modes, its balances,
-  instruments and brackets come with ALG-760, prices and candles with
-  ALG-761, orders with ALG-762, stops with ALG-763 and the account's events
-  with ALG-764.
+- **What a route does not carry yet.** A Binance route reads its line and
+  its account and sets a leverage (ALG-760). Candles come with ALG-761,
+  orders with ALG-762, stops with ALG-763 and the account's events with
+  ALG-764.
+- **The account checks.** The reads and the model's refusals are there;
+  running them before a profile arms, at start and after every reconnect,
+  and blocking entries on one that fails, is ALG-750's and ALG-767's.
 - **Sizing.** Turning a snapshot, a price and a stop into a quantity is
   [risk-sizing.md](risk-sizing.md)'s, which takes the snapshot as it was
   admitted. Calling it for an admitted entry, and sending what it sizes, is

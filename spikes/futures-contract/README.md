@@ -10,6 +10,7 @@ held to:
 | [`universe.py`](#universepy-the-product-universe) | which contracts rule 1 keeps | the parity matrix's dated list |
 | [`endpoints.py`](#endpointspy-where-binances-futures-are-served) | where Binance's futures are served, their limits and what changed | `binance_futures_endpoints.json` |
 | [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with) | what each line's error codes and answers mean | `binance_futures_errors.json` |
+| [`account_cases.py`](#account_casespy-what-a-futures-line-reads) | what each line answers a read with, and what the shared contract holds of it | `binance_futures_account_cases.json` |
 | [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
 | [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
 | [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
@@ -102,6 +103,77 @@ outcome is unknown beside those that did nothing. The two pages give three
 numbers different meanings, −4087, −4088 and −4202, so every code is held to
 its own line's page. `src/exchange/binance/futures/errors.rs` is held to every
 row.
+
+## `account_cases.py`: what a futures line reads
+
+```bash
+python3 -I spikes/futures-contract/account_cases.py --write tests/fixtures/binance_futures_account_cases.json
+python3 -I spikes/futures-contract/account_cases.py --record spikes/futures-contract/account-YYYY-MM-DD.json
+```
+
+An independent model of the reads of Binance's futures adapter
+(`src/exchange/binance/futures/`), the contract of
+[futures-venues.md](../../docs/futures-venues.md#what-a-line-reads). It
+shares no code with the Rust. A case is one call of a port: the requests it
+must send, in order, each on its own host, signed or not, with its query as
+it is encoded; the answer Binance gives each; and what the call must come
+to, in the shared model's stored form, digit for digit. The cases cover:
+
+- each listing's reference contracts as Binance listed them, with what
+  universe rule 1 says of each and which the model leaves out: the 100 USD
+  and the 10 USD contract, mainnet's and the demo's rules for one symbol, a
+  symbol outside ASCII, a TradFi perpetual, a dated and a delivering
+  contract, and one with a tick of 0;
+- prices and the index a USD pool is measured at, on mainnet and on demo;
+- two accounts in two environments: wallets of several assets, a pool for
+  each asset and the one USD pool of multi-assets mode, and the account's
+  kind as the wallet API says it, portfolio margin among it;
+- positions LONG and SHORT on both lines, isolated and cross, flat with and
+  without a row, a liquidation price of 0, hedge-mode rows, and what COIN-M
+  says in its account alone;
+- an instrument's settings in either position mode, brackets in each line's
+  unit, and fee rates;
+- a leverage set and read back, each condition it is refused on, in the
+  order they are asked, an answer that is lost or cannot be read, a reading
+  back that fails, a change Binance says it did not make, which is sent
+  once, and Binance's own refusal.
+
+Where the answers come from:
+
+- **Public requests** are answered as the hosts answered them. `--record`
+  asks, unsigned and without an API key, for the four listings and one
+  contract's prices, and keeps the reference contracts' rows whole with what
+  the model makes of every row.
+  [`account-2026-12-28.json`](account-2026-12-28.json) is the run the cases
+  and the docs quote. It also asks each host for the paths a key is needed
+  for, to learn from the refusal whether the host serves them at all, and
+  exits non-zero where a host contradicts what the cases take for granted:
+  that mainnet's wallet API says an account's kind, that the demo serves
+  neither that path nor a portfolio-margin read, and that every path the
+  adapter reads with a key is served on both lines of both systems. A
+  refused key (-2014) is the evidence that a host serves a path and a 404
+  that it has none; any other answer, a rate limit's or a server error's,
+  settles neither, and fails the run as well.
+- **Signed requests** follow the response examples of Binance's pages, read
+  on the day `READ` names, since no key was used: the fields and their
+  spellings are the pages', and the figures are made up to fit each other.
+  Binance's own Python client, at the commit the fixture names, carries each
+  example in its tests, and was where they were taken from.
+- **Refusals** mean what [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with)
+  says the code means on that line, and a server error what it says that
+  status and wording mean on both.
+
+The script checks itself: every case's venue is asked for all it holds and
+nothing else, no amount is a float, each time says after which answer it was
+read, a liquidation price is on its side of the entry, the cases cover what
+the story's acceptance list names, and the recording they rest on bears out
+what they take of every route by that evidence alone. It exits non-zero
+otherwise.
+
+Change a case here, never in the fixture, and write the fixture again. When
+Binance changes a page or a listing, read and record again: correct the
+script, set `READ` and `RECORD`, and bring the adapter and the page to it in
+the same change.
 
 ## `sizing.py`: risk sizing and accounting
 

@@ -1732,11 +1732,15 @@ time under `cargo test` can be used by two at once under nextest:
 | `restart-server` | The PostgreSQL server they stop and crash |
 | `weak-server` | The PostgreSQL server with `fsync = off`, which one of them turns on for a while |
 | `testnet-orders` | The testnet account they place orders on, which no pull request does |
+| `futures-demo-account` | The futures demo account whose leverage one of them changes and the other reads, which no pull request does |
 
 A test that takes what a group shares asks for the group by name, and fails
 under nextest where the group's filter does not name it. So in a leg that has
 the server, a test that is renamed or added fails each time until it is in the
-filter, rather than now and then beside another. `cargo test` keeps the locks.
+filter, rather than now and then beside another. The two of
+`futures-demo-account` ask before they look for their keys, so every leg
+holds their names to the filter, though each then skips. `cargo test` keeps
+the locks.
 
 ## PostgreSQL
 
@@ -1850,10 +1854,12 @@ started again after orders were filled and cancelled by hand
 `QUANTFORGE_TEST_TESTNET_ORDERS=1` is set beside an account's keys in
 `QF_API_KEY` and `QF_API_SECRET`; no job sets it or holds such keys, so
 these tests skip in every job, and are run by hand
-([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). So does the
-policy tests' one signed look at Binance's futures demo
-(`tests/policy/routes.rs`), which places no order and runs where
-`QUANTFORGE_TEST_FUTURES_DEMO=1` is set beside such an account's keys. Every
+([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)). So do the
+policy tests' signed looks at Binance's futures demo
+(`tests/policy/routes.rs`, `tests/policy/account.rs`), which place no order
+and run where `QUANTFORGE_TEST_FUTURES_DEMO=1` is set beside such an
+account's keys; the one of them that changes a setting, a leverage it puts
+back, only where `QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS=1` is set too. Every
 other live test trades at an exchange of the test's own. Only the conformance
 suite's `testnet` job trades: on its schedule or a maintainer's dispatch,
 its step that runs the suite is handed its environment's testnet keys, and

@@ -26,7 +26,7 @@ use crate::docs::read;
 use crate::stand_in::StandIn;
 use crate::support::{Backend, Sqlite, Ticking, on_each_backend, stored};
 
-const API_KEY: &str = "key-sentinel";
+pub(crate) const API_KEY: &str = "key-sentinel";
 const SECRET: &str = "secret-sentinel";
 
 /// Both futures lines of the venue, and what a gateway asks each for its
@@ -46,14 +46,14 @@ const LINES: [(&str, Category, ExchangeId, &[&str]); 2] = [
     ),
 ];
 
-fn credentials(api_key: &str) -> ApiCredentials {
+pub(crate) fn credentials(api_key: &str) -> ApiCredentials {
     ApiCredentials {
         api_key: api_key.to_string(),
         secret: SECRET.to_string(),
     }
 }
 
-fn id(name: &str) -> ProfileId {
+pub(crate) fn id(name: &str) -> ProfileId {
     ProfileId::new(name).expect("a profile id")
 }
 
@@ -64,7 +64,7 @@ fn account(environment: Environment, account: &str) -> AccountRef {
 
 /// The venue's futures on demo, played by `stand_in`: a gateway of its own,
 /// as each process has one.
-fn gateway(stand_in: &StandIn) -> FuturesGateway {
+pub(crate) fn gateway(stand_in: &StandIn) -> FuturesGateway {
     FuturesGateway::at_stand_in(VenueName::Binance, Environment::Demo, &stand_in.url)
         .expect("a gateway")
 }
@@ -328,13 +328,14 @@ async fn nothing_logged_on_the_way_to_an_account_shows_a_credential_or_a_signatu
 }
 
 /// Set to `1` beside the keys of a futures demo account, in `QF_API_KEY` and
-/// `QF_API_SECRET`, it tells the test below to ask Binance's demo.
+/// `QF_API_SECRET`, it tells the test below, and those of `account`, to ask
+/// Binance's demo.
 const FUTURES_DEMO: &str = "QUANTFORGE_TEST_FUTURES_DEMO";
 
 /// The demo account's credentials, where the runner has told the tests to
 /// sign with them. Told to and given none, it fails: a check that was asked
 /// for never passes by being skipped.
-fn demo_credentials() -> Option<ApiCredentials> {
+pub(crate) fn demo_credentials() -> Option<ApiCredentials> {
     if !std::env::var(FUTURES_DEMO).is_ok_and(|told| told == "1") {
         eprintln!("skipping: {FUTURES_DEMO} is unset");
         return None;

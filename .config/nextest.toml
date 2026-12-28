@@ -16,6 +16,8 @@ restart-server = { max-threads = 1 }
 weak-server = { max-threads = 1 }
 # the testnet account's orders
 testnet-orders = { max-threads = 1 }
+# the futures demo account's leverage, which one test changes and another reads
+futures-demo-account = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = '''
@@ -49,6 +51,15 @@ binary(e2e) & (
 )
 '''
 test-group = 'testnet-orders'
+
+[[profile.default.overrides]]
+filter = '''
+binary(policy) & (
+    test(=account::on_the_futures_demo_each_line_reads_its_instruments_its_account_and_its_positions)
+    | test(=account::on_the_futures_demo_a_leverage_is_set_read_back_and_put_back)
+)
+'''
+test-group = 'futures-demo-account'
 
 # `--profile ci`, with the groups above
 [profile.ci]

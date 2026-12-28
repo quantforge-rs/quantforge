@@ -33,20 +33,25 @@ pub(super) struct Failure {
 impl Failure {
     /// A send of a request that does `effect`, which no answer came back
     /// to. The error loses its URL, whose query holds the signature. A read
-    /// fails as a transport failure, and so does an order or a cancel whose
-    /// connection was never made; any other may have reached Binance, so
-    /// its outcome is unknown, and it is looked up before it is sent again.
+    /// fails as a transport failure, and so does an order, a cancel or a
+    /// setting change whose connection was never made; any other may have
+    /// reached Binance, so its outcome is unknown, and what it was to
+    /// change is read back before it is sent again.
     pub(super) fn unanswered(err: reqwest::Error, effect: Effect) -> Self {
         let err = err.without_url();
         let error = if effect == Effect::Read || err.is_connect() {
             ExchangeError::transport(err)
         } else {
+            let look = match effect {
+                Effect::Setting => "read the setting back",
+                Effect::Read | Effect::Order | Effect::Cancel => "look the order up",
+            };
             ExchangeError::api(
                 ExchangeErrorKind::OutcomeUnknown,
                 None,
                 format!(
-                    "binance may have taken the request, but no answer came back: look the \
-                     order up before sending it again: {}",
+                    "binance may have taken the request, but no answer came back: {look} before \
+                     sending it again: {}",
                     chain(&err)
                 ),
             )

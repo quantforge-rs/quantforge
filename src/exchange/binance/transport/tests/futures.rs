@@ -88,7 +88,7 @@ async fn nothing_but_a_read_goes_to_a_futures_line_before_its_account_is_confirm
     .await;
     for transport in [&linear, &inverse] {
         for lane in LANES {
-            for effect in [Effect::Order, Effect::Cancel] {
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                 let request = Request::signed(effect, "fapi/v1/order", Vec::new()).on(lane);
                 let error = transport.send(request).await.expect_err("unconfirmed");
                 assert_eq!(error.kind(), ExchangeErrorKind::InvalidRequest);

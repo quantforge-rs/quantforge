@@ -30,6 +30,7 @@ mod instrument;
 mod intent;
 mod intent_state;
 mod ledger;
+mod modes;
 mod order;
 mod policy;
 mod position;
@@ -60,6 +61,7 @@ pub use intent::{
 };
 pub use intent_state::IntentState;
 pub use ledger::{ClosedPnlRecord, LedgerEntry, LedgerKind, LedgerRecord, TimeWindow};
+pub use modes::ModeRefusal;
 pub use order::{
     AttachedStop, CancelAttribution, CloseOrder, EntryOrder, FuturesFill, FuturesOrder,
     FuturesOrderStatus, OrderAck, OrderAttempt, OrderLookup, OrderLookupGuarantee, OrderOrigin,

@@ -50,7 +50,7 @@ fn monitoring_waits_at_half_of_the_weight_an_ordinary_read_at_nine_tenths_and_no
         ] {
             let gate = budget.gate(at(NOW), turn(Effect::Read, lane), &[]);
             assert_eq!(wait_ms(gate), waits.then_some(40_500), "{lane:?} at {used}");
-            for effect in [Effect::Order, Effect::Cancel] {
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                 let gate = budget.gate(at(NOW), turn(effect, lane), &[]);
                 assert!(matches!(gate, Gate::Go), "{effect:?} {lane:?} at {used}");
             }
@@ -203,14 +203,18 @@ fn a_pause_refuses_an_order_or_a_cancel_at_once_and_a_read_waits_it_out() {
     for lane in LANES {
         let gate = budget.gate(at(NOW), turn(Effect::Read, lane), &[]);
         assert_eq!(wait_ms(gate), Some(3_000), "{lane:?}");
-        for effect in [Effect::Order, Effect::Cancel] {
+        for (effect, what) in [
+            (Effect::Order, "order or cancel"),
+            (Effect::Cancel, "order or cancel"),
+            (Effect::Setting, "setting change"),
+        ] {
             let gate = budget.gate(at(NOW), turn(effect, lane), &[]);
             let message = refusal(gate).expect("a refusal");
             assert!(
-                message.ends_with(
+                message.ends_with(&format!(
                     "binance's rate limit holds this back until 2027-01-15T08:00:23Z, and a \
-                     futures order or cancel never waits, so it was not sent"
-                ),
+                     futures {what} never waits, so it was not sent"
+                )),
                 "{message}"
             );
         }
@@ -384,14 +388,14 @@ fn a_limit_whose_body_is_on_its_way_holds_back_every_request_until_it_is_settled
                 matches!(gate, Gate::AwaitBody { ms } if ms == wait),
                 "{limit:?} {lane:?}: {gate:?}"
             );
-            for effect in [Effect::Order, Effect::Cancel] {
+            for effect in [Effect::Order, Effect::Cancel, Effect::Setting] {
                 let gate = budget.gate(at(NOW), turn(effect, lane), &[]);
                 let message = refusal(gate).expect("a refusal");
                 assert!(message.contains("never waits"), "{message}");
             }
         }
         budget.settle(end);
-        for effect in [Effect::Read, Effect::Order, Effect::Cancel] {
+        for effect in [Effect::Read, Effect::Order, Effect::Cancel, Effect::Setting] {
             let gate = budget.gate(at(NOW), turn(effect, Lane::Ordinary), &[]);
             assert!(matches!(gate, Gate::Go), "{limit:?} {effect:?}: {gate:?}");
         }

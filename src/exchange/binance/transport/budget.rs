@@ -212,7 +212,7 @@ impl Budget {
         if let Some(until_ms) = held.filter(|until| steady_ms < *until) {
             let wait_ms = until_ms.saturating_sub(steady_ms);
             if !turn.may_wait() {
-                return Gate::Refuse(never_held(now.on_exchange(until_ms)));
+                return Gate::Refuse(never_held(now.on_exchange(until_ms), turn.effect));
             }
             if wait_ms > MAX_WAIT_MS {
                 return Gate::Refuse(held_back(now.on_exchange(until_ms)));
@@ -225,7 +225,7 @@ impl Budget {
         let announced = self.announced.iter().copied().max();
         if let Some(until_ms) = announced.filter(|until| steady_ms < *until) {
             if !turn.may_wait() {
-                return Gate::Refuse(never_held(now.on_exchange(until_ms)));
+                return Gate::Refuse(never_held(now.on_exchange(until_ms), turn.effect));
             }
             return Gate::AwaitBody {
                 ms: millis(until_ms.saturating_sub(steady_ms).min(MAX_WAIT_MS)),
