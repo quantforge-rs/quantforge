@@ -234,8 +234,9 @@ pub use ports::{
 /// itself — `exchange::lookup`, `exchange::name`, `exchange::registered`,
 /// `exchange::default_base_url`, `exchange::DEFAULT_EXCHANGE`,
 /// `exchange::connect`, and `exchange::factory` — is used through its
-/// module, and so is `exchange::FuturesGateway`; the adapters stay behind
-/// both.
+/// module, and so are `exchange::FuturesGateway` and what it gives, such as
+/// `exchange::FuturesMarketData`, by the commands too; the adapters stay
+/// behind both.
 pub use exchange::{ApiCredentials, ConnectorConfig, ExchangeConnectors};
 
 /// The persistence adapter, named for the same reason. The schema and the

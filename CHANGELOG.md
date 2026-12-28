@@ -43,6 +43,7 @@ All notable changes to this project will be documented in this file.
 - a futures sync that follows the stream stores a candle as the stream closes it, and reads the ones before it from the pages, which are a minute old or more by then
 - `exchange::FuturesGateway::market_data` gives a futures line's candles and their stream behind `MarketDataConnector`, as a `FuturesMarketData`, whose `instrument` says what a contract's candles are measured in, by `FuturesInstrument::candle_units`
 - a futures line's candles are read in the `Monitoring` lane, which no caller of `FuturesGateway::market_data` chooses, so that a backfill never takes the room kept for reconciling an account, repairing a stop and closing a position
+- a futures line's clock read through `FuturesMarketData` is a `Monitoring` read as its candles are, held back once half of the request weight is used, where the reading a signed request is timed by waits for no weight
 - `DataSyncEngine::run` refuses, before any request, a sync whose source is of another product line than its market, with `<line> <symbol> <interval> cannot be synced from <line>`, so that one line's candles are never stored under another's key
 - `MarketDataCapabilities::klines_settle_ms` says how long after a candle's close an exchange's pages may still change its row, and a sync stores no candle of the pages sooner; Binance Spot states none, and is synced as it was
 - Binance's futures klines are read 1,500 candles a page at most, and a limit above that is capped before it is sent

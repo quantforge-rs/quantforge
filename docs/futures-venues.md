@@ -342,7 +342,9 @@ port data sync reads Spot's candles by (`ports::MarketDataConnector`). They
 are read in the `Monitoring` [lane](#limits), and a caller chooses no
 other: a history is read by the thousand pages, and the room kept for
 reconciling an account, repairing a stop and closing a position is never a
-backfill's to take. So
+backfill's to take. The line's clock, read through the same port, is a
+monitor's read as well, and waits with the pages once half of the weight is
+used: only the reading a signed request is timed by waits for no weight. So
 `data sync --category linear` and `--category inverse` store a futures
 line's candles as they store Spot's, on SQLite and on PostgreSQL, and the
 server and the Python reader serve them under the same key: product line,

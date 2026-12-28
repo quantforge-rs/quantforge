@@ -8,22 +8,40 @@
 //! through [`crate::exchange::FuturesMarketData`], which holds a symbol to
 //! the line's own listing first.
 //!
+//! Its clock is read as a page is: an unsigned read in the client's lane,
+//! held back by that lane's share of the request weight, and asked of
+//! Binance each time. It is not the reading the transport times a signed
+//! request by, which waits for no weight since an order may be waiting on
+//! it: a caller of this port has no order, and could otherwise read the
+//! clock past every share.
+//!
 //! A futures contract's rules are an instrument's
 //! ([`crate::ports::futures::InstrumentConnector`]), not Spot's symbol
 //! rules, so those are refused here, and the capabilities say so. It sends
 //! no order: every capability of one is off.
 
 use async_trait::async_trait;
+use serde::Deserialize;
 
 use super::client::BinanceFuturesClient;
 use super::klines::{MAX_PER_REQUEST, PAGES_SETTLE_MS};
 use super::stream;
+use super::wire;
 use crate::ports::futures::FuturesConnector;
 use crate::ports::{
     ExchangeCapabilities, ExchangeConnector, KlineStream, MarketDataCapabilities,
     MarketDataConnector, OrderCapabilities, StreamCapabilities,
 };
-use crate::{Candle, ExchangeError, ExchangeId, Interval, KlineRequest, Symbol, SymbolRules};
+use crate::{
+    Candle, ExchangeError, ExchangeId, Interval, KlineRequest, Symbol, SymbolRules, TimestampMs,
+};
+
+/// What a line's time endpoint answers.
+#[derive(Debug, Deserialize)]
+struct ServerTime {
+    #[serde(rename = "serverTime")]
+    server_time: TimestampMs,
+}
 
 /// What either line serves through this connector: its klines, 1,500 a
 /// request at most and final only a while after they close, its clock, and
@@ -94,9 +112,11 @@ impl MarketDataConnector for LineMarketData {
         })
     }
 
-    // Every reading also times the signed requests after it, on both lines.
-    async fn server_time(&self) -> Result<crate::TimestampMs, ExchangeError> {
-        self.client.transport.read_clock().await
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        let path = self.client.line.product.time_path;
+        let answer = self.client.public_alone(path, Vec::new()).await?;
+        let time: ServerTime = wire::decode(answer, "server time")?;
+        Ok(time.server_time)
     }
 
     async fn stream_klines(
@@ -251,5 +271,44 @@ mod tests {
             assert!(taken[before].api_key.is_empty(), "candles need no key");
             assert_eq!(taken[before + 1].path, time);
         }
+    }
+
+    // The clock of the market data port is a monitor's read. Once Binance
+    // says more than half of the minute's weight is used it waits for the
+    // next minute and is not sent, where the reading a signed request is
+    // timed by goes at once, since an order may be waiting on it.
+    #[tokio::test]
+    async fn a_lines_clock_is_read_within_its_lanes_share_of_the_request_weight() {
+        let stand_in = StandIn::answering(|_| {
+            let used = vec![("x-mbx-used-weight-1m", "1300")];
+            (200, used, json!({ "serverTime": 1_800_000_020_000_i64 }))
+        })
+        .await;
+        let lines = lines_at(Environment::Demo, &stand_in.url);
+        let candles = lines.linear.on(Lane::Monitoring).candles;
+        assert_eq!(
+            candles.server_time().await.expect("a clock"),
+            1_800_000_020_000
+        );
+        // A minute may turn over between two reads, and the next one then
+        // goes: the one after it is held for a whole minute.
+        let brief = std::time::Duration::from_millis(300);
+        let mut held = false;
+        for _ in 0..2 {
+            held = tokio::time::timeout(brief, candles.server_time())
+                .await
+                .is_err();
+            if held {
+                break;
+            }
+        }
+        assert!(held, "a clock read went past the monitoring lane's share");
+        let asked = stand_in.paths().len();
+        assert!(asked <= 2, "{asked} clock reads were sent");
+        // In the lane that waits for no weight it goes at once.
+        let urgent = lines.linear.on(Lane::Protective).candles;
+        let read = tokio::time::timeout(std::time::Duration::from_secs(10), urgent.server_time());
+        read.await.expect("at once").expect("a clock");
+        assert_eq!(stand_in.paths().len(), asked + 1);
     }
 }
