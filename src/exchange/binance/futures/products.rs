@@ -16,6 +16,10 @@ pub(in crate::exchange::binance) struct Line {
     /// The signed read whose balances name the account.
     pub(super) balance_path: &'static str,
     pub(super) paths: Paths,
+    /// What Binance's merged streams mark an event of this line with, `st`,
+    /// where they mark one at all: both lines' streams come from either
+    /// stream host since 2026-06-30.
+    pub(super) symbol_type: u8,
 }
 
 /// Where a line is asked what [`super::reads`] and [`super::leverage`] read
@@ -29,6 +33,8 @@ pub(super) struct Paths {
     pub(super) mark: &'static str,
     /// The best bid and ask.
     pub(super) book: &'static str,
+    /// The candles of a contract's trades.
+    pub(super) klines: &'static str,
     /// What an asset is worth in USD: USDⓈ-M's asset index, and on COIN-M
     /// the index price of a pair.
     pub(super) usd_index: &'static str,
@@ -94,6 +100,7 @@ pub(in crate::exchange::binance) static LINEAR: Line = Line {
         instruments: "fapi/v1/exchangeInfo",
         mark: "fapi/v1/premiumIndex",
         book: "fapi/v1/ticker/bookTicker",
+        klines: "fapi/v1/klines",
         usd_index: "fapi/v1/assetIndex",
         positions: "fapi/v3/positionRisk",
         account: "fapi/v3/account",
@@ -105,6 +112,7 @@ pub(in crate::exchange::binance) static LINEAR: Line = Line {
         open_orders: "fapi/v1/openOrders",
         open_stops: "fapi/v1/openAlgoOrders",
     },
+    symbol_type: 1,
 };
 
 /// COIN-M futures, counted together with [`LINEAR`].
@@ -127,6 +135,7 @@ pub(in crate::exchange::binance) static INVERSE: Line = Line {
         instruments: "dapi/v1/exchangeInfo",
         mark: "dapi/v1/premiumIndex",
         book: "dapi/v1/ticker/bookTicker",
+        klines: "dapi/v1/klines",
         usd_index: "dapi/v1/premiumIndex",
         positions: "dapi/v1/positionRisk",
         account: "dapi/v1/account",
@@ -138,6 +147,7 @@ pub(in crate::exchange::binance) static INVERSE: Line = Line {
         open_orders: "dapi/v1/openOrders",
         open_stops: "dapi/v1/openAlgoOrders",
     },
+    symbol_type: 2,
 };
 
 /// The wallet API's one read that says what kind of account a key opens.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ports::MarketDataCapabilities;
 use crate::ports::klines::tests::{HISTORY_START_MS, History};
 use crate::{
     CandleQuery, ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeId, Interval,
@@ -38,10 +39,12 @@ fn page(build: impl Fn(TimestampMs) -> Vec<Candle> + Send + 'static) -> Page {
     Box::new(build)
 }
 
-/// Serves scripted pages, each response taking `delay`.
+/// Serves scripted pages, each response taking `delay`, and says its pages
+/// may still change a candle for `settle_ms` after its close.
 struct ScriptedSource {
     pages: Mutex<VecDeque<Page>>,
     delay: Duration,
+    settle_ms: u32,
 }
 
 impl ScriptedSource {
@@ -49,6 +52,7 @@ impl ScriptedSource {
         Self {
             pages: Mutex::new(pages.into()),
             delay: Duration::ZERO,
+            settle_ms: 0,
         }
     }
 }
@@ -59,7 +63,13 @@ impl ExchangeConnector for ScriptedSource {
     }
 
     fn capabilities(&self) -> ExchangeCapabilities {
-        ExchangeCapabilities::default()
+        ExchangeCapabilities {
+            market_data: MarketDataCapabilities {
+                klines_settle_ms: self.settle_ms,
+                ..MarketDataCapabilities::default()
+            },
+            ..ExchangeCapabilities::default()
+        }
     }
 
     fn is_production(&self) -> bool {
@@ -110,27 +120,45 @@ fn a_candle_settles_a_second_after_its_close() {
         (closed_at + 1, 0),
         (closed_at, 0),
     ] {
-        assert_eq!(settled_len(&[candle(0)], cutoff_ms), settled, "{cutoff_ms}");
+        assert_eq!(
+            settled_len(&[candle(0)], cutoff_ms, SETTLE_MS),
+            settled,
+            "{cutoff_ms}"
+        );
     }
     // Only the leading run counts, whatever follows it.
     let batch = [candle(0), candle(120_000), candle(60_000)];
-    assert_eq!(settled_len(&batch, 120_000 + SETTLE_MS), 1);
+    assert_eq!(settled_len(&batch, 120_000 + SETTLE_MS, SETTLE_MS), 1);
     let mut far = candle(0);
     far.close_time_ms = i64::MAX;
-    assert_eq!(settled_len(&[far], i64::MAX), 0);
+    assert_eq!(settled_len(&[far], i64::MAX, SETTLE_MS), 0);
 }
 
 #[test]
 fn the_exchange_s_word_that_a_candle_closed_settles_it_at_once() {
-    assert_eq!(cutoff_ms(100, None), 100);
-    assert_eq!(cutoff_ms(100, Some(5_000)), 5_000 + SETTLE_MS + 1);
-    assert_eq!(cutoff_ms(10_000, Some(5_000)), 10_000);
-    assert_eq!(cutoff_ms(0, Some(i64::MAX)), i64::MAX);
+    assert_eq!(cutoff_ms(100, None, SETTLE_MS), 100);
+    assert_eq!(
+        cutoff_ms(100, Some(5_000), SETTLE_MS),
+        5_000 + SETTLE_MS + 1
+    );
+    assert_eq!(cutoff_ms(10_000, Some(5_000), SETTLE_MS), 10_000);
+    assert_eq!(cutoff_ms(0, Some(i64::MAX), SETTLE_MS), i64::MAX);
+    // However long its exchange's pages take to settle a candle.
+    for settle_ms in [SETTLE_MS, 30_000, i64::from(u32::MAX)] {
+        let closed = candle(0);
+        let cutoff_ms = cutoff_ms(0, Some(closed.close_time_ms), settle_ms);
+        assert_eq!(
+            settled_len(std::slice::from_ref(&closed), cutoff_ms, settle_ms),
+            1,
+            "{settle_ms}"
+        );
+    }
     let closed = candle(0);
     assert_eq!(
         settled_len(
             std::slice::from_ref(&closed),
-            cutoff_ms(0, Some(closed.close_time_ms))
+            cutoff_ms(0, Some(closed.close_time_ms), SETTLE_MS),
+            SETTLE_MS
         ),
         1
     );
@@ -314,4 +342,61 @@ async fn a_three_day_sync_of_minutes_pages_through_and_validates_count_exact() {
     let report = validate_candles(&market(), &candles);
     assert_eq!(report.candle_count, 4_320);
     assert!(report.is_ok(), "{:?}", report.issues);
+}
+
+/// A page of two candles: one that closed `older_ms` before it is asked
+/// for, and the next, which closed `newer_ms` before.
+fn closed_ago(older_ms: i64, newer_ms: i64) -> Page {
+    page(move |now| {
+        let mut older = candle(0);
+        older.close_time_ms = now - older_ms;
+        let mut newer = candle(60_000);
+        newer.close_time_ms = now - newer_ms;
+        vec![older, newer]
+    })
+}
+
+// An exchange whose pages go on changing a closed candle's row for a while:
+// a candle that closed five seconds ago is stored from one whose pages
+// settle in a second, and held back from one that says they take thirty.
+#[tokio::test]
+async fn a_candle_is_held_back_for_as_long_as_its_exchange_says_its_pages_may_change_it() {
+    for (settle_ms, written, held_back) in [(0, 2, false), (30_000, 1, true), (4_000, 2, false)] {
+        let (_tempdir, store) = store();
+        let mut source = ScriptedSource::new(vec![closed_ago(40_000, 5_000)]);
+        source.settle_ms = settle_ms;
+        let (market, interrupts) = (market(), Interrupts::new());
+        let synced = sync_market_range(&source, &store, &market, 0, 60_000, 1000, &interrupts);
+        let outcome = synced.await.expect("a sync");
+        assert_eq!(outcome.written, written, "{settle_ms}");
+        assert_eq!(
+            outcome.unsettled_from_ms,
+            held_back.then_some(60_000),
+            "{settle_ms}"
+        );
+    }
+}
+
+// The stream closed a later candle, so the pages' rows of the ones before
+// it stand, however long the exchange says they may take to settle.
+#[tokio::test]
+async fn the_streams_word_stores_a_candle_its_exchanges_pages_would_still_hold_back() {
+    let (_tempdir, store) = store();
+    let mut source = ScriptedSource::new(vec![closed_ago(40_000, 5_000)]);
+    source.settle_ms = 30_000;
+    let (market, interrupts) = (market(), Interrupts::new());
+    let closed_through_ms = now_utc_ms();
+    let filled = sync_closed_range(
+        &source,
+        &store,
+        &market,
+        0..=60_000,
+        1000,
+        closed_through_ms,
+        &interrupts,
+    );
+    let outcome = filled.await.expect("a fill");
+    assert_eq!(outcome.written, 2);
+    assert_eq!(outcome.unsettled_from_ms, None);
+    assert_eq!(stored(&store), [0, 60_000]);
 }

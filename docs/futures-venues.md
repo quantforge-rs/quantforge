@@ -33,7 +33,17 @@ from its public endpoints:
   [`account-2026-12-28.json`](../spikes/futures-contract/account-2026-12-28.json)
   is what the public hosts answered that day: the four listings, a
   contract's prices, and whether each host serves the paths a key is needed
-  for.
+  for;
+- [a line's candles](#candles) were read the same day.
+  [`market_data_cases.py`](../spikes/futures-contract/market_data_cases.py)
+  transcribes the paths, the weights and the limits of their pages, and
+  models what a line's market data makes of each answer and what a sync
+  stores of it, into
+  [`binance_futures_market_data_cases.json`](../tests/fixtures/binance_futures_market_data_cases.json),
+  to which tests hold the adapter, a sync on both stores, and the tables of
+  that section.
+  [`market-data-2026-12-28.json`](../spikes/futures-contract/market-data-2026-12-28.json)
+  is what the public hosts and their streams answered that day.
 
 None were checked with signed requests.
 
@@ -184,7 +194,9 @@ table takes the host of its other streams for it (item 11).
 **A host does not tell the lines apart.** Since the integration both stream
 hosts of an environment serve both lines' public streams. Many of them say
 which line a message is of, `st`: `1` for USDⓈ-M, `2` for COIN-M. An adapter
-goes by the symbol it asked for and by that field, never by the host.
+goes by the symbol it asked for and by that field, never by the host. Nor
+does a REST host for [candles](#candles), whose rows and events say no line
+at all: there a symbol is held to the line's own listing.
 
 | Operation | Binance USDⓈ-M | Binance COIN-M |
 | --- | --- | --- |
@@ -321,6 +333,154 @@ program, is not seen.
 where every other answer counts the minute: USDⓈ-M's page says to ignore it
 there. The budget keeps the highest count of a minute, so it changes
 nothing.
+
+## Candles
+
+`exchange::FuturesGateway::market_data` gives a line's candles to anyone,
+unsigned: the pages of a contract's klines and its kline stream, behind the
+port data sync reads Spot's candles by (`ports::MarketDataConnector`). So
+`data sync --category linear` and `--category inverse` store a futures
+line's candles as they store Spot's, on SQLite and on PostgreSQL, and the
+server and the Python reader serve them under the same key: product line,
+symbol and interval.
+
+<!-- begin: candles -->
+| What is asked | USDⓈ-M | COIN-M |
+| --- | --- | --- |
+| The candles of a contract's trades | `GET /fapi/v1/klines` | `GET /dapi/v1/klines` |
+| The line's clock | `GET /fapi/v1/time` | `GET /dapi/v1/time` |
+| The contract's listing | `GET /fapi/v1/exchangeInfo` | `GET /dapi/v1/exchangeInfo` |
+<!-- end: candles -->
+
+A page weighs by how many candles it asks for, the same on both lines, and
+at most 1,500 come: a request for more is refused (−1130), so a limit is
+capped before it is sent.
+
+<!-- begin: kline weights -->
+| Candles asked for | Weight |
+| --- | --- |
+| 1 to 99 | 1 |
+| 100 to 499 | 2 |
+| 500 to 1000 | 5 |
+| 1001 to 1500 | 10 |
+<!-- end: kline weights -->
+
+**A line answers for its own contracts alone.** Since the integration
+either line's REST host answers a klines request for a symbol of the other
+line, and either stream host brings its kline stream: both pages say their
+symbol "accepts both UM and CM symbols", and on 2026-12-28 `dapi` served
+`BTCUSDT`'s candles and `fapi` `BTCUSD_PERP`'s, row for row what the
+symbol's own host served, on mainnet and on demo. Each `exchangeInfo` still
+lists its own line alone. So the listing says whose a symbol is:
+- a symbol is looked up in the line's own listing before a candle is asked
+  for or a stream opened, and one the line does not list is refused as an
+  unknown symbol, whatever its host would have answered;
+- nothing is taken from how a symbol is spelt. `BTCUSDT` is a Spot market
+  and a USDⓈ-M contract: two series, `binance_spot` and `binance_linear`,
+  which a store, a segment and a job keep apart;
+- a kline row and a kline event name no line. The `st` of
+  [Routes](#routes) marks trades, quotes and mark prices, and is on no
+  kline stream; an event that carries one all the same is held to its
+  line's, and one marked as the other line's is refused;
+- a contract Binance has taken off its listing is refused, though its hosts
+  still serve its candles, as they did `SRMUSDT`'s that day: nothing says
+  which line they are of.
+
+**Which contracts.** Universe rule 1 by a contract's kind and settlement
+asset: a crypto perpetual, settled in USDT on USDⓈ-M. A dated or a TradFi
+contract, and a USDⓈ-M one margined in another asset, are refused. Its
+status is not asked: a perpetual that stopped trading keeps the history it
+had.
+
+**Where a contract's history ends.** Binance goes on serving candles of a
+delisted perpetual, flat at its settlement price and without a trade:
+`OMGUSDT`, delisted on 2025-01-31, had one for every day since. So no
+candle that opens at or after a contract's delisting, its `deliveryDate`,
+is asked for or stored, whatever the listing says of its status: a
+delisting is announced ahead, while the contract trades, and on 2026-12-28
+none of the 1,433 perpetuals the four listings held traded past the date
+its listing stated. A listing is kept for fifteen minutes and then read
+again, by a page and by a stream's next candle alike, so a delisting
+announced and carried out within that time, with no word ahead, is learnt
+of only then.
+
+**What a candle is measured in.** A row is an array of twelve, and an event
+names the same figures by letters:
+
+| | Spot | USDⓈ-M | COIN-M |
+| --- | --- | --- | --- |
+| Prices, `[1]` to `[4]` | quote asset | quote asset | quote asset, USD for a coin |
+| Volume, `[5]` and `v` | base asset | base asset | contracts, each worth the listing's `contractSize` in USD |
+| Turnover, `[7]` and `q`, not stored | quote asset | quote asset | base asset |
+
+- **A stored candle's volume is the line's own figure,** and is never
+  converted: base asset on USDⓈ-M, and on COIN-M a count of whole
+  contracts, never the base-asset turnover beside it. A `BTCUSD_PERP`
+  contract is worth 100 USD and every other coin's 10, so two COIN-M series
+  count in different units, which `FuturesInstrument::candle_units` states
+  and `data sync` prints as it starts.
+- **The prices are of trades.** Bars of the mark price, of an index and of
+  a continuous contract are other series, at other paths and under other
+  stream and event names (`markPriceKlines`, `markPriceKline`,
+  `indexPriceKline`, `continuousKline`): none is read as a candle, and a
+  candle store holds none. The mark and the index reach a caller as a
+  [price snapshot](#what-a-line-reads), each with its own time.
+- **Every amount is exact:** a string, read digit for digit, scale
+  included.
+
+**A window** is inclusive on open time at both ends, and its rows come
+oldest first; one that opens before a contract's first bar skips to it.
+- COIN-M's page allows a window of 200 days, and says that "the most recent
+  `limit` data from `endTime`" is returned. On 2026-12-28 its hosts
+  answered a window of 300 days whole, oldest first, as USDⓈ-M's do
+  (item 24). The adapter asks COIN-M for 200 days at a time all the same,
+  and where a part holds no bar asks the next, so that a start before a
+  contract's first bar still skips to it. The walk ends with the part
+  that holds the line's clock: no bar opens after now.
+- **`1s` candles are refused** before a candle is asked for. Neither line
+  serves them (−1120), though USDⓈ-M's page of definitions lists the
+  interval.
+- **A page is held to what Binance says of one:** every row a whole bar of
+  the interval, ascending and unique, on one grid, inside the window, and
+  no more of them than were asked for. One that is not is an answer that
+  cannot be read, and nothing of it is stored. Where a grid starts is the
+  contract's own: a week opens on a Monday, and three-day bars of two
+  contracts opened on different days.
+- **A page is asked of Binance each time,** in whichever
+  [lane](#limits): never answered with what another read like it was told
+  a moment before, as a monitor's read is.
+
+**When a page's row is final.** No page of Binance's says. On 2026-12-28
+Spot's pages held a candle's last row as it closed. Each futures line's
+went on serving other rows of a minute that had closed, with fewer trades
+than the stream's closed candle and sometimes another close, and now one
+row and now the other: for up to 7 seconds after the close on mainnet and
+up to 12 on the demo, over seven closes of each line
+([`market-data-2026-12-28.json`](../spikes/futures-contract/market-data-2026-12-28.json)).
+So a futures line says its pages may still change a row for two minutes
+(`MarketDataCapabilities::klines_settle_ms`), and a sync stores no candle
+of the pages sooner after its close, where Spot's wait a second (item 25).
+The stream's closed candle was the pages' last row every time, so a candle
+the stream closes is stored at once.
+
+**The stream** of a contract's candles is `<symbol>@kline_<interval>`, its
+symbol in lowercase, at `stream?streams=<name>` on the line's market route
+of [Routes](#routes). A frame is Spot's: the candle as it forms, with
+`"x": false`, and once more as it closes, with `"x": true`. Only those are
+handed on, and each is held to what a page's row is: a whole bar of the
+interval, which has closed by the line's clock, a minute allowed for a
+clock that runs behind Binance's. A sync stores a candle on the stream's
+word and fills the pages up to it, so a candle from an hour ahead would
+close candles still forming: it is an answer that cannot be read.
+- A connection lasts 24 hours, and the adapter ends its own half an hour
+  sooner. Binance pings one every 3 minutes and drops it after 10 without
+  an answer, so one on which nothing came for three pings, 9 minutes, is
+  given up for lost and opened again.
+- A name Binance has no stream for opens and stays silent, as a wrong route
+  does: nothing refuses it. A symbol's listing is read first, so a
+  misspelt one is refused before a connection is opened.
+- A symbol outside ASCII goes percent-encoded in the stream's name, as
+  Spot's page says Binance reads one; no futures page says (item 27).
 
 ## Limits
 
@@ -576,6 +736,10 @@ their numbers are not reused.
 | 21 | How a symbol outside ASCII is signed on the futures APIs, such as `币安人生USDT`: neither line's General Info says whether a parameter is percent-encoded before it is signed, as Spot's does | Both lines sign the encoded query they send, as Spot does ([the signing cases](../spikes/binance-signing/README.md)): a case of [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json) holds the adapter to `symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT`. A refused signature is an error, and nothing is executed on it. ALG-760's demo test reads a position by such a symbol, signed, and has not run yet | ALG-760 |
 | 22 | Whether `isPortfolioMarginRetailEnabled` is set for every account with portfolio margin: `GET /sapi/v1/portfolio/account` tells a Portfolio Margin Pro account (`accountType` `PM_1`, `PM_3`) from a Portfolio Margin one (`PM_2`), and no page says which of them the wallet API's flag covers, nor what either portfolio read answers an account without portfolio margin | What the wallet API flags is refused, and nothing else is. A read that cannot tell "none" from a refusal is not used to tell. It needs a mainnet account of each kind | ALG-760 |
 | 23 | Whether the caps of `leverageBracket` already include an account's `notionalCoef`, the multiplier Binance lists where it adjusted an account's brackets: neither line's page says | The caps are taken as listed, and the multiplier is not applied. Where it is above 1 and not included, an entry Binance would take is refused as `above_leverage_bracket`; where a listed cap is too large, Binance's own refusal stands. It needs an account with adjusted brackets | ALG-760 |
+| 24 | How COIN-M answers a window: its klines page allows 200 days between `startTime` and `endTime`, and says the most recent `limit` rows before `endTime` are returned | Its hosts answered a window of 300 days whole and oldest first on 2026-12-28, on mainnet and on demo. The adapter asks for 200 days at a time, and relies on oldest first, as a walk over pages has to: `market_data_cases.py --record` fails where a host answers otherwise, and the conformance gate walks a window live | ALG-765 |
+| 25 | How long after its close a futures page may still change a candle's row: no page says | Measured on 2026-12-28 as up to 7 seconds on mainnet and 12 on the demo, over seven closes of one contract of each line. A sync waits two minutes before it stores a candle of the pages, and at once for one the stream closed, which was the pages' last row every time. A longer lag than the wait would store a row short of its last trades: the recording fails where it sees more than half the wait | ALG-765 |
+| 26 | Whether a kline stream closes a candle for an interval in which nothing traded, on either line | A candle the stream does not bring is filled from the pages before the next one it does bring is stored, so nothing is lost either way; a contract that does not trade for nine minutes may have its connection taken for lost and opened again | ALG-765 |
+| 27 | How a stream is named for a symbol outside ASCII, such as `币安人生USDT`: Spot's page says Binance reads the name percent-encoded since 2025-12-02, and neither futures page says | The name goes percent-encoded, as the URL library writes it. A name Binance does not know opens and stays silent, so such a contract's stream would bring nothing, and its candles would come from the pages alone | ALG-765 |
 
 ## Bybit, after 0.3
 
@@ -620,6 +784,10 @@ lists with their dates:
   account page and its general info, which
   [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json)
   lists: none states a day it was last modified
+- the klines of each line's market data page, the two pages of definitions,
+  the stream pages and the two notices, which
+  [`binance_futures_market_data_cases.json`](../tests/fixtures/binance_futures_market_data_cases.json)
+  lists with the day each says it was last modified
 - [Binance's Python connector](https://github.com/binance/binance-connector-python),
   whose tests carry each page's response example
 

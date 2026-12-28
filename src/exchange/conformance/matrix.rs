@@ -59,7 +59,7 @@ pub fn render_matrix(reports: &[ExchangeReport]) -> String {
 }
 
 /// The matrix's capability rows, labelled.
-fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, String); 14] {
+fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, String); 15] {
     // Destructured whole: a capability added to the descriptor does not
     // compile here until the matrix has a row for it.
     let ExchangeCapabilities {
@@ -80,6 +80,7 @@ fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, Strin
                 symbol_rules,
                 server_time,
                 top_of_book,
+                klines_settle_ms,
             },
         streams: StreamCapabilities { klines, user_data },
     } = *capabilities;
@@ -111,6 +112,13 @@ fn capability_rows(capabilities: &ExchangeCapabilities) -> [(&'static str, Strin
         ("symbol rules", yes_no(symbol_rules)),
         ("server time", yes_no(server_time)),
         ("best bid and ask", yes_no(top_of_book)),
+        (
+            "a closed candle's row may still change for",
+            match klines_settle_ms {
+                0 => "no time".to_string(),
+                settle_ms => format!("{settle_ms} ms"),
+            },
+        ),
         ("candle stream", yes_no(klines)),
         ("account and order stream", yes_no(user_data)),
     ]
@@ -171,7 +179,7 @@ mod tests {
     fn every_capability_and_every_check_gets_a_row_with_a_cell_per_exchange() {
         let matrix = render_matrix(&[report("first", Vec::new()), report("second", Vec::new())]);
         let (capabilities, checks) = matrix.split_once("## Conformance").expect("two sections");
-        for (table, rows, cells) in [(capabilities, 14, 3), (checks, Check::ALL.len(), 4)] {
+        for (table, rows, cells) in [(capabilities, 15, 3), (checks, Check::ALL.len(), 4)] {
             let lines: Vec<&str> = table.lines().filter(|line| line.starts_with('|')).collect();
             // A heading row and a rule row above the rows themselves.
             assert_eq!(lines.len(), rows + 2, "{table}");
@@ -189,6 +197,10 @@ mod tests {
         );
         assert!(
             matrix.contains("| candles per request, at most | 0 | 0 |"),
+            "{matrix}"
+        );
+        assert!(
+            matrix.contains("| a closed candle's row may still change for | no time | no time |"),
             "{matrix}"
         );
     }

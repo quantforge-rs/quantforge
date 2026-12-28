@@ -29,6 +29,7 @@ an exchange, see [adding-an-exchange.md](adding-an-exchange.md).
 | symbol rules | yes |
 | server time | yes |
 | best bid and ask | yes |
+| a closed candle's row may still change for | no time |
 | candle stream | yes |
 | account and order stream | yes |
 

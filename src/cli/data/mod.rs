@@ -7,6 +7,7 @@ use anyhow::Result;
 use clap::Subcommand;
 use quantforge::StorageSettings;
 
+mod line;
 mod migrate;
 mod sync;
 mod validate;
@@ -47,7 +48,11 @@ impl DataCommand {
 pub(crate) async fn dispatch(ctx: &AppContext, command: DataCommand) -> Result<()> {
     match command {
         DataCommand::Sync(args) => {
-            ctx.verify_environment()?;
+            // The base URL is Spot's, so only a Spot sync is held to it: a
+            // futures line reads the store's environment itself.
+            if args.is_spot() {
+                ctx.verify_environment()?;
+            }
             handle_data_sync(ctx, args).await
         }
         DataCommand::Validate(args) => handle_data_validate(ctx, args),

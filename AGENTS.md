@@ -116,9 +116,9 @@ the product. It is engineering software, not investment advice.
 - Internal boundaries are modules, not crates. The version is bumped at
   release time, never per pull request.
 - `main` also holds unreleased work: the backtest server (`serve run`),
-  PostgreSQL storage, Python strategies, and the futures automation's model,
-  stores, services and gateway, of which only the ledger is in use, by
-  `monitor replace-order`.
+  PostgreSQL storage, Python strategies and the futures automation's model,
+  stores, services and gateway: `monitor replace-order` uses the ledger,
+  `data sync --category` the candles.
 
 ## Build, test and the quality gate
 

@@ -15,6 +15,10 @@
 //! `leverage` changes the one setting QuantForge sets, and `wire` reads
 //! every amount exactly.
 //!
+//! A line's candles are public too: `klines` reads the bars of a contract's
+//! trades a page at a time, `stream` each one as it closes, and `market`
+//! puts both behind the port data sync reads any exchange's candles by.
+//!
 //! The lines have an API each and one back end behind both since
 //! 2026-06-30: Binance counts their request weight by IP and their orders by
 //! account, on the two together. So both draw on one quota, and their
@@ -62,12 +66,15 @@ mod client;
 mod endpoints;
 mod errors;
 mod instruments;
+mod klines;
 mod leverage;
+mod market;
 mod positions;
 mod prices;
 mod products;
 mod reads;
 mod settings;
+mod stream;
 mod wire;
 
 #[cfg(test)]

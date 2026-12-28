@@ -1,16 +1,20 @@
 //! `quantforge data validate` — check stored candles for duplicates,
 //! gaps, ordering, and OHLC sanity; exits non-zero when issues are found.
+//! `--category` names the product line whose candles are checked.
 
-use crate::cli::common::{MarketArgs, parse_market};
+use crate::cli::common::{CliCategory, MarketArgs, parse_market, product_line};
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use quantforge::{CandleQuery, CandleStore, parse_rfc3339_to_ms, validate_candles};
+use quantforge::{CandleQuery, CandleStore, Category, parse_rfc3339_to_ms, validate_candles};
 
 #[derive(Args, Debug)]
 pub(crate) struct DataValidateArgs {
     #[command(flatten)]
     market: MarketArgs,
+    /// Product line of the exchange: spot, or its linear or inverse futures.
+    #[arg(long, value_enum, default_value_t = CliCategory::Spot)]
+    category: CliCategory,
     #[arg(long)]
     start: Option<String>,
     #[arg(long)]
@@ -19,7 +23,8 @@ pub(crate) struct DataValidateArgs {
 
 pub(crate) fn handle_data_validate(ctx: &AppContext, args: DataValidateArgs) -> Result<()> {
     let store = &ctx.store;
-    let market = parse_market(ctx.exchange_id(), args.market.symbol, args.market.interval)?;
+    let line = product_line(ctx.exchange_id(), Category::from(args.category))?;
+    let market = parse_market(line, args.market.symbol, args.market.interval)?;
     let candles = store.load_candles(
         &market,
         CandleQuery {

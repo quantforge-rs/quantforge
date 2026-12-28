@@ -131,3 +131,28 @@ async fn a_route_reads_its_own_account_on_its_own_line_and_carries_every_port_of
         assert_eq!(stand_in.paths()[opened..], asked, "{category}");
     }
 }
+
+// A stream's URL is what a log shows of a connection.
+#[tokio::test]
+async fn a_stand_ins_stream_endpoints_leave_a_user_name_and_a_password_behind() {
+    let gateway = demo_at(&StandIn::of(&[]).await);
+    let named = url::Url::parse("http://someone:hidden@127.0.0.1:8080/").expect("a url");
+    for (category, _) in LINES {
+        let documented = gateway.endpoints(category).expect("the endpoints");
+        let played = documented.played_by(&named);
+        for stream in [
+            &played.public_stream,
+            &played.market_stream,
+            &played.private_stream,
+            &played.order_api,
+        ] {
+            assert_eq!(stream.scheme(), "ws");
+            assert_eq!(
+                (stream.username(), stream.password()),
+                ("", None),
+                "{stream}"
+            );
+            assert_eq!(stream.host_str(), Some("127.0.0.1"));
+        }
+    }
+}

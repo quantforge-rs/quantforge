@@ -53,6 +53,8 @@ pub(crate) struct AppContext {
     /// target (`data migrate`).
     pub(crate) transfer: Option<TransferRecord>,
     pub(crate) base_url: Url,
+    /// Whether `base_url` was named, by `--base-url` or its variable.
+    pub(crate) base_url_named: bool,
     pub(crate) exchange: ExchangeConnectors,
     credentials: Option<ApiCredentials>,
 }
@@ -190,6 +192,7 @@ impl AppContext {
             identity,
             transfer,
             base_url,
+            base_url_named: cli.base_url.is_some(),
             exchange,
             credentials,
         })

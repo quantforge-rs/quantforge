@@ -8,7 +8,9 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, ValueEnum};
-use quantforge::{ExchangeId, ExecutionMode, Interval, MarketId, Symbol, SymbolRules};
+use quantforge::{
+    Category, ExchangeId, ExecutionMode, Interval, MarketId, Symbol, SymbolRules, exchange,
+};
 use rust_decimal::Decimal;
 
 /// `--symbol` for commands without an interval.
@@ -25,6 +27,27 @@ pub(crate) struct MarketArgs {
     pub(crate) symbol: String,
     #[arg(long, default_value = "1m")]
     pub(crate) interval: String,
+}
+
+/// `--category`'s values: the product families an exchange sells.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum CliCategory {
+    #[value(name = "spot")]
+    Spot,
+    #[value(name = "linear")]
+    Linear,
+    #[value(name = "inverse")]
+    Inverse,
+}
+
+impl From<CliCategory> for Category {
+    fn from(value: CliCategory) -> Self {
+        match value {
+            CliCategory::Spot => Category::Spot,
+            CliCategory::Linear => Category::Linear,
+            CliCategory::Inverse => Category::Inverse,
+        }
+    }
 }
 
 /// `--yes` for commands that mutate exchange state.
@@ -71,6 +94,14 @@ pub(crate) fn parse_market(
     let symbol = Symbol::new(symbol)?;
     let interval = interval.parse::<Interval>()?;
     Ok(MarketId::new(exchange, symbol, interval))
+}
+
+/// The product line `--category` names on the venue of `exchange`, the line
+/// `--exchange` selects: its Spot line itself, or one of its futures lines.
+pub(crate) fn product_line(exchange: ExchangeId, category: Category) -> Result<ExchangeId> {
+    let venue = exchange::name(exchange);
+    exchange::lookup_line(venue, category)
+        .with_context(|| format!("{venue} has no {category} line to read"))
 }
 
 pub(crate) fn parse_positive_decimal(flag: &str, raw: &str) -> Result<Decimal> {

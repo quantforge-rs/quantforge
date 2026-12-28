@@ -8,9 +8,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use url::Url;
 
 use super::super::transport::{Effect, Quota, Request, Transport};
 use super::account;
+use super::market::LineMarketData;
 use super::products::{ACCOUNT_INFO_PATH, INVERSE, LINEAR, Line, WALLET};
 use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine, LinePorts};
 use crate::exchange::{ApiCredentials, Lane};
@@ -103,6 +105,16 @@ impl BinanceFuturesClient {
         self.line.exchange.category()
     }
 
+    /// The route this line's candle streams are served on.
+    pub(super) fn market_stream(&self) -> &Url {
+        &self.endpoints.market_stream
+    }
+
+    /// The clock what this line reads is timed by.
+    pub(super) fn clock(&self) -> Arc<dyn Clock> {
+        self.clock.clone()
+    }
+
     /// Now, by the clock what this line reads is timed by.
     pub(super) fn now_ms(&self) -> TimestampMs {
         self.clock.now_ms()
@@ -131,6 +143,17 @@ impl BinanceFuturesClient {
         params: Vec<(&str, String)>,
     ) -> Result<Value, ExchangeError> {
         let request = Request::public(path, params).on(self.lane);
+        self.transport.send(request).await
+    }
+
+    /// An unsigned read of `path`, in this line's lane, answered for this
+    /// caller alone: never with what another read like it was told.
+    pub(super) async fn public_alone(
+        &self,
+        path: &str,
+        params: Vec<(&str, String)>,
+    ) -> Result<Value, ExchangeError> {
+        let request = Request::public(path, params).on(self.lane).alone();
         self.transport.send(request).await
     }
 
@@ -214,10 +237,12 @@ impl FuturesLine for BinanceFuturesClient {
     }
 
     fn on(&self, lane: Lane) -> LinePorts {
-        LinePorts::of(Self {
+        let client = Self {
             lane,
             ..self.clone()
-        })
+        };
+        let candles = Arc::new(LineMarketData::new(client.clone()));
+        LinePorts::of(client, candles)
     }
 }
 

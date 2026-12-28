@@ -7,6 +7,9 @@
 //!
 //! - [`FuturesGateway::instruments`] reads a line's instruments and prices,
 //!   which are public and need no credentials.
+//! - [`FuturesGateway::market_data`] reads a line's candles and follows
+//!   their stream, public as well, each contract held to the line's own
+//!   listing ([`FuturesMarketData`]).
 //! - [`FuturesGateway::connect`] asks whose account the credentials open,
 //!   which is what a profile's identity is created from.
 //! - [`FuturesGateway::open`] opens the [`FuturesRoute`] of a profile the
@@ -21,9 +24,11 @@
 //! for, which decides how much of that they may use.
 
 mod line;
+mod market;
 
 pub use self::line::FuturesEndpoints;
 pub(crate) use self::line::{ByLine, FuturesLine, FuturesRegistration, LinePorts};
+pub use self::market::FuturesMarketData;
 use super::{ApiCredentials, registry};
 use crate::model::futures::{ProfileId, ProfileIdentity};
 use crate::model::{Category, Environment, Venue, VenueAccountId};
@@ -197,6 +202,19 @@ impl FuturesGateway {
         lane: Lane,
     ) -> Result<Arc<dyn InstrumentConnector>, ExchangeError> {
         Ok(self.line(category)?.on(lane).instruments)
+    }
+
+    /// The candles of `category`'s line and their stream, read in `lane`:
+    /// public data, asked for without credentials, through the port data
+    /// sync reads any exchange's candles by. A symbol is held to the line's
+    /// own listing before anything is asked for it. Refuses Spot.
+    pub fn market_data(
+        &self,
+        category: Category,
+        lane: Lane,
+    ) -> Result<FuturesMarketData, ExchangeError> {
+        let ports = self.line(category)?.on(lane);
+        Ok(FuturesMarketData::new(ports.instruments, ports.candles))
     }
 
     /// The connector that says whose account `credentials` open on

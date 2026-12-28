@@ -230,6 +230,12 @@ cargo run -- data validate --symbol BTCUSDT --interval 1m \
   as settled, fills from the pages whatever the stream did not bring, and
   connects again by itself:
   [configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#following-a-market-by-its-stream).
+- `--category linear` or `--category inverse` reads one of Binance's
+  futures lines, USDⓈ-M or COIN-M, where Spot is read by default, from the
+  hosts of the environment the store is bound to. Its candles are another
+  market, `binance_linear BTCUSDT` beside `binance_spot BTCUSDT`, and a
+  COIN-M volume is a count of contracts:
+  [configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#futures-lines-in-the-data-commands).
 - `written` counts the candles sent to the store, so repeating a sync
   reports them again and changes nothing.
 - Each pass packs closed windows, such as one UTC day of `1m` candles, into
@@ -1131,7 +1137,7 @@ One Cargo package, layered as modules, innermost first:
 | --- | --- |
 | `model` | markets, candles, orders, decimals and timestamps; `model::futures`, the futures contract, with its [risk sizing](https://github.com/quantforge-rs/quantforge/blob/main/docs/risk-sizing.md) |
 | `ports` | the connector and storage traits every adapter implements |
-| `exchange` | the registry behind `--exchange`, one adapter per exchange (`binance` today), the gateway to a venue's futures, which no command uses yet, and the conformance checks every Spot adapter passes ([feature matrix](https://github.com/quantforge-rs/quantforge/blob/main/docs/exchange-feature-matrix.md)) |
+| `exchange` | the registry behind `--exchange`, one adapter per exchange (`binance` today), the gateway to a venue's futures, whose candles `data sync --category` reads, and the conformance checks every Spot adapter passes ([feature matrix](https://github.com/quantforge-rs/quantforge/blob/main/docs/exchange-feature-matrix.md)) |
 | `storage` | the `sqlite` and `postgres` backends, and the [segment format](https://github.com/quantforge-rs/quantforge/blob/main/docs/segment-spec.md) both pack candles into |
 | `sdk` | the `Strategy` trait a Python strategy is run behind, and indicator math |
 | `engine` | the drivers: `backtest`, `data_sync` and `live` |

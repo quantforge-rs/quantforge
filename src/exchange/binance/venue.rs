@@ -47,6 +47,8 @@ pub(super) const CAPABILITIES: ExchangeCapabilities = ExchangeCapabilities {
         symbol_rules: true,
         server_time: true,
         top_of_book: true,
+        // Spot's pages hold a candle's last row as it closes.
+        klines_settle_ms: 0,
     },
     streams: StreamCapabilities {
         klines: true,
@@ -344,6 +346,7 @@ mod tests {
                     symbol_rules: true,
                     server_time: true,
                     top_of_book: true,
+                    klines_settle_ms: 0,
                 },
                 streams: StreamCapabilities {
                     klines: true,

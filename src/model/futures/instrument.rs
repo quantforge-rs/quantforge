@@ -116,6 +116,11 @@ impl FuturesInstrument {
     /// Universe rule 1: `Ok` for a crypto perpetual in trading status whose
     /// linear form settles in USDT; otherwise why it is outside.
     pub fn universe(&self) -> Result<(), UniverseRefusal> {
+        self.rule_one(true)
+    }
+
+    /// Rule 1, with its word on the status only where `trading` asks for it.
+    pub(super) fn rule_one(&self, trading: bool) -> Result<(), UniverseRefusal> {
         match self.spec.contract {
             ContractKind::Perpetual => {}
             ContractKind::TradFiPerpetual => return Err(UniverseRefusal::TradFi),
@@ -123,7 +128,7 @@ impl FuturesInstrument {
                 return Err(UniverseRefusal::Dated { delivery_ms });
             }
         }
-        if let TradingStatus::Other(status) = &self.spec.status {
+        if let (true, TradingStatus::Other(status)) = (trading, &self.spec.status) {
             return Err(UniverseRefusal::NotTrading {
                 status: status.clone(),
             });

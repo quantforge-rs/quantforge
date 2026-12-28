@@ -44,8 +44,10 @@
 //!   module names it. [`exchange::conformance`] writes down what every
 //!   adapter must do, as checks each one passes. A venue's futures are
 //!   reached through an [`exchange::FuturesGateway`] instead, which is told
-//!   an environment, never a URL, and opens an automation profile's route
-//!   once its credentials are proved to open the profile's account.
+//!   an environment, never a URL, gives a line's candles behind the market
+//!   data port ([`exchange::FuturesMarketData`]), and opens an automation
+//!   profile's route once its credentials are proved to open the profile's
+//!   account.
 //! - [`storage`] — persistence adapters, one namespace per backend,
 //!   [`storage::sqlite`] and `storage::postgres`; and [`storage::segments`], the
 //!   format every backend packs a market's closed candles into, window by
