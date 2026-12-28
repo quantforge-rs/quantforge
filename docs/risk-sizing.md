@@ -160,9 +160,18 @@ leverage is set: for an asset with settings of its own, when the setting is
 made and whenever the profile is checked
 ([automation-policy.md](automation-policy.md#the-venues-say)); and for any
 instrument, one trading on the defaults included, when the leverage is set
-on the venue and read back, before any entry is sent (ADR 0002 §4; ALG-740,
-ALG-762). None of the matrix's refusals names a leverage off the venue's
-step, so an entry is not refused for one before then.
+on the venue and read back (ADR 0002 §4; ALG-740, ALG-760), which the
+executor does before it sends an entry (ALG-745). None of the matrix's
+refusals names a leverage off the venue's step, so an entry is not refused
+for one before then.
+
+Of the quantity, one thing is held once more as the order is built:
+`EntryOrder::new` refuses a quantity that the market orders of the listing
+its caller then holds do not take, one off their step, below their minimum
+or above their maximum. A quantity floored on an older listing's step is
+refused there, never rounded, and the entry is sized again. What the venue
+itself refuses as the order arrives, for its rules, the account's margin or
+its leverage, is final ([futures-venues.md](futures-venues.md#what-a-line-sends)).
 
 A sized entry carries these figures, and a refusal the ones reached before
 it. The names are the ones the shared cases record them under:

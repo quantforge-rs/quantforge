@@ -23,7 +23,8 @@ pub(in crate::exchange::binance) struct Line {
 }
 
 /// Where a line is asked what [`super::reads`] and [`super::leverage`] read
-/// and set. The two APIs are laid out alike but for what `modes`,
+/// and set, and where [`super::orders`] and [`super::lookup`] send an order
+/// and read one back. The two APIs are laid out alike but for what `modes`,
 /// `account` and `symbol_config` say.
 #[derive(Debug)]
 pub(super) struct Paths {
@@ -55,6 +56,11 @@ pub(super) struct Paths {
     /// The open ordinary orders and the open conditional ones.
     pub(super) open_orders: &'static str,
     pub(super) open_stops: &'static str,
+    /// One ordinary order: placed with POST, read back with GET and
+    /// cancelled with DELETE.
+    pub(super) order: &'static str,
+    /// The account's own trades of a symbol.
+    pub(super) trades: &'static str,
 }
 
 /// The header of the request weight the IP has used on both lines.
@@ -111,6 +117,8 @@ pub(in crate::exchange::binance) static LINEAR: Line = Line {
         leverage: "fapi/v1/leverage",
         open_orders: "fapi/v1/openOrders",
         open_stops: "fapi/v1/openAlgoOrders",
+        order: "fapi/v1/order",
+        trades: "fapi/v1/userTrades",
     },
     symbol_type: 1,
 };
@@ -146,6 +154,8 @@ pub(in crate::exchange::binance) static INVERSE: Line = Line {
         leverage: "dapi/v1/leverage",
         open_orders: "dapi/v1/openOrders",
         open_stops: "dapi/v1/openAlgoOrders",
+        order: "dapi/v1/order",
+        trades: "dapi/v1/userTrades",
     },
     symbol_type: 2,
 };

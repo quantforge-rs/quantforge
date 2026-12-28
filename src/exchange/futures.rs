@@ -16,7 +16,10 @@
 //!   store kept. It is refused, before anything could send an order, where
 //!   the profile is of another venue or environment, or the credentials
 //!   open another account than the profile's. A route reads the account,
-//!   its positions and its settings, and sets an instrument's leverage.
+//!   its positions and its settings, and sets an instrument's leverage. It
+//!   sends the profile's own orders, an entry in the lane entries go in and
+//!   a close or a cancel in the protective one, and reads an order, the
+//!   open orders and the account's fills back.
 //!
 //! Whatever is built from one gateway, or from its clones, shares what the
 //! venue counts against this process, by IP and by account: a process keeps
@@ -25,15 +28,18 @@
 
 mod line;
 mod market;
+mod owned;
 
 pub use self::line::FuturesEndpoints;
 pub(crate) use self::line::{ByLine, FuturesLine, FuturesRegistration, LinePorts};
 pub use self::market::FuturesMarketData;
+use self::owned::Owned;
 use super::{ApiCredentials, registry};
 use crate::model::futures::{ProfileId, ProfileIdentity};
 use crate::model::{Category, Environment, Venue, VenueAccountId};
 use crate::ports::futures::{
-    AccountIdentityConnector, AccountStateConnector, InstrumentConnector, LeverageConnector,
+    AccountIdentityConnector, AccountStateConnector, EntryConnector, InstrumentConnector,
+    LeverageConnector, OrderQueryConnector, ProtectionConnector,
 };
 use crate::ports::{Clock, ExchangeError};
 use std::fmt;
@@ -333,6 +339,33 @@ impl FuturesRoute {
     /// another was given, sets none.
     pub fn leverage(&self, lane: Lane) -> Arc<dyn LeverageConnector> {
         self.line.on(lane).leverage
+    }
+
+    /// What sends the profile's entries: the only port that opens exposure
+    /// on its account, and the one a profile that is not armed is not
+    /// handed. An entry goes in [`Lane::Ordinary`], and a caller chooses no
+    /// other: the room the venue's limits leave is kept for what protects a
+    /// position. An order recorded for another profile is refused, unsent.
+    pub fn entry(&self) -> Arc<dyn EntryConnector> {
+        let port = self.line.on(Lane::Ordinary).entry;
+        Arc::new(Owned::by(&self.profile, port))
+    }
+
+    /// What can only reduce on the profile's account: a reduce-only close,
+    /// the cancel of an order the profile sent, and the position's stop.
+    /// It works in [`Lane::Protective`], and a caller chooses no other:
+    /// nothing of QuantForge's own holds back what closes a position. An
+    /// order recorded for another profile is refused, unsent.
+    pub fn protection(&self) -> Arc<dyn ProtectionConnector> {
+        let port = self.line.on(Lane::Protective).protection;
+        Arc::new(Owned::by(&self.profile, port))
+    }
+
+    /// What reads the account's orders and fills back: an order by the
+    /// client ID it was sent under, an instrument's open orders, and its
+    /// fills. Signed, and reads alone.
+    pub fn orders(&self, lane: Lane) -> Arc<dyn OrderQueryConnector> {
+        self.line.on(lane).orders
     }
 }
 

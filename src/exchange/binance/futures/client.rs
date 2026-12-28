@@ -12,11 +12,12 @@ use url::Url;
 
 use super::super::transport::{Effect, Quota, Request, Transport};
 use super::account;
+use super::lookup::UNFILLED_ORDER_KEPT_MS;
 use super::market::LineMarketData;
 use super::products::{ACCOUNT_INFO_PATH, INVERSE, LINEAR, Line, WALLET};
 use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine, LinePorts};
 use crate::exchange::{ApiCredentials, Lane};
-use crate::model::futures::AccountKind;
+use crate::model::futures::{AccountKind, OrderLookupGuarantee};
 use crate::model::{
     AccountRef, Category, Environment, ExchangeId, InstrumentId, TimestampMs, VenueAccountId,
 };
@@ -167,6 +168,19 @@ impl BinanceFuturesClient {
         self.transport.send(request).await
     }
 
+    /// A signed read of `path`, in this line's lane, answered for this
+    /// caller alone: never with what another read like it was told.
+    pub(super) async fn signed_alone(
+        &self,
+        path: &str,
+        params: Vec<(&str, String)>,
+    ) -> Result<Value, ExchangeError> {
+        let request = Request::signed(Effect::Read, path, params)
+            .on(self.lane)
+            .alone();
+        self.transport.send(request).await
+    }
+
     /// The account the line's balances name, which must still be the one
     /// the line was confirmed for.
     pub(super) fn owner_of(&self, balances: &Value) -> Result<AccountRef, ExchangeError> {
@@ -255,11 +269,18 @@ impl FuturesConnector for BinanceFuturesClient {
         self.environment
     }
 
-    /// What this client carries so far: the stories that bring orders, stops
-    /// and events state what Binance does of each.
+    /// What this client carries so far: the stories that bring stops and
+    /// events state what Binance does of each. Of an order's lookup it says
+    /// the least it can: an order that ended without a fill is found for
+    /// three days, and how soon Binance finds one it has just taken is not
+    /// measured yet, so a lookup that finds nothing proves nothing here.
     fn capabilities(&self) -> FuturesCapabilities {
         FuturesCapabilities {
             account_id: AccountIdSource::Venue,
+            order_lookup: OrderLookupGuarantee {
+                visibility_verified: false,
+                unfilled_retention_ms: UNFILLED_ORDER_KEPT_MS,
+            },
             ..FuturesCapabilities::default()
         }
     }

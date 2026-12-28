@@ -15,6 +15,14 @@
 //! `leverage` changes the one setting QuantForge sets, and `wire` reads
 //! every amount exactly.
 //!
+//! What a line sends is one kind of order, a market order of one-way mode.
+//! `orders` places it, as an entry or as a reduce-only close held to what
+//! the account still holds, and cancels what is still open of one; `lookup`
+//! reads an order back by its client ID, the open orders, and the account's
+//! trades; and `order_wire` reads what Binance answers each with, an
+//! acknowledgement for the order's name alone. The position's stops and the
+//! account's income records are refused until their stories carry them.
+//!
 //! A line's candles are public too: `klines` reads the bars of a contract's
 //! trades a page at a time, `stream` each one as it closes, and `market`
 //! puts both behind the port data sync reads any exchange's candles by.
@@ -50,6 +58,13 @@
 //!   API's account page, read on 2026-12-28 for what `reads` asks: the
 //!   paths, the weights, and the fields of each answer. None of them states
 //!   a day it was last modified;
+//! - the trade page of each line again, read on 2026-12-28 for what
+//!   `orders` sends and `lookup` asks: a new order, a cancel, an order's
+//!   query, the open orders and the account's trades; the two pages of
+//!   definitions, last modified on 2026-12-28, for an order's statuses; and
+//!   the integration notice's C.1, by which the immediate answer to an
+//!   order, a change or a cancel carries no `avgPrice` and no cumulative
+//!   value on either line;
 //! - the [change log](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/change-log),
 //!   whose newest entry is of 2026-12-03.
 //!
@@ -57,9 +72,10 @@
 //! `docs/futures-venues.md`. `tests/fixtures/binance_futures_endpoints.json`
 //! and `tests/fixtures/binance_futures_errors.json` hold the endpoints, the
 //! limits and the error codes as `spikes/futures-contract/` transcribed them,
-//! and `tests/fixtures/binance_futures_account_cases.json` what Binance
-//! answers each read with beside what an independent model makes of it. This
-//! module's tests hold the code to all three.
+//! `tests/fixtures/binance_futures_account_cases.json` what Binance answers
+//! each read with beside what an independent model makes of it, and
+//! `tests/fixtures/binance_futures_order_cases.json` the same of an order,
+//! its cancel and its lookup. This module's tests hold the code to all four.
 
 mod account;
 mod client;
@@ -68,7 +84,10 @@ mod errors;
 mod instruments;
 mod klines;
 mod leverage;
+mod lookup;
 mod market;
+mod order_wire;
+mod orders;
 mod positions;
 mod prices;
 mod products;

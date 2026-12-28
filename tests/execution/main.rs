@@ -22,6 +22,11 @@
 //!   request, every half of the change as `spot_venue`, a venue a test
 //!   scripts, answered it, and a replacement found unsettled resumed by
 //!   queries alone.
+//! - `binance`: one position's life on Binance's futures, as an
+//!   independent model wrote it, sent through a profile's own route to a
+//!   venue played on this machine and carried through the ledger: an answer
+//!   that is lost, a partial fill and its cancel, a close sent twice, and a
+//!   position its operator reduced or closed by hand.
 //! - `isolation`: the same alert on two venues.
 //! - `crash`: a writer that dies right after each step of a signal's
 //!   life, and one killed at no step in particular, with what each left
@@ -31,6 +36,7 @@
 
 mod admission;
 mod between;
+mod binance;
 mod crash;
 mod docs;
 mod fixtures;
@@ -42,6 +48,12 @@ mod spot_venue;
 mod support;
 mod venue;
 mod workers;
+
+/// A venue's futures played on this machine, as the gateway's own tests use
+/// it.
+#[allow(dead_code, reason = "the crate's own tests use the rest of it")]
+#[path = "../../src/exchange/futures/tests/stand_in.rs"]
+mod stand_in;
 
 #[cfg(feature = "postgres")]
 #[allow(dead_code, reason = "the storage tests use the rest of it")]

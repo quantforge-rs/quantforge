@@ -17,6 +17,9 @@
 //! - `account`: the policy held to the listing Binance's own adapter reads,
 //!   and the account behind a route to the modes a profile may arm in, on
 //!   each backend.
+//! - `orders`: an entry sized by the shared rules from what Binance's own
+//!   adapter reads, and sent through its profile's route in its line's unit,
+//!   on each backend.
 //! - `docs`: `docs/automation-policy.md` held to the code and to the cases.
 
 mod account;
@@ -32,6 +35,7 @@ mod docs;
 mod faults;
 mod intent;
 mod model;
+mod orders;
 mod races;
 mod routes;
 mod service;

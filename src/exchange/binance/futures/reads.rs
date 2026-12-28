@@ -36,12 +36,12 @@ use crate::model::futures::{
     AccountSnapshot, FeeRates, FuturesInstrument, InstrumentSettings, LeverageBracket,
     PositionSnapshot, PriceSnapshot, UsdIndex,
 };
-use crate::model::{Asset, Category, InstrumentId};
+use crate::model::{Asset, Category, InstrumentId, PositionSide, Quantity};
 use crate::ports::futures::{AccountStateConnector, InstrumentConnector};
 use crate::ports::{ExchangeError, ExchangeErrorKind};
 
 /// The parameter that names one symbol.
-fn by_symbol(symbol: &str) -> Vec<(&'static str, String)> {
+pub(super) fn by_symbol(symbol: &str) -> Vec<(&'static str, String)> {
     vec![("symbol", symbol.to_string())]
 }
 
@@ -220,6 +220,53 @@ impl BinanceFuturesClient {
                     .mode()
             }
         }
+    }
+
+    /// What the account still holds of `instrument`, as its line's rows of
+    /// positions say alone: the side and the size, or `None` where it is
+    /// flat. It is what a close is held to just before it is sent, so it
+    /// asks for no more than that: neither a leverage nor a margin.
+    pub(super) async fn exposure_of(
+        &self,
+        instrument: &InstrumentId,
+    ) -> Result<Option<(PositionSide, Quantity)>, ExchangeError> {
+        let symbol = self.symbol_of(instrument)?;
+        let paths = &self.line.paths;
+        let amount = match paths.symbol_config {
+            None => {
+                let rows = self.signed(paths.positions, by_margin_asset(instrument));
+                let rows = positions::inverse_rows(rows.await?)?;
+                let row = positions::inverse_row(&rows, symbol);
+                row.ok_or_else(|| unlisted(instrument))?.amount()
+            }
+            Some(_) => {
+                let rows = self.signed(paths.positions, by_symbol(symbol)).await?;
+                let rows = positions::linear_rows(rows)?;
+                let Some(row) = rows.iter().find(|row| row.symbol == symbol) else {
+                    return Ok(None);
+                };
+                if wire::asset(&row.margin_asset).ok().as_ref() != Some(&instrument.settle) {
+                    return Err(ExchangeError::InvalidRequest {
+                        message: format!(
+                            "binance margins {symbol} in {}, and the instrument is held as \
+                             settled in {}",
+                            row.margin_asset, instrument.settle
+                        ),
+                    });
+                }
+                row.amount()
+            }
+        };
+        if amount.0.is_zero() {
+            return Ok(None);
+        }
+        let side = if amount.0.is_sign_negative() {
+            PositionSide::Short
+        } else {
+            PositionSide::Long
+        };
+        let size = Quantity::for_category(instrument.category(), amount.magnitude())?;
+        Ok(Some((side, size)))
     }
 
     /// Every position USDⓈ-M lists that holds something. A row says its own

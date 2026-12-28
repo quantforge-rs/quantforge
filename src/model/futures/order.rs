@@ -32,7 +32,15 @@ pub struct EntryOrder {
 
 impl EntryOrder {
     /// Refuses an instrument outside the universe, a quantity in the wrong
-    /// unit or of zero, and a client ID that is not an entry's.
+    /// unit or of zero, one the instrument's market orders do not take, and
+    /// a client ID that is not an entry's.
+    ///
+    /// The instrument is the venue's listing as its caller holds it now, so
+    /// this is where an entry's quantity is held to the venue's rules one
+    /// last time before it is sent: a whole number of market-order steps,
+    /// within the market-order minimum and maximum. A quantity that sizing
+    /// floored on an older listing's step is refused here, never rounded:
+    /// the entry is sized again.
     pub fn new(
         instrument: &FuturesInstrument,
         side: PositionSide,
@@ -50,6 +58,7 @@ impl EntryOrder {
             "order quantity",
             quantity.in_unit_of(instrument.category())?,
         )?;
+        takes_at_market(instrument, quantity)?;
         expect_leg(&client_order_id, &[OrderLeg::Entry])?;
         Ok(Self {
             instrument: instrument.id().clone(),
@@ -128,6 +137,33 @@ impl CloseOrder {
     pub fn client_order_id(&self) -> &ClientOrderId {
         &self.client_order_id
     }
+}
+
+/// Refuses a quantity `instrument`'s market orders do not take: one off
+/// their step, below their minimum or above their maximum.
+fn takes_at_market(instrument: &FuturesInstrument, quantity: Quantity) -> Result<(), ModelError> {
+    let spec = instrument.spec();
+    let symbol = &spec.id.symbol;
+    let (step, least, most) = (spec.market_step, spec.market_min_qty, spec.market_max_qty);
+    let on_step = quantity
+        .value()
+        .checked_rem(step.value())
+        .is_some_and(|rest| rest.is_zero());
+    if !on_step {
+        return Err(ModelError::InvalidAmount {
+            what: "order quantity",
+            value: format!("{quantity} of {symbol}, whose market orders step by {step}"),
+            rule: "a whole number of steps",
+        });
+    }
+    if quantity.value() < least.value() || quantity.value() > most.value() {
+        return Err(ModelError::InvalidAmount {
+            what: "order quantity",
+            value: format!("{quantity} of {symbol}, whose market orders take {least} to {most}"),
+            rule: "within the instrument's market-order limits",
+        });
+    }
+    Ok(())
 }
 
 /// Refuses a zero quantity, naming it `what`.
@@ -326,57 +362,4 @@ impl Rejection {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::futures::{ActivationEpoch, OwnerTag};
-    use crate::model::{Category, OperationId};
-    use rust_decimal::Decimal;
-
-    fn client_id(leg: OrderLeg) -> ClientOrderId {
-        ClientOrderId::new(
-            OwnerTag::new("k3x9p2").expect("tag"),
-            ActivationEpoch(1),
-            OperationId::new(5).expect("operation"),
-            leg,
-            1,
-        )
-        .expect("client order id")
-    }
-
-    #[test]
-    fn a_close_refuses_the_wrong_unit_zero_and_another_legs_id() {
-        let instrument = InstrumentId::new(
-            crate::model::ExchangeId::BybitInverse,
-            crate::model::Symbol::new("BTCUSD").expect("symbol"),
-            crate::model::Asset::new("BTC").expect("asset"),
-        );
-        let contracts = Quantity::for_category(Category::Inverse, Decimal::from(10)).expect("qty");
-        let base = Quantity::for_category(Category::Linear, Decimal::from(10)).expect("qty");
-        let zero = Quantity::for_category(Category::Inverse, Decimal::ZERO).expect("qty");
-        let close = |quantity, leg| {
-            CloseOrder::new(
-                instrument.clone(),
-                PositionSide::Long,
-                quantity,
-                client_id(leg),
-            )
-        };
-        assert!(close(contracts, OrderLeg::Close).is_ok());
-        assert!(close(base, OrderLeg::Close).is_err());
-        assert!(close(zero, OrderLeg::Close).is_err());
-        assert!(close(contracts, OrderLeg::Entry).is_err());
-    }
-
-    #[test]
-    fn only_new_and_partially_filled_orders_can_still_fill() {
-        let open = [FuturesOrderStatus::New, FuturesOrderStatus::PartiallyFilled];
-        assert!(open.iter().all(|status| !status.is_final()));
-        let ended = [
-            FuturesOrderStatus::Filled,
-            FuturesOrderStatus::Canceled(CancelAttribution::ByUser),
-            FuturesOrderStatus::Rejected,
-            FuturesOrderStatus::Expired,
-        ];
-        assert!(ended.iter().all(|status| status.is_final()));
-    }
-}
+mod tests;

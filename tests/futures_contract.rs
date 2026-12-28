@@ -366,6 +366,14 @@ impl ProtectionConnector for FakeVenue {
         })
     }
 
+    async fn cancel_order(
+        &self,
+        _instrument: &InstrumentId,
+        _client_order_id: &ClientOrderId,
+    ) -> Result<(), ExchangeError> {
+        Ok(())
+    }
+
     async fn place_stop(&self, stop: &StopRequest) -> Result<StopPlacement, ExchangeError> {
         if self.crossed {
             return Ok(StopPlacement::PriceCrossed);
@@ -872,6 +880,51 @@ async fn a_crossed_stop_is_final_and_a_replacement_that_stops_part_way_lists_wha
     assert!(
         wrong_leg.is_err(),
         "a whole-position stop is never a bridge"
+    );
+}
+
+// The listing an entry order is built for is the venue's rules as its
+// caller holds them now, so that is where a quantity sized on an older step
+// is found out: it is refused, and never rounded.
+#[test]
+fn an_entry_order_is_held_to_its_instruments_market_order_step_and_limits() {
+    let listed = sol(ContractKind::Perpetual);
+    let entry = |instrument: &FuturesInstrument, quantity: &str| {
+        let id = client_id(1, OrderLeg::Entry, 1);
+        EntryOrder::new(instrument, PositionSide::Short, base(quantity), id, None)
+    };
+    for taken in ["0.1", "4.3", "4.30", "12000"] {
+        let order = entry(&listed, taken).expect("a quantity its market orders take");
+        assert_eq!(
+            order.quantity().value().to_string(),
+            taken,
+            "its scale kept"
+        );
+    }
+    let off_step = entry(&listed, "4.38").expect_err("between two steps");
+    assert_eq!(
+        off_step.to_string(),
+        "invalid order quantity 4.38 of SOLUSDT, whose market orders step by 0.1: must be a whole \
+         number of steps"
+    );
+    let above = entry(&listed, "12000.1").expect_err("above the maximum");
+    assert_eq!(
+        above.to_string(),
+        "invalid order quantity 12000.1 of SOLUSDT, whose market orders take 0.1 to 12000: must be \
+         within the instrument's market-order limits"
+    );
+    // A listing read again, whose market orders now start at one whole coin.
+    let raised = FuturesInstrument::try_from(InstrumentSpec {
+        market_min_qty: base("1"),
+        ..listed.spec().clone()
+    })
+    .expect("instrument");
+    assert!(entry(&raised, "1").is_ok());
+    let below = entry(&raised, "0.9").expect_err("below the minimum");
+    assert_eq!(
+        below.to_string(),
+        "invalid order quantity 0.9 of SOLUSDT, whose market orders take 1 to 12000: must be \
+         within the instrument's market-order limits"
     );
 }
 

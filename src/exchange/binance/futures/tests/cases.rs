@@ -5,24 +5,21 @@
 //! the call must come to, digit for digit, in the shared contract's stored
 //! form. A case's two hosts, the line's and the wallet API's, are each a
 //! server of this machine, and its clock moves on with every answer, so
-//! that a time a call stamps says after which answer it was read.
+//! that a time a call stamps says after which answer it was read
+//! (`script`).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::super::client::lines;
-use super::super::endpoints::endpoints;
-use super::line_of;
+use super::script::{Asked, Played, Script};
 use crate::exchange::Lane;
-use crate::exchange::binance::signing;
-use crate::exchange::futures::tests::{API_KEY, Answer, SECRET, StandIn, Taken, credentials};
-use crate::exchange::futures::{ByLine, FuturesEndpoints, LinePorts};
+use crate::exchange::futures::LinePorts;
+use crate::exchange::futures::tests::StandIn;
 use crate::model::futures::{AccountSnapshot, FuturesInstrument, InstrumentSettings};
-use crate::model::{Asset, Environment, InstrumentId, Leverage, TimestampMs, VenueAccountId};
+use crate::model::{Asset, Environment, InstrumentId, Leverage, TimestampMs};
 use crate::ports::{Clock, ExchangeError};
 
 /// The fixture `account_cases.py` writes.
@@ -64,18 +61,6 @@ pub(super) struct Case {
     pub(super) expected: Expected,
 }
 
-/// One request a case's venue is to be sent, and what it answers.
-#[derive(Clone, Deserialize)]
-pub(super) struct Asked {
-    host: String,
-    method: String,
-    pub(super) path: String,
-    query: String,
-    signed: bool,
-    status: u16,
-    pub(super) answer: Value,
-}
-
 #[derive(Deserialize)]
 pub(super) struct Expected {
     ok: Option<Value>,
@@ -99,113 +84,18 @@ pub(super) fn environment(name: &str) -> Environment {
     }
 }
 
-/// What a case's venue is still to be sent, how many answers it has given,
-/// and what it was sent that the case does not have.
-struct Script {
-    left: Mutex<VecDeque<Asked>>,
-    answered: AtomicI64,
-    wrong: Mutex<Vec<String>>,
-}
-
-impl Script {
-    /// What the host `host` answers `taken` with: the next answer of the
-    /// case, where the request is the next the case expects.
-    fn answer(&self, host: &str, taken: &Taken) -> Answer {
-        if taken.path.ends_with("/time") {
-            return (
-                200,
-                Vec::new(),
-                json!({ "serverTime": 1_800_000_020_000_i64 }),
-            );
-        }
-        let mut wrong = self.wrong.lock().expect("the mismatches");
-        let Some(next) = self.left.lock().expect("the script").pop_front() else {
-            wrong.push(format!("an unexpected {} {}", taken.method, taken.path));
-            return (500, Vec::new(), json!({}));
-        };
-        let signature = "&signature=";
-        let signed_part = taken.query.find("recvWindow=");
-        let params = match signed_part {
-            Some(0) => "",
-            Some(at) => &taken.query[..at - 1],
-            None => taken.query.as_str(),
-        };
-        let sent = (host, taken.method.as_str(), taken.path.as_str(), params);
-        let expected = (
-            next.host.as_str(),
-            next.method.as_str(),
-            next.path.as_str(),
-            next.query.as_str(),
-        );
-        if sent != expected {
-            wrong.push(format!("{sent:?} was sent where {expected:?} was due"));
-        }
-        let signed = match taken.query.rsplit_once(signature) {
-            Some((payload, signature)) => {
-                taken.api_key == API_KEY
-                    && signing::sign(SECRET, payload).is_ok_and(|signed| signed == signature)
-            }
-            None => false,
-        };
-        let bare = taken.api_key.is_empty() && signed_part.is_none();
-        if next.signed != signed || next.signed == bare {
-            wrong.push(format!(
-                "{} {} is to be {}",
-                next.method,
-                next.path,
-                if next.signed {
-                    "signed with the key"
-                } else {
-                    "sent without a key"
-                }
-            ));
-        }
-        self.answered.fetch_add(1, Ordering::SeqCst);
-        (next.status, Vec::new(), next.answer)
-    }
-}
-
-/// A clock that reads a case's time, and its tick more for every answer the
-/// case's venue has given.
-struct Ticking {
-    script: Arc<Script>,
-    now_ms: TimestampMs,
-    tick_ms: i64,
-}
-
-impl Clock for Ticking {
-    fn now_ms(&self) -> TimestampMs {
-        self.now_ms + self.tick_ms * self.script.answered.load(Ordering::SeqCst)
-    }
-}
-
 /// The ports of the case's line, signed with the test key, confirmed for
 /// the case's account and timed by `clock`, with the line at `rest` and the
 /// wallet API, where the line's environment has one, at `wallet`.
 fn ports(case: &Case, rest: &StandIn, wallet: &StandIn, clock: Arc<dyn Clock>) -> LinePorts {
     let environment = environment(&case.environment);
-    let documented = endpoints(environment).expect("the endpoints");
-    let at = |documented: &FuturesEndpoints| FuturesEndpoints {
-        rest: rest.url.clone(),
-        public_stream: rest.url.clone(),
-        market_stream: rest.url.clone(),
-        private_stream: rest.url.clone(),
-        order_api: rest.url.clone(),
-        account_info: documented.account_info.as_ref().map(|_| wallet.url.clone()),
-    };
-    let played = lines(
+    let line = Played {
         environment,
-        ByLine {
-            linear: at(&documented.linear),
-            inverse: at(&documented.inverse),
-        },
-    );
-    let account = VenueAccountId::issued(case.account.as_str()).expect("an account");
-    line_of(&played, &case.line)
-        .signing_with(credentials(API_KEY))
-        .confirmed(&account)
-        .timed_by(clock)
-        .on(Lane::Ordinary)
+        line: &case.line,
+        account: &case.account,
+        lane: Lane::Ordinary,
+    };
+    line.ports(rest, wallet, clock)
 }
 
 /// What the case's call comes to, in the contract's stored form.
@@ -304,26 +194,13 @@ async fn every_call_asks_what_the_cases_say_and_comes_to_what_they_say() {
     assert!(fixture.cases.len() >= 80, "found {}", fixture.cases.len());
     for case in &fixture.cases {
         let name = &case.name;
-        let script = Arc::new(Script {
-            left: Mutex::new(case.venue.clone()),
-            answered: AtomicI64::new(0),
-            wrong: Mutex::default(),
-        });
-        let host = |host: &'static str| {
-            let script = script.clone();
-            StandIn::answering(move |taken| script.answer(host, taken))
-        };
-        let (rest, wallet) = (host("rest").await, host("account_info").await);
-        let clock = Arc::new(Ticking {
-            script: script.clone(),
-            now_ms: fixture.now_ms,
-            tick_ms: fixture.tick_ms,
-        });
+        let script = Script::of(case.venue.clone());
+        let (rest, wallet) = (script.host("rest").await, script.host("account_info").await);
+        let clock = script.clock(fixture.now_ms, fixture.tick_ms);
         let outcome = call(case, &ports(case, &rest, &wallet, clock)).await;
 
-        let wrong = script.wrong.lock().expect("the mismatches").clone();
+        let (wrong, left) = script.faults();
         assert!(wrong.is_empty(), "{name}: {wrong:?}");
-        let left = script.left.lock().expect("the script").len();
         assert_eq!(left, 0, "{name}: requests of the case that were never sent");
         match (&case.expected.ok, &case.expected.error) {
             (Some(expected), None) => {

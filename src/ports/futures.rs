@@ -204,6 +204,17 @@ pub trait EntryConnector: FuturesConnector {
     /// fills come from [`OrderQueryConnector`] and
     /// [`PrivateEventConnector`]. After an unknown outcome the entry is
     /// looked up, never sent again.
+    ///
+    /// The venue's own word on the order is final: its rules, the
+    /// account's margin and its leverage are held by the venue as the
+    /// order arrives, and what it refuses is refused for good, never sized
+    /// again and sent a second time.
+    ///
+    /// An error of kind [`ExchangeErrorKind::OutcomeUnknown`] says the
+    /// order may stand: the venue's answer was lost or could not be read,
+    /// or the venue already holds an order under the entry's client ID.
+    /// [`ExchangeError::rejection`] is `None` for it, and the caller looks
+    /// the order up by that ID before anything else.
     async fn submit_entry(&self, order: &EntryOrder) -> Result<OrderAck, ExchangeError>;
 }
 
@@ -213,8 +224,33 @@ pub trait EntryConnector: FuturesConnector {
 #[async_trait]
 pub trait ProtectionConnector: FuturesConnector {
     /// Sends a reduce-only market close. Like an entry, its answer is an
-    /// acknowledgement only.
+    /// acknowledgement only, and an unknown outcome is looked up.
+    ///
+    /// The close is held to what the account still holds, read from the
+    /// venue just before it is sent: nothing is sent where the position is
+    /// flat or held on the other side, and no more than is still held is
+    /// sent, so a close of a position that was reduced or closed meanwhile
+    /// closes what is left of it, or nothing. What is sent is reduce-only
+    /// at the venue as well, which holds where the position moves between
+    /// that reading and the order. A close that was not sent fails with an
+    /// error whose [`ExchangeError::rejection`] says that nothing executed.
     async fn submit_close(&self, order: &CloseOrder) -> Result<OrderAck, ExchangeError>;
+
+    /// Cancels what is still open of the order QuantForge sent as
+    /// `client_order_id`; never an order anyone else placed. A cancel can
+    /// only take away what might still fill. Its answer is an
+    /// acknowledgement too: how the order ended, and what it had filled,
+    /// is read back with [`OrderQueryConnector::order`].
+    ///
+    /// An error of kind [`ExchangeErrorKind::UnknownOrder`] says the venue
+    /// holds no open order under the ID: it has ended already, or was never
+    /// placed. One of kind [`ExchangeErrorKind::OutcomeUnknown`] says the
+    /// cancel may stand.
+    async fn cancel_order(
+        &self,
+        instrument: &InstrumentId,
+        client_order_id: &ClientOrderId,
+    ) -> Result<(), ExchangeError>;
 
     /// Places a stop on the mark price, or reports that the price has
     /// already crossed it, which is final.
@@ -274,7 +310,10 @@ pub trait OrderQueryConnector: FuturesConnector {
         instrument: &InstrumentId,
     ) -> Result<Vec<FuturesOrder>, ExchangeError>;
 
-    /// The account's fills on the instrument within `window`.
+    /// The account's fills on the instrument within `window`, oldest
+    /// first: every one of them, however many requests that takes. A fill
+    /// names its order by the venue's own ID; where the venue's trade
+    /// records carry no client ID, it has none.
     async fn fills(
         &self,
         instrument: &InstrumentId,

@@ -34,6 +34,15 @@ from its public endpoints:
   is what the public hosts answered that day: the four listings, a
   contract's prices, and whether each host serves the paths a key is needed
   for;
+- [what a line sends](#what-a-line-sends), an order's placement, its
+  cancel, its lookup and the account's trades, was read on 2026-12-28.
+  [`order_cases.py`](../spikes/futures-contract/order_cases.py) transcribes
+  each request's path and weight and what Binance answers it with, and
+  models what the shared contract holds of the answer and where an intent
+  then stands, into
+  [`binance_futures_order_cases.json`](../tests/fixtures/binance_futures_order_cases.json),
+  to which tests hold the adapter, the ledger on both stores, and the table
+  of that section;
 - [a line's candles](#candles) were read the same day.
   [`market_data_cases.py`](../spikes/futures-contract/market_data_cases.py)
   transcribes the paths, the weights and the limits of their pages, and
@@ -333,6 +342,139 @@ program, is not seen.
 where every other answer counts the minute: USDⓈ-M's page says to ignore it
 there. The budget keeps the highest count of a minute, so it changes
 nothing.
+
+## What a line sends
+
+A profile's route sends its own profile's orders, and reads them back,
+through three ports. `FuturesRoute::entry` sends a market entry, the one
+order that opens exposure. `FuturesRoute::protection` sends a reduce-only
+market close, and cancels what is still open of an order QuantForge sent.
+`FuturesRoute::orders` reads an order back by its client ID, an
+instrument's open orders, and the account's trades of an instrument. The
+weights are each line's own pages':
+
+<!-- begin: orders -->
+| What is sent or asked | USDⓈ-M | Weight | COIN-M | Weight |
+| --- | --- | --- | --- | --- |
+| A market order, placed | `POST /fapi/v1/order` | 0, and one order | `POST /dapi/v1/order` | 0, and one order |
+| An order, cancelled | `DELETE /fapi/v1/order` | 1 | `DELETE /dapi/v1/order` | 1 |
+| An order, by its client ID | `GET /fapi/v1/order` | 1 | `GET /dapi/v1/order` | 1 |
+| The account's trades | `GET /fapi/v1/userTrades` | 5 | `GET /dapi/v1/userTrades` | 5 |
+<!-- end: orders -->
+
+The open orders and the positions are in the table of
+[reads](#what-a-line-reads). COIN-M's page of a new order names the minute's
+order count alone, and its trades weighed 20 until the integration: both
+lines now count an order in both windows ([Limits](#limits)), and the
+[integration notice](#sources) gives the trades a weight of 5.
+
+**One order of one-way mode.** An order is `symbol`, `side`,
+`positionSide=BOTH`, `type=MARKET`, `quantity`, `newClientOrderId` and
+`newOrderRespType=ACK`, in that order, and a close has `reduceOnly=true`
+before its client ID. A LONG is entered with `BUY` and closed with `SELL`,
+a SHORT the other way. The quantity goes digit for digit, scale included,
+in the line's unit: base asset on USDⓈ-M, whole contracts on COIN-M. An
+account in hedge mode takes no such order (−4061), so nothing opens on one.
+Binance attaches no stop to an entry: an entry that asks for one is
+refused, unsent.
+
+**An answer is an acknowledgement.** `ACK` is asked for by name, so that
+Binance answers as it takes the order and not once the order has ended
+(item 14). Since the integration that answer, and a cancel's, carries no
+`avgPrice` and no `cumQuote` or `cumBase`, and the quantities it still
+states are those of the moment the order was taken. It is read for the
+order's own name and nothing else: its symbol, its client ID and Binance's
+ID. An answer that still states an average price of 0 beside a filled
+quantity is the same acknowledgement, and never a fill at a price of zero.
+What an order filled is read back: from the order, and from the account's
+trades.
+
+**An entry is one request, in the ordinary [lane](#limits).** Binance
+holds the order to its rules, the account's margin and the leverage as it
+arrives, and what it refuses is refused for good: nothing is sized again
+and sent a second time. Before that, `EntryOrder::new` holds the quantity
+to the market-order step, minimum and maximum of the listing its caller
+holds, and sizing holds the notional, the bracket and the margin
+([risk-sizing.md](risk-sizing.md)). The entry goes a second time only where
+Binance refused its timestamp. In the protective lane it is refused,
+unsent: an order of that lane is taken to open nothing, and is held back by
+none of QuantForge's own limits.
+
+**A close is held to what is still held, in the protective lane.** The
+position is read first, and then:
+- nothing is sent where it is flat, or held on the other side;
+- no more than is still held is sent: a position its operator reduced by
+  hand is closed for what is left of it, as Binance wrote that;
+- what is sent is `reduceOnly=true`, which Binance holds to the position as
+  the order arrives, where the position moved since it was read (−2022).
+  Such an order opens and reverses nothing.
+
+Where the position cannot be read, nothing is sent, and the failure says
+that nothing executed, whatever kind the reading failed with. A close
+Binance answers as not taken goes again, as any order of the protective
+lane does: it can only reduce, whenever it arrives.
+
+**A cancel** names the order by the client ID it was sent under. Its
+answer is an acknowledgement too: how the order ended, and what it had
+filled, is read back. An order that is no longer open is no order to
+cancel (−2011, "Unknown order sent."): it ended, or was never placed.
+
+**An outcome that is not known is told as that.** Three answers leave open
+whether an order stands, and none of them is told as a refusal, which
+would end the order's intent as rejected while the order may live:
+- an answer that is lost, or that Binance's pages call an unknown execution
+  status (a 503 "Unknown error", −1007, a 408);
+- an answer of success that cannot be read, or that names another order;
+- −4116, Binance's refusal of a client ID that an open order already
+  carries: an order stands under the ID, so it is looked up. COIN-M's page
+  lists no such code, and a code its page does not list is no refusal
+  either (item 28).
+
+Each fails as an unknown outcome, and the order is looked up by its client
+ID before anything else is sent ([Unknown outcomes](#unknown-outcomes)).
+A client ID names one attempt for good, so a lookup or a cancel can only
+meet the order it was written for.
+
+**An order read back** states what was asked and what was filled, in the
+line's unit, and Binance's own average price where something filled:
+`avgPrice` is 0 until then, and a 0, or none at all, is no price. Its
+status is one of the seven USDⓈ-M's page lists, of which COIN-M's lists
+five; all seven are read on either line, since one back end serves both.
+`EXPIRED_IN_MATCH`, an order that self-trade prevention ended, is expired.
+Binance does not say who cancelled an order. A status neither page lists,
+and one that says something filled beside a filled quantity of zero, is an
+answer that cannot be read. `positionSide` stays in the adapter, as a
+position's does: an order of one side is a hedge-mode account's, and is
+refused. A lookup is answered for its caller alone, in whichever lane:
+what is decided on it is decided on what Binance says now.
+
+**The trades of a window are read whole.** Binance gives the trades of at
+most seven days, and at most 1,000 of them, in one answer, and no page says
+which it gives where a span holds more (item 29). So a window is read a
+week at a time, and a span whose answer comes full is read again as two
+halves: only an answer with room left is taken for all of its span,
+whichever end of it Binance would have given. A millisecond that still
+fills an answer cannot be read whole, and fails the call. The fills come
+out oldest first, by time and then by Binance's number for the trade. Each
+row is held to the symbol that was asked, since both lines' trades come
+from either host (item 9), and to its span.
+
+**A trade names its order by Binance's ID alone.** It carries no client
+ID, so a fill is its order's by that ID, and does not say who placed the
+order. The order does, by its client ID, which Binance writes itself where
+it liquidates (`autoclose-…`) or deleverages (`adl_autoclose`) a position:
+an order read back says so, and a trade is read as an account holder's.
+Telling a liquidation's trades from its order is ALG-763's. A fee is in the
+asset the row names, and the realized PnL in the row's `marginAsset`, which
+must be the instrument's settlement asset. A window that reaches back past
+the three months Binance keeps trades for is not refused here: reading a
+history before it is gone is ALG-764's.
+
+**A route sends its own profile's orders.** Every client ID carries the
+owner tag of the profile it was recorded for ([Order identity and
+retention](#order-identity-and-retention)), and a route holds each order,
+close and cancel to its profile's tag before the line is asked anything:
+one recorded for another profile is refused, unsent.
 
 ## Candles
 
@@ -663,7 +805,12 @@ A "not found" also counts only inside the retention windows above.
 | Binance | linear, inverse | mainnet, demo | `GET /fapi/v1/order` or `GET /dapi/v1/order` with `origClientOrderId` | −2013 `NO_SUCH_ORDER` | None. After −1007 or a 503 "Unknown error", the order may have executed, and Binance says to check the user stream or query the order before resending |
 
 Binance does not state how long an accepted order can stay invisible, so the
-adapters measure it on demo (unverified item 15).
+adapter measures it on demo (unverified item 15). Until it has, both lines
+say that a lookup is not verified (`OrderLookupGuarantee`), and a "not
+found" settles no entry as never placed: the entry stays unresolved,
+blocking its position, until its order, an event or a fill appears, or the
+operator clears the incident its settle window raised (ADR 0002's rule for
+a venue that exceeds the bounds).
 
 ## Stops and liquidation
 
@@ -741,8 +888,8 @@ their numbers are not reused.
 | 9 | That `userTrades` and `allOrders` return both lines' data, as the change log has it since 2026-08-05 | Every query filters by symbol | ALG-764 |
 | 11 | Binance's private user stream: `/private` on demo, which opens and stays silent for a made-up listen key, and where COIN-M's is served, which no page names | ALG-764 records the working route of each line. Without one, the Binance monitoring cells block the release | ALG-764 |
 | 12 | The error a portfolio-margin key gets from `fapi`: no page says | Whatever it is, a key whose balances cannot be read creates no profile and opens no route. A classic portfolio-margin account keeps `fapi`, so it may do both: a route proves whose account it opens, not what kind. Since ALG-760 the account's kind is read, on mainnet from the wallet API ([Accounts and modes](#accounts-and-modes)), and portfolio margin is refused before a profile arms (ADR 0002 §4). The error itself is still not known: it needs a portfolio-margin key | ALG-760 |
-| 14 | Whether `newOrderRespType=RESULT` still returns fills on Binance | Acknowledgements are never read as fills | ALG-762 |
-| 15 | How long an accepted order can stay invisible to a query by client ID, on each venue, family and environment | ADR 0002 §9's bounds apply, and the ADR says what changes if a venue exceeds them | ALG-762 |
+| 14 | Whether `newOrderRespType=RESULT` still returns fills on Binance | Not asked: the adapter asks for `ACK` by name, so that the answer comes as the order is taken, and reads it for the order's name alone. Both lines' pages still say `RESULT` returns a market order's final result, and the integration notice says of neither response type what it carries. Acknowledgements are never read as fills | ALG-762 |
+| 15 | How long an accepted order can stay invisible to a query by client ID, on each venue, family and environment | Not measured yet: it needs orders on the demo, with an account's keys ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers) has the test, which prints how long after it was sent each order was first found). Until then neither line says its lookups are verified, so a "not found" settles no entry as never placed on Binance, however long after the order was sent | ALG-762 |
 | 16 | Whether TradingView renders an alert's placeholders again when it resends a delivery: `{{timenow}}`, `{{close}}`, and `{{time}}` at a bar's edge | A signal's ID and payload hash leave the fire time out, so a resend that renders only that again is the same delivery. One that renders a price again is a conflict and is refused, the first standing. One whose bar time moved is a new signal: an entry meets the age limit and the position already held, and an exit can close a position of its side entered since the first send, which errs toward flat | ALG-754 |
 | 17 | The `{{ticker}}` and `{{exchange}}` TradingView renders on each venue's perpetual charts, linear and inverse: the `.P` suffix, `BINANCE` | A ticker is the venue's symbol of an asset the profile has settings for, or a listed perpetual's base asset, quote asset and `.P`; anything else is `unknown_ticker`. An `exchange` is optional, and one that is not the venue's name in capitals is `ambiguous_selection`. Nothing is matched loosely | ALG-754 |
 | 18 | What `{{plot_0}}` or `{{plot("name")}}` renders on a bar where the plot has no value | A stop that is not a price above zero refuses the alert as `invalid_value`. Nothing is read as "no stop", which would put the profile's fallback percentage in its place | ALG-754 |
@@ -755,6 +902,9 @@ their numbers are not reused.
 | 25 | How long after its close a futures page may still change a candle's row: no page says | Measured on 2026-12-28 as up to 7 seconds on mainnet and 12 on the demo, over seven closes of one contract of each line. A sync waits a minute before it stores a candle of the pages, on a pass and before a stream's candle alike, and stores at once one the stream closed, which was the pages' last row every time. A longer lag than the wait would store a row short of its last trades: the recording fails where it sees more than half the wait | ALG-765 |
 | 26 | Whether a kline stream closes a candle for an interval in which nothing traded, on either line | A candle the stream does not bring is filled from the pages before the next one it does bring is stored, so nothing is lost either way; a contract that does not trade for nine minutes may have its connection taken for lost and opened again | ALG-765 |
 | 27 | How a stream is named for a symbol outside ASCII, such as `币安人生USDT`: Spot's page says Binance reads the name percent-encoded since 2025-12-02, and neither futures page says | The name goes percent-encoded, as the URL library writes it. A name Binance does not know opens and stays silent, so such a contract's stream would bring nothing, and its candles would come from the pages alone | ALG-765 |
+| 28 | What COIN-M answers a new order whose client ID an open order already carries: USDⓈ-M's error page lists −4116, and COIN-M's lists no such code | −4116 is read on both lines as "an order stands under this ID: look it up". Any other code COIN-M may give is read by its own page, and one the page does not list is no refusal. No attempt is ever sent twice under one ID, so the answer is met only where something else used the ID | ALG-762 |
+| 29 | Which trades `userTrades` gives where a span holds more than its `limit`: neither page says whether the oldest or the newest come | No answer that comes full is taken for the whole of its span: the span is read again as two halves, so the trades are read whole whichever end Binance gives. The demo test reads its own orders' trades, which are few | ALG-762 |
+| 30 | What Binance does with a reduce-only market order for more than is held: no page says whether it is refused (−2022) or cut down to the position | The adapter reads the position first and sends no more than is held, so the question arises only where the position shrinks between that reading and the order. Either answer closes no more than is held and opens nothing | ALG-762 |
 
 ## Bybit, after 0.3
 
@@ -799,6 +949,11 @@ lists with their dates:
   account page and its general info, which
   [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json)
   lists: none states a day it was last modified
+- the trade page of each line for an order's placement, its cancel, its
+  lookup and the account's trades, and the two pages of definitions for an
+  order's statuses, which
+  [`binance_futures_order_cases.json`](../tests/fixtures/binance_futures_order_cases.json)
+  lists with the day each says it was last modified
 - the klines of each line's market data page, the two pages of definitions,
   the stream pages and the two notices, which
   [`binance_futures_market_data_cases.json`](../tests/fixtures/binance_futures_market_data_cases.json)

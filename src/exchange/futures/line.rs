@@ -11,7 +11,8 @@ use super::Lane;
 use crate::exchange::ApiCredentials;
 use crate::model::{Environment, VenueAccountId};
 use crate::ports::futures::{
-    AccountIdentityConnector, AccountStateConnector, InstrumentConnector, LeverageConnector,
+    AccountIdentityConnector, AccountStateConnector, EntryConnector, InstrumentConnector,
+    LeverageConnector, OrderQueryConnector, ProtectionConnector,
 };
 use crate::ports::{Clock, ExchangeError, MarketDataConnector};
 
@@ -87,14 +88,21 @@ pub(crate) trait FuturesLine: Send + Sync {
 }
 
 /// The ports of one line's connector, each with the line's credentials and
-/// in the same lane. The ports that send orders, read them back and follow
-/// the account's events join them as their stories land.
+/// in the same lane. The port that follows the account's events joins them
+/// as its story lands.
 #[derive(Clone)]
 pub(crate) struct LinePorts {
     pub(crate) identity: Arc<dyn AccountIdentityConnector>,
     pub(crate) instruments: Arc<dyn InstrumentConnector>,
     pub(crate) account: Arc<dyn AccountStateConnector>,
     pub(crate) leverage: Arc<dyn LeverageConnector>,
+    /// What sends an entry: the only port that opens exposure.
+    pub(crate) entry: Arc<dyn EntryConnector>,
+    /// What sends a reduce-only close and cancels an order, and holds the
+    /// position's stop.
+    pub(crate) protection: Arc<dyn ProtectionConnector>,
+    /// What reads an order, the open orders and the account's fills back.
+    pub(crate) orders: Arc<dyn OrderQueryConnector>,
     /// The line's candles, their stream and its clock, for whatever symbol
     /// it is asked: [`super::FuturesMarketData`] holds a symbol to the
     /// line's listing before it asks here.
@@ -109,6 +117,9 @@ impl LinePorts {
             + InstrumentConnector
             + AccountStateConnector
             + LeverageConnector
+            + EntryConnector
+            + ProtectionConnector
+            + OrderQueryConnector
             + 'static,
     {
         let connector = Arc::new(connector);
@@ -116,7 +127,10 @@ impl LinePorts {
             identity: connector.clone(),
             instruments: connector.clone(),
             account: connector.clone(),
-            leverage: connector,
+            leverage: connector.clone(),
+            entry: connector.clone(),
+            protection: connector.clone(),
+            orders: connector,
             candles,
         }
     }
