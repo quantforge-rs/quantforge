@@ -712,9 +712,10 @@ records, each step one unit.
   much is held, and stays as it was recorded where they differ; one that
   was called protected and has no covering stop is `protection_unknown`
   until its protector decides (ALG-746). A stop's report older than the
-  store's own replaces nothing. What the cycle made is derived from the
-  fills and the ledger entries the store then holds
-  (`CycleAccounting::derive`), and written with it.
+  store's own replaces nothing, and the stop it shows waiting covers
+  nothing. What the cycle made is derived from the fills and the ledger
+  entries the store then holds (`CycleAccounting::derive`), and written
+  with it.
 
   The reading says what it found: what is held, by whose stop, why the
   cycle closed, how much it recorded, the open orders and stops the store

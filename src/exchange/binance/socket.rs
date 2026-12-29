@@ -181,8 +181,8 @@ pub(super) struct Socket {
     /// stream btcusdt@kline_1m`.
     what: String,
     opened: Instant,
-    /// When something last came on it, a ping as much as a frame: what its
-    /// silence is counted from.
+    /// When something last came on it, a ping as much as a frame, or a
+    /// request last went out on it: what its silence is counted from.
     heard_at: Instant,
     limits: Limits,
     /// Frames read while an answer was awaited, which the next reads
@@ -327,10 +327,16 @@ impl Socket {
         }
     }
 
-    /// Sends `text` as one frame, within [`SEND_TIMEOUT`].
+    /// Sends `text` as one frame, within [`SEND_TIMEOUT`]. What it asks
+    /// for is given the connection's whole silence to come: a request may
+    /// go out long after the connection was opened, or last heard, where
+    /// its caller waited for its turn under a limit first.
     pub(super) async fn send(&mut self, text: String) -> Result<(), ExchangeError> {
         match timeout(SEND_TIMEOUT, self.inner.send(Message::text(text))).await {
-            Ok(Ok(())) => Ok(()),
+            Ok(Ok(())) => {
+                self.heard_at = Instant::now();
+                Ok(())
+            }
             Ok(Err(err)) => Err(lost(format!("binance's {} broke off: {err}", self.what))),
             Err(_) => Err(lost(format!(
                 "binance's {} took no request within {SEND_TIMEOUT:?}",

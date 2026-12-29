@@ -1430,22 +1430,29 @@ def walk(side, fills):
     return taken, held, None
 
 
-def counted(entry, by_trade, opened_ms, closed_ms, settle_ms):
+def counted(entry, by_trade, opened_ms, last, settle_ms):
     """How a ledger entry counts to a cycle that opened at `opened_ms` and
-    whose last fill was at `closed_ms`, or `None` where it is not the
+    whose position `last` took the last of, or `None` where it is not the
     cycle's: `trade` where it says again what a fill of the cycle states,
     `missing` where it names a trade the cycle lacks while the cycle was
     open, `funding`, or `other` for whatever else the venue booked against
     the instrument until a little after the cycle closed, since a charge
-    for a close is booked after it. A transfer is no position's."""
+    for a close is booked after it. A transfer is no position's.
+
+    The cycle was open until its last fill, as fills are ordered: a trade
+    made in that fill's own millisecond and numbered after it is the next
+    position's, and no fill the cycle lacks."""
     kind, at = entry["kind"], entry["time_ms"]
     if opened_ms is None or kind == "Transfer" or at < opened_ms:
         return None
+    closed_ms = None if last is None else last["time_ms"]
     within = lambda late: closed_ms is None or at <= closed_ms + late
     if kind in ("Fee", "RealizedPnl"):
-        if entry["trade_id"] in by_trade:
+        trade = entry["trade_id"]
+        if trade in by_trade:
             return "trade"
-        return "missing" if within(0) else None
+        later = last is not None and trade is not None and (at, len(trade), trade) > trade_order(last)
+        return "missing" if within(0) and not later else None
     if kind == "Funding":
         return "funding" if within(0) else None
     return "other" if within(settle_ms) else None
@@ -1473,7 +1480,7 @@ def account_cycle(instrument, side, fills, entries, closed, read, settle_ms):
     elif taken and last is None:
         gaps.add("fills_unbalanced")
     by_trade = {fill["trade_id"]: fill for fill in taken}
-    mine = [(entry, counted(entry, by_trade, opened_ms, closed_ms, settle_ms)) for entry in entries]
+    mine = [(entry, counted(entry, by_trade, opened_ms, last, settle_ms)) for entry in entries]
 
     # What the ledger says of the cycle's own trades is the same money as
     # the trades' rows: it is held against them, and never added to them.
@@ -1525,12 +1532,18 @@ def account_cycle(instrument, side, fills, entries, closed, read, settle_ms):
         gaps.add("fill_missing")
     if pnl_differs or fee_differs:
         gaps.add("mismatch")
+    # The ledger is known where it was read from the cycle's first fill
+    # on, and for a cycle that closed until a charge for the close no
+    # longer counts, or until the reading itself where that was sooner.
     ledger_known = read is not None and read["whole"] and opened_ms is not None
     ledger_known = ledger_known and read["window"]["start_ms"] <= opened_ms
-    ledger_known = ledger_known and (closed_ms is None or read["window"]["end_ms"] >= closed_ms)
+    ledger_known = ledger_known and (closed_ms is None or read["window"]["end_ms"]
+                                     >= min(closed_ms + settle_ms, read["at_ms"]))
     if opened_ms is not None and not ledger_known:
         gaps.add("ledger_unread")
-    if ledger_known and closed and closed_ms is not None and read["at_ms"] < closed_ms + settle_ms:
+    # Settled is later than the venue may still be writing: a reading in
+    # the last millisecond an entry counts in may not hold that entry yet.
+    if ledger_known and closed and closed_ms is not None and read["at_ms"] <= closed_ms + settle_ms:
         gaps.add("ledger_unsettled")
     whole = bool(taken) and not gaps & {"history_expired", "fills_unbalanced", "fill_missing"}
     figures = {
@@ -1616,24 +1629,33 @@ def ACCOUNTING_CASES():
     booked = [led("COMMISSION", "-0.51296370", t0, 601, trade="7001"),
               led("COMMISSION", "-0.54750000", t0 + 20 * HOUR, 602, trade="7002"),
               led("REALIZED_PNL", "69.07260000", t0 + 20 * HOUR, 602, trade="7002")]
-    after = t0 + 20 * HOUR + LEDGER_SETTLE_MS
+    # A ledger has settled on a reading later than a minute after the
+    # close: the first millisecond that is, and the one before it.
+    settles = t0 + 20 * HOUR + LEDGER_SETTLE_MS
+    after = settles + 1
     case("linear-long-closed-at-a-profit", SOL, "Long", [entry, exit_], paid + booked, True, read_at(after))
     # The same money is in the trades' rows and in the ledger: it counts once.
     case("linear-long-whose-ledger-lists-no-trade", SOL, "Long", [entry, exit_], paid, True, read_at(after))
     case("linear-long-read-before-its-ledger-settled", SOL, "Long", [entry, exit_], paid + booked, True,
-         read_at(after - 1))
+         read_at(settles - 1))
+    case("linear-long-read-in-the-millisecond-its-ledger-settles", SOL, "Long", [entry, exit_], paid + booked,
+         True, read_at(settles))
     case("linear-long-whose-ledger-was-not-read", SOL, "Long", [entry, exit_], [], True, None)
     case("linear-long-whose-ledger-was-read-from-after-its-opening", SOL, "Long", [entry, exit_], paid, True,
          read_at(after, start=t0 + 1))
     case("linear-long-whose-ledger-was-read-short-of-its-close", SOL, "Long", [entry, exit_], paid, True,
          {"window": window(t0 - 1, t0 + 19 * HOUR), "at_ms": after, "whole": True})
+    # A charge for the close counts until a minute after it: a ledger read
+    # to the close alone, on a reading later than that, is not read whole.
+    case("linear-long-whose-ledger-was-read-to-its-close-and-no-further", SOL, "Long", [entry, exit_], paid,
+         True, {"window": window(t0 - 1, t0 + 20 * HOUR), "at_ms": after, "whole": True})
     case("linear-long-past-what-the-venue-keeps", SOL, "Long", [entry, exit_], paid, True,
          read_at(after, whole=False))
     case("linear-long-still-held", SOL, "Long", [entry], paid[:1], False, read_at(t0 + 5 * HOUR))
     # The PRD's stop-loss close, at 200.00.
     stopped = sol(7003, 9003, "SELL", "200.0000", "4.38", "0.43800000", "-149.92740000", t0 + 6 * HOUR)
     case("linear-long-stopped-out", SOL, "Long", [entry, stopped], paid[:1], True,
-         read_at(t0 + 6 * HOUR + LEDGER_SETTLE_MS))
+         read_at(t0 + 6 * HOUR + LEDGER_SETTLE_MS + 1))
     # Added to and reduced by hand: every fill of the position is the cycle's.
     added = sol(7004, 9004, "BUY", "240.0000", "1.00", "0.12000000", "0", t0 + HOUR)
     reduced = sol(7005, 9005, "SELL", "245.0000", "2.38", "0.29155000", "23.08921933", t0 + 2 * HOUR)
@@ -1655,7 +1677,7 @@ def ACCOUNTING_CASES():
     taken = sol(7009, 9009, "SELL", "190.0000", "4.38", "0.41610000", "-193.72740000", t0 + 6 * HOUR)
     clear = led("INSURANCE_CLEAR", "-8.32200000", t0 + 6 * HOUR + 40, 701)
     case("linear-long-liquidated", SOL, "Long", [entry, taken], paid[:1] + [clear], True,
-         read_at(t0 + 6 * HOUR + LEDGER_SETTLE_MS))
+         read_at(t0 + 6 * HOUR + LEDGER_SETTLE_MS + 1))
     # What the ledger and the trades disagree on is not taken from either.
     off = led("REALIZED_PNL", "69.07260001", t0 + 20 * HOUR, 602, trade="7002")
     case("linear-long-whose-ledger-states-another-pnl", SOL, "Long", [entry, exit_], paid + [off], True,
@@ -1667,6 +1689,16 @@ def ACCOUNTING_CASES():
     unseen = led("COMMISSION", "-0.10000000", t0 + 3 * HOUR, 603, trade="7999")
     case("linear-long-whose-ledger-books-a-trade-the-fills-lack", SOL, "Long", [entry, exit_], paid + [unseen],
          True, read_at(after))
+    # The next position opens in the millisecond this one closed, by a
+    # trade numbered after the close: its commission is not this cycle's
+    # to miss. A trade of that millisecond numbered before the close is.
+    reopened = sol(7010, 9010, "BUY", "250.0000", "1.00", "0.12500000", "0", t0 + 20 * HOUR)
+    next_fee = led("COMMISSION", "-0.12500000", t0 + 20 * HOUR, 604, trade="7010")
+    case("linear-long-closed-in-the-millisecond-the-next-position-opened", SOL, "Long",
+         [entry, exit_, reopened], paid + booked + [next_fee], True, read_at(after))
+    before = led("COMMISSION", "-0.10000000", t0 + 20 * HOUR, 605, trade="6999")
+    case("linear-long-whose-ledger-books-a-trade-before-its-close-in-the-same-millisecond", SOL, "Long",
+         [entry, exit_], paid + [before], True, read_at(after))
     # Read to be gone, and the fills do not say how.
     case("linear-long-gone-and-its-closing-fill-not-read", SOL, "Long", [entry], paid[:1], True, read_at(after))
     case("linear-long-without-a-fill", SOL, "Long", [], [], True, read_at(after))
@@ -1687,7 +1719,7 @@ def ACCOUNTING_CASES():
     bought = btc(7102, 9102, "BUY", "86647.20", "0.039", "1.68962040", "-98.42820000", t0 + 9 * HOUR)
     received = [stored_entry("linear", BTC, "FUNDING_FEE", "0.32808126", t0 + 8 * HOUR, 511)]
     case("linear-short-stopped-out", BTC, "Short", [sold, bought], received, True,
-         read_at(t0 + 9 * HOUR + LEDGER_SETTLE_MS))
+         read_at(t0 + 9 * HOUR + LEDGER_SETTLE_MS + 1))
 
     # COIN-M: contracts, and money in the coin.
     coin = lambda *row: stored_fill("inverse", BTC_COIN, D(100), *row)
@@ -1700,7 +1732,7 @@ def ACCOUNTING_CASES():
     short_in = coin(7203, 9203, "SELL", "84123.4", "135", "0.00008024", "0", t0)
     short_out = coin(7204, 9204, "BUY", "86647.2", "135", "0.00007790", "-0.00467421", t0 + 6 * HOUR)
     case("inverse-short-stopped-out", BTC_COIN, "Short", [short_in, short_out], [], True,
-         read_at(t0 + 6 * HOUR + LEDGER_SETTLE_MS))
+         read_at(t0 + 6 * HOUR + LEDGER_SETTLE_MS + 1))
     case("inverse-short-still-held", BTC_COIN, "Short", [short_in], coin_paid[:1], False, read_at(t0 + 9 * HOUR))
     return cases
 
@@ -1811,12 +1843,18 @@ class Exchange:
         # with, in the place of how it stands.
         self.stale = None
         # Each stop as it was placed, by its client ID, and whether the next
-        # lookup of one answers it so, whatever became of it since.
-        self.placed, self.stale_stop = {}, False
+        # lookup of one, or the next listing of the open ones, answers it
+        # so, whatever became of it since.
+        self.placed, self.stale_stop, self.stale_stops = {}, False, False
 
     def lag_stop(self):
         """The next lookup of a stop answers it as it was placed."""
         self.stale_stop = True
+
+    def lag_stops(self):
+        """The next listing of the open stops answers each as it was
+        placed, one that has ended since among them."""
+        self.stale_stops = True
 
     def lag(self):
         """The next snapshot of the position is as it stands now, whatever
@@ -2045,6 +2083,9 @@ class Exchange:
         if role == "open_orders":
             return 200, [row for row in self.orders.values() if row["status"] in ("NEW", "PARTIALLY_FILLED")]
         if role == "open_stops":
+            if self.stale_stops:
+                self.stale_stops = False
+                return 200, [algo_row(self.instrument, held) for held in self.placed.values()]
             return 200, [algo_row(self.instrument, held) for held in self.waiting()]
         if role == "order":
             found = self.orders.get(named["origClientOrderId"])
@@ -2232,16 +2273,19 @@ class Store:
         }
 
 
-def newer(known, stop):
-    """Whether a stop read back says more than the store holds of it: the
-    store's own is kept where it is later, or is the stop's last."""
+def current(known, stop):
+    """Whether a stop read back is as new as what the store holds of it:
+    it is not where the store's own is later, or is the stop's last."""
     if known is None:
         return True
-    if known == stop:
-        return False
     if known["updated_at_ms"] > stop["updated_at_ms"]:
         return False
     return not (stop_ended(known) and not stop_ended(stop))
+
+
+def newer(known, stop):
+    """Whether a stop read back says more than the store holds of it."""
+    return known != stop and current(known, stop)
 
 
 def signed(side, held):
@@ -2271,11 +2315,11 @@ def book(store, booked, taken, last, settle_ms):
     """Records the ledger entries that count to the cycle and that the
     store lacks, and answers how many."""
     by_trade = {fill["trade_id"]: fill for fill in taken}
-    opened_ms, closed_ms = taken[0]["time_ms"], None if last is None else last["time_ms"]
+    opened_ms = taken[0]["time_ms"]
     fresh = 0
     for entry in booked:
         key = (kind_word(entry["kind"]), entry["id"])
-        if counted(entry, by_trade, opened_ms, closed_ms, settle_ms) is not None and key not in store.ledger:
+        if counted(entry, by_trade, opened_ms, last, settle_ms) is not None and key not in store.ledger:
             store.ledger[key] = entry
             fresh += 1
     return fresh
@@ -2430,8 +2474,9 @@ def account(store, wire, settle_ms=LEDGER_SETTLE_MS):
 
 def protect(store, listed, held):
     """Where the cycle's protection stands on the stops read back with the
-    position, and by which stop: QuantForge's own as it was recorded, else
-    any other that covers all that is held. Where none does, a cycle that
+    position, and by which stop: QuantForge's own as it was recorded, where
+    its listing is no older than what the store holds of it, else any
+    other that covers all that is held. Where none does, a cycle that
     was called protected is called so no longer: its protection is unknown.
     Whether its stop is placed again is its protector's to decide, on how
     the stop ended and on who ended it, and one its operator removed on
@@ -2441,7 +2486,10 @@ def protect(store, listed, held):
     recorded = cycle["recorded_stop"]
     gap = "none"
     for stop in listed:
-        if stop["stop"]["Algo"]["client_id"] in own and recorded is not None:
+        client_id = stop["stop"]["Algo"]["client_id"]
+        # A listing older than what the store holds of a stop is no news
+        # of it: the stop it shows waiting may have ended since.
+        if client_id in own and recorded is not None and current(store.orders[client_id]["evidence"], stop):
             gap = covers(stop, held, recorded)
             if gap is None:
                 return moved(cycle, "Protected", "ours")
@@ -2615,6 +2663,12 @@ class Life:
 
     def later(self, by_ms=STEP_MS):
         self.now += by_ms
+        return self
+
+    def meanwhile(self, happens):
+        """How the exchange answers changes, with nothing for a stream to
+        bring: it is no step, and shows in what the next step is asked."""
+        happens(self.exchange, self.now)
         return self
 
     def rest(self, role, body):
@@ -2911,6 +2965,20 @@ def SCENARIOS(errors, recorded):
         run.account("the ledger has settled")
         keep(run)
 
+        # A listing of the open stops that is older than what the store
+        # holds of one of them.
+        run = life("stop-listed-after-it-ended", "its operator cancels the stop, which is read back as "
+                   "cancelled; the next listing of the open stops then shows it as it was placed: a listing "
+                   "older than what the store holds of the stop covers nothing, and the cycle is not called "
+                   "protected again", line, side).entered().protected()
+        run.start().reconcile()
+        run.tell("its operator cancels the stop", lambda exchange, at: exchange.cancel_stop(at))
+        run.reconcile("the stop is read as cancelled, and nothing covers the position")
+        run.meanwhile(lambda exchange, at: exchange.lag_stops())
+        run.reconcile("binance lists the stop as it was placed: the store knows it has ended since")
+        run.reconcile("the listing shows no stop, as the store has it")
+        keep(run)
+
         # A stop that triggered is not a position that closed.
         run = life("stop-triggered-without-a-fill", "the stop triggers, and the order it becomes ends with "
                    "nothing traded: the stop is finished, the position is still held, and the cycle stays open",
@@ -3066,14 +3134,21 @@ def check_accounting(cases):
     assert lost["gross"] == D("-149.92740000") and lost["net"] == lost["gross"] - lost["fees"] + lost["funding"]
     wanted = {
         "linear-long-read-before-its-ledger-settled": ["ledger_unsettled"],
+        "linear-long-read-in-the-millisecond-its-ledger-settles": ["ledger_unsettled"],
         "linear-long-whose-ledger-was-not-read": ["ledger_unread"],
         "linear-long-whose-ledger-was-read-from-after-its-opening": ["ledger_unread"],
         "linear-long-whose-ledger-was-read-short-of-its-close": ["ledger_unread"],
+        "linear-long-whose-ledger-was-read-to-its-close-and-no-further": ["ledger_unread"],
         "linear-long-past-what-the-venue-keeps": ["history_expired", "ledger_unread"],
         "linear-long-still-held": ["open"],
         "linear-long-whose-ledger-states-another-pnl": ["mismatch"],
         "linear-long-whose-ledger-states-another-fee": ["mismatch"],
         "linear-long-whose-ledger-books-a-trade-the-fills-lack": ["fill_missing"],
+        "linear-long-whose-ledger-books-a-trade-before-its-close-in-the-same-millisecond": ["fill_missing"],
+        "linear-long-closed-in-the-millisecond-the-next-position-opened": [],
+        "linear-long-stopped-out": [],
+        "linear-short-stopped-out": [],
+        "inverse-short-stopped-out": [],
         "linear-long-gone-and-its-closing-fill-not-read": ["fills_unbalanced"],
         "linear-long-without-a-fill": ["no_fills"],
         "linear-long-whose-fills-start-with-a-sale": ["does_not_open"],
@@ -3094,6 +3169,10 @@ def check_accounting(cases):
         {"amount": "0.00081200", "asset": "BNB"}]
     assert by_name["linear-long-liquidated"]["adjustments"] == ["INSURANCE_CLEAR 701"]
     assert by_name["linear-long-sold-through-flat"]["trades"] == ["7001", "7007"]
+    # The next position's trade is none of the cycle's, and changes
+    # nothing of what the cycle made.
+    reopened = by_name["linear-long-closed-in-the-millisecond-the-next-position-opened"]
+    assert reopened["trades"] == ["7001", "7002"] and figures(reopened["pnl"]) == won, reopened
 
 
 def check_ledger(cases):
@@ -3198,6 +3277,19 @@ def check_scenarios(scenarios):
         working, late = outcomes(f"stop-report-older-than-the-stores-{tail}")[1:3]
         assert (working["ok"]["unowned_orders"], working["ok"]["recorded"]["orders"]) == (0, 1), working
         assert (late["ok"]["closed"], late["ok"]["recorded"]["orders"]) == ("StopLoss", 0), late
+        # A listing older than what the store holds of a stop covers
+        # nothing: the cycle is not called protected again on it.
+        gone, listed, bare = outcomes(f"stop-listed-after-it-ended-{tail}")[1:4]
+        assert (gone["ok"]["coverage"], gone["ok"]["recorded"]["orders"]) == ("none", 1), gone
+        assert (listed["ok"]["coverage"], listed["ok"]["recorded"]["orders"]) == ("none", 0), listed
+        assert (listed["ok"]["unowned_stops"], listed["ok"]["in_step"]) == (0, True), listed
+        assert listed["ok"] == bare["ok"], (listed, bare)
+        steps = by_name[f"stop-listed-after-it-ended-{tail}"]["steps"]
+        judged = [step["holds"]["cycle"]["protection"] for step in steps if step["do"] == "reconcile"]
+        assert judged == ["Protected", "ProtectionUnknown", "ProtectionUnknown", "ProtectionUnknown"], judged
+        stale = [step for step in steps if step["do"] == "reconcile"][2]
+        shown = [asked["answer"] for asked in stale["asked"] if asked["path"].endswith("openAlgoOrders")]
+        assert shown and shown[0] and shown[0][0]["algoStatus"] == "NEW", shown
         moved = outcomes(f"stop-moved-by-its-operator-{tail}")[-1]["ok"]
         assert (moved["coverage"], moved["unowned_stops"]) == ("operators", 1), moved
     through = outcomes("sold-through-flat-linear-long")

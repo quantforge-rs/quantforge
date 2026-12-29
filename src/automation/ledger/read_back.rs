@@ -17,9 +17,10 @@
 //!   triggered closes nothing either: only fills do.
 //! - **A cycle's protection** is judged on the stops read back with a
 //!   position the snapshot and the fills agree on: the store's own as it
-//!   was recorded, else any other that covers all of it. Where they
-//!   differ in how much is held, nothing is judged either: a stop for a
-//!   quantity covers one size and not the other.
+//!   was recorded, unless the store holds a later word of it than its
+//!   listing, else any other that covers all of it. Where they differ in
+//!   how much is held, nothing is judged either: a stop for a quantity
+//!   covers one size and not the other.
 //! - **What a cycle made** is derived from the fills and the ledger
 //!   entries the store then holds ([`CycleAccounting`]), provisional until
 //!   the ledger was read whole, later than a venue takes to list what it

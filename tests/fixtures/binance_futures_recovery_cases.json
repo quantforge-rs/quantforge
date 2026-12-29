@@ -6312,9 +6312,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -6464,9 +6464,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -6720,6 +6720,211 @@
    }
   },
   {
+   "name": "linear-long-read-in-the-millisecond-its-ledger-settles",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "side": "Long",
+   "fills": [
+    {
+     "trade_id": "7001",
+     "venue_order_id": "9001",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Buy",
+     "price": "234.2300",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.51296370",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "0",
+      "asset": "USDT"
+     },
+     "time_ms": 1792454405000,
+     "source": "Query"
+    },
+    {
+     "trade_id": "7002",
+     "venue_order_id": "9002",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Sell",
+     "price": "250.0000",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.54750000",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "69.07260000",
+      "asset": "USDT"
+     },
+     "time_ms": 1792526405000,
+     "source": "Query"
+    }
+   ],
+   "ledger": [
+    {
+     "exchange": "BinanceLinear",
+     "id": "501",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.10259274",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792468805000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "502",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "0.05129637",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792497605000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "601",
+     "kind": "Fee",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.51296370",
+      "asset": "USDT"
+     },
+     "trade_id": "7001",
+     "order_id": null,
+     "time_ms": 1792454405000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "602",
+     "kind": "Fee",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.54750000",
+      "asset": "USDT"
+     },
+     "trade_id": "7002",
+     "order_id": null,
+     "time_ms": 1792526405000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "602",
+     "kind": "RealizedPnl",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "69.07260000",
+      "asset": "USDT"
+     },
+     "trade_id": "7002",
+     "order_id": null,
+     "time_ms": 1792526405000
+    }
+   ],
+   "closed": true,
+   "read": {
+    "window": {
+     "start_ms": 1792454105000,
+     "end_ms": 1792526465000
+    },
+    "at_ms": 1792526465000,
+    "whole": true
+   },
+   "settle_ms": 60000,
+   "expected": {
+    "pnl": {
+     "settle": "USDT",
+     "gross": {
+      "amount": {
+       "amount": "69.07260000",
+       "asset": "USDT"
+      },
+      "source": "Fills"
+     },
+     "fees": {
+      "amount": {
+       "amount": "1.06046370",
+       "asset": "USDT"
+      },
+      "source": "Fills"
+     },
+     "funding": {
+      "amount": {
+       "amount": "-0.05129637",
+       "asset": "USDT"
+      },
+      "source": "IncomeRecords"
+     },
+     "net": {
+      "amount": {
+       "amount": "67.96083993",
+       "asset": "USDT"
+      },
+      "source": "Derived"
+     },
+     "other_fees": [],
+     "status": "Provisional"
+    },
+    "gaps": [
+     "ledger_unsettled"
+    ],
+    "trades": [
+     "7001",
+     "7002"
+    ],
+    "closing_trade": "7002",
+    "held": "0.00",
+    "adjustments": []
+   }
+  },
+  {
    "name": "linear-long-whose-ledger-was-not-read",
    "instrument": {
     "exchange": "BinanceLinear",
@@ -6921,9 +7126,9 @@
    "read": {
     "window": {
      "start_ms": 1792454405001,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -7065,7 +7270,149 @@
      "start_ms": 1792454404999,
      "end_ms": 1792522805000
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
+    "whole": true
+   },
+   "settle_ms": 60000,
+   "expected": {
+    "pnl": {
+     "settle": "USDT",
+     "gross": {
+      "amount": {
+       "amount": "69.07260000",
+       "asset": "USDT"
+      },
+      "source": "Fills"
+     },
+     "fees": {
+      "amount": {
+       "amount": "1.06046370",
+       "asset": "USDT"
+      },
+      "source": "Fills"
+     },
+     "funding": null,
+     "net": null,
+     "other_fees": [],
+     "status": "Provisional"
+    },
+    "gaps": [
+     "ledger_unread"
+    ],
+    "trades": [
+     "7001",
+     "7002"
+    ],
+    "closing_trade": "7002",
+    "held": "0.00",
+    "adjustments": []
+   }
+  },
+  {
+   "name": "linear-long-whose-ledger-was-read-to-its-close-and-no-further",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "side": "Long",
+   "fills": [
+    {
+     "trade_id": "7001",
+     "venue_order_id": "9001",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Buy",
+     "price": "234.2300",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.51296370",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "0",
+      "asset": "USDT"
+     },
+     "time_ms": 1792454405000,
+     "source": "Query"
+    },
+    {
+     "trade_id": "7002",
+     "venue_order_id": "9002",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Sell",
+     "price": "250.0000",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.54750000",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "69.07260000",
+      "asset": "USDT"
+     },
+     "time_ms": 1792526405000,
+     "source": "Query"
+    }
+   ],
+   "ledger": [
+    {
+     "exchange": "BinanceLinear",
+     "id": "501",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.10259274",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792468805000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "502",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "0.05129637",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792497605000
+    }
+   ],
+   "closed": true,
+   "read": {
+    "window": {
+     "start_ms": 1792454404999,
+     "end_ms": 1792526405000
+    },
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -7205,9 +7552,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": false
    },
    "settle_ms": 60000,
@@ -7429,9 +7776,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792476065000
+     "end_ms": 1792476065001
     },
-    "at_ms": 1792476065000,
+    "at_ms": 1792476065001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -7633,9 +7980,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8146,9 +8493,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8305,9 +8652,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792476065000
+     "end_ms": 1792476065001
     },
-    "at_ms": 1792476065000,
+    "at_ms": 1792476065001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8476,9 +8823,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8635,9 +8982,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8794,9 +9141,408 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
+    "whole": true
+   },
+   "settle_ms": 60000,
+   "expected": {
+    "pnl": {
+     "settle": "USDT",
+     "gross": null,
+     "fees": null,
+     "funding": {
+      "amount": {
+       "amount": "-0.05129637",
+       "asset": "USDT"
+      },
+      "source": "IncomeRecords"
+     },
+     "net": null,
+     "other_fees": [],
+     "status": "Provisional"
+    },
+    "gaps": [
+     "fill_missing"
+    ],
+    "trades": [
+     "7001",
+     "7002"
+    ],
+    "closing_trade": "7002",
+    "held": "0.00",
+    "adjustments": []
+   }
+  },
+  {
+   "name": "linear-long-closed-in-the-millisecond-the-next-position-opened",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "side": "Long",
+   "fills": [
+    {
+     "trade_id": "7001",
+     "venue_order_id": "9001",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Buy",
+     "price": "234.2300",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.51296370",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "0",
+      "asset": "USDT"
+     },
+     "time_ms": 1792454405000,
+     "source": "Query"
+    },
+    {
+     "trade_id": "7002",
+     "venue_order_id": "9002",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Sell",
+     "price": "250.0000",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.54750000",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "69.07260000",
+      "asset": "USDT"
+     },
+     "time_ms": 1792526405000,
+     "source": "Query"
+    },
+    {
+     "trade_id": "7010",
+     "venue_order_id": "9010",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Buy",
+     "price": "250.0000",
+     "quantity": {
+      "Base": "1.00"
+     },
+     "fee": {
+      "amount": "0.12500000",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "0",
+      "asset": "USDT"
+     },
+     "time_ms": 1792526405000,
+     "source": "Query"
+    }
+   ],
+   "ledger": [
+    {
+     "exchange": "BinanceLinear",
+     "id": "501",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.10259274",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792468805000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "502",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "0.05129637",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792497605000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "601",
+     "kind": "Fee",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.51296370",
+      "asset": "USDT"
+     },
+     "trade_id": "7001",
+     "order_id": null,
+     "time_ms": 1792454405000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "602",
+     "kind": "Fee",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.54750000",
+      "asset": "USDT"
+     },
+     "trade_id": "7002",
+     "order_id": null,
+     "time_ms": 1792526405000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "602",
+     "kind": "RealizedPnl",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "69.07260000",
+      "asset": "USDT"
+     },
+     "trade_id": "7002",
+     "order_id": null,
+     "time_ms": 1792526405000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "604",
+     "kind": "Fee",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.12500000",
+      "asset": "USDT"
+     },
+     "trade_id": "7010",
+     "order_id": null,
+     "time_ms": 1792526405000
+    }
+   ],
+   "closed": true,
+   "read": {
+    "window": {
+     "start_ms": 1792454105000,
+     "end_ms": 1792526465001
+    },
+    "at_ms": 1792526465001,
+    "whole": true
+   },
+   "settle_ms": 60000,
+   "expected": {
+    "pnl": {
+     "settle": "USDT",
+     "gross": {
+      "amount": {
+       "amount": "69.07260000",
+       "asset": "USDT"
+      },
+      "source": "Fills"
+     },
+     "fees": {
+      "amount": {
+       "amount": "1.06046370",
+       "asset": "USDT"
+      },
+      "source": "Fills"
+     },
+     "funding": {
+      "amount": {
+       "amount": "-0.05129637",
+       "asset": "USDT"
+      },
+      "source": "IncomeRecords"
+     },
+     "net": {
+      "amount": {
+       "amount": "67.96083993",
+       "asset": "USDT"
+      },
+      "source": "Derived"
+     },
+     "other_fees": [],
+     "status": "Final"
+    },
+    "gaps": [],
+    "trades": [
+     "7001",
+     "7002"
+    ],
+    "closing_trade": "7002",
+    "held": "0.00",
+    "adjustments": []
+   }
+  },
+  {
+   "name": "linear-long-whose-ledger-books-a-trade-before-its-close-in-the-same-millisecond",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "side": "Long",
+   "fills": [
+    {
+     "trade_id": "7001",
+     "venue_order_id": "9001",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Buy",
+     "price": "234.2300",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.51296370",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "0",
+      "asset": "USDT"
+     },
+     "time_ms": 1792454405000,
+     "source": "Query"
+    },
+    {
+     "trade_id": "7002",
+     "venue_order_id": "9002",
+     "client_id": null,
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "origin": "Client",
+     "side": "Sell",
+     "price": "250.0000",
+     "quantity": {
+      "Base": "4.38"
+     },
+     "fee": {
+      "amount": "0.54750000",
+      "asset": "USDT"
+     },
+     "realized_pnl": {
+      "amount": "69.07260000",
+      "asset": "USDT"
+     },
+     "time_ms": 1792526405000,
+     "source": "Query"
+    }
+   ],
+   "ledger": [
+    {
+     "exchange": "BinanceLinear",
+     "id": "501",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.10259274",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792468805000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "502",
+     "kind": "Funding",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "0.05129637",
+      "asset": "USDT"
+     },
+     "trade_id": null,
+     "order_id": null,
+     "time_ms": 1792497605000
+    },
+    {
+     "exchange": "BinanceLinear",
+     "id": "605",
+     "kind": "Fee",
+     "instrument": {
+      "exchange": "BinanceLinear",
+      "symbol": "SOLUSDT",
+      "settle": "USDT"
+     },
+     "amount": {
+      "amount": "-0.10000000",
+      "asset": "USDT"
+     },
+     "trade_id": "6999",
+     "order_id": null,
+     "time_ms": 1792526405000
+    }
+   ],
+   "closed": true,
+   "read": {
+    "window": {
+     "start_ms": 1792454105000,
+     "end_ms": 1792526465001
+    },
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8887,9 +9633,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -8934,9 +9680,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9000,9 +9746,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9175,9 +9921,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9324,9 +10070,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9483,9 +10229,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9618,9 +10364,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792486865000
+     "end_ms": 1792486865001
     },
-    "at_ms": 1792486865000,
+    "at_ms": 1792486865001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9770,9 +10516,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792526465000
+     "end_ms": 1792526465001
     },
-    "at_ms": 1792526465000,
+    "at_ms": 1792526465001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -9887,9 +10633,9 @@
    "read": {
     "window": {
      "start_ms": 1792454105000,
-     "end_ms": 1792476065000
+     "end_ms": 1792476065001
     },
-    "at_ms": 1792476065000,
+    "at_ms": 1792476065001,
     "whole": true
    },
    "settle_ms": 60000,
@@ -37352,6 +38098,1497 @@
    }
   },
   {
+   "name": "stop-listed-after-it-ended-linear-long",
+   "what": "its operator cancels the stop, which is read back as cancelled; the next listing of the open stops then shows it as it was placed: a listing older than what the store holds of the stop covers nothing, and the cycle is not called protected again",
+   "line": "linear",
+   "side": "Long",
+   "account": "9001234",
+   "instrument": {
+    "exchange": "BinanceLinear",
+    "symbol": "SOLUSDT",
+    "settle": "USDT"
+   },
+   "listing": {
+    "symbols": [
+     {
+      "symbol": "SOLUSDT",
+      "pair": "SOLUSDT",
+      "contractType": "PERPETUAL",
+      "deliveryDate": 4133404802000,
+      "onboardDate": 1569398400000,
+      "status": "TRADING",
+      "maintMarginPercent": "2.5000",
+      "requiredMarginPercent": "5.0000",
+      "baseAsset": "SOL",
+      "quoteAsset": "USDT",
+      "marginAsset": "USDT",
+      "pricePrecision": 4,
+      "quantityPrecision": 2,
+      "baseAssetPrecision": 8,
+      "quotePrecision": 8,
+      "underlyingType": "COIN",
+      "underlyingSubType": [],
+      "triggerProtect": "0.0500",
+      "liquidationFee": "0.020000",
+      "marketTakeBound": "0.30",
+      "maxMoveOrderLimit": 1000,
+      "filters": [
+       {
+        "filterType": "PRICE_FILTER",
+        "maxPrice": "6857",
+        "tickSize": "0.0100",
+        "minPrice": "0.4200"
+       },
+       {
+        "maxQty": "1000000",
+        "filterType": "LOT_SIZE",
+        "minQty": "0.01",
+        "stepSize": "0.01"
+       },
+       {
+        "filterType": "MARKET_LOT_SIZE",
+        "maxQty": "80000",
+        "minQty": "0.01",
+        "stepSize": "0.01"
+       },
+       {
+        "limit": 10000,
+        "filterType": "MAX_NUM_ORDERS"
+       },
+       {
+        "filterType": "MIN_NOTIONAL",
+        "notional": "5"
+       },
+       {
+        "multiplierDecimal": "4",
+        "multiplierUp": "1.0500",
+        "multiplierDown": "0.9500",
+        "filterType": "PERCENT_PRICE"
+       },
+       {
+        "filterType": "POSITION_RISK_CONTROL",
+        "positionControlSide": "NONE"
+       }
+      ],
+      "orderTypes": [
+       "LIMIT",
+       "MARKET",
+       "STOP",
+       "STOP_MARKET",
+       "TAKE_PROFIT",
+       "TAKE_PROFIT_MARKET",
+       "TRAILING_STOP_MARKET"
+      ],
+      "timeInForce": [
+       "GTC",
+       "IOC",
+       "FOK",
+       "GTX",
+       "GTD"
+      ],
+      "permissionSets": [
+       "GRID",
+       "COPY",
+       "RPI"
+      ]
+     }
+    ]
+   },
+   "seed": {
+    "opened_at_ms": 1792454405000,
+    "stop": {
+     "client_order_id": "qf1-k3x9p2-1-2-s1",
+     "recorded_at_ms": 1792454405500,
+     "stop": {
+      "stop": {
+       "Algo": {
+        "algo_id": "2146760",
+        "client_id": "qf1-k3x9p2-1-2-s1"
+       }
+      },
+      "instrument": {
+       "exchange": "BinanceLinear",
+       "symbol": "SOLUSDT",
+       "settle": "USDT"
+      },
+      "position_side": "Long",
+      "trigger_price": "200.0000",
+      "basis": "Mark",
+      "price_protection": "Disabled",
+      "scope": "WholePosition",
+      "status": "Active",
+      "triggered_order": null,
+      "updated_at_ms": 1792454405600
+     },
+     "recorded": {
+      "trigger_price": "200.0000",
+      "basis": "Mark",
+      "price_protection": "Disabled"
+     },
+     "held": {
+      "side": "Long",
+      "size": {
+       "Base": "4.38"
+      },
+      "entry_price": "234.2300"
+     }
+    },
+    "entry": {
+     "client_order_id": "qf1-k3x9p2-1-1-e1",
+     "signal": "trend:entry",
+     "recorded_at_ms": 1792454404600,
+     "order": {
+      "instrument": {
+       "exchange": "BinanceLinear",
+       "symbol": "SOLUSDT",
+       "settle": "USDT"
+      },
+      "venue_order_id": "8389765520",
+      "client_id": "qf1-k3x9p2-1-1-e1",
+      "side": "Buy",
+      "reduce_only": false,
+      "origin": "Client",
+      "status": "Filled",
+      "requested": {
+       "Base": "4.38"
+      },
+      "filled": {
+       "Base": "4.38"
+      },
+      "average_price": "234.2300",
+      "source": "Query",
+      "updated_at_ms": 1792454405000
+     },
+     "fills": [
+      {
+       "trade_id": "698760",
+       "venue_order_id": "8389765520",
+       "client_id": null,
+       "instrument": {
+        "exchange": "BinanceLinear",
+        "symbol": "SOLUSDT",
+        "settle": "USDT"
+       },
+       "origin": "Client",
+       "side": "Buy",
+       "price": "234.2300",
+       "quantity": {
+        "Base": "4.38"
+       },
+       "fee": {
+        "amount": "0.51296370",
+        "asset": "USDT"
+       },
+       "realized_pnl": {
+        "amount": "0",
+        "asset": "USDT"
+       },
+       "time_ms": 1792454405000,
+       "source": "Query"
+      }
+     ]
+    }
+   },
+   "steps": [
+    {
+     "do": "start",
+     "at_ms": 1792454406600,
+     "what": "the process starts, and follows the account's stream",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/exchangeInfo",
+       "query": "",
+       "signed": false,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "symbols": [
+         {
+          "symbol": "SOLUSDT",
+          "pair": "SOLUSDT",
+          "contractType": "PERPETUAL",
+          "deliveryDate": 4133404802000,
+          "onboardDate": 1569398400000,
+          "status": "TRADING",
+          "maintMarginPercent": "2.5000",
+          "requiredMarginPercent": "5.0000",
+          "baseAsset": "SOL",
+          "quoteAsset": "USDT",
+          "marginAsset": "USDT",
+          "pricePrecision": 4,
+          "quantityPrecision": 2,
+          "baseAssetPrecision": 8,
+          "quotePrecision": 8,
+          "underlyingType": "COIN",
+          "underlyingSubType": [],
+          "triggerProtect": "0.0500",
+          "liquidationFee": "0.020000",
+          "marketTakeBound": "0.30",
+          "maxMoveOrderLimit": 1000,
+          "filters": [
+           {
+            "filterType": "PRICE_FILTER",
+            "maxPrice": "6857",
+            "tickSize": "0.0100",
+            "minPrice": "0.4200"
+           },
+           {
+            "maxQty": "1000000",
+            "filterType": "LOT_SIZE",
+            "minQty": "0.01",
+            "stepSize": "0.01"
+           },
+           {
+            "filterType": "MARKET_LOT_SIZE",
+            "maxQty": "80000",
+            "minQty": "0.01",
+            "stepSize": "0.01"
+           },
+           {
+            "limit": 10000,
+            "filterType": "MAX_NUM_ORDERS"
+           },
+           {
+            "filterType": "MIN_NOTIONAL",
+            "notional": "5"
+           },
+           {
+            "multiplierDecimal": "4",
+            "multiplierUp": "1.0500",
+            "multiplierDown": "0.9500",
+            "filterType": "PERCENT_PRICE"
+           },
+           {
+            "filterType": "POSITION_RISK_CONTROL",
+            "positionControlSide": "NONE"
+           }
+          ],
+          "orderTypes": [
+           "LIMIT",
+           "MARKET",
+           "STOP",
+           "STOP_MARKET",
+           "TAKE_PROFIT",
+           "TAKE_PROFIT_MARKET",
+           "TRAILING_STOP_MARKET"
+          ],
+          "timeInForce": [
+           "GTC",
+           "IOC",
+           "FOK",
+           "GTX",
+           "GTD"
+          ],
+          "permissionSets": [
+           "GRID",
+           "COPY",
+           "RPI"
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "host": "rest",
+       "method": "POST",
+       "path": "/fapi/v1/listenKey",
+       "query": "",
+       "signed": false,
+       "keyed": true,
+       "status": 200,
+       "answer": {
+        "listenKey": "pqiamnbvcxzlkjhgfdsapoiuytrewqmnbvcxzlkjhgfdsapoiuytrewqzxcvbnma"
+       }
+      }
+     ],
+     "connection": "/private/ws/pqiamnbvcxzlkjhgfdsapoiuytrewqmnbvcxzlkjhgfdsapoiuytrewqzxcvbnma",
+     "events": [
+      {
+       "event": {
+        "Connection": "Connected"
+       },
+       "prompt": "Account"
+      }
+     ],
+     "holds": {
+      "cycle": {
+       "protection": "Protected",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": null
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": "Active",
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": []
+     },
+     "ready": "unreconciled"
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454407600,
+     "what": "the position is read back",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v3/positionRisk",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "positionSide": "BOTH",
+         "positionAmt": "4.38",
+         "entryPrice": "234.2300",
+         "breakEvenPrice": "234.2300",
+         "markPrice": "234.23000000",
+         "unRealizedProfit": "0.00000000",
+         "liquidationPrice": "0",
+         "isolatedMargin": "0",
+         "notional": "1025.92740000",
+         "marginAsset": "USDT",
+         "isolatedWallet": "0",
+         "initialMargin": "205.18548000",
+         "maintMargin": "4.10370960",
+         "positionInitialMargin": "205.18548000",
+         "openOrderInitialMargin": "0",
+         "adl": 2,
+         "bidNotional": "0",
+         "askNotional": "0",
+         "updateTime": 1720736417660
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/symbolConfig",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "marginType": "CROSSED",
+         "isAutoAddMargin": false,
+         "leverage": 5,
+         "maxNotionalValue": "1000000"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openAlgoOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "algoId": 2146760,
+         "clientAlgoId": "qf1-k3x9p2-1-2-s1",
+         "algoType": "CONDITIONAL",
+         "orderType": "STOP_MARKET",
+         "symbol": "SOLUSDT",
+         "side": "SELL",
+         "positionSide": "BOTH",
+         "timeInForce": "GTE_GTC",
+         "quantity": "0",
+         "algoStatus": "NEW",
+         "actualOrderId": "",
+         "actualPrice": "0.00000",
+         "triggerPrice": "200.0000",
+         "price": "0",
+         "icebergQuantity": null,
+         "tpOrderType": "",
+         "selfTradePreventionMode": "EXPIRE_MAKER",
+         "workingType": "MARK_PRICE",
+         "priceMatch": "NONE",
+         "closePosition": true,
+         "priceProtect": false,
+         "reduceOnly": false,
+         "createTime": 1792454405600,
+         "updateTime": 1792454405600,
+         "triggerTime": 0,
+         "goodTillDate": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/userTrades",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454407600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "BUY",
+         "price": "234.2300",
+         "qty": "4.38",
+         "realizedPnl": "0",
+         "marginAsset": "USDT",
+         "commission": "0.51296370",
+         "commissionAsset": "USDT",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": true,
+         "maker": false,
+         "quoteQty": "1025.92740",
+         "baseQty": "0"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/forceOrders",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454407600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/income",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454407600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "incomeType": "COMMISSION",
+         "income": "-0.51296370",
+         "asset": "USDT",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": 9689322392,
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Long",
+        "size": {
+         "Base": "4.38"
+        }
+       },
+       "coverage": "ours",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 0,
+        "fills": 0,
+        "ledger": 1
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "Protected",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "USDT",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": "Active",
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    },
+    {
+     "do": "tell",
+     "at_ms": 1792454408600,
+     "what": "its operator cancels the stop",
+     "frames": [
+      "{\"e\":\"ALGO_UPDATE\",\"T\":1792454408600,\"E\":1792454408606,\"o\":{\"caid\":\"qf1-k3x9p2-1-2-s1\",\"aid\":2146760,\"at\":\"CONDITIONAL\",\"o\":\"STOP_MARKET\",\"s\":\"SOLUSDT\",\"S\":\"SELL\",\"ps\":\"BOTH\",\"f\":\"GTC\",\"q\":\"0\",\"X\":\"CANCELED\",\"ai\":\"\",\"ap\":\"0.00000\",\"aq\":\"0.00000\",\"act\":\"0\",\"tp\":\"200.0000\",\"p\":\"0\",\"V\":\"EXPIRE_MAKER\",\"wt\":\"MARK_PRICE\",\"pm\":\"NONE\",\"cp\":true,\"pP\":false,\"R\":false,\"tt\":0,\"gtd\":0,\"rm\":\"\",\"ia\":false}}"
+     ],
+     "events": [
+      {
+       "event": {
+        "Stop": {
+         "stop": {
+          "Algo": {
+           "algo_id": "2146760",
+           "client_id": "qf1-k3x9p2-1-2-s1"
+          }
+         },
+         "instrument": {
+          "exchange": "BinanceLinear",
+          "symbol": "SOLUSDT",
+          "settle": "USDT"
+         },
+         "position_side": "Long",
+         "trigger_price": "200.0000",
+         "basis": "Mark",
+         "price_protection": "Disabled",
+         "scope": "WholePosition",
+         "status": {
+          "Canceled": "ByUser"
+         },
+         "triggered_order": null,
+         "updated_at_ms": 1792454408600
+        }
+       },
+       "prompt": {
+        "Positions": [
+         {
+          "exchange": "BinanceLinear",
+          "symbol": "SOLUSDT",
+          "settle": "USDT"
+         }
+        ]
+       }
+      }
+     ],
+     "holds": {
+      "cycle": {
+       "protection": "Protected",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "USDT",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": "Active",
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": "unreconciled"
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454409600,
+     "what": "the stop is read as cancelled, and nothing covers the position",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v3/positionRisk",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "positionSide": "BOTH",
+         "positionAmt": "4.38",
+         "entryPrice": "234.2300",
+         "breakEvenPrice": "234.2300",
+         "markPrice": "234.23000000",
+         "unRealizedProfit": "0.00000000",
+         "liquidationPrice": "0",
+         "isolatedMargin": "0",
+         "notional": "1025.92740000",
+         "marginAsset": "USDT",
+         "isolatedWallet": "0",
+         "initialMargin": "205.18548000",
+         "maintMargin": "4.10370960",
+         "positionInitialMargin": "205.18548000",
+         "openOrderInitialMargin": "0",
+         "adl": 2,
+         "bidNotional": "0",
+         "askNotional": "0",
+         "updateTime": 1720736417660
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/symbolConfig",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "marginType": "CROSSED",
+         "isAutoAddMargin": false,
+         "leverage": 5,
+         "maxNotionalValue": "1000000"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openAlgoOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/algoOrder",
+       "query": "clientAlgoId=qf1-k3x9p2-1-2-s1",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "algoId": 2146760,
+        "clientAlgoId": "qf1-k3x9p2-1-2-s1",
+        "algoType": "CONDITIONAL",
+        "orderType": "STOP_MARKET",
+        "symbol": "SOLUSDT",
+        "side": "SELL",
+        "positionSide": "BOTH",
+        "timeInForce": "GTE_GTC",
+        "quantity": "0",
+        "algoStatus": "CANCELED",
+        "actualOrderId": "",
+        "actualPrice": "0.00000",
+        "triggerPrice": "200.0000",
+        "price": "0",
+        "icebergQuantity": null,
+        "tpOrderType": "",
+        "selfTradePreventionMode": "EXPIRE_MAKER",
+        "workingType": "MARK_PRICE",
+        "priceMatch": "NONE",
+        "closePosition": true,
+        "priceProtect": false,
+        "reduceOnly": false,
+        "createTime": 1792454405600,
+        "updateTime": 1792454408600,
+        "triggerTime": 0,
+        "goodTillDate": 0
+       }
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/userTrades",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454409600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "BUY",
+         "price": "234.2300",
+         "qty": "4.38",
+         "realizedPnl": "0",
+         "marginAsset": "USDT",
+         "commission": "0.51296370",
+         "commissionAsset": "USDT",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": true,
+         "maker": false,
+         "quoteQty": "1025.92740",
+         "baseQty": "0"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/forceOrders",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454409600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/income",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454409600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "incomeType": "COMMISSION",
+         "income": "-0.51296370",
+         "asset": "USDT",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": 9689322392,
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Long",
+        "size": {
+         "Base": "4.38"
+        }
+       },
+       "coverage": "none",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 1,
+        "fills": 0,
+        "ledger": 0
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "ProtectionUnknown",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "USDT",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": {
+         "Canceled": "ByUser"
+        },
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454410600,
+     "what": "binance lists the stop as it was placed: the store knows it has ended since",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v3/positionRisk",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "positionSide": "BOTH",
+         "positionAmt": "4.38",
+         "entryPrice": "234.2300",
+         "breakEvenPrice": "234.2300",
+         "markPrice": "234.23000000",
+         "unRealizedProfit": "0.00000000",
+         "liquidationPrice": "0",
+         "isolatedMargin": "0",
+         "notional": "1025.92740000",
+         "marginAsset": "USDT",
+         "isolatedWallet": "0",
+         "initialMargin": "205.18548000",
+         "maintMargin": "4.10370960",
+         "positionInitialMargin": "205.18548000",
+         "openOrderInitialMargin": "0",
+         "adl": 2,
+         "bidNotional": "0",
+         "askNotional": "0",
+         "updateTime": 1720736417660
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/symbolConfig",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "marginType": "CROSSED",
+         "isAutoAddMargin": false,
+         "leverage": 5,
+         "maxNotionalValue": "1000000"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openAlgoOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "algoId": 2146760,
+         "clientAlgoId": "qf1-k3x9p2-1-2-s1",
+         "algoType": "CONDITIONAL",
+         "orderType": "STOP_MARKET",
+         "symbol": "SOLUSDT",
+         "side": "SELL",
+         "positionSide": "BOTH",
+         "timeInForce": "GTE_GTC",
+         "quantity": "0",
+         "algoStatus": "NEW",
+         "actualOrderId": "",
+         "actualPrice": "0.00000",
+         "triggerPrice": "200.0000",
+         "price": "0",
+         "icebergQuantity": null,
+         "tpOrderType": "",
+         "selfTradePreventionMode": "EXPIRE_MAKER",
+         "workingType": "MARK_PRICE",
+         "priceMatch": "NONE",
+         "closePosition": true,
+         "priceProtect": false,
+         "reduceOnly": false,
+         "createTime": 1792454405600,
+         "updateTime": 1792454405600,
+         "triggerTime": 0,
+         "goodTillDate": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/userTrades",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454410600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "BUY",
+         "price": "234.2300",
+         "qty": "4.38",
+         "realizedPnl": "0",
+         "marginAsset": "USDT",
+         "commission": "0.51296370",
+         "commissionAsset": "USDT",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": true,
+         "maker": false,
+         "quoteQty": "1025.92740",
+         "baseQty": "0"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/forceOrders",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454410600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/income",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454410600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "incomeType": "COMMISSION",
+         "income": "-0.51296370",
+         "asset": "USDT",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": 9689322392,
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Long",
+        "size": {
+         "Base": "4.38"
+        }
+       },
+       "coverage": "none",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 0,
+        "fills": 0,
+        "ledger": 0
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "ProtectionUnknown",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "USDT",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": {
+         "Canceled": "ByUser"
+        },
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454411600,
+     "what": "the listing shows no stop, as the store has it",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v3/positionRisk",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "positionSide": "BOTH",
+         "positionAmt": "4.38",
+         "entryPrice": "234.2300",
+         "breakEvenPrice": "234.2300",
+         "markPrice": "234.23000000",
+         "unRealizedProfit": "0.00000000",
+         "liquidationPrice": "0",
+         "isolatedMargin": "0",
+         "notional": "1025.92740000",
+         "marginAsset": "USDT",
+         "isolatedWallet": "0",
+         "initialMargin": "205.18548000",
+         "maintMargin": "4.10370960",
+         "positionInitialMargin": "205.18548000",
+         "openOrderInitialMargin": "0",
+         "adl": 2,
+         "bidNotional": "0",
+         "askNotional": "0",
+         "updateTime": 1720736417660
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/symbolConfig",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "marginType": "CROSSED",
+         "isAutoAddMargin": false,
+         "leverage": 5,
+         "maxNotionalValue": "1000000"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/openAlgoOrders",
+       "query": "symbol=SOLUSDT",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/userTrades",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454411600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "BUY",
+         "price": "234.2300",
+         "qty": "4.38",
+         "realizedPnl": "0",
+         "marginAsset": "USDT",
+         "commission": "0.51296370",
+         "commissionAsset": "USDT",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": true,
+         "maker": false,
+         "quoteQty": "1025.92740",
+         "baseQty": "0"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/forceOrders",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454411600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/fapi/v1/income",
+       "query": "symbol=SOLUSDT&startTime=1792454105000&endTime=1792454411600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "SOLUSDT",
+         "incomeType": "COMMISSION",
+         "income": "-0.51296370",
+         "asset": "USDT",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": 9689322392,
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Long",
+        "size": {
+         "Base": "4.38"
+        }
+       },
+       "coverage": "none",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 0,
+        "fills": 0,
+        "ledger": 0
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "ProtectionUnknown",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "USDT",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "USDT"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.51296370",
+          "asset": "USDT"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": {
+         "Canceled": "ByUser"
+        },
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    }
+   ],
+   "wallet": {
+    "gained": {
+     "amount": "-0.51296370",
+     "asset": "USDT"
+    },
+    "is_the_cycles": true
+   }
+  },
+  {
    "name": "stop-triggered-without-a-fill-linear-long",
    "what": "the stop triggers, and the order it becomes ends with nothing traded: the stop is finished, the position is still held, and the cycle stays open",
    "line": "linear",
@@ -55267,6 +57504,1451 @@
    "wallet": {
     "gained": {
      "amount": "-0.00483245",
+     "asset": "BTC"
+    },
+    "is_the_cycles": true
+   }
+  },
+  {
+   "name": "stop-listed-after-it-ended-inverse-short",
+   "what": "its operator cancels the stop, which is read back as cancelled; the next listing of the open stops then shows it as it was placed: a listing older than what the store holds of the stop covers nothing, and the cycle is not called protected again",
+   "line": "inverse",
+   "side": "Short",
+   "account": "9001234",
+   "instrument": {
+    "exchange": "BinanceInverse",
+    "symbol": "BTCUSD_PERP",
+    "settle": "BTC"
+   },
+   "listing": {
+    "symbols": [
+     {
+      "symbol": "BTCUSD_PERP",
+      "pair": "BTCUSD",
+      "contractType": "PERPETUAL",
+      "deliveryDate": 4133404800000,
+      "onboardDate": 1597042800000,
+      "contractStatus": "TRADING",
+      "maintMarginPercent": "2.5000",
+      "requiredMarginPercent": "5.0000",
+      "baseAsset": "BTC",
+      "quoteAsset": "USD",
+      "marginAsset": "BTC",
+      "pricePrecision": 1,
+      "quantityPrecision": 0,
+      "baseAssetPrecision": 8,
+      "quotePrecision": 8,
+      "underlyingType": "COIN",
+      "underlyingSubType": [],
+      "triggerProtect": "0.0500",
+      "liquidationFee": "0.007500",
+      "marketTakeBound": "0.10",
+      "maxMoveOrderLimit": 10000,
+      "contractSize": 100,
+      "equalQtyPrecision": 4,
+      "filters": [
+       {
+        "maxPrice": "2868732",
+        "filterType": "PRICE_FILTER",
+        "tickSize": "0.1",
+        "minPrice": "2099"
+       },
+       {
+        "filterType": "LOT_SIZE",
+        "minQty": "1",
+        "maxQty": "1000000",
+        "stepSize": "1"
+       },
+       {
+        "minQty": "1",
+        "maxQty": "30000",
+        "filterType": "MARKET_LOT_SIZE",
+        "stepSize": "1"
+       },
+       {
+        "filterType": "MAX_NUM_ORDERS",
+        "limit": 200
+       },
+       {
+        "limit": 20,
+        "filterType": "MAX_NUM_ALGO_ORDERS"
+       },
+       {
+        "filterType": "PERCENT_PRICE",
+        "multiplierDecimal": "4",
+        "multiplierUp": "1.1000",
+        "multiplierDown": "0.9000"
+       }
+      ],
+      "orderTypes": [
+       "LIMIT",
+       "MARKET",
+       "STOP",
+       "STOP_MARKET",
+       "TAKE_PROFIT",
+       "TAKE_PROFIT_MARKET",
+       "TRAILING_STOP_MARKET"
+      ],
+      "timeInForce": [
+       "GTC",
+       "IOC",
+       "FOK",
+       "GTX"
+      ],
+      "permissionSets": [
+       "GRID"
+      ]
+     }
+    ]
+   },
+   "seed": {
+    "opened_at_ms": 1792454405000,
+    "stop": {
+     "client_order_id": "qf1-k3x9p2-1-2-s1",
+     "recorded_at_ms": 1792454405500,
+     "stop": {
+      "stop": {
+       "Algo": {
+        "algo_id": "2146760",
+        "client_id": "qf1-k3x9p2-1-2-s1"
+       }
+      },
+      "instrument": {
+       "exchange": "BinanceInverse",
+       "symbol": "BTCUSD_PERP",
+       "settle": "BTC"
+      },
+      "position_side": "Short",
+      "trigger_price": "86647.2",
+      "basis": "Mark",
+      "price_protection": "Disabled",
+      "scope": "WholePosition",
+      "status": "Active",
+      "triggered_order": null,
+      "updated_at_ms": 1792454405600
+     },
+     "recorded": {
+      "trigger_price": "86647.2",
+      "basis": "Mark",
+      "price_protection": "Disabled"
+     },
+     "held": {
+      "side": "Short",
+      "size": {
+       "Contracts": "135"
+      },
+      "entry_price": "84123.4"
+     }
+    },
+    "entry": {
+     "client_order_id": "qf1-k3x9p2-1-1-e1",
+     "signal": "trend:entry",
+     "recorded_at_ms": 1792454404600,
+     "order": {
+      "instrument": {
+       "exchange": "BinanceInverse",
+       "symbol": "BTCUSD_PERP",
+       "settle": "BTC"
+      },
+      "venue_order_id": "8389765520",
+      "client_id": "qf1-k3x9p2-1-1-e1",
+      "side": "Sell",
+      "reduce_only": false,
+      "origin": "Client",
+      "status": "Filled",
+      "requested": {
+       "Contracts": "135"
+      },
+      "filled": {
+       "Contracts": "135"
+      },
+      "average_price": "84123.4",
+      "source": "Query",
+      "updated_at_ms": 1792454405000
+     },
+     "fills": [
+      {
+       "trade_id": "698760",
+       "venue_order_id": "8389765520",
+       "client_id": null,
+       "instrument": {
+        "exchange": "BinanceInverse",
+        "symbol": "BTCUSD_PERP",
+        "settle": "BTC"
+       },
+       "origin": "Client",
+       "side": "Sell",
+       "price": "84123.4",
+       "quantity": {
+        "Contracts": "135"
+       },
+       "fee": {
+        "amount": "0.00008024",
+        "asset": "BTC"
+       },
+       "realized_pnl": {
+        "amount": "0",
+        "asset": "BTC"
+       },
+       "time_ms": 1792454405000,
+       "source": "Query"
+      }
+     ]
+    }
+   },
+   "steps": [
+    {
+     "do": "start",
+     "at_ms": 1792454406600,
+     "what": "the process starts, and follows the account's stream",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/exchangeInfo",
+       "query": "",
+       "signed": false,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "symbols": [
+         {
+          "symbol": "BTCUSD_PERP",
+          "pair": "BTCUSD",
+          "contractType": "PERPETUAL",
+          "deliveryDate": 4133404800000,
+          "onboardDate": 1597042800000,
+          "contractStatus": "TRADING",
+          "maintMarginPercent": "2.5000",
+          "requiredMarginPercent": "5.0000",
+          "baseAsset": "BTC",
+          "quoteAsset": "USD",
+          "marginAsset": "BTC",
+          "pricePrecision": 1,
+          "quantityPrecision": 0,
+          "baseAssetPrecision": 8,
+          "quotePrecision": 8,
+          "underlyingType": "COIN",
+          "underlyingSubType": [],
+          "triggerProtect": "0.0500",
+          "liquidationFee": "0.007500",
+          "marketTakeBound": "0.10",
+          "maxMoveOrderLimit": 10000,
+          "contractSize": 100,
+          "equalQtyPrecision": 4,
+          "filters": [
+           {
+            "maxPrice": "2868732",
+            "filterType": "PRICE_FILTER",
+            "tickSize": "0.1",
+            "minPrice": "2099"
+           },
+           {
+            "filterType": "LOT_SIZE",
+            "minQty": "1",
+            "maxQty": "1000000",
+            "stepSize": "1"
+           },
+           {
+            "minQty": "1",
+            "maxQty": "30000",
+            "filterType": "MARKET_LOT_SIZE",
+            "stepSize": "1"
+           },
+           {
+            "filterType": "MAX_NUM_ORDERS",
+            "limit": 200
+           },
+           {
+            "limit": 20,
+            "filterType": "MAX_NUM_ALGO_ORDERS"
+           },
+           {
+            "filterType": "PERCENT_PRICE",
+            "multiplierDecimal": "4",
+            "multiplierUp": "1.1000",
+            "multiplierDown": "0.9000"
+           }
+          ],
+          "orderTypes": [
+           "LIMIT",
+           "MARKET",
+           "STOP",
+           "STOP_MARKET",
+           "TAKE_PROFIT",
+           "TAKE_PROFIT_MARKET",
+           "TRAILING_STOP_MARKET"
+          ],
+          "timeInForce": [
+           "GTC",
+           "IOC",
+           "FOK",
+           "GTX"
+          ],
+          "permissionSets": [
+           "GRID"
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "host": "rest",
+       "method": "POST",
+       "path": "/dapi/v1/listenKey",
+       "query": "",
+       "signed": false,
+       "keyed": true,
+       "status": 200,
+       "answer": {
+        "listenKey": "pqiamnbvcxzlkjhgfdsapoiuytrewqmnbvcxzlkjhgfdsapoiuytrewqzxcvbnma"
+       }
+      }
+     ],
+     "connection": "/ws/pqiamnbvcxzlkjhgfdsapoiuytrewqmnbvcxzlkjhgfdsapoiuytrewqzxcvbnma",
+     "events": [
+      {
+       "event": {
+        "Connection": "Connected"
+       },
+       "prompt": "Account"
+      }
+     ],
+     "holds": {
+      "cycle": {
+       "protection": "Protected",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": null
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": "Active",
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": []
+     },
+     "ready": "unreconciled"
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454407600,
+     "what": "the position is read back",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/positionRisk",
+       "query": "marginAsset=BTC",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "positionAmt": "-135",
+         "entryPrice": "84123.4",
+         "breakEvenPrice": "84123.4",
+         "markPrice": "84123.40000000",
+         "unRealizedProfit": "-0.00000000",
+         "liquidationPrice": "0",
+         "leverage": "20",
+         "maxQty": "50",
+         "marginType": "cross",
+         "isolatedMargin": "0.00000000",
+         "isAutoAddMargin": "false",
+         "positionSide": "BOTH",
+         "updateTime": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/account",
+       "query": "",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "positions": [],
+        "assets": [],
+        "canTrade": true
+       }
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openAlgoOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "algoId": 2146760,
+         "clientAlgoId": "qf1-k3x9p2-1-2-s1",
+         "algoType": "CONDITIONAL",
+         "orderType": "STOP_MARKET",
+         "symbol": "BTCUSD_PERP",
+         "side": "BUY",
+         "positionSide": "BOTH",
+         "timeInForce": "GTE_GTC",
+         "quantity": "0",
+         "algoStatus": "NEW",
+         "actualOrderId": "",
+         "actualPrice": "0.00000",
+         "triggerPrice": "86647.2",
+         "price": "0",
+         "icebergQuantity": null,
+         "tpOrderType": "",
+         "selfTradePreventionMode": "EXPIRE_MAKER",
+         "workingType": "MARK_PRICE",
+         "priceMatch": "NONE",
+         "closePosition": true,
+         "priceProtect": false,
+         "reduceOnly": false,
+         "createTime": 1792454405600,
+         "updateTime": 1792454405600,
+         "triggerTime": 0,
+         "goodTillDate": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/userTrades",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454407600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "SELL",
+         "price": "84123.4",
+         "qty": "135",
+         "realizedPnl": "0",
+         "marginAsset": "BTC",
+         "commission": "0.00008024",
+         "commissionAsset": "BTC",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": false,
+         "maker": false,
+         "pair": "BTCUSD",
+         "quoteQty": "0",
+         "baseQty": "0.16047854"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/forceOrders",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454407600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/income",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454407600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "incomeType": "COMMISSION",
+         "income": "-0.00008024",
+         "asset": "BTC",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": "9689322392",
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Short",
+        "size": {
+         "Contracts": "135"
+        }
+       },
+       "coverage": "ours",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 0,
+        "fills": 0,
+        "ledger": 1
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "Protected",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "BTC",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": "Active",
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    },
+    {
+     "do": "tell",
+     "at_ms": 1792454408600,
+     "what": "its operator cancels the stop",
+     "frames": [
+      "{\"e\":\"ALGO_UPDATE\",\"T\":1792454408600,\"E\":1792454408606,\"o\":{\"caid\":\"qf1-k3x9p2-1-2-s1\",\"aid\":2146760,\"at\":\"CONDITIONAL\",\"o\":\"STOP_MARKET\",\"s\":\"BTCUSD_PERP\",\"S\":\"BUY\",\"ps\":\"BOTH\",\"f\":\"GTC\",\"q\":\"0\",\"X\":\"CANCELED\",\"ai\":\"\",\"ap\":\"0.00000\",\"aq\":\"0.00000\",\"act\":\"0\",\"tp\":\"86647.2\",\"p\":\"0\",\"V\":\"EXPIRE_MAKER\",\"wt\":\"MARK_PRICE\",\"pm\":\"NONE\",\"cp\":true,\"pP\":false,\"R\":false,\"tt\":0,\"gtd\":0,\"rm\":\"\",\"ia\":false}}"
+     ],
+     "events": [
+      {
+       "event": {
+        "Stop": {
+         "stop": {
+          "Algo": {
+           "algo_id": "2146760",
+           "client_id": "qf1-k3x9p2-1-2-s1"
+          }
+         },
+         "instrument": {
+          "exchange": "BinanceInverse",
+          "symbol": "BTCUSD_PERP",
+          "settle": "BTC"
+         },
+         "position_side": "Short",
+         "trigger_price": "86647.2",
+         "basis": "Mark",
+         "price_protection": "Disabled",
+         "scope": "WholePosition",
+         "status": {
+          "Canceled": "ByUser"
+         },
+         "triggered_order": null,
+         "updated_at_ms": 1792454408600
+        }
+       },
+       "prompt": {
+        "Positions": [
+         {
+          "exchange": "BinanceInverse",
+          "symbol": "BTCUSD_PERP",
+          "settle": "BTC"
+         }
+        ]
+       }
+      }
+     ],
+     "holds": {
+      "cycle": {
+       "protection": "Protected",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "BTC",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": "Active",
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": "unreconciled"
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454409600,
+     "what": "the stop is read as cancelled, and nothing covers the position",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/positionRisk",
+       "query": "marginAsset=BTC",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "positionAmt": "-135",
+         "entryPrice": "84123.4",
+         "breakEvenPrice": "84123.4",
+         "markPrice": "84123.40000000",
+         "unRealizedProfit": "-0.00000000",
+         "liquidationPrice": "0",
+         "leverage": "20",
+         "maxQty": "50",
+         "marginType": "cross",
+         "isolatedMargin": "0.00000000",
+         "isAutoAddMargin": "false",
+         "positionSide": "BOTH",
+         "updateTime": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/account",
+       "query": "",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "positions": [],
+        "assets": [],
+        "canTrade": true
+       }
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openAlgoOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/algoOrder",
+       "query": "clientAlgoId=qf1-k3x9p2-1-2-s1",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "algoId": 2146760,
+        "clientAlgoId": "qf1-k3x9p2-1-2-s1",
+        "algoType": "CONDITIONAL",
+        "orderType": "STOP_MARKET",
+        "symbol": "BTCUSD_PERP",
+        "side": "BUY",
+        "positionSide": "BOTH",
+        "timeInForce": "GTE_GTC",
+        "quantity": "0",
+        "algoStatus": "CANCELED",
+        "actualOrderId": "",
+        "actualPrice": "0.00000",
+        "triggerPrice": "86647.2",
+        "price": "0",
+        "icebergQuantity": null,
+        "tpOrderType": "",
+        "selfTradePreventionMode": "EXPIRE_MAKER",
+        "workingType": "MARK_PRICE",
+        "priceMatch": "NONE",
+        "closePosition": true,
+        "priceProtect": false,
+        "reduceOnly": false,
+        "createTime": 1792454405600,
+        "updateTime": 1792454408600,
+        "triggerTime": 0,
+        "goodTillDate": 0
+       }
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/userTrades",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454409600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "SELL",
+         "price": "84123.4",
+         "qty": "135",
+         "realizedPnl": "0",
+         "marginAsset": "BTC",
+         "commission": "0.00008024",
+         "commissionAsset": "BTC",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": false,
+         "maker": false,
+         "pair": "BTCUSD",
+         "quoteQty": "0",
+         "baseQty": "0.16047854"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/forceOrders",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454409600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/income",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454409600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "incomeType": "COMMISSION",
+         "income": "-0.00008024",
+         "asset": "BTC",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": "9689322392",
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Short",
+        "size": {
+         "Contracts": "135"
+        }
+       },
+       "coverage": "none",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 1,
+        "fills": 0,
+        "ledger": 0
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "ProtectionUnknown",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "BTC",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": {
+         "Canceled": "ByUser"
+        },
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454410600,
+     "what": "binance lists the stop as it was placed: the store knows it has ended since",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/positionRisk",
+       "query": "marginAsset=BTC",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "positionAmt": "-135",
+         "entryPrice": "84123.4",
+         "breakEvenPrice": "84123.4",
+         "markPrice": "84123.40000000",
+         "unRealizedProfit": "-0.00000000",
+         "liquidationPrice": "0",
+         "leverage": "20",
+         "maxQty": "50",
+         "marginType": "cross",
+         "isolatedMargin": "0.00000000",
+         "isAutoAddMargin": "false",
+         "positionSide": "BOTH",
+         "updateTime": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/account",
+       "query": "",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "positions": [],
+        "assets": [],
+        "canTrade": true
+       }
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openAlgoOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "algoId": 2146760,
+         "clientAlgoId": "qf1-k3x9p2-1-2-s1",
+         "algoType": "CONDITIONAL",
+         "orderType": "STOP_MARKET",
+         "symbol": "BTCUSD_PERP",
+         "side": "BUY",
+         "positionSide": "BOTH",
+         "timeInForce": "GTE_GTC",
+         "quantity": "0",
+         "algoStatus": "NEW",
+         "actualOrderId": "",
+         "actualPrice": "0.00000",
+         "triggerPrice": "86647.2",
+         "price": "0",
+         "icebergQuantity": null,
+         "tpOrderType": "",
+         "selfTradePreventionMode": "EXPIRE_MAKER",
+         "workingType": "MARK_PRICE",
+         "priceMatch": "NONE",
+         "closePosition": true,
+         "priceProtect": false,
+         "reduceOnly": false,
+         "createTime": 1792454405600,
+         "updateTime": 1792454405600,
+         "triggerTime": 0,
+         "goodTillDate": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/userTrades",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454410600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "SELL",
+         "price": "84123.4",
+         "qty": "135",
+         "realizedPnl": "0",
+         "marginAsset": "BTC",
+         "commission": "0.00008024",
+         "commissionAsset": "BTC",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": false,
+         "maker": false,
+         "pair": "BTCUSD",
+         "quoteQty": "0",
+         "baseQty": "0.16047854"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/forceOrders",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454410600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/income",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454410600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "incomeType": "COMMISSION",
+         "income": "-0.00008024",
+         "asset": "BTC",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": "9689322392",
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Short",
+        "size": {
+         "Contracts": "135"
+        }
+       },
+       "coverage": "none",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 0,
+        "fills": 0,
+        "ledger": 0
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "ProtectionUnknown",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "BTC",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": {
+         "Canceled": "ByUser"
+        },
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    },
+    {
+     "do": "reconcile",
+     "at_ms": 1792454411600,
+     "what": "the listing shows no stop, as the store has it",
+     "asked": [
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/positionRisk",
+       "query": "marginAsset=BTC",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "positionAmt": "-135",
+         "entryPrice": "84123.4",
+         "breakEvenPrice": "84123.4",
+         "markPrice": "84123.40000000",
+         "unRealizedProfit": "-0.00000000",
+         "liquidationPrice": "0",
+         "leverage": "20",
+         "maxQty": "50",
+         "marginType": "cross",
+         "isolatedMargin": "0.00000000",
+         "isAutoAddMargin": "false",
+         "positionSide": "BOTH",
+         "updateTime": 0
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/account",
+       "query": "",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": {
+        "positions": [],
+        "assets": [],
+        "canTrade": true
+       }
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/openAlgoOrders",
+       "query": "symbol=BTCUSD_PERP",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/userTrades",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454411600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "id": 698760,
+         "orderId": 8389765520,
+         "side": "SELL",
+         "price": "84123.4",
+         "qty": "135",
+         "realizedPnl": "0",
+         "marginAsset": "BTC",
+         "commission": "0.00008024",
+         "commissionAsset": "BTC",
+         "time": 1792454405000,
+         "positionSide": "BOTH",
+         "buyer": false,
+         "maker": false,
+         "pair": "BTCUSD",
+         "quoteQty": "0",
+         "baseQty": "0.16047854"
+        }
+       ]
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/forceOrders",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454411600&limit=100",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": []
+      },
+      {
+       "host": "rest",
+       "method": "GET",
+       "path": "/dapi/v1/income",
+       "query": "symbol=BTCUSD_PERP&startTime=1792454105000&endTime=1792454411600&limit=1000",
+       "signed": true,
+       "keyed": false,
+       "status": 200,
+       "answer": [
+        {
+         "symbol": "BTCUSD_PERP",
+         "incomeType": "COMMISSION",
+         "income": "-0.00008024",
+         "asset": "BTC",
+         "info": "COMMISSION",
+         "time": 1792454405000,
+         "tranId": "9689322392",
+         "tradeId": "698760"
+        }
+       ]
+      }
+     ],
+     "outcome": {
+      "ok": {
+       "held": {
+        "side": "Short",
+        "size": {
+         "Contracts": "135"
+        }
+       },
+       "coverage": "none",
+       "closed": null,
+       "differences": [],
+       "recorded": {
+        "orders": 0,
+        "fills": 0,
+        "ledger": 0
+       },
+       "unowned_orders": 0,
+       "unowned_stops": 0,
+       "accounting": {
+        "status": "Provisional",
+        "gaps": [
+         "open"
+        ]
+       },
+       "in_step": true
+      }
+     },
+     "holds": {
+      "cycle": {
+       "protection": "ProtectionUnknown",
+       "close_reason": null,
+       "closed_at_ms": null,
+       "pnl": {
+        "settle": "BTC",
+        "gross": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "fees": {
+         "amount": {
+          "amount": "0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Fills"
+        },
+        "funding": {
+         "amount": {
+          "amount": "0",
+          "asset": "BTC"
+         },
+         "source": "IncomeRecords"
+        },
+        "net": {
+         "amount": {
+          "amount": "-0.00008024",
+          "asset": "BTC"
+         },
+         "source": "Derived"
+        },
+        "other_fees": [],
+        "status": "Provisional"
+       }
+      },
+      "orders": {
+       "qf1-k3x9p2-1-1-e1": {
+        "operation": 1,
+        "status": "Filled",
+        "triggered_order": null
+       },
+       "qf1-k3x9p2-1-2-s1": {
+        "operation": 2,
+        "status": {
+         "Canceled": "ByUser"
+        },
+        "triggered_order": null
+       }
+      },
+      "fills": [
+       {
+        "trade_id": "698760",
+        "operation": 1,
+        "origin": "Client"
+       }
+      ],
+      "ledger": [
+       {
+        "kind": "fee",
+        "id": "9689322392"
+       }
+      ]
+     },
+     "ready": true
+    }
+   ],
+   "wallet": {
+    "gained": {
+     "amount": "-0.00008024",
      "asset": "BTC"
     },
     "is_the_cycles": true

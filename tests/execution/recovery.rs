@@ -586,7 +586,7 @@ fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
 
 fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
     let fixture = fixture();
-    assert!(fixture.scenarios.len() >= 37, "{}", fixture.scenarios.len());
+    assert!(fixture.scenarios.len() >= 39, "{}", fixture.scenarios.len());
     for told in &fixture.scenarios {
         let Some(backend) = new() else {
             return;
@@ -600,11 +600,11 @@ fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
 // twice and out of order, events that never came, a snapshot older than the
 // trades, a position changed and closed by hand, a stop Binance refuses and
 // one that triggers and trades nothing, a position added to ahead of its
-// snapshot, a stop's report older than the store's own, a stop its operator
-// moved, a liquidation and a deleveraging, readings cut short where Binance
-// does not answer, and the protector's own close. Then a position sold
-// through flat, one closed and opened again by hand, and one older than
-// Binance keeps.
+// snapshot, a stop's report older than the store's own, a stop listed
+// after it ended, a stop its operator moved, a liquidation and a
+// deleveraging, readings cut short where Binance does not answer, and the
+// protector's own close. Then a position sold through flat, one closed and
+// opened again by hand, and one older than Binance keeps.
 #[test]
 fn every_recovery_scenario_is_read_back_into_the_store_on_sqlite() {
     every_scenario_on(|| Some(crate::support::Sqlite::new()));
@@ -690,7 +690,7 @@ on_each_backend!(a_position_whose_intent_is_unsettled_is_not_read_back);
 #[test]
 fn what_a_cycle_made_is_what_the_accounting_cases_say() {
     let fixture = fixture();
-    assert!(fixture.accounting_cases.len() >= 27, "the cases");
+    assert!(fixture.accounting_cases.len() >= 31, "the cases");
     for case in &fixture.accounting_cases {
         let name = &case.name;
         let made = CycleAccounting::derive(

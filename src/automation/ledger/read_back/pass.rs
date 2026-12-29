@@ -3,7 +3,7 @@
 use rust_decimal::Decimal;
 
 use super::roles::{Role, Roles};
-use super::stops::{client_id, newer, protect, venue_id};
+use super::stops::{client_id, current, newer, protect, venue_id};
 use super::{
     Accounting, Booking, Difference, PositionReaders, Reconciled, Recorded, entries_of, history,
     invalid,
@@ -27,6 +27,9 @@ struct Seen<'s> {
     /// The open stops the store recorded, and the ones it did not.
     ours: &'s [&'s StopOrder],
     others: &'s [&'s StopOrder],
+    /// Those of the store's whose listing is no older than what the store
+    /// holds of them: the ones a position may be covered by.
+    fresh: &'s [&'s StopOrder],
 }
 
 /// What a snapshot shows held, counted in a cycle's own direction: above
@@ -47,15 +50,15 @@ const fn opening(side: PositionSide) -> Side {
 }
 
 impl ExecutionLedger<'_> {
-    /// Whether the store holds an order recorded under `client_id`.
+    /// The order the store holds recorded under `client_id`.
     fn recorded(
         &self,
         scope: &ExecutionScope,
         client_id: Option<&str>,
-    ) -> Result<bool, LedgerError> {
+    ) -> Result<Option<Stored<OrderRecord>>, LedgerError> {
         match client_id {
-            Some(id) => Ok(self.store.order(scope, id)?.is_some()),
-            None => Ok(false),
+            Some(id) => Ok(self.store.order(scope, id)?),
+            None => Ok(None),
         }
     }
 
@@ -96,17 +99,22 @@ impl ExecutionLedger<'_> {
             .filter(|exposure| !exposure.size.is_zero());
         let mut unrecorded = Vec::new();
         for order in &open_orders {
-            if !self.recorded(scope, order.client_id.as_deref())? {
+            if self.recorded(scope, order.client_id.as_deref())?.is_none() {
                 unrecorded.push(order);
             }
         }
         told.unowned_orders = unrecorded.len();
-        let (mut ours, mut others) = (Vec::new(), Vec::new());
+        let (mut ours, mut others, mut fresh) = (Vec::new(), Vec::new(), Vec::new());
         for stop in &stops {
-            if self.recorded(scope, client_id(stop))? {
-                ours.push(stop);
-            } else {
+            let Some(held) = self.recorded(scope, client_id(stop))? else {
                 others.push(stop);
+                continue;
+            };
+            ours.push(stop);
+            // A listing older than what the store holds of a stop is no
+            // news of it: the stop it shows waiting may have ended since.
+            if current(held.record.evidence(), stop) {
+                fresh.push(stop);
             }
         }
         told.unowned_stops = others.len();
@@ -124,6 +132,7 @@ impl ExecutionLedger<'_> {
             unrecorded: &unrecorded,
             ours: &ours,
             others: &others,
+            fresh: &fresh,
         };
         self.read_cycle(fence, scope, venue, open, seen, told).await
     }
@@ -144,6 +153,7 @@ impl ExecutionLedger<'_> {
             unrecorded,
             ours,
             others,
+            fresh,
         } = seen;
         let now_ms = self.clock.now_ms();
         let cycle = open.record.cycle();
@@ -300,7 +310,7 @@ impl ExecutionLedger<'_> {
             // they differ, one of them is the older, and nothing is judged
             // on a snapshot the fills contradict: a stop for a quantity
             // covers one size and not the other.
-            told.coverage = Some(protect(&mut next, ours, others, snapshot)?);
+            told.coverage = Some(protect(&mut next, fresh, others, snapshot)?);
         }
         let taken: Vec<FuturesFill> = walked.taken.iter().map(|fill| (*fill).clone()).collect();
         let read = HistoryRead {

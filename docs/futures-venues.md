@@ -1010,8 +1010,11 @@ judges it.
 
 **A stop's report is taken by its time.** One that is older than what the
 store holds of the stop replaces nothing, and says nothing of which order
-the stop became: Binance may answer for a stop as it was a moment ago, and
-the fill of the order it became is still its stop's. That order, while it
+the stop became: Binance may answer for a stop as it was a moment ago, in a
+lookup and in the list of the open ones alike, and the fill of the order it
+became is still its stop's. A stop such a list shows waiting covers
+nothing either: the store holds a later word of it, and a cycle is not
+called protected again on the older one. The order a stop became, while it
 works, is the cycle's own, and not an order nobody of the store's placed.
 
 **An executor's orders stay its own.** A position with an intent whose
@@ -1053,10 +1056,10 @@ accounting is final only with no gap:
 | `open` | the position has not been read to be gone |
 | `fills_unbalanced` | the position is gone, and the fills do not bring it to nothing |
 | `pnl_unreported` | a fill states no realized PnL, and the income has no record of it |
-| `fill_missing` | the income books a trade, while the cycle was open, that is none of its fills |
+| `fill_missing` | the income books a trade, made while the cycle was open, that is none of its fills: no later than its last fill, as trades are ordered by their time and then their number |
 | `mismatch` | the income and a trade state different money for one trade |
-| `ledger_unread` | the income was not read whole from the cycle's first fill to its last |
-| `ledger_unsettled` | the income was read less than a minute after the close |
+| `ledger_unread` | the income was not read whole from the cycle's first fill to a minute after its last, or to the reading itself where that was sooner |
+| `ledger_unsettled` | the income was read no later than a minute after the close |
 <!-- end: accounting-gaps -->
 
 No page says how long after a trade or a funding time its income record is
@@ -1073,12 +1076,12 @@ that triggers while nothing runs, events that come twice and out of order,
 events that never came, a snapshot older than the trades, a position
 changed and closed by hand, a stop Binance refuses and one that triggers
 and trades nothing, a position added to ahead of its snapshot, a stop's
-report older than the store's own, a stop its operator moved, a
-liquidation and a deleveraging, readings cut short where Binance does not
-answer, the protector's own close, a position sold through flat, one
-closed and opened again by hand, and one older than Binance keeps. The
-monitor that runs the stream, the readings and the readiness together is
-ALG-744's.
+report older than the store's own, a stop listed after it ended, a stop
+its operator moved, a liquidation and a deleveraging, readings cut short
+where Binance does not answer, the protector's own close, a position sold
+through flat, one closed and opened again by hand, and one older than
+Binance keeps. The monitor that runs the stream, the readings and the
+readiness together is ALG-744's.
 
 ## Candles
 

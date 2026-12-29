@@ -239,11 +239,11 @@ async fn a_connection_is_rotated_before_binance_would_end_it_and_the_next_opened
     let stream = stream_of(&venue, &LINEAR, limits);
     changed(&stream, ConnectionChange::Connected).await;
     assert_eq!(order_id(&next(&stream).await), "1");
-    let rotated = Instant::now();
     changed(&stream, ConnectionChange::Lost).await;
     assert_eq!(stream.health().last_loss, Some(StreamLoss::Rotation));
+    let not_before = stream.state.lock().await.not_before;
+    assert!(not_before <= Instant::now(), "opened at once");
     changed(&stream, ConnectionChange::Restored).await;
-    assert!(rotated.elapsed() < Duration::from_secs(4), "opened at once");
     assert_eq!(order_id(&next(&stream).await), "2");
     assert_eq!(
         venue.count("POST /fapi/v1/listenKey"),
@@ -327,10 +327,11 @@ async fn a_connection_that_cannot_be_opened_is_one_failed_attempt_a_call_and_eac
         assert!(!error.to_string().contains(KEY), "{error}");
         started.elapsed()
     };
-    assert!(
-        attempt().await < Duration::from_millis(100),
-        "the first goes at once"
-    );
+    // Nothing holds the first attempt back: no wait is set before one has
+    // failed. How long an attempt itself takes is the machine's to say.
+    let not_before = stream.state.lock().await.not_before;
+    assert!(not_before <= Instant::now(), "the first goes at once");
+    attempt().await;
     assert!(attempt().await >= Duration::from_millis(100));
     // From the last wait on, every attempt waits that long.
     assert!(attempt().await >= Duration::from_millis(250));

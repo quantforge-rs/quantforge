@@ -45,13 +45,11 @@ async fn a_connection_that_does_not_last_has_the_next_wait_and_one_that_held_has
     let stream = stream_of(&venue, &LINEAR, held);
     changed(&stream, ConnectionChange::Connected).await;
     changed(&stream, ConnectionChange::Lost).await;
-    let lost = Instant::now();
+    // No wait is set for the next: how long opening it takes is the
+    // machine's to say.
+    let not_before = stream.state.lock().await.not_before;
+    assert!(not_before <= Instant::now(), "opened again at once");
     changed(&stream, ConnectionChange::Restored).await;
-    assert!(
-        lost.elapsed() < Duration::from_millis(150),
-        "{:?}",
-        lost.elapsed()
-    );
     drop(stream);
     venue.played().await;
 }

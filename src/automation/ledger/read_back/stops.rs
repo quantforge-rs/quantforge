@@ -31,20 +31,26 @@ fn ended(stop: &StopOrder) -> bool {
     !matches!(stop.status, StopStatus::Active | StopStatus::Triggered)
 }
 
-/// Whether a stop read back says more than the store holds of it: the
-/// store's own is kept where it is later, or is the stop's last.
-pub(super) fn newer(known: Option<&OrderEvidence>, stop: &StopOrder) -> bool {
+/// Whether a stop read back is as new as what the store holds of it: it
+/// is not where the store's own is later, or is the stop's last. One that
+/// is not is no news of the stop: it replaces nothing, and the stop it
+/// shows waiting covers nothing.
+pub(super) fn current(known: Option<&OrderEvidence>, stop: &StopOrder) -> bool {
     match known {
         None => true,
         Some(OrderEvidence::Stop(held)) => {
-            held.as_ref() != stop
-                && held.updated_at_ms <= stop.updated_at_ms
-                && !(ended(held) && !ended(stop))
+            held.updated_at_ms <= stop.updated_at_ms && !(ended(held) && !ended(stop))
         }
         // An ordinary order's report on a stop's record is not a stop's to
         // replace.
         Some(_) => false,
     }
+}
+
+/// Whether a stop read back says more than the store holds of it.
+pub(super) fn newer(known: Option<&OrderEvidence>, stop: &StopOrder) -> bool {
+    let same = matches!(known, Some(OrderEvidence::Stop(held)) if held.as_ref() == stop);
+    !same && current(known, stop)
 }
 
 /// Moves `cycle`'s protection on a covering stop, where its machine
@@ -57,8 +63,9 @@ fn verified(cycle: &mut PositionCycle, covered: &CoveredStop) -> Result<(), Mode
 }
 
 /// Where a held cycle's protection stands on the stops read back with its
-/// position: the store's own as it was recorded, else any other that
-/// covers all that is held. Where none does, a cycle that was called
+/// position: the store's own as it was recorded, of those whose listing is
+/// no older than what the store holds of them, else any other that covers
+/// all that is held. Where none does, a cycle that was called
 /// protected is called so no longer: its protection is unknown. Whether
 /// its stop is placed again is its protector's to decide, on how the stop
 /// ended and on who ended it, which the stop's own record says: one its

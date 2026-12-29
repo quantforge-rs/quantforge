@@ -435,9 +435,11 @@ It shares no code with the Rust. `--write` writes four things:
   and each frame that cannot be read.
 - **Accounting cases.** One cycle's fills and ledger entries, and what it
   made: the automation PRD's close to the digit, a stop-out, a position
-  changed by hand, one sold through flat, a fee in another asset, a
-  liquidation with Binance's clearance fee, and each thing that keeps a
-  figure from being known.
+  changed by hand, one sold through flat, one closed in the millisecond
+  the next opened, a fee in another asset, a liquidation with Binance's
+  clearance fee, a ledger read in the millisecond it settles and one read
+  no further than the close, and each thing that keeps a figure from
+  being known.
 - **Scenarios.** One position's life, step by step, on a small exchange of
   the script's own, which holds a position in one-way mode, its orders and
   conditional orders, its trades and its income, lists an income record a
@@ -448,15 +450,15 @@ It shares no code with the Rust. `--write` writes four things:
   never came, a snapshot older than the trades, a position changed and
   closed by hand, a stop Binance refuses and one that triggers and trades
   nothing, a position added to ahead of its snapshot, a stop's report
-  older than the store's own, a stop its operator moved, a liquidation and
-  a deleveraging, readings cut short where Binance does not answer, and
-  the protector's own close. Then a position sold through flat, one closed
-  and opened again by hand, and one older than Binance keeps. Each step
-  states what is asked of the venue, the frames its stream brings and the
-  events they are, what each event asks for, what a reading comes to, what
-  the store then holds, and whether entries may go. `tests/execution/`
-  carries them through a profile's own route and the store on SQLite and
-  on PostgreSQL.
+  older than the store's own, a stop listed after it ended, a stop its
+  operator moved, a liquidation and a deleveraging, readings cut short
+  where Binance does not answer, and the protector's own close. Then a
+  position sold through flat, one closed and opened again by hand, and
+  one older than Binance keeps. Each step states what is asked of the
+  venue, the frames its stream brings and the events they are, what each
+  event asks for, what a reading comes to, what the store then holds, and
+  whether entries may go. `tests/execution/` carries them through a
+  profile's own route and the store on SQLite and on PostgreSQL.
 
 `--record` asks each of the four hosts, without a key, for the paths of an
 account's income and of its stream key, and for one that does not exist,
@@ -491,10 +493,11 @@ where its protection is; each funding payment counts once across a
 restart; a stop that triggered and traded nothing closes nothing, and
 neither does a snapshot older than the trades; no protection is judged
 where the snapshot and the trades differ in how much is held; a stop's
-report older than the store's own changes nothing, and the order the stop
-became is still its stop's; and **what a cycle made is what the exchange's
-wallet gained**, to the digit, wherever nothing else moved it. It exits
-non-zero otherwise.
+report older than the store's own changes nothing, the order the stop
+became is still its stop's, and a stop listed as waiting after the store
+recorded its end covers nothing; and **what a cycle made is what the
+exchange's wallet gained**, to the digit, wherever nothing else moved it.
+It exits non-zero otherwise.
 
 Change a case or a scenario here, never in the fixture, and write the
 fixture again. When Binance changes a page, read it again: correct the

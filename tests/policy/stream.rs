@@ -129,7 +129,10 @@ async fn on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger
         // The round trip's own orders and trades, as the account's trade
         // records name them: what the stream has to have told of.
         let since = |end_ms: i64| TimeWindow::new(began_ms - 1_000, end_ms).expect("a window");
-        let made = orders.fills(id, since(quantforge::now_utc_ms())).await;
+        // A minute past this machine's clock, as the round trip's own
+        // lookups read: Binance dates a trade by its own, which may be ahead.
+        let made = orders.fills(id, since(quantforge::now_utc_ms() + 60_000));
+        let made = made.await;
         let made = made.unwrap_or_else(|error| panic!("{traded}: {error}"));
         let mut unfilled: HashSet<_> = made.iter().map(|fill| &fill.venue_order_id).collect();
         let mut untold: HashSet<_> = made.iter().map(|fill| &fill.trade_id).collect();

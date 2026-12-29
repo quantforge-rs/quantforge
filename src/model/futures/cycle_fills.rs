@@ -127,10 +127,18 @@ impl<'f> CycleFills<'f> {
         match entry.kind {
             LedgerKind::Fee | LedgerKind::RealizedPnl => {
                 if self.fill_of(entry.trade_id.as_ref()).is_some() {
-                    Some(Counted::Trade)
-                } else {
-                    within(0).then_some(Counted::Missing)
+                    return Some(Counted::Trade);
                 }
+                // The cycle was open until its last fill, as fills are
+                // ordered: a trade of that fill's own millisecond that is
+                // numbered after it is the next position's.
+                let later = self
+                    .last
+                    .zip(entry.trade_id.as_ref())
+                    .is_some_and(|(last, id)| {
+                        (entry.time_ms, id.as_str().len(), id.as_str()) > Self::order_of(last)
+                    });
+                (within(0) && !later).then_some(Counted::Missing)
             }
             LedgerKind::Funding => within(0).then_some(Counted::Funding),
             _ => within(settle_ms).then_some(Counted::Other),
@@ -145,7 +153,8 @@ pub enum Counted {
     /// fill, never added to it.
     Trade,
     /// It names a trade, made while the cycle was open, that is none of
-    /// the cycle's fills.
+    /// the cycle's fills: no later than its last fill, as fills are
+    /// ordered.
     Missing,
     Funding,
     /// Whatever else the venue booked against the instrument until a

@@ -52,9 +52,10 @@ pub enum AccountingGap {
     /// The ledger and a fill state different money for the same trade.
     Mismatch,
     /// The ledger was not read whole from the cycle's first fill to its
-    /// last.
+    /// last, and on for as long as a charge for the close counts, or to
+    /// the reading itself where that was sooner.
     LedgerUnread,
-    /// The ledger was read sooner after the close than a venue takes to
+    /// The ledger was read no later after the close than a venue takes to
     /// list what it booked for it.
     LedgerUnsettled,
 }
@@ -246,19 +247,27 @@ impl CycleAccounting {
         if pnl_differs || fee_differs {
             gaps.push(AccountingGap::Mismatch);
         }
+        // Known where it was read from the cycle's first fill on, and for
+        // a cycle that closed until a charge for the close no longer
+        // counts, or until the reading itself where that was sooner.
         let ledger_known = match (read, opened_ms) {
             (Some(read), Some(opened_ms)) => {
                 read.whole
                     && read.window.start_ms() <= opened_ms
-                    && closed_ms.is_none_or(|closed_ms| read.window.end_ms() >= closed_ms)
+                    && closed_ms.is_none_or(|closed_ms| {
+                        let counts_until = closed_ms.saturating_add(settle_ms);
+                        read.window.end_ms() >= counts_until.min(read.at_ms)
+                    })
             }
             _ => false,
         };
         if opened_ms.is_some() && !ledger_known {
             gaps.push(AccountingGap::LedgerUnread);
         }
+        // Settled is later than the venue may still be writing: a reading
+        // in the last millisecond an entry counts in may not hold it yet.
         if let (true, true, Some(closed_ms), Some(read)) = (ledger_known, closed, closed_ms, read)
-            && read.at_ms < closed_ms.saturating_add(settle_ms)
+            && read.at_ms <= closed_ms.saturating_add(settle_ms)
         {
             gaps.push(AccountingGap::LedgerUnsettled);
         }
