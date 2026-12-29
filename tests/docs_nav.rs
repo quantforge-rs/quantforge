@@ -92,10 +92,13 @@ fn list_files(dir: &Path, prefix: &str, nested: bool, files: &mut BTreeSet<Strin
     }
 }
 
-/// The text of every `#` heading of a Markdown page, by CommonMark's rules. A
-/// `#` line in a fenced block is a comment of its code, and one indented by
-/// four spaces is code itself.
+/// The text of every `#` heading of a Markdown page: all that its line has
+/// after the `#`s, any that close it too. What is a heading goes by
+/// CommonMark: a `#` line in a fenced block is a comment of its code, and one
+/// indented by four spaces is code itself.
 fn headings(page: &str) -> Vec<String> {
+    // the only blanks CommonMark knows here: no other space ends a fence
+    const BLANKS: [char; 2] = [' ', '\t'];
     let mut found = Vec::new();
     // the open fence's character, and how many of it a line needs to close it
     let mut fence = None;
@@ -111,13 +114,13 @@ fn headings(page: &str) -> Vec<String> {
         let run = text.len() - rest.len();
         match fence {
             Some((opened, least)) => {
-                if mark == opened && run >= least && rest.trim().is_empty() {
+                if mark == opened && run >= least && rest.trim_matches(BLANKS).is_empty() {
                     fence = None;
                 }
             }
             None if mark == '#' => {
-                if run <= 6 && rest.starts_with(' ') {
-                    found.push(rest.trim().to_string());
+                if run <= 6 && rest.starts_with(BLANKS) {
+                    found.push(rest.trim_matches(BLANKS).to_string());
                 }
             }
             // backticks with another after them are code within a line
@@ -469,6 +472,7 @@ fn a_fence_ends_at_a_bare_line_of_its_own_character_at_least_as_long() {
         "````markdown\n```\n# Example\n````\n# Actual\n",
         "```text\n# Example\n```rust\n# Example\n`````\n# Actual\n",
         "~~~\n# Example\n```\n# Example\n    ~~~\n# Example\n   ~~~ \n# Actual\n",
+        "```\n# Example\n```\u{a0}\n# Example\n``` \t\n# Actual\n",
         "```code``` in a line\n# Actual\n",
     ] {
         assert_eq!(headings(page), ["Actual"], "{page}");
@@ -478,7 +482,7 @@ fn a_fence_ends_at_a_bare_line_of_its_own_character_at_least_as_long() {
 #[test]
 fn a_heading_is_indented_by_three_spaces_at_most() {
     assert_eq!(
-        headings(" # One\n   ## Three\n    # Four\n\t# A tab\n"),
+        headings(" # One\n   ##\tThree\n    # Four\n\t# A tab\n"),
         ["One", "Three"]
     );
 }
