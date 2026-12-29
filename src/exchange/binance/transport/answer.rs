@@ -39,12 +39,16 @@ impl Failure {
     /// change is read back before it is sent again.
     pub(super) fn unanswered(err: reqwest::Error, effect: Effect) -> Self {
         let err = err.without_url();
-        let error = if effect == Effect::Read || err.is_connect() {
+        let error = if effect.repeats() || err.is_connect() {
             ExchangeError::transport(err)
         } else {
             let look = match effect {
                 Effect::Setting => "read the setting back",
-                Effect::Read | Effect::Order | Effect::Cancel => "look the order up",
+                Effect::Read
+                | Effect::Order
+                | Effect::Cancel
+                | Effect::StreamKey
+                | Effect::StreamKeyRenewal => "look the order up",
             };
             ExchangeError::api(
                 ExchangeErrorKind::OutcomeUnknown,

@@ -20,7 +20,7 @@ use crate::exchange::Lane;
 /// Which of a row's endpoints a line of the page's table gives.
 type Endpoint = fn(&Row) -> &str;
 
-fn page() -> String {
+pub(super) fn page() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("docs")
         .join("futures-venues.md");
@@ -30,7 +30,7 @@ fn page() -> String {
 /// The rows of the page's table `name`, cell by cell, without its header. The
 /// page is read by lines, which a Windows checkout ends with a carriage
 /// return as well.
-fn table(name: &str) -> Vec<Vec<String>> {
+pub(super) fn table(name: &str) -> Vec<Vec<String>> {
     let page = page();
     let lines: Vec<&str> = page.lines().collect();
     let at = |edge: &str| {
@@ -359,7 +359,7 @@ fn the_page_says_where_each_line_is_asked_for_its_candles_and_what_a_page_weighs
 }
 
 /// A count as the page writes one: `1,500`.
-fn grouped(count: u32) -> String {
+pub(super) fn grouped(count: u32) -> String {
     format!("{},{:03}", count / 1_000, count % 1_000)
 }
 

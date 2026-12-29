@@ -155,3 +155,13 @@ VALUES ('running', 'fill|BTCUSDT|4242|28457', 'fill',
         '{"Fill":{"source":"Stream","trade":{"symbol":"BTCUSDT","trade_id":"28457","order_id":"4242","side":"Buy","price":"30000.43","qty":"0.00400000","quote_qty":"120.00172000","commission":"0.00000400","commission_asset":"BTC","time_ms":1792454403100}}}',
         1792454403100, 1792454403150);
 "#;
+
+/// A ledger entry, the row schema 14 adds: a funding payment counted to
+/// the seeded cycle, its amount as decimal text with its scale.
+pub(super) const SEED_14: &str = r#"
+INSERT INTO execution_ledger_entries(venue, category, environment, account_kind, account_id,
+                                     profile_id, symbol, entry_kind, entry_id, asset, amount,
+                                     cycle_id, ledger_entry_json, time_ms, recorded_at_ms)
+VALUES ('bybit', 'linear', 'demo', 'venue', '12345', 'main', 'SOLUSDT', 'funding', '9001',
+        'USDT', '-0.01250000', 1, '{"format":1}', 1792454403000, 1792454403500);
+"#;

@@ -8,9 +8,9 @@ with a fill, a cancel, a refusal and a dry run's simulation, an account log
 with fills, balances and each change of what fed the run, segments with
 their index and dirty marks, a server's bundles and jobs with their results,
 logs and provenance, automation profiles with every revision of their policies, and an
-execution store's signals, operations, intents, orders, fills, cycles,
-reservations, incidents and events, as the reference model of
-execution_model.py leaves them. Then, for every table and every market of a
+execution store's signals, operations, intents, orders, fills, cycles, the
+venue's ledger entries, reservations, incidents and events, as the reference
+model of execution_model.py leaves them. Then, for every table and every market of a
 market table, what a verification reads from either store: the number of
 rows, the first and last value of an integer key, and the checksum of the
 canonical text docs/storage-migration.md defines. A worked example shows the

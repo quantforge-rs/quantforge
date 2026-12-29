@@ -39,16 +39,12 @@ fn conditions(equals: &[Named]) -> (Vec<String>, Vec<Value>) {
     (clauses, values)
 }
 
-/// Every row `query` names, each as one value for each column.
-pub(super) fn select(connection: &Connection, query: &Query) -> Result<Vec<RawRow>, StorageError> {
+/// The statement `query` becomes, and the values it binds.
+fn statement(query: &Query) -> (String, Vec<Value>) {
     let spec = query.table.spec;
     let columns: Vec<&str> = spec.columns.iter().map(|column| column.name).collect();
     let (mut clauses, values) = conditions(&query.equals);
-    if let Some((column, words)) = &query.one_of {
-        // Fixed words of the model's own state machines, never input.
-        let listed: Vec<String> = words.iter().map(|word| format!("'{word}'")).collect();
-        clauses.push(format!("{column} IN ({})", listed.join(", ")));
-    }
+    clauses.extend(query.fixed_conditions());
     let filter = if clauses.is_empty() {
         String::new()
     } else {
@@ -64,6 +60,13 @@ pub(super) fn select(connection: &Connection, query: &Query) -> Result<Vec<RawRo
         spec.name,
         query.order
     );
+    (sql, values)
+}
+
+/// Every row `query` names, each as one value for each column.
+pub(super) fn select(connection: &Connection, query: &Query) -> Result<Vec<RawRow>, StorageError> {
+    let spec = query.table.spec;
+    let (sql, values) = statement(query);
     let mut statement = connection.prepare(&sql).map_err(failed)?;
     let mut rows = statement.query(params_from_iter(values)).map_err(failed)?;
     let mut found = Vec::new();
@@ -286,4 +289,79 @@ pub(super) fn number_operation(
         )
         .map_err(failed)?;
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::execution::ExecutionScope;
+    use crate::model::futures::{LedgerKind, PositionCycleId};
+    use crate::model::{Environment, ExchangeId, VenueAccountId};
+    use crate::ports::CandleStore;
+    use crate::storage::execution::read::Rows;
+    use crate::storage::execution::reads;
+    use crate::storage::sqlite::SqliteStore;
+    use std::cell::RefCell;
+
+    /// Keeps what the shared reads ask for, and answers nothing.
+    struct Asked(RefCell<Vec<Query>>);
+
+    impl Rows for Asked {
+        fn rows(&self, query: &Query) -> Result<Vec<RawRow>, StorageError> {
+            self.0.borrow_mut().push(query.clone());
+            Ok(Vec::new())
+        }
+
+        fn pool_rows(&self, _: &PoolKey, held: &Query) -> Result<(u64, Vec<RawRow>), StorageError> {
+            Ok((0, self.rows(held)?))
+        }
+    }
+
+    /// SQLite reads through a partial index only for a statement that
+    /// spells the index's own condition, and prefers an index that leads
+    /// with a column the statement names: asked for the closed cycles by
+    /// their open slot, it read every closed cycle the store ever held.
+    /// Each read schema 14 brought is planned on the index made for it,
+    /// on a store with no statistics, as every store is.
+    #[test]
+    fn the_reads_of_a_cycles_accounting_and_ledger_are_planned_on_their_indexes() {
+        let tempdir = tempfile::tempdir().expect("tempdir");
+        let store = SqliteStore::new(tempdir.path().join("market.sqlite"));
+        CandleStore::init(&store).expect("init");
+        let connection = store.open().expect("a connection");
+        let cycle = PositionCycleId::new(7).expect("a cycle id");
+        let account = VenueAccountId::issued("71002233").expect("an account id");
+        let scope = ExecutionScope::of_account(ExchangeId::BybitLinear, Environment::Demo, account);
+        let asked = Asked(RefCell::new(Vec::new()));
+        reads::provisional_cycles(&asked).expect("asked");
+        reads::cycle_operations(&asked, cycle).expect("asked");
+        reads::ledger_entries(&asked, cycle).expect("asked");
+        reads::ledger_entry(&asked, &scope, &LedgerKind::Funding, "9001").expect("asked");
+        let indexes = [
+            "idx_position_cycles_provisional",
+            "idx_execution_operations_cycle",
+            "idx_execution_ledger_entries_cycle",
+            "sqlite_autoindex_execution_ledger_entries_1",
+        ];
+        let asked = asked.0.into_inner();
+        assert_eq!(asked.len(), indexes.len());
+        for (query, index) in asked.iter().zip(indexes) {
+            let (sql, values) = statement(query);
+            let mut explained = connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("a plan");
+            let steps: Vec<String> = explained
+                .query_map(params_from_iter(values), |row| row.get(3))
+                .expect("its steps")
+                .collect::<Result<_, _>>()
+                .expect("each step");
+            assert_eq!(steps.len(), 1, "{sql}: {steps:?}");
+            assert!(
+                steps[0].contains(&format!("USING INDEX {index}")),
+                "{sql}: {steps:?}"
+            );
+            // In the read's own order, so nothing is sorted afterwards.
+            assert!(!steps[0].contains("TEMP B-TREE"), "{sql}: {steps:?}");
+        }
+    }
 }

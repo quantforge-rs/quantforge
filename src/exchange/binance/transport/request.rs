@@ -82,15 +82,29 @@ pub(in crate::exchange::binance) enum Effect {
     /// sent with POST. It is no order: nothing counts it as one, and it
     /// opens no exposure.
     Setting,
+    /// Asks for the key an account's stream of events is opened by, sent
+    /// with POST. Binance answers with the key the account already has
+    /// where it has one, so asked again it answers the same.
+    StreamKey,
+    /// Keeps that key for another hour, sent with PUT.
+    StreamKeyRenewal,
 }
 
 impl Effect {
     pub(super) fn method(self) -> Method {
         match self {
             Self::Read => Method::GET,
-            Self::Order | Self::Setting => Method::POST,
+            Self::Order | Self::Setting | Self::StreamKey => Method::POST,
             Self::Cancel => Method::DELETE,
+            Self::StreamKeyRenewal => Method::PUT,
         }
+    }
+
+    /// Whether a second send changes nothing the first did not: a read,
+    /// and what asks for a stream's key or keeps it. Such a request waits
+    /// its turn and goes again as a read does.
+    pub(super) fn repeats(self) -> bool {
+        matches!(self, Self::Read | Self::StreamKey | Self::StreamKeyRenewal)
     }
 }
 
@@ -110,7 +124,7 @@ impl Turn {
     /// or fails, and its caller decides anew. Nor is a futures setting
     /// change, which is decided on a position read to be flat.
     pub(super) fn may_wait(self) -> bool {
-        self.effect == Effect::Read || !self.futures
+        self.effect.repeats() || !self.futures
     }
 
     /// Whether it is a futures order that may open exposure, as every one
@@ -123,11 +137,13 @@ impl Turn {
     /// request waits for the next minute; `None` where the weight never
     /// holds it back.
     pub(super) fn weight_share(self) -> Option<u64> {
-        match (self.effect, self.lane) {
-            (Effect::Read, Lane::Monitoring) => Some(MONITORING_SHARE_PERCENT),
-            (Effect::Read, Lane::Ordinary) => Some(READ_SHARE_PERCENT),
-            (Effect::Read, Lane::Protective)
-            | (Effect::Order | Effect::Cancel | Effect::Setting, _) => None,
+        if !self.effect.repeats() {
+            return None;
+        }
+        match self.lane {
+            Lane::Monitoring => Some(MONITORING_SHARE_PERCENT),
+            Lane::Ordinary => Some(READ_SHARE_PERCENT),
+            Lane::Protective => None,
         }
     }
 }
@@ -141,16 +157,19 @@ pub(in crate::exchange::binance) const MONITORING_SHARE_PERCENT: u64 = 50;
 pub(in crate::exchange::binance) const READ_SHARE_PERCENT: u64 = 90;
 
 /// One request: what it does, its path under the base URL, its parameters
-/// in the order they are sent, whether it is signed, the lane it goes in,
-/// whether a failed send may go again where [`super::retry`] allows,
-/// whether a refusal that carries `data` is its answer, and whether it is
-/// answered for its caller alone.
+/// in the order they are sent, whether it is signed, or carries the API key
+/// alone, the lane it goes in, whether a failed send may go again where
+/// [`super::retry`] allows, whether a refusal that carries `data` is its
+/// answer, and whether it is answered for its caller alone.
 #[derive(Debug)]
 pub(in crate::exchange::binance) struct Request<'a> {
     pub(super) effect: Effect,
     pub(super) path: &'a str,
     pub(super) params: Vec<(&'a str, String)>,
     pub(super) signed: bool,
+    /// Whether it carries the API key without a signature, as Binance asks
+    /// of what makes and keeps a stream's key.
+    pub(super) keyed: bool,
     pub(super) lane: Lane,
     pub(super) resend: bool,
     pub(super) data_answers: bool,
@@ -168,6 +187,7 @@ impl<'a> Request<'a> {
             path,
             params,
             signed: false,
+            keyed: false,
             lane: Lane::default(),
             resend: true,
             data_answers: false,
@@ -186,6 +206,24 @@ impl<'a> Request<'a> {
             path,
             params,
             signed: true,
+            keyed: false,
+            lane: Lane::default(),
+            resend: true,
+            data_answers: false,
+            alone: false,
+        }
+    }
+
+    /// A request that does `effect` at `path` with the API key and no
+    /// signature: what Binance's futures call a `USER_STREAM` request, which
+    /// takes no parameter, no timestamp among them.
+    pub(in crate::exchange::binance) fn keyed(effect: Effect, path: &'a str) -> Self {
+        Self {
+            effect,
+            path,
+            params: Vec::new(),
+            signed: false,
+            keyed: true,
             lane: Lane::default(),
             resend: true,
             data_answers: false,

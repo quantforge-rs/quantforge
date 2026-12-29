@@ -56,7 +56,20 @@ from its public endpoints:
   [`stops-2026-12-29.json`](../spikes/futures-contract/stops-2026-12-29.json)
   is what each host answered that day, without a key, at the paths of its
   algo orders and of its forced orders;
-- [a line's candles](#candles) were read the same day.
+- [an account's stream and its ledger](#an-accounts-stream-and-its-ledger),
+  the key a stream is opened by, the events it brings and the income
+  records, were read on 2026-12-29.
+  [`recovery_cases.py`](../spikes/futures-contract/recovery_cases.py)
+  transcribes each request's path and weight and what Binance answers and
+  pushes, and models what the shared contract holds of each, what a
+  position cycle made and a position that is read back, into
+  [`binance_futures_recovery_cases.json`](../tests/fixtures/binance_futures_recovery_cases.json),
+  to which tests hold the adapter, the accounting, the ledger service on
+  both stores, and the tables of that section.
+  [`recovery-2026-12-29.json`](../spikes/futures-contract/recovery-2026-12-29.json)
+  is what each host answered that day, without a key, at those paths, and
+  what each stream host did with a connection under a key nobody was given;
+- [a line's candles](#candles) were read on 2026-12-28.
   [`market_data_cases.py`](../spikes/futures-contract/market_data_cases.py)
   transcribes the paths, the weights and the limits of their pages, and
   models what a line's market data makes of each answer and what a sync
@@ -237,7 +250,7 @@ at all: there a symbol is held to the line's own listing.
 | Account kind | `GET /sapi/v1/account/info` of the wallet API, on mainnet alone | the same |
 | Fills, fees, PnL | `GET /fapi/v1/userTrades` (`realizedPnl`, `commission`); `GET /fapi/v1/income` (`REALIZED_PNL`, `COMMISSION`, `FUNDING_FEE`) | `GET /dapi/v1/userTrades`; `GET /dapi/v1/income` |
 | Liquidation and deleveraging | `GET /fapi/v1/forceOrders` | `GET /dapi/v1/forceOrders` |
-| Private events | `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ALGO_UPDATE` | `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ALGO_UPDATE` |
+| Private events | by listen key (`POST`, `PUT /fapi/v1/listenKey`): `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ACCOUNT_CONFIG_UPDATE`, `ALGO_UPDATE`, `MARGIN_CALL` | by listen key (`POST`, `PUT /dapi/v1/listenKey`): the same, and `CONDITIONAL_ORDER_TRIGGER_REJECT` |
 | Account identity | `accountAlias`; spot `GET /api/v3/account` has `uid` | `accountAlias` |
 
 ## What a line reads
@@ -489,9 +502,10 @@ Those orders are listed apart, and a liquidation's trades are told from
 them ([the orders Binance places itself](#the-orders-binance-places-itself)).
 A fee is in the
 asset the row names, and the realized PnL in the row's `marginAsset`, which
-must be the instrument's settlement asset. A window that reaches back past
-the three months Binance keeps trades for is not refused here: reading a
-history before it is gone is ALG-764's.
+must be the instrument's settlement asset. A window that starts more than
+88 days back, short of the three months Binance keeps trades for, is
+refused, unasked: what it was answered with could not be told from a whole
+history ([Income](#income)).
 
 **A route sends its own profile's orders.** Every client ID carries the
 owner tag of the profile it was recorded for ([Order identity and
@@ -741,6 +755,314 @@ that is none of the above. The scenarios of
 [`binance_futures_stop_cases.json`](../tests/fixtures/binance_futures_stop_cases.json)
 go through each on both stores; what plays the protector in them does the
 least one does, and the orchestration that acts on each is ALG-746's.
+`ExecutionLedger::read_back` records the reason with the cycle it closes
+([a position read back](#a-position-read-back)).
+
+## An account's stream and its ledger
+
+`FuturesRoute::events` follows the account's own events on a line, and
+`FuturesRoute::orders` reads its ledger, Binance's income records. Neither
+sends an order. The weights are each line's own pages':
+
+<!-- begin: account-history -->
+| What is sent or asked | USDⓈ-M | Weight | COIN-M | Weight |
+| --- | --- | --- | --- | --- |
+| The key of an account's stream | `POST /fapi/v1/listenKey` | 1 | `POST /dapi/v1/listenKey` | 1 |
+| The key, kept for an hour more | `PUT /fapi/v1/listenKey` | 1 | `PUT /dapi/v1/listenKey` | 1 |
+| An account's income | `GET /fapi/v1/income` | 30 | `GET /dapi/v1/income` | 20 |
+<!-- end: account-history -->
+
+Both pages of user data streams, and both of income, were read on
+2026-12-29, with the event schemas of Binance's own client.
+[`recovery_cases.py`](../spikes/futures-contract/recovery_cases.py)
+transcribes each request's path and weight and what Binance answers and
+pushes, and models what the shared contract holds of each, what a position
+cycle made, and a position that is read back, into
+[`binance_futures_recovery_cases.json`](../tests/fixtures/binance_futures_recovery_cases.json),
+to which tests hold the adapter, the accounting, the ledger service on both
+stores, and the tables of this section. Every one of these paths is served
+on mainnet and on demo, on both lines: asked without a key that day, each
+refused the key and not the path
+([`recovery-2026-12-29.json`](../spikes/futures-contract/recovery-2026-12-29.json)).
+
+### The key and the connection
+
+**A key is the account's, and is never ended.** A request for it carries
+the API key and no signature. Binance gives the key an account already has,
+and holds it for 60 minutes from when it was asked for or last kept: it is
+kept every 30, and a renewal that fails is tried again each minute.
+`DELETE …/listenKey`, which ends it, is never sent: whoever else follows the
+account holds the same key. A key Binance no longer holds, by its refusal
+of a renewal (−1125) or by its `listenKeyExpired`, loses the connection,
+and so does one that could not be kept before its hour ended. The key opens
+the account's events to whoever holds it, so neither it nor the stream's
+URL is ever logged.
+
+**The stream is served at `ws/<listenKey>`** under the line's private
+route: `/private/ws/<listenKey>` on USDⓈ-M's stream host, and
+`/ws/<listenKey>` on COIN-M's, whose pages name no route. Each of the four
+hosts took a connection there under a key nobody was given, and then
+brought nothing: **a connection that opens proves no key**. So a stream is
+never taken for alive on its connection alone. Binance pings a futures
+connection every three minutes, and one on which nothing has come for
+three of them is given up for lost; `StreamHealth` says when the last frame
+and the last event came, and until when the key is held.
+
+**A connection is rotated before Binance ends it.** Binance ends one at
+the 24-hour mark, so one open half an hour less is closed and the next
+opened at once. After a connection that could not be opened, or that did
+not last a minute, the next waits: a second, then two, four, eight,
+sixteen, and thirty from then on. One call makes one attempt.
+
+**Every end is a loss, and the next connection a restoration.** Binance
+numbers no event, and its pages order only the events of one type among
+themselves, by their times. So nothing is taken up where a connection left
+off: its caller is told `Lost` and then `Restored`, after a rotation too,
+and reads the account back as after any other loss.
+
+### What an event is read as
+
+<!-- begin: account-events -->
+| Event | Read as |
+| --- | --- |
+| `ORDER_TRADE_UPDATE` | an order as it stands and, before it, the fill that moved it |
+| `ACCOUNT_UPDATE` | each wallet and each position the event names, as an update |
+| `ACCOUNT_CONFIG_UPDATE` | a leverage, or the multi-assets mode, that changed |
+| `ALGO_UPDATE` | a stop as it stands |
+| `CONDITIONAL_ORDER_TRIGGER_REJECT` | a conditional order Binance refused as it triggered |
+| `MARGIN_CALL` | the positions near liquidation |
+| `listenKeyExpired` | the end of the key, which loses the connection |
+| `TRADE_LITE` | passed over |
+| `STRATEGY_UPDATE` | passed over |
+| `GRID_UPDATE` | passed over |
+<!-- end: account-events -->
+
+An event of a name this build does not know is passed over as well. One
+that cannot be read, a frame that is no event or a field that is not as
+Binance documents it, fails the call and loses the connection: what it
+said may have been a fill, and the account is read back after the next
+connection opens.
+
+**A fill is handed on only whole.** A trade of `ORDER_TRADE_UPDATE` is a
+fill where the event states all a fill has: its trade ID, its quantity and
+price, its commission with the asset, and what it realized. One that leaves
+any of that out is read from the account's trades, and no fee or PnL of
+zero is made up for it. A liquidation's and a deleveraging's order say so
+by their client ID, as a query's do.
+
+**A position in an event is an update.** USDⓈ-M's page has "only symbols
+of changed positions", and COIN-M's "all symbols". Neither is taken for a
+list of what the account holds, and a position stated with nothing held is
+an update like any other: **what an event does not name has not been said
+to change, and nothing an event says closes a position.** A funding payment
+is a wallet's change, on the symbol the event names since 2026-08-07; the
+payment itself is an entry of the ledger.
+
+**A stop that triggered is not a position that closed.** An algo order's
+event is read for the stop it is, and for the order it became once it
+triggered:
+
+<!-- begin: algo-statuses -->
+| Binance's status | The stop is |
+| --- | --- |
+| `NEW` | active |
+| `TRIGGERING` | triggered |
+| `TRIGGERED` | triggered |
+| `FINISHED` | finished |
+| `CANCELED` | cancelled, by the account's user |
+| `REJECTED` | rejected |
+| `EXPIRED` | expired |
+<!-- end: algo-statuses -->
+
+`FINISHED` says the order a stop became was "filled or canceled in the
+matching engine", so it says nothing of a fill either: what that order did
+is the order's own events and trades to tell, and a position closes on its
+fills alone ([below](#a-position-read-back)).
+
+**COIN-M's events of an algo order.** Its page of user data streams lists
+neither `ALGO_UPDATE` nor `CONDITIONAL_ORDER_TRIGGER_REJECT`, which its
+change log announced for 2026-11-27 and its schema catalog holds; USDⓈ-M's
+change log retired the latter on 2025-12-15, for the reason an algo order's
+own event carries. Each is read the same on either line (item 38), and
+neither is needed to know what a stop is: a stop is read back by its query
+and from the open list.
+
+**An event names its account on COIN-M alone.** `ORDER_TRADE_UPDATE`,
+`ACCOUNT_UPDATE` and `MARGIN_CALL` carry the account's alias there, `i`,
+which is held to the account the route was opened for: an event of another
+account fails the call. A symbol is held to the line's own listing, read as
+the connection opens and every fifteen minutes; an event of a symbol the
+listing lacks is passed over, and the listing read once more. An event of
+one position side is a hedge-mode account's, and cannot be read.
+
+### An event prompts, a query records
+
+Nothing an event says is written to the store. Streams have no order
+across each other or against a query, an event can come twice or late, and
+one that never came leaves no trace. So an event says only what is to be
+read back (`automation::prompt_of`): the position of the instrument it
+names; every position of the account, where the stream came up or funding
+was paid on no symbol it names; or the account itself, where its modes
+changed. An event that comes again asks for the same read again, which
+finds nothing new.
+
+`automation::Readiness` holds a position's entries back while the stream is
+down, until the position was read back after the stream came up and after
+the last event that asked for it, and while that reading found the account
+and the store out of step. A reading that an event overtook is no reading
+of what the event told of.
+
+### Income
+
+**A window is read by its times alone.** `GET …/income` takes a symbol, a
+start and an end, both included, and a limit of 1,000. It has had no `page`
+since 2026-10-16, on either line. No page says which records an answer
+gives where a span holds more than its limit, nor in which order they come
+(item 39): a window is read a week at a time, and a span whose answer comes
+full is read again as two halves, as a window of trades is. The records
+come out oldest first.
+
+**A record is known by its type and its transaction ID, both.** Binance
+says a `tranId` "is unique in the same incomeType for a user", so one
+number can name a commission and a funding payment. An entry is told from
+another by its product line, its kind and its ID together, and each kind is
+one of Binance's types alone:
+
+<!-- begin: income-kinds -->
+| Binance's type | The entry's kind |
+| --- | --- |
+| `FUNDING_FEE` | funding |
+| `COMMISSION` | a fee |
+| `REALIZED_PNL` | realized PnL |
+| `TRANSFER` | a transfer |
+| any other | its own name, as Binance writes it |
+<!-- end: income-kinds -->
+
+A record Binance lists twice is one entry, and two that differ under one
+type and ID are an answer that cannot be read. USDⓈ-M writes a transaction
+ID as a number and COIN-M as text; either is kept as text. An amount is a
+signed cash flow in the asset its row names, digit for digit: what the
+account was paid is positive, and what it paid negative. A commission and a
+trade's realized PnL name their trade, by which they are the same money as
+that trade's row among the account's trades.
+
+**History is read while Binance still has it.** Binance keeps an account's
+trades and its USDⓈ-M income for three months. A window that starts more
+than 88 days back is refused, unasked, on `fills`, `forced_orders` and
+`ledger` alike: an answer for days Binance no longer keeps could not be
+told from a whole one. What was read in time is in the store for good
+(`execution_ledger_entries`, `execution_fills`).
+
+### A position read back
+
+`ExecutionLedger::read_back` reads one position of a profile back, and
+records what Binance holds of it in one write. It sends and cancels
+nothing. It asks, in this order: the position; the ordinary orders open on
+the symbol; **apart from them, the open algo orders**, since no ordinary
+order is a stop and a stop is in no list of ordinary orders; and, of an
+open cycle, each stop of the cycle's that is not among the open ones, by
+the client ID it was recorded under, the account's trades, the orders
+Binance placed itself and the income, each since five minutes before the
+cycle's first fill. A read that fails anywhere writes nothing.
+
+**A cycle moves only where the snapshot and the trades agree.** The
+cycle's fills are the store's and those read that it lacks, from its first
+until the position is back at nothing. Where they bring it to nothing and
+the account holds what they leave, the cycle closes, by the fill that took
+the last of it:
+
+<!-- begin: close-reasons -->
+| The fill that took the last of it is of | The cycle closed as |
+| --- | --- |
+| a close a signal asked for | `exit_signal` |
+| a close no signal asked for, the protector's own | `protective` |
+| the order a stop of the store's became | `stop_loss` |
+| an order Binance placed to liquidate | `liquidation` |
+| an order Binance placed to deleverage | `adl` |
+| any other order | `manual` |
+<!-- end: close-reasons -->
+
+Where the snapshot and the trades differ, one of them is the older: the
+cycle stays as it is, the difference is named (`position_mismatch`), and
+its entries stay held back until a reading finds them in step. So a
+snapshot from before a close closes nothing, trades not listed yet close
+nothing, and a position that reads flat a moment after its entry is not
+taken for gone (item 40). A fill of an order the store did not record that
+is not the cycle's last is a change by hand, which the cycle keeps
+(`manual_increase`, `manual_reduction`). A position sold through to the
+other side closes its cycle by that fill, whose fee is the fill's whole,
+and what the account then holds is no cycle's (`unowned_position`).
+
+**A cycle's protection is the stops read back with it.** A position the
+snapshot and the trades both show held is protected by the store's own
+stop where that is waiting as it was recorded, else by any other that
+covers all of it. Where none does, a cycle that was called protected is
+called so no longer: whether its stop is placed again is the protector's
+to decide, on how the stop ended, which its record now says (ALG-746).
+
+**An executor's orders stay its own.** A position with an intent whose
+attempt is not settled is not read back, and nothing is asked: its fills
+are recorded as the intent is settled, by `resume` after a restart.
+
+**It is read through what answers for now.** Reconciling an account is the
+protective lane's ([Limits](#limits)). A read of the monitoring lane may be
+an answer another was given up to a second before, which a pass would take
+for a snapshot of now.
+
+### What a cycle made
+
+A cycle's realized PnL is derived from the fills and the ledger entries
+the store holds for it (`CycleAccounting::derive`), in the instrument's
+settlement asset: net is gross − fees + funding.
+
+- **Gross and fees are the fills' own**, from the account's trades. What
+  the income records say again of a trade of the cycle, its `COMMISSION`
+  and its `REALIZED_PNL`, is held against the trade and never added to it:
+  **the same money counts once.**
+- **Funding is the income's**, each `FUNDING_FEE` between the cycle's
+  first fill and its last.
+- **Whatever else Binance booked against the symbol** until a minute after
+  the close, a liquidation's `INSURANCE_CLEAR` among it, counts with the
+  fees, so that net is what the wallet gained. A transfer is no
+  position's, and money in another asset, a commission taken in BNB, is
+  listed apart and is no part of net.
+
+A figure that is not known is none, never nothing, and a cycle's
+accounting is final only with no gap:
+
+<!-- begin: accounting-gaps -->
+| Gap | What is missing |
+| --- | --- |
+| `no_fills` | the cycle has no fill |
+| `does_not_open` | its first fill does not open a position of its side |
+| `history_expired` | Binance no longer keeps the days the cycle began in |
+| `open` | the position has not been read to be gone |
+| `fills_unbalanced` | the position is gone, and the fills do not bring it to nothing |
+| `pnl_unreported` | a fill states no realized PnL, and the income has no record of it |
+| `fill_missing` | the income books a trade, while the cycle was open, that is none of its fills |
+| `mismatch` | the income and a trade state different money for one trade |
+| `ledger_unread` | the income was not read whole from the cycle's first fill to its last |
+| `ledger_unsettled` | the income was read less than a minute after the close |
+<!-- end: accounting-gaps -->
+
+No page says how long after a trade or a funding time its income record is
+written (item 41): a minute is relied on, and a closed cycle's income is
+read again (`ExecutionLedger::account`) until a reading later than that
+finds no gap. A cycle held for longer than Binance keeps its history, and
+never read while its first days could still be, stays provisional with
+`history_expired`, and no figure stands in for what was lost.
+
+The scenarios of
+[`binance_futures_recovery_cases.json`](../tests/fixtures/binance_futures_recovery_cases.json)
+go through each of these on both stores: funding across a restart, a stop
+that triggers while nothing runs, events that come twice and out of order,
+events that never came, a snapshot older than the trades, a position
+changed and closed by hand, a stop Binance refuses and one that triggers
+and trades nothing, a stop its operator moved, a liquidation and a
+deleveraging, readings cut short where Binance does not answer, the
+protector's own close, a position sold through flat, one closed and opened
+again by hand, and one older than Binance keeps. The monitor that runs the
+stream, the readings and the readiness together is ALG-744's.
 
 ## Candles
 
@@ -1164,8 +1486,8 @@ their numbers are not reused.
 | 2 | Whether Binance refuses a second `closePosition` algo stop in the same direction: no page says, and neither error page lists the −4130 it was expected to answer with | A replacement bridges with a reduce-only stop for the current quantity (ADR 0002 §7), so no second close-all is ever sent. If one is accepted, the bridge may be one | ALG-763 |
 | 3 | Whether Binance's `accountAlias` is stable and the same for USDⓈ-M and COIN-M, whose pages call it the account's unique code; spot `uid` with a futures-only or demo key | A profile holds the alias its own line gave, and its route opens only while that line still gives it, so an alias that changes stops the profile, and two lines that differ do not. Mainnet takes no profile without one. Elsewhere a key fingerprint stands in. One test asks the demo with an account's keys ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)); nothing reads the spot `uid` yet | ALG-759 |
 | 8 | Binance `liquidationPrice` of `0` on an open position | Shown as N/A, with a reason: `the venue reports none` on an open position, and `no position is open` on a flat one, which the adapter tells apart since ALG-760. Its demo test ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)) reads a flat position; an open one whose price is `0` is still to be seen on the demo | ALG-760 |
-| 9 | That `userTrades` and `allOrders` return both lines' data, as the change log has it since 2026-08-05 | Every query filters by symbol | ALG-764 |
-| 11 | Binance's private user stream: `/private` on demo, which opens and stays silent for a made-up listen key, and where COIN-M's is served, which no page names | ALG-764 records the working route of each line. Without one, the Binance monitoring cells block the release | ALG-764 |
+| 9 | That `userTrades`, `allOrders` and `income` return both lines' data, as the change log has it since 2026-08-05 | Every query asks for one symbol, and every row is held to that symbol and to its span: a row of another is an answer that cannot be read. It needs an account that trades on both lines | ALG-764 |
+| 11 | Binance's private user stream with an account's own key: each line's route, `/private/ws/<listenKey>` on USDⓈ-M's stream host and `/ws/<listenKey>` on COIN-M's, which no page names, took a connection under a made-up key on mainnet and on demo on 2026-12-29, and then stayed silent | The adapter follows the stream at those routes, keeps its key, and takes no connection for alive that brings nothing for nine minutes. Its demo test ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)) opens each line's stream with an account's keys, places an order and waits for its events, and has not run. Until it has, the Binance monitoring cells are not evidenced live | ALG-764 |
 | 12 | The error a portfolio-margin key gets from `fapi`: no page says | Whatever it is, a key whose balances cannot be read creates no profile and opens no route. A classic portfolio-margin account keeps `fapi`, so it may do both: a route proves whose account it opens, not what kind. Since ALG-760 the account's kind is read, on mainnet from the wallet API ([Accounts and modes](#accounts-and-modes)), and portfolio margin is refused before a profile arms (ADR 0002 §4). The error itself is still not known: it needs a portfolio-margin key | ALG-760 |
 | 14 | Whether `newOrderRespType=RESULT` still returns fills on Binance | Not asked: the adapter asks for `ACK` by name, so that the answer comes as the order is taken, and reads it for the order's name alone. Both lines' pages still say `RESULT` returns a market order's final result, and the integration notice says of neither response type what it carries. Acknowledgements are never read as fills | ALG-762 |
 | 15 | How long an accepted order can stay invisible to a query by client ID, on each venue, family and environment | Not measured yet: it needs orders on the demo, with an account's keys ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers) has the test, which prints how long after it was sent each order was first found). Until then neither line says its lookups are verified, so a "not found" settles no entry as never placed on Binance, however long after the order was sent | ALG-762 |
@@ -1191,6 +1513,12 @@ their numbers are not reused.
 | 35 | What Binance does with a reduce-only stop for a quantity once its position has closed: its page gives a close-all (`GTE_GTC`) as what the system ends then | A bridge is left in place only by a replacement that stopped part-way. It is cancelled, by its client ID, once its position is read to be gone, and a stop that is no longer waiting by then is no stop to cancel | ALG-763 |
 | 36 | Which code refuses a stop whose trigger the price has crossed, and which a `clientAlgoId` that an open algo order already carries: the pages give −2021 for a trailing stop that would trigger at once, both error pages list −4142 for a stop that "will be triggered immediately", and −4116 is of an ordinary order's client ID | −2021 and −4142 are both read as the price having crossed, which sends the position to its protective close. −4116 is read as an unknown outcome, and the stop is looked up. Any other code is read by its own line's page: a refusal ends the placement, and one the page does not list is no refusal | ALG-763 |
 | 37 | Whether the forced orders list a liquidation's order as soon as the account's trades show its fills, and whether its window is of when an order was placed or last changed | A fill is read as an account holder's unless its order is among the forced orders of the same window, so a liquidation whose order is listed late is first told as a close by hand. Each forced order is read once, whichever of its times the window is of: one that two parts of a window both list fails the read, which is asked again | ALG-763 |
+| 38 | COIN-M's `ALGO_UPDATE` and `CONDITIONAL_ORDER_TRIGGER_REJECT`: its page of user data streams lists neither, its change log announced both for 2026-11-27, and its schema catalog holds both. USDⓈ-M's change log retired the latter on 2025-12-15 | Each is read the same on either line, wherever it comes. Neither is needed: a stop is what its query and the open list say, and a position is read back after any event of its symbol | ALG-764 |
+| 39 | In which order `income` lists its records, and which of them an answer gives where a span holds more than its `limit`: neither page says | No answer that comes full is taken for the whole of its span: the span is read again as two halves, and the records are put in order by their times here. A test reads 2,600 records of one day whole, whichever end a full answer gives | ALG-764 |
+| 40 | Whether `positionRisk` and `userTrades` say the same at one moment: nothing says a position's row and the trade that moved it are written together | A cycle closes only where the snapshot and the trades agree, and neither alone closes it or opens anything: a pass that finds them apart records the trades, leaves the cycle as it is, and holds its entries back until a reading finds them in step | ALG-764 |
+| 41 | How long after a trade, or a funding time, its income record is written: no page says | A minute is relied on. A closed cycle's accounting is final only on income read later than that after its last fill, and its window starts five minutes before its first; a record written later than that is missed, and a cycle's net is then short of it | ALG-764 |
+| 42 | Whether an account's stream brings both lines' events, as the REST hosts serve both lines' rows since the integration | An event is held to the line's own listing: one of a symbol it lacks is passed over, named to the caller, and the listing read once more. So a line's stream writes nothing of the other line's positions, whichever host brings it | ALG-764 |
+| 43 | Whether Binance ends a close-all stop where one fill takes its position through to the other side: its page says the system ends one as its position closes | A cycle its fills ended is closed whatever became of its stop, and a stop of the store's that is still open then is named (`stop_left_open`) and holds entries back until it is gone. Cancelling it is the protector's (ALG-746) | ALG-764 |
 
 ## Bybit, after 0.3
 
@@ -1244,6 +1572,11 @@ lists with their dates:
   each line's page of user data streams, both change logs and the
   integration notice, which
   [`binance_futures_stop_cases.json`](../tests/fixtures/binance_futures_stop_cases.json)
+  lists with the day each says it was last modified
+- each line's page of user data streams, its income history and its
+  account's trades, both change logs, and the event schemas of each line's
+  catalog, which
+  [`binance_futures_recovery_cases.json`](../tests/fixtures/binance_futures_recovery_cases.json)
   lists with the day each says it was last modified
 - the klines of each line's market data page, the two pages of definitions,
   the stream pages and the two notices, which

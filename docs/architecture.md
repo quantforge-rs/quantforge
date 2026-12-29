@@ -217,6 +217,7 @@ src/
 │   │   │   └── tests.rs        a final report that stands, and a record that holds only its own order's report
 │   │   ├── fill.rs             FillRecord: a venue's fill, recorded once
 │   │   ├── cycle.rs            CycleRecord: a position cycle, numbered as the operation that opened it
+│   │   ├── ledger.rs           LedgerEntryRecord: a venue's ledger entry, recorded once, with the cycle it is counted to
 │   │   ├── reservation.rs      Reservation, PoolReservations: margin held for an entry, against its pool
 │   │   ├── reservation/        its unit tests, beside it for the line budget
 │   │   │   └── tests.rs        a pool's total: exact, with the places of its longest amount, or refused
@@ -286,7 +287,9 @@ src/
 │       ├── protection_state.rs ProtectionState: the futures_position machine, gated on evidence
 │       ├── series.rs           CandleUnits and VolumeUnit: what an instrument's candles are measured in, whether rule 1 keeps its history, and where that ends
 │       ├── position.rs         PositionCycle, CloseReason, OperatorRemoval
-│       └── accounting.rs       RealizedPnl and AccountingStatus: net PnL per settlement asset
+│       ├── accounting.rs       RealizedPnl and AccountingStatus: net PnL per settlement asset
+│       ├── cycle_fills.rs      CycleFills: a cycle's fills, from its first until the position is back at nothing, and how a ledger entry counts to them
+│       └── cycle_accounting.rs CycleAccounting: what a cycle made from its fills and its ledger entries, the same money counted once, and each AccountingGap that keeps it provisional
 ├── ports/                      the seams: connector and storage traits, capabilities, error kinds
 │   ├── mod.rs                  Spot connector traits, their capabilities and errors; re-exports the storage ports
 │   ├── klines.rs               KlinePages: a window of candles walked page by page, each candle once
@@ -299,7 +302,8 @@ src/
 │   ├── execution.rs            ExecutionStore: the signal inbox, the ledger, the outbox and the leases, each write one unit
 │   ├── transfer.rs             TransferSource, TransferSnapshot, TransferTarget: a store's rows for a copy
 │   ├── futures.rs              futures ports by capability, a USD index among the prices, the orders a venue placed itself, FuturesCapabilities, FuturesConnectors
-│   └── futures/                the one of them that can only reduce
+│   └── futures/                the two of them with a file of their own
+│       ├── events.rs           PrivateEventConnector: an account's private events, a connection opened again within bounds, every end a loss, and the stream's health
 │       └── protection.rs       ProtectionConnector: a close held to what is still held, an order's cancel, and the position's stop, placed, read back, replaced with a stop in place throughout, each covering what the position was read to hold, and cancelled only where that takes no protection; StopReplaceError
 ├── exchange/                   the connector registry, one adapter per exchange, and the conformance suite
 │   ├── mod.rs                  the registry API: lookup, lookup_line, name, connect, ExchangeConnectors; the gateway to futures
@@ -343,12 +347,25 @@ src/
 │       │   ├── mod.rs          both lines' documentation, with the day it was read, and their registry entry
 │       │   ├── account.rs      whose account an API key opens, its wallets and margin pools, and its kind as the wallet API says it
 │       │   ├── client.rs       BinanceFuturesClient: a line of either product, with its credentials, lane and clock; whose account it opens, and of what kind
+│       │   ├── client/         its unit tests, beside it for the line budget
+│       │   │   └── tests.rs    a line played on this machine, which trades for the account it is confirmed for and answers for its own instruments alone
 │       │   ├── endpoints.rs    each line's hosts in each environment, written out whole, mainnet's with the wallet API's; no testnet
 │       │   ├── errors.rs       each line's error codes and HTTP statuses to ExchangeErrorKind
+│       │   ├── event_wire.rs   a frame of an account's stream read into the shared contract's events: what each event is, and what is passed over, of another account, or cannot be read
+│       │   ├── event_wire/     the events' shapes, what each says, and the unit tests
+│       │   │   ├── frames.rs   the shapes of the events, under the letters Binance writes them in
+│       │   │   ├── orders.rs   an order, the trade that moved it and a conditional order, each read as a query's row is
+│       │   │   ├── account.rs  wallets and positions as they moved, a setting that changed, and the positions Binance warns of
+│       │   │   ├── tests.rs    an order with and without its trade, a margin call, and what is passed over, refused, or of another account
+│       │   │   └── tests/      the rest of them
+│       │   │       ├── account.rs a wallet and a position as they moved, funding's instrument, and a setting that changed
+│       │   │       └── conditional.rs a stop in each of its states, the order it became, and a conditional order that is no stop
+│       │   ├── income.rs       an instrument's income records as ledger entries: a window read by its times alone, each record told by its type and its ID together
 │       │   ├── instruments.rs  exchangeInfo to FuturesInstrument: kind, status, assets, face value and rules; an unreadable listing left out with a warning
 │       │   ├── klines.rs       a line's klines to candles, digit for digit: a page held to what Binance says of one, COIN-M's window of 200 days, and how long a page's row may still change
 │       │   ├── leverage.rs     the one setting that is changed: a leverage within the account's brackets, on a flat instrument with no order open, read back
-│       │   ├── lookup.rs       the order query port: an order by its client ID, the open orders, and a window's trades and the orders Binance placed itself, each read whole, a full answer never taken for its span
+│       │   ├── listen_key.rs   ListenKey: the key of an account's stream, asked for and kept with the API key alone, never ended and never printed
+│       │   ├── lookup.rs       the order query port: an order by its client ID, the open orders, and a window's trades and the orders Binance placed itself, each read whole, a full answer never taken for its span, and a window from before what Binance keeps refused
 │       │   ├── market.rs       a line's candles, their stream and its clock behind the market data port, and what a line declares of them
 │       │   ├── order_wire.rs   an acknowledgement read for the order's name alone, an order read back and a trade, each in its line's unit; a hedge-mode account's refused
 │       │   ├── orders.rs       the entry and protection ports: a market entry in the ordinary lane, a reduce-only close held to what is still held, an order's cancel, and an unknown outcome told as one; a stop handed to the modules below
@@ -356,6 +373,14 @@ src/
 │       │   ├── positions/      its unit tests, beside it for the line budget
 │       │   │   └── tests.rs    a row's side, size and money on each line, a flat one, COIN-M's join, and a hedge-mode account's rows
 │       │   ├── prices.rs       the mark and index as Binance dates them, the book as it was read, and the index a USD pool is measured at
+│       │   ├── private_stream.rs an account's stream behind the events port: its key kept, its connection rotated and opened again within bounds, every end a loss, and its health
+│       │   ├── private_stream/ what keeps it up, and its unit tests
+│       │   │   ├── upkeep.rs   the listing a symbol is held to, a connection opened, its key kept, and a connection given up
+│       │   │   ├── tests.rs    the listing and the key asked for, the stream opened on its line's own route, the key kept, and a connection rotated, lost and opened again
+│       │   │   └── tests/      the rest of them, and the venue they ask
+│       │   │       ├── events.rs what comes of the frames: every event in Binance's order, what cannot be read, an event of another account, and a symbol the listing lacks
+│       │   │       ├── health.rs the wait after a connection that did not last, what a stream says of its health, and no key asked for before the account is confirmed
+│       │   │       └── stand_in.rs a futures line on one port of this machine: its listing, an account's stream key, and that stream, each connection played by a script
 │       │   ├── products.rs     the two futures products and the wallet API's, the limits the lines share, and the paths each line is asked and sent at
 │       │   ├── reads.rs        the instrument and account ports: each read's requests in their order, and what each weighs
 │       │   ├── settings.rs     the position mode, an instrument's margin mode and leverage, the account's brackets and its fee rates
@@ -367,12 +392,16 @@ src/
 │       │   ├── wire.rs         Binance's amounts read exactly from their strings, and whole numbers as integers: never a float
 │       │   ├── tests.rs        the endpoints, limits, paths and error codes held to the documentation as it was transcribed, and an account read, signed
 │       │   └── tests/          the rest of them
+│       │       ├── capabilities.rs what each line says of itself: its stops, its lookups, how far back its history is read, and how long its ledger and its stream are given
 │       │       ├── cases.rs    every read and the leverage change held to the cases an independent model wrote: the requests in order, and the answer digit for digit
 │       │       ├── market.rs   a line's candles and their stream held to the cases of another model: each request and connection, and every candle digit for digit
-│       │       ├── order_guards.rs a window of more trades than an answer holds read whole, nothing sent before the account is proved nor where a close's position cannot be read, and the ledger refused unasked
+│       │       ├── order_guards.rs a window of more trades than an answer holds read whole, and nothing sent before the account is proved nor where a close's position cannot be read
 │       │       ├── orders.rs   every order, cancel and lookup held to the cases of a third model, and where each line sends and asks
 │       │       ├── page.rs     docs/futures-venues.md held to both transcriptions and to the cases
 │       │       ├── reads.rs    the paths and the wallet API's host held to the cases, what a listing leaves out, and no leverage set before the account is proved, in the monitoring lane, or while an order triggers or fills between the reads
+│       │       ├── recovery.rs every read of an account's history and every frame of its stream held to the cases of a fifth model, and where each line keeps its income and its stream key
+│       │       ├── recovery_guards.rs a window of more income than an answer holds read whole, by its times alone and with no page
+│       │       ├── recovery_page.rs docs/futures-venues.md held to the fifth model's cases: an account's stream and its ledger, why a cycle closes, and what its accounting can lack
 │       │       ├── route.rs    a route's entry in the ordinary lane and its close, cancel and stop in the protective one, and nothing sent, cancelled or replaced that was recorded for another profile
 │       │       ├── script.rs   a venue as a case scripts it: each request it is to be sent, in order and signed or not, its answer, and a clock that moves on with every answer
 │       │       ├── stop_guards.rs a window of more forced orders than an answer holds read whole, no stop placed or cancelled before the account is proved, and a stop read from Binance each time
@@ -477,7 +506,7 @@ src/
 │   │   ├── policies.rs         PolicyStore: a profile and its first revision in one transaction, each later one a guarded insert
 │   │   ├── execution/          ExecutionStore: a unit as one transaction that locks what it decides on
 │   │   │   ├── mod.rs          units, operations and leases through the bridge, and the keys a unit holds before it reads
-│   │   │   ├── schema.rs       the DDL of schema 10
+│   │   │   ├── schema.rs       the DDL of schema 10, and of schema 14 with the accounting it gives each earlier cycle
 │   │   │   ├── engine.rs       the statements: a query, a guarded write, a pool's revision, an operation's number
 │   │   │   └── leases.rs       a position's lease row, the store's standing, and the lock an activation takes
 │   │   ├── journal.rs          RunJournalStore: one statement per call, run IDs in byte order
@@ -496,13 +525,14 @@ src/
 │   │       ├── database.rs     against a real database: pool bound, deadlines, drop, password, TLS
 │   │       ├── durability.rs   real failures in their categories, bounded calls, weak servers
 │   │       ├── execution.rs    what a unit of the execution store waits for before it reads, and what it never does
+│   │       ├── later_steps.rs  the steps since schema 13, each from the schema before it: the account log, then the ledger entries and each cycle's accounting
 │   │       ├── lock_order.rs   the one order a unit takes its locks in, however it lists its changes
 │   │       ├── migrate.rs      the chain over steps no build has: an upgrade, a failure, stores together
 │   │       ├── reading.rs      a store opened to read: what it reads, the server's refusal of its writes, no schema created
 │   │       ├── scratch.rs      a database of its own for a test
 │   │       ├── seeds.rs        one row in every table of each schema, for the chain's tests to keep
 │   │       ├── segments.rs     the races, a write-back waiting on a lock, reads that stay one snapshot
-│   │       └── steps.rs        each real step from the schema before it: every row kept, its tables added
+│   │       └── steps.rs        each real step up to schema 12 from the schema before it: every row kept, its tables added
 │   ├── segments/               segment format 1: a window of candles, packed and named by its hash
 │   │   ├── mod.rs              windows, compression, the hash, opening a fetched segment, SegmentError
 │   │   └── payload.rs          the payload: candles as columns, exact decimal text, strict decoding
@@ -520,7 +550,7 @@ src/
 │       ├── policies.rs         profiles and policy revisions: their DDL and PolicyStore, each revision one guarded insert
 │       ├── execution/          the execution tables and the ExecutionStore implementation
 │       │   ├── mod.rs          a unit as one immediate transaction: read, decide, write
-│       │   ├── schema.rs       the DDL of schema 10
+│       │   ├── schema.rs       the DDL of schema 10, and of schema 14 with the accounting it gives each earlier cycle
 │       │   ├── engine.rs       the statements: a query, a guarded write, a pool's revision, an operation's number
 │       │   └── leases.rs       a position's lease row and the store's standing
 │       ├── journal.rs          run table, run identity, and RunJournalStore; the journal DDL of every schema
@@ -587,14 +617,20 @@ src/
 │       │   ├── journal.rs      an order moved by a report, and the account log's rows, each tried once
 │       │   └── loss.rs         Loss: why the stream was lost, as the log and a warning say it
 │       └── state.rs            run identity: create, resume, and resume checks
-├── automation/                 automation on external signals: the policy service, the signal service and the ledger
+├── automation/                 automation on external signals: the policy service, the signal service, the ledger, and whether a position's entries may go
 │   ├── mod.rs                  what the module is for, and the re-exports
 │   ├── policy.rs               PolicyService: profiles, changes checked with the venue, and an entry's policy
 │   ├── signal.rs               SignalService: a signal resolved for the profile its URL selected, from its policy
+│   ├── readiness.rs            prompt_of and Readiness: what an event of an account's stream asks to be read back, and entries held until the position was read since
 │   └── ledger/                 ExecutionLedger: what an executor records in the execution store, each step one unit
 │       ├── mod.rs              the ledger, LedgerError, and a unit applied or answered
 │       ├── admission.rs        a delivery recorded and judged: admitted, rejected, a no-op, a duplicate or a conflict
 │       ├── orders.rs           an attempt recorded before it is sent, and the venue's evidence that settles it
+│       ├── read_back.rs        a position read back from its venue in one write and what the reading came to, and a closed cycle's ledger read until its accounting is final
+│       ├── read_back/          the pass over one position, whose order a fill is of, and its stops
+│       │   ├── pass.rs         the snapshot, the orders and, apart from them, the stops, a cycle's history, and a cycle moved only where the snapshot and the fills agree
+│       │   ├── roles.rs        Roles: the operation a fill is of and who made it, by the venue's ID for its order, and why a cycle then closed
+│       │   └── stops.rs        which stop a record is of, a report that says more than the store holds, and a held cycle's protection on the stops read with it
 │       ├── replace.rs          a Spot replacement: one operation, the venue's cancel-replace or a controlled cancel-then-new
 │       ├── replace/            what a replacement writes, and what settles it
 │       │   ├── record.rs       each move one unit: the operation, the new order's record, and the event that tells of it
@@ -796,9 +832,13 @@ them, each order held to the route's own profile, and the gateway itself the
 instruments, which need no credentials. A position's stop is held through
 the algo order API alone: placed, read back, replaced through a bridge, and
 cancelled only where that takes no protection from what is still held
-([futures-venues.md](futures-venues.md#a-positions-stop)). The account's
-income records are refused until the story that brings them, and the
-account's events have no port yet. What a
+([futures-venues.md](futures-venues.md#a-positions-stop)). It follows an
+account's own events by its listen key, kept and opened again within
+bounds, and reads its income records, the ledger a cycle's PnL is derived
+from ([futures-venues.md](futures-venues.md#an-accounts-stream-and-its-ledger)).
+`automation::ExecutionLedger` reads a position back through those ports
+into the execution store, and `automation::Readiness` says whether its
+entries may go; the monitor that runs them is ALG-744's. What a
 connector must do for the engines is written down once, as the checks in
 `exchange::conformance`; every registered Spot line passes them, and
 [exchange-feature-matrix.md](exchange-feature-matrix.md) shows the results

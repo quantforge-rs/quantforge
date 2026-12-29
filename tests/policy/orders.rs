@@ -497,7 +497,7 @@ pub(crate) struct Unsettled {
 /// back with its trades, the position it opened, and its close. `unsettled`
 /// holds the entry while it may still fill, whatever the round trip comes
 /// to.
-async fn round_trip(
+pub(crate) async fn round_trip(
     route: &FuturesRoute,
     instrument: &FuturesInstrument,
     side: PositionSide,

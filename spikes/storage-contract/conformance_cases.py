@@ -44,7 +44,7 @@ T = 1_792_454_400_000
 # 29 decimal places: more than a Decimal holds.
 INEXACT = "1.00000000000000000000000000001"
 # The schema every backend creates; a new store logs one step to it from 0.
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 WINDOW_BARS = 1440
 STEP_MS = {
     "1s": 1_000,

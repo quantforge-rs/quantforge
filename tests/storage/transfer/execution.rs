@@ -12,7 +12,7 @@ use quantforge::model::execution::{
     LeaseAnswer, LeaseHolder, LeaseRequest, NewOperation, OperationKey, OperationKind, OutboxEvent,
     Record, RecordKind, SignalRecord,
 };
-use quantforge::model::futures::{IntentState, PoolScope, SignalHash, SignalId};
+use quantforge::model::futures::{IntentState, PoolScope, PositionCycleId, SignalHash, SignalId};
 use quantforge::model::{Asset, TransferValue};
 use quantforge::{
     CopyStart, EngineError, ExecutionStore, SqliteStore, StoreActivation, StoreControl,
@@ -26,7 +26,7 @@ use crate::postgres::query;
 const T: i64 = 1_792_454_400_000;
 
 /// The tables that hold records, each with its kind and its document.
-const RECORDS: [(&str, RecordKind, &str); 9] = [
+const RECORDS: [(&str, RecordKind, &str); 10] = [
     ("signal_inbox", RecordKind::Signal, "signal_json"),
     (
         "execution_operations",
@@ -37,6 +37,11 @@ const RECORDS: [(&str, RecordKind, &str); 9] = [
     ("execution_orders", RecordKind::Order, "order_json"),
     ("execution_fills", RecordKind::Fill, "fill_json"),
     ("position_cycles", RecordKind::Cycle, "cycle_json"),
+    (
+        "execution_ledger_entries",
+        RecordKind::LedgerEntry,
+        "ledger_entry_json",
+    ),
     (
         "margin_reservations",
         RecordKind::Reservation,
@@ -67,7 +72,7 @@ fn fixture_records(bed: &Bed) -> Vec<(&'static str, Record, u64)> {
                 Some(TransferValue::Integer(revision)) => {
                     u64::try_from(*revision).expect("a revision")
                 }
-                // A fill is written once.
+                // A fill and a ledger entry are written once.
                 None => 1,
                 other => panic!("{table}: a revision is a number: {other:?}"),
             };
@@ -104,6 +109,10 @@ fn read_back(store: &impl ExecutionStore, named: &Record) -> Option<(Record, u64
             .cycle(record.id())
             .expect("a read")
             .map(|held| (Record::Cycle(held.record), held.revision)),
+        Record::LedgerEntry(record) => store
+            .ledger_entry(record.scope(), record.kind(), record.id())
+            .expect("a read")
+            .map(|held| (Record::LedgerEntry(held), 1)),
         Record::Reservation(record) => store
             .reservation(record.operation())
             .expect("a read")
@@ -163,7 +172,7 @@ fn every_execution_record_reads_from_the_copy_as_from_the_source_and_as_the_orac
     let source = SqliteStore::new(&bed.path);
     let target = &bed.target;
     let records = fixture_records(&bed);
-    assert_eq!(records.len(), 35, "the fixture's records");
+    assert_eq!(records.len(), 60, "the fixture's records");
     for (table, record, revision) in &records {
         let copied = read_back(target, record)
             .unwrap_or_else(|| panic!("{table}: the copy holds no {}", record.name()));
@@ -187,6 +196,24 @@ fn every_execution_record_reads_from_the_copy_as_from_the_source_and_as_the_orac
     let cycles = target.open_cycles().expect("the copy's");
     assert_eq!(cycles, source.open_cycles().expect("the source's"));
     assert_eq!(cycles.len(), 1);
+    // The cycles still to settle come along as the source listed them:
+    // the one closed with a provisional PnL, and not the one that is final.
+    let settling = target.provisional_cycles().expect("the copy's");
+    assert_eq!(settling, source.provisional_cycles().expect("the source's"));
+    let numbers: Vec<u64> = settling.iter().map(|held| held.record.id().get()).collect();
+    assert_eq!(numbers, [6]);
+    // And so does what the venue's ledger says of each cycle, in the order
+    // it was recorded, with the operations that name the cycle.
+    for (number, entries) in [(1, 3), (6, 1), (7, 1)] {
+        let id = PositionCycleId::new(number).expect("a cycle id");
+        let counted = target.ledger_entries(id).expect("the copy's");
+        assert_eq!(counted, source.ledger_entries(id).expect("the source's"));
+        assert_eq!(counted.len(), entries, "cycle {number}");
+        assert_eq!(
+            target.cycle_operations(id).expect("the copy's"),
+            source.cycle_operations(id).expect("the source's")
+        );
+    }
     let incidents = target.open_incidents().expect("the copy's");
     assert_eq!(incidents, source.open_incidents().expect("the source's"));
     assert_eq!(incidents.len(), 1);
@@ -201,7 +228,7 @@ fn every_execution_record_reads_from_the_copy_as_from_the_source_and_as_the_orac
     assert_eq!(received.len(), 1);
     let pending = target.pending_events(100).expect("the copy's");
     assert_eq!(pending, source.pending_events(100).expect("the source's"));
-    assert_eq!(pending.len(), 6, "all but the one delivered");
+    assert_eq!(pending.len(), 8, "all but the one delivered");
     let first = first_signal(&bed);
     let noted = target
         .deliveries(first.scope(), first.id())
@@ -312,8 +339,8 @@ fn a_copy_brings_the_inbox_and_the_ledger_and_none_of_the_sources_authority() {
         T + 201_000,
     );
     assert_eq!(target.commit(&fresh).expect("an answer"), Commit::Applied);
-    assert_eq!(bed.count("SELECT max(seq) FROM signal_inbox"), "8");
-    assert_eq!(bed.count("SELECT count(*) FROM signal_inbox"), "8");
+    assert_eq!(bed.count("SELECT max(seq) FROM signal_inbox"), "10");
+    assert_eq!(bed.count("SELECT count(*) FROM signal_inbox"), "10");
     let asked = NewOperation {
         scope: first.scope().clone(),
         kind: OperationKind::Stop,
@@ -331,7 +358,7 @@ fn a_copy_brings_the_inbox_and_the_ledger_and_none_of_the_sources_authority() {
     let numbered = target
         .begin_operation(&asked, T + 202_000)
         .expect("numbered");
-    assert_eq!(numbered.record.id().get(), 6, "past the five copied");
+    assert_eq!(numbered.record.id().get(), 8, "past the seven copied");
 
     // Authority is the operator's to give, to this store: activated, it
     // starts at its own first epoch, and grants its own first token.
@@ -470,7 +497,7 @@ fn a_target_whose_copy_is_unfinished_takes_no_unit_no_operation_and_no_activatio
         Commit::Applied
     );
     let numbered = store.begin_operation(&asked, T + 2_000).expect("numbered");
-    assert_eq!(numbered.record.id().get(), 6, "past the five copied");
+    assert_eq!(numbered.record.id().get(), 8, "past the seven copied");
     store.activate(T + 2_000).expect("activated");
     let answer = store.acquire_lease(&request);
     assert!(matches!(answer, Ok(LeaseAnswer::Granted(_))), "{answer:?}");

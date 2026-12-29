@@ -55,6 +55,15 @@
         "Venue": "71002233"
       },
       "profile": null
+    },
+    "bybit own": {
+      "venue": "Bybit",
+      "category": "Linear",
+      "environment": "Demo",
+      "account": {
+        "Venue": "71002233"
+      },
+      "profile": null
     }
   },
   "accounts": {
@@ -94,6 +103,13 @@
       }
     },
     "bybit spot": {
+      "venue": "Bybit",
+      "environment": "Demo",
+      "venue_account_id": {
+        "Venue": "71002233"
+      }
+    },
+    "bybit own": {
       "venue": "Bybit",
       "environment": "Demo",
       "venue_account_id": {
@@ -1106,119 +1122,259 @@
       "kind": "cycle",
       "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Inverse\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"coin\"},\"cycle\":{\"id\":1,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitInverse\",\"symbol\":\"BTCUSD\",\"settle\":\"BTC\"}},\"profile\":\"coin\",\"side\":\"Long\",\"opened_by\":1,\"protection\":\"ProtectionPending\",\"recorded_stop\":null,\"close_reason\":null,\"pnl\":null,\"opened_at_ms\":1792454404000,\"closed_at_ms\":null}}"
     },
+    "order-31": {
+      "kind": "order",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"operation\":1,\"client_order_id\":\"qf1-k3x9p2-1-1-e1\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"recorded_at_ms\":1792454403000,\"venue_order_id\":\"8389765519\",\"outcome_unknown\":false,\"refusal\":null,\"evidence\":{\"Futures\":{\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"venue_order_id\":\"8389765519\",\"client_id\":\"qf1-k3x9p2-1-1-e1\",\"side\":\"Buy\",\"reduce_only\":false,\"origin\":\"Client\",\"status\":\"Filled\",\"requested\":{\"Base\":\"4.38\"},\"filled\":{\"Base\":\"4.38\"},\"average_price\":null,\"source\":\"Query\",\"updated_at_ms\":1792454404000}}}"
+    },
+    "fill-9": {
+      "kind": "fill",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"fill\":{\"trade_id\":\"t-1\",\"venue_order_id\":\"8389765519\",\"client_id\":\"qf1-k3x9p2-1-1-e1\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"origin\":\"Client\",\"side\":\"Buy\",\"price\":\"234.25\",\"quantity\":{\"Base\":\"4.38\"},\"fee\":{\"amount\":\"0.0512\",\"asset\":\"USDT\"},\"realized_pnl\":null,\"time_ms\":1792454404000,\"source\":\"Query\"},\"operation\":1,\"cycle\":1}"
+    },
+    "ledger_entry-1": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9001\",\"kind\":\"Fee\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.0512\",\"asset\":\"USDT\"},\"trade_id\":\"t-1\",\"order_id\":\"8389765519\",\"time_ms\":1792454404000},\"cycle\":1}"
+    },
+    "ledger_entry-2": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9001\",\"kind\":\"Funding\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.01250000\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454420000},\"cycle\":1}"
+    },
+    "ledger_entry-3": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9001\",\"kind\":\"Funding\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.02\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454420000},\"cycle\":1}"
+    },
+    "ledger_entry-4": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"second\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9001\",\"kind\":\"Funding\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.01250000\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454420000},\"cycle\":null}"
+    },
+    "ledger_entry-5": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9002\",\"kind\":\"Funding\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.01310000\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454440000},\"cycle\":1}"
+    },
+    "ledger_entry-6": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9003\",\"kind\":\"Funding\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.50\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454440000},\"cycle\":null}"
+    },
+    "ledger_entry-7": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":null},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"7001\",\"kind\":\"Transfer\",\"instrument\":null,\"amount\":{\"amount\":\"250.00\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454450000},\"cycle\":null}"
+    },
+    "ledger_entry-8": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BybitLinear\",\"id\":\"9001\",\"kind\":{\"Other\":\"INSURANCE_CLEAR\"},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"0.00000001\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454452000},\"cycle\":1}"
+    },
+    "ledger_entry-9": {
+      "kind": "ledger_entry",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"entry\":{\"exchange\":\"BinanceLinear\",\"id\":\"9001\",\"kind\":\"Funding\",\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"amount\":{\"amount\":\"-0.5\",\"asset\":\"USDT\"},\"trade_id\":null,\"order_id\":null,\"time_ms\":1792454420000},\"cycle\":null}"
+    },
+    "fill-10": {
+      "kind": "fill",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"fill\":{\"trade_id\":\"t-1\",\"venue_order_id\":\"8389765519\",\"client_id\":\"qf1-k3x9p2-1-1-e1\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"origin\":\"Client\",\"side\":\"Buy\",\"price\":\"234.23\",\"quantity\":{\"Base\":\"4.38\"},\"fee\":{\"amount\":\"0.5130\",\"asset\":\"USDT\"},\"realized_pnl\":null,\"time_ms\":1792454404000,\"source\":\"Query\"},\"operation\":1,\"cycle\":1}"
+    },
+    "operation-24": {
+      "kind": "operation",
+      "stored": "{\"format\":1,\"id\":2,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"kind\":\"Stop\",\"key\":null,\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":null,\"cycle\":null,\"replacement\":null}"
+    },
+    "operation-25": {
+      "kind": "operation",
+      "stored": "{\"format\":1,\"id\":3,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"kind\":\"Close\",\"key\":\"sig/main/1/trend:exit:long:SOLUSDT.P:2026-10-20T00:01:00Z\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:exit:long:SOLUSDT.P:2026-10-20T00:01:00Z\",\"cycle\":null,\"replacement\":null}"
+    },
+    "operation-26": {
+      "kind": "operation",
+      "stored": "{\"format\":1,\"id\":2,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"kind\":\"Stop\",\"key\":null,\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":null,\"cycle\":1,\"replacement\":null}"
+    },
+    "operation-27": {
+      "kind": "operation",
+      "stored": "{\"format\":1,\"id\":3,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"kind\":\"Close\",\"key\":\"sig/main/1/trend:exit:long:SOLUSDT.P:2026-10-20T00:01:00Z\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:exit:long:SOLUSDT.P:2026-10-20T00:01:00Z\",\"cycle\":1,\"replacement\":null}"
+    },
+    "cycle-13": {
+      "kind": "cycle",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"cycle\":{\"id\":1,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"}},\"profile\":\"main\",\"side\":\"Long\",\"opened_by\":1,\"protection\":\"Closed\",\"recorded_stop\":null,\"close_reason\":\"ExitSignal\",\"pnl\":null,\"opened_at_ms\":1792454404000,\"closed_at_ms\":1792454462000}}"
+    },
+    "cycle-14": {
+      "kind": "cycle",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"cycle\":{\"id\":1,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"}},\"profile\":\"main\",\"side\":\"Long\",\"opened_by\":1,\"protection\":\"Closed\",\"recorded_stop\":null,\"close_reason\":\"ExitSignal\",\"pnl\":{\"settle\":\"USDT\",\"gross\":{\"amount\":{\"amount\":\"69.0726\",\"asset\":\"USDT\"},\"source\":\"Fills\"},\"fees\":{\"amount\":{\"amount\":\"1.0604637\",\"asset\":\"USDT\"},\"source\":\"Fills\"},\"funding\":null,\"net\":null,\"other_fees\":[],\"status\":\"Provisional\"},\"opened_at_ms\":1792454404000,\"closed_at_ms\":1792454462000}}"
+    },
     "signal-34": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406001,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406001}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:14cdd8ea302743b3ae6fbafa4330d8c8ce7f06040321871dd41117d9361d56bd\",\"profile\":\"main\",\"ticker\":\"BTCUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"BTCUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454470000,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454470000}"
     },
     "event-56": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406001,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:14cdd8ea302743b3ae6fbafa4330d8c8ce7f06040321871dd41117d9361d56bd/trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454470000,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-57": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406001,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454470000,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+    },
+    "operation-28": {
+      "kind": "operation",
+      "stored": "{\"format\":1,\"id\":4,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"kind\":\"Entry\",\"key\":\"sig/main/1/trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"cycle\":null,\"replacement\":null}"
+    },
+    "intent-43": {
+      "kind": "intent",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"intent\":{\"format\":1,\"kind\":{\"Entry\":{\"profile\":\"main\",\"signal\":\"trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"signal_time_ms\":1792454405000,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"}},\"side\":\"Long\",\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"state\":\"Submitting\",\"policy\":{\"format\":1,\"profile\":\"main\",\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"revision\":4,\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"},\"risk_percent\":{\"value\":\"1\",\"source\":\"Defaults\"},\"stop_percent\":{\"value\":\"3\",\"source\":\"Defaults\"},\"leverage\":{\"value\":\"5\",\"source\":\"Defaults\"},\"capital\":{\"amount\":\"15000\",\"asset\":\"USDT\"},\"capital_revision\":4},\"attempts\":[{\"client_order_id\":\"qf1-k3x9p2-1-4-e1\",\"sent_at_ms\":1792454470500}]},\"operation\":4,\"cycle\":null}"
+    },
+    "order-32": {
+      "kind": "order",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"operation\":4,\"client_order_id\":\"qf1-k3x9p2-1-4-e1\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"},\"recorded_at_ms\":1792454470500,\"venue_order_id\":null,\"outcome_unknown\":false,\"refusal\":null,\"evidence\":null}"
+    },
+    "intent-44": {
+      "kind": "intent",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"intent\":{\"format\":1,\"kind\":{\"Entry\":{\"profile\":\"main\",\"signal\":\"trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z\",\"signal_time_ms\":1792454405000,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"}},\"side\":\"Long\",\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"state\":\"Filled\",\"policy\":{\"format\":1,\"profile\":\"main\",\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"revision\":4,\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"},\"risk_percent\":{\"value\":\"1\",\"source\":\"Defaults\"},\"stop_percent\":{\"value\":\"3\",\"source\":\"Defaults\"},\"leverage\":{\"value\":\"5\",\"source\":\"Defaults\"},\"capital\":{\"amount\":\"15000\",\"asset\":\"USDT\"},\"capital_revision\":4},\"attempts\":[{\"client_order_id\":\"qf1-k3x9p2-1-4-e1\",\"sent_at_ms\":1792454470500}]},\"operation\":4,\"cycle\":4}"
+    },
+    "cycle-15": {
+      "kind": "cycle",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"cycle\":{\"id\":4,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"}},\"profile\":\"main\",\"side\":\"Long\",\"opened_by\":4,\"protection\":\"ProtectionPending\",\"recorded_stop\":null,\"close_reason\":null,\"pnl\":null,\"opened_at_ms\":1792454471000,\"closed_at_ms\":null}}"
+    },
+    "cycle-16": {
+      "kind": "cycle",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"cycle\":{\"id\":4,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"BTCUSDT\",\"settle\":\"USDT\"}},\"profile\":\"main\",\"side\":\"Long\",\"opened_by\":4,\"protection\":\"Closed\",\"recorded_stop\":null,\"close_reason\":\"StopLoss\",\"pnl\":null,\"opened_at_ms\":1792454471000,\"closed_at_ms\":1792454479000}}"
+    },
+    "cycle-17": {
+      "kind": "cycle",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"cycle\":{\"id\":1,\"key\":{\"account\":{\"venue\":\"Bybit\",\"environment\":\"Demo\",\"venue_account_id\":{\"Venue\":\"71002233\"}},\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"}},\"profile\":\"main\",\"side\":\"Long\",\"opened_by\":1,\"protection\":\"Closed\",\"recorded_stop\":null,\"close_reason\":\"ExitSignal\",\"pnl\":{\"settle\":\"USDT\",\"gross\":{\"amount\":{\"amount\":\"69.0726\",\"asset\":\"USDT\"},\"source\":\"Fills\"},\"fees\":{\"amount\":{\"amount\":\"1.0604637\",\"asset\":\"USDT\"},\"source\":\"Fills\"},\"funding\":{\"amount\":{\"amount\":\"-0.5\",\"asset\":\"USDT\"},\"source\":\"IncomeRecords\"},\"net\":{\"amount\":{\"amount\":\"67.5121363\",\"asset\":\"USDT\"},\"source\":\"Derived\"},\"other_fees\":[],\"status\":\"Final\"},\"opened_at_ms\":1792454404000,\"closed_at_ms\":1792454462000}}"
     },
     "signal-35": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406002,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406002}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454491000,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454491000}"
     },
     "event-58": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406002,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454491000,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-59": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406002,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454491000,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+    },
+    "intent-45": {
+      "kind": "intent",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"intent\":{\"format\":1,\"kind\":{\"Entry\":{\"profile\":\"main\",\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"signal_time_ms\":1792454405000,\"key\":{\"account\":{\"venue\":\"Binance\",\"environment\":\"Demo\",\"venue_account_id\":{\"KeyFingerprint\":\"00000000000000a1\"}},\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"}},\"side\":\"Long\",\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"state\":\"Submitting\",\"policy\":{\"format\":1,\"profile\":\"main\",\"account\":{\"venue\":\"Binance\",\"environment\":\"Demo\",\"venue_account_id\":{\"KeyFingerprint\":\"00000000000000a1\"}},\"revision\":4,\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"risk_percent\":{\"value\":\"1\",\"source\":\"Defaults\"},\"stop_percent\":{\"value\":\"3\",\"source\":\"Defaults\"},\"leverage\":{\"value\":\"5\",\"source\":\"Defaults\"},\"capital\":{\"amount\":\"15000\",\"asset\":\"USDT\"},\"capital_revision\":4},\"attempts\":[{\"client_order_id\":\"qf1-zzzzzz-1-5-e1\",\"sent_at_ms\":1792454491500}]},\"operation\":5,\"cycle\":null}"
+    },
+    "order-33": {
+      "kind": "order",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"operation\":5,\"client_order_id\":\"qf1-zzzzzz-1-5-e1\",\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"recorded_at_ms\":1792454491500,\"venue_order_id\":null,\"outcome_unknown\":false,\"refusal\":null,\"evidence\":null}"
+    },
+    "intent-46": {
+      "kind": "intent",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"intent\":{\"format\":1,\"kind\":{\"Entry\":{\"profile\":\"main\",\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"signal_time_ms\":1792454405000,\"key\":{\"account\":{\"venue\":\"Binance\",\"environment\":\"Demo\",\"venue_account_id\":{\"KeyFingerprint\":\"00000000000000a1\"}},\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"}},\"side\":\"Long\",\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"state\":\"Filled\",\"policy\":{\"format\":1,\"profile\":\"main\",\"account\":{\"venue\":\"Binance\",\"environment\":\"Demo\",\"venue_account_id\":{\"KeyFingerprint\":\"00000000000000a1\"}},\"revision\":4,\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"risk_percent\":{\"value\":\"1\",\"source\":\"Defaults\"},\"stop_percent\":{\"value\":\"3\",\"source\":\"Defaults\"},\"leverage\":{\"value\":\"5\",\"source\":\"Defaults\"},\"capital\":{\"amount\":\"15000\",\"asset\":\"USDT\"},\"capital_revision\":4},\"attempts\":[{\"client_order_id\":\"qf1-zzzzzz-1-5-e1\",\"sent_at_ms\":1792454491500}]},\"operation\":5,\"cycle\":5}"
+    },
+    "cycle-18": {
+      "kind": "cycle",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Binance\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"KeyFingerprint\":\"00000000000000a1\"},\"profile\":\"main\"},\"cycle\":{\"id\":5,\"key\":{\"account\":{\"venue\":\"Binance\",\"environment\":\"Demo\",\"venue_account_id\":{\"KeyFingerprint\":\"00000000000000a1\"}},\"instrument\":{\"exchange\":\"BinanceLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"}},\"profile\":\"main\",\"side\":\"Long\",\"opened_by\":5,\"protection\":\"ProtectionPending\",\"recorded_stop\":null,\"close_reason\":null,\"pnl\":null,\"opened_at_ms\":1792454492000,\"closed_at_ms\":null}}"
     },
     "signal-36": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406003,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406003}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406001,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406001}"
     },
     "event-60": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406003,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406001,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-61": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406003,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406001,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "signal-37": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406004,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406004}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406002,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406002}"
     },
     "event-62": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406004,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406002,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-63": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406004,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406002,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "signal-38": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406005,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406005}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406003,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406003}"
     },
     "event-64": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406005,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406003,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-65": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406005,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406003,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "signal-39": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406006,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406006}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406004,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406004}"
     },
     "event-66": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406006,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406004,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-67": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406006,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406004,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "signal-40": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406007,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406007}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406005,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406005}"
     },
     "event-68": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406007,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406005,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-69": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406007,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406005,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "signal-41": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406001,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406001}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406006,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406006}"
     },
     "event-70": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406001,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
-    },
-    "signal-42": {
-      "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406003,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406003}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406006,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "event-71": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406003,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406006,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
-    "signal-43": {
+    "signal-42": {
       "kind": "signal",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406005,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406005}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"234.23\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"234.23\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406007,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406007}"
     },
     "event-72": {
       "kind": "event",
-      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406005,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:a5720c956247a433fdd7d8b381606e0ae7df51faeeb12b99392e646bc065861c/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406007,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+    },
+    "event-73": {
+      "kind": "event",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/signal_admitted/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalAdmitted\",\"instrument\":{\"exchange\":\"BybitLinear\",\"symbol\":\"SOLUSDT\",\"settle\":\"USDT\"},\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406007,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+    },
+    "signal-43": {
+      "kind": "signal",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406001,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406001}"
+    },
+    "event-74": {
+      "kind": "event",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406001,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
     "signal-44": {
       "kind": "signal",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406003,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406003}"
+    },
+    "event-75": {
+      "kind": "event",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406003,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+    },
+    "signal-45": {
+      "kind": "signal",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406005,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406005}"
+    },
+    "event-76": {
+      "kind": "event",
+      "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406005,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
+    },
+    "signal-46": {
+      "kind": "signal",
       "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"signal\":{\"id\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"payload_hash\":\"sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082\",\"profile\":\"main\",\"ticker\":\"SOLUSDT.P\",\"exchange\":null,\"category\":null,\"side\":\"Long\",\"action\":{\"Entry\":{\"expected_price\":\"999.99\",\"stop\":\"200.00\"}},\"bar_time_ms\":1792454400000,\"fire_time_ms\":1792454405000},\"payload\":\"{\\\"version\\\":1,\\\"kind\\\":\\\"entry\\\",\\\"profile\\\":\\\"main\\\",\\\"source\\\":\\\"trend\\\",\\\"ticker\\\":\\\"SOLUSDT.P\\\",\\\"side\\\":\\\"long\\\",\\\"bar_time\\\":\\\"2026-10-20T00:00:00Z\\\",\\\"price\\\":\\\"999.99\\\",\\\"stop\\\":\\\"200.00\\\"}\",\"received_at_ms\":1792454406007,\"state\":\"Admitted\",\"refusal\":null,\"note\":null,\"judged_at_ms\":1792454406007}"
     },
-    "event-73": {
+    "event-77": {
       "kind": "event",
       "stored": "{\"format\":1,\"scope\":{\"venue\":\"Bybit\",\"category\":\"Linear\",\"environment\":\"Demo\",\"account\":{\"Venue\":\"71002233\"},\"profile\":\"main\"},\"key\":\"sig/main/conflict:sha256:4b0ebaa56ab63fec191230c391bc8a870b3b25bca23a7e9f33915ec1ebbff082/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"kind\":\"SignalConflict\",\"instrument\":null,\"signal\":\"trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z\",\"operation\":null,\"cycle\":null,\"facts\":{},\"created_at_ms\":1792454406007,\"delivery\":\"Pending\",\"delivery_at_ms\":null}"
     },
@@ -8506,6 +8662,1629 @@
           ]
         }
       ]
+    },
+    {
+      "id": "execution.ledger_entries_recorded_once",
+      "doc": "a venue's ledger entry is recorded once, under its kind and its ID within its account, with the cycle it is counted to: the same entry read again, and another under the same kind and ID, find the one recorded and write nothing, and no change replaces one; one ID under two kinds, and one kind and ID on two accounts, are entries that never meet; an entry of an instrument is written under that position's lease, and one of no instrument under none; a cycle's entries are listed in the order they were recorded",
+      "steps": [
+        {
+          "op": "bind",
+          "environment": "demo"
+        },
+        {
+          "op": "activate",
+          "at_ms": 1792454400000
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454401000,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-16",
+              "conflict_event": "event-11"
+            },
+            "changes": [
+              {
+                "record": "intent-1",
+                "expect": null
+              },
+              {
+                "record": "event-19",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "begin_operation",
+          "operation": {
+            "scope": "bybit",
+            "kind": "entry",
+            "key": "sig/main/1/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
+            "instrument": {
+              "exchange": "BybitLinear",
+              "symbol": "SOLUSDT",
+              "settle": "USDT"
+            },
+            "signal": "trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
+            "replacement": null
+          },
+          "at_ms": 1792454401000,
+          "expect": {
+            "record": "operation-2",
+            "revision": 1
+          }
+        },
+        {
+          "op": "acquire_lease",
+          "position": "bybit/SOLUSDT",
+          "profile": "main",
+          "holder": "executor-a",
+          "ttl_ms": 600000,
+          "now_ms": 1792454402000,
+          "expect": {
+            "granted": {
+              "position": "bybit/SOLUSDT",
+              "profile": "main",
+              "holder": "executor-a",
+              "fence": 1,
+              "epoch": 1,
+              "acquired_at_ms": 1792454402000,
+              "expires_at_ms": 1792455002000
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454403000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-10",
+                "expect": 1
+              },
+              {
+                "record": "order-7",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454404500,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-11",
+                "expect": 2
+              },
+              {
+                "record": "order-31",
+                "expect": 1
+              },
+              {
+                "record": "fill-9",
+                "expect": null
+              },
+              {
+                "record": "cycle-3",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Fee",
+          "id": "9001",
+          "expect": null
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454430000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-1",
+                "expect": null
+              },
+              {
+                "record": "ledger_entry-2",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Fee",
+          "id": "9001",
+          "expect": "ledger_entry-1"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Funding",
+          "id": "9001",
+          "expect": "ledger_entry-2"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Funding",
+          "id": "9002",
+          "expect": null
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454431000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-2",
+                "expect": null
+              }
+            ]
+          },
+          "expect": {
+            "stale": {
+              "record": {
+                "kind": "ledger_entry",
+                "name": "funding/9001",
+                "found": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454431000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-3",
+                "expect": null
+              }
+            ]
+          },
+          "expect": {
+            "stale": {
+              "record": {
+                "kind": "ledger_entry",
+                "name": "funding/9001",
+                "found": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454431000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-3",
+                "expect": 1
+              }
+            ]
+          },
+          "refused": {
+            "kind": "invalid_argument",
+            "contains": "ledger_entry funding/9001 cannot be replaced by a change"
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454431000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-2",
+                "expect": 1
+              }
+            ]
+          },
+          "refused": {
+            "kind": "invalid_argument",
+            "contains": "ledger_entry funding/9001 cannot be replaced by a change"
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454431500,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-4",
+                "expect": null
+              }
+            ]
+          },
+          "expect": {
+            "stale": {
+              "record": {
+                "kind": "ledger_entry",
+                "name": "funding/9001",
+                "found": 1
+              }
+            }
+          }
+        },
+        {
+          "op": "acquire_lease",
+          "position": "bybit/BTCUSDT",
+          "profile": "main",
+          "holder": "executor-a",
+          "ttl_ms": 600000,
+          "now_ms": 1792454432000,
+          "expect": {
+            "granted": {
+              "position": "bybit/BTCUSDT",
+              "profile": "main",
+              "holder": "executor-a",
+              "fence": 1,
+              "epoch": 1,
+              "acquired_at_ms": 1792454432000,
+              "expires_at_ms": 1792455032000
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454441000,
+            "fence": null,
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-5",
+                "expect": null
+              }
+            ]
+          },
+          "refused": {
+            "kind": "invalid_argument",
+            "contains": "without that position's lease"
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454441000,
+            "fence": {
+              "position": "bybit/BTCUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-5",
+                "expect": null
+              }
+            ]
+          },
+          "refused": {
+            "kind": "invalid_argument",
+            "contains": "and is written under the lease of"
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454441000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-5",
+                "expect": null
+              },
+              {
+                "record": "ledger_entry-6",
+                "expect": null
+              }
+            ]
+          },
+          "refused": {
+            "kind": "invalid_argument",
+            "contains": "it changes two positions"
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454441000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-5",
+                "expect": null
+              },
+              {
+                "record": "ledger_entry-5",
+                "expect": null
+              }
+            ]
+          },
+          "refused": {
+            "kind": "invalid_argument",
+            "contains": "it changes ledger_entry funding/9002 twice"
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454441000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-5",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454441500,
+            "fence": {
+              "position": "bybit/BTCUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-6",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454451000,
+            "fence": null,
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-7",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Transfer",
+          "id": "7001",
+          "expect": "ledger_entry-7"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit own",
+          "kind": "Funding",
+          "id": "9001",
+          "expect": "ledger_entry-2"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454453000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-8",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": {
+            "Other": "INSURANCE_CLEAR"
+          },
+          "id": "9001",
+          "expect": "ledger_entry-8"
+        },
+        {
+          "op": "acquire_lease",
+          "position": "binance/SOLUSDT",
+          "profile": "main",
+          "holder": "executor-b",
+          "ttl_ms": 600000,
+          "now_ms": 1792454454000,
+          "expect": {
+            "granted": {
+              "position": "binance/SOLUSDT",
+              "profile": "main",
+              "holder": "executor-b",
+              "fence": 1,
+              "epoch": 1,
+              "acquired_at_ms": 1792454454000,
+              "expires_at_ms": 1792455054000
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454455000,
+            "fence": {
+              "position": "binance/SOLUSDT",
+              "holder": "executor-b",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "ledger_entry-9",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "binance",
+          "kind": "Funding",
+          "id": "9001",
+          "expect": "ledger_entry-9"
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Funding",
+          "id": "9001",
+          "expect": "ledger_entry-2"
+        },
+        {
+          "op": "ledger_entries",
+          "cycle": 1,
+          "expect": [
+            "ledger_entry-1",
+            "ledger_entry-2",
+            "ledger_entry-5",
+            "ledger_entry-8"
+          ]
+        },
+        {
+          "op": "ledger_entries",
+          "cycle": 2,
+          "expect": []
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(COUNT(*) AS TEXT) FROM execution_ledger_entries",
+          "expect": [
+            [
+              "7"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(entry_kind AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "fee"
+            ],
+            [
+              "funding"
+            ],
+            [
+              "funding"
+            ],
+            [
+              "funding"
+            ],
+            [
+              "transfer"
+            ],
+            [
+              "INSURANCE_CLEAR"
+            ],
+            [
+              "funding"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(entry_id AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "9001"
+            ],
+            [
+              "9001"
+            ],
+            [
+              "9002"
+            ],
+            [
+              "9003"
+            ],
+            [
+              "7001"
+            ],
+            [
+              "9001"
+            ],
+            [
+              "9001"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(amount AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "-0.0512"
+            ],
+            [
+              "-0.01250000"
+            ],
+            [
+              "-0.01310000"
+            ],
+            [
+              "-0.50"
+            ],
+            [
+              "250.00"
+            ],
+            [
+              "0.00000001"
+            ],
+            [
+              "-0.5"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(symbol AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "SOLUSDT"
+            ],
+            [
+              "SOLUSDT"
+            ],
+            [
+              "SOLUSDT"
+            ],
+            [
+              "BTCUSDT"
+            ],
+            [
+              null
+            ],
+            [
+              "SOLUSDT"
+            ],
+            [
+              "SOLUSDT"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(trade_id AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "t-1"
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(cycle_id AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "1"
+            ],
+            [
+              "1"
+            ],
+            [
+              "1"
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ],
+            [
+              "1"
+            ],
+            [
+              null
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(profile_id AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "main"
+            ],
+            [
+              "main"
+            ],
+            [
+              "main"
+            ],
+            [
+              "main"
+            ],
+            [
+              null
+            ],
+            [
+              "main"
+            ],
+            [
+              "main"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(venue AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "bybit"
+            ],
+            [
+              "bybit"
+            ],
+            [
+              "bybit"
+            ],
+            [
+              "bybit"
+            ],
+            [
+              "bybit"
+            ],
+            [
+              "bybit"
+            ],
+            [
+              "binance"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(time_ms AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "1792454404000"
+            ],
+            [
+              "1792454420000"
+            ],
+            [
+              "1792454440000"
+            ],
+            [
+              "1792454440000"
+            ],
+            [
+              "1792454450000"
+            ],
+            [
+              "1792454452000"
+            ],
+            [
+              "1792454420000"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(recorded_at_ms AS TEXT) FROM execution_ledger_entries ORDER BY seq",
+          "expect": [
+            [
+              "1792454430000"
+            ],
+            [
+              "1792454430000"
+            ],
+            [
+              "1792454441000"
+            ],
+            [
+              "1792454441500"
+            ],
+            [
+              "1792454451000"
+            ],
+            [
+              "1792454453000"
+            ],
+            [
+              "1792454455000"
+            ]
+          ]
+        },
+        {
+          "op": "reopen"
+        },
+        {
+          "op": "ledger_entries",
+          "cycle": 1,
+          "expect": [
+            "ledger_entry-1",
+            "ledger_entry-2",
+            "ledger_entry-5",
+            "ledger_entry-8"
+          ]
+        },
+        {
+          "op": "ledger_entry",
+          "scope": "bybit",
+          "kind": "Fee",
+          "id": "9001",
+          "expect": "ledger_entry-1"
+        }
+      ]
+    },
+    {
+      "id": "execution.cycle_accounting_and_its_operations",
+      "doc": "a cycle's row says whether its accounting is final: nothing while no PnL is recorded for it, then provisional, then final; every closed cycle whose accounting is not final is listed by its number for whoever settles it, an open cycle never is, and the operations that name a cycle are listed by their numbers",
+      "steps": [
+        {
+          "op": "bind",
+          "environment": "demo"
+        },
+        {
+          "op": "activate",
+          "at_ms": 1792454400000
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454401000,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-16",
+              "conflict_event": "event-11"
+            },
+            "changes": [
+              {
+                "record": "intent-1",
+                "expect": null
+              },
+              {
+                "record": "event-19",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "begin_operation",
+          "operation": {
+            "scope": "bybit",
+            "kind": "entry",
+            "key": "sig/main/1/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
+            "instrument": {
+              "exchange": "BybitLinear",
+              "symbol": "SOLUSDT",
+              "settle": "USDT"
+            },
+            "signal": "trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
+            "replacement": null
+          },
+          "at_ms": 1792454401000,
+          "expect": {
+            "record": "operation-2",
+            "revision": 1
+          }
+        },
+        {
+          "op": "acquire_lease",
+          "position": "bybit/SOLUSDT",
+          "profile": "main",
+          "holder": "executor-a",
+          "ttl_ms": 600000,
+          "now_ms": 1792454402000,
+          "expect": {
+            "granted": {
+              "position": "bybit/SOLUSDT",
+              "profile": "main",
+              "holder": "executor-a",
+              "fence": 1,
+              "epoch": 1,
+              "acquired_at_ms": 1792454402000,
+              "expires_at_ms": 1792455002000
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454403000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-10",
+                "expect": 1
+              },
+              {
+                "record": "order-7",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "operation",
+          "id": 1,
+          "expect": {
+            "record": "operation-2",
+            "revision": 1
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454404500,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "cycle-3",
+                "expect": null
+              },
+              {
+                "record": "operation-18",
+                "expect": 1
+              },
+              {
+                "record": "intent-11",
+                "expect": 2
+              },
+              {
+                "record": "order-31",
+                "expect": 1
+              },
+              {
+                "record": "fill-10",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": []
+        },
+        {
+          "op": "begin_operation",
+          "operation": {
+            "scope": "bybit",
+            "kind": "stop",
+            "key": null,
+            "instrument": {
+              "exchange": "BybitLinear",
+              "symbol": "SOLUSDT",
+              "settle": "USDT"
+            },
+            "signal": null,
+            "replacement": null
+          },
+          "at_ms": 1792454405000,
+          "expect": {
+            "record": "operation-24",
+            "revision": 1
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454460000,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-26",
+              "conflict_event": "event-37"
+            },
+            "changes": [
+              {
+                "record": "intent-28",
+                "expect": null
+              },
+              {
+                "record": "event-38",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "begin_operation",
+          "operation": {
+            "scope": "bybit",
+            "kind": "close",
+            "key": "sig/main/1/trend:exit:long:SOLUSDT.P:2026-10-20T00:01:00Z",
+            "instrument": {
+              "exchange": "BybitLinear",
+              "symbol": "SOLUSDT",
+              "settle": "USDT"
+            },
+            "signal": "trend:exit:long:SOLUSDT.P:2026-10-20T00:01:00Z",
+            "replacement": null
+          },
+          "at_ms": 1792454460000,
+          "expect": {
+            "record": "operation-25",
+            "revision": 1
+          }
+        },
+        {
+          "op": "cycle_operations",
+          "cycle": 1,
+          "expect": [
+            {
+              "record": "operation-18",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454460500,
+            "fence": null,
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "operation-26",
+                "expect": 1
+              },
+              {
+                "record": "operation-27",
+                "expect": 1
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "cycle_operations",
+          "cycle": 1,
+          "expect": [
+            {
+              "record": "operation-18",
+              "revision": 2
+            },
+            {
+              "record": "operation-26",
+              "revision": 2
+            },
+            {
+              "record": "operation-27",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "cycle_operations",
+          "cycle": 3,
+          "expect": []
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454462500,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "cycle-13",
+                "expect": 1
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": [
+            {
+              "record": "cycle-13",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(accounting AS TEXT) FROM position_cycles ORDER BY cycle_id",
+          "expect": [
+            [
+              null
+            ]
+          ]
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454463000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "cycle-14",
+                "expect": 2
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": [
+            {
+              "record": "cycle-14",
+              "revision": 3
+            }
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(accounting AS TEXT) FROM position_cycles ORDER BY cycle_id",
+          "expect": [
+            [
+              "provisional"
+            ]
+          ]
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454470000,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-34",
+              "conflict_event": "event-56"
+            },
+            "changes": [
+              {
+                "record": "intent-20",
+                "expect": null
+              },
+              {
+                "record": "event-57",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "begin_operation",
+          "operation": {
+            "scope": "bybit",
+            "kind": "entry",
+            "key": "sig/main/1/trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z",
+            "instrument": {
+              "exchange": "BybitLinear",
+              "symbol": "BTCUSDT",
+              "settle": "USDT"
+            },
+            "signal": "trend:entry:long:BTCUSDT.P:2026-10-20T00:00:00Z",
+            "replacement": null
+          },
+          "at_ms": 1792454470000,
+          "expect": {
+            "record": "operation-28",
+            "revision": 1
+          }
+        },
+        {
+          "op": "acquire_lease",
+          "position": "bybit/BTCUSDT",
+          "profile": "main",
+          "holder": "executor-a",
+          "ttl_ms": 600000,
+          "now_ms": 1792454470000,
+          "expect": {
+            "granted": {
+              "position": "bybit/BTCUSDT",
+              "profile": "main",
+              "holder": "executor-a",
+              "fence": 1,
+              "epoch": 1,
+              "acquired_at_ms": 1792454470000,
+              "expires_at_ms": 1792455070000
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454470500,
+            "fence": {
+              "position": "bybit/BTCUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-43",
+                "expect": 1
+              },
+              {
+                "record": "order-32",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454471500,
+            "fence": {
+              "position": "bybit/BTCUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-44",
+                "expect": 2
+              },
+              {
+                "record": "cycle-15",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454480000,
+            "fence": {
+              "position": "bybit/BTCUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "cycle-16",
+                "expect": 1
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": [
+            {
+              "record": "cycle-14",
+              "revision": 3
+            },
+            {
+              "record": "cycle-16",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454490000,
+            "fence": {
+              "position": "bybit/SOLUSDT",
+              "holder": "executor-a",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "cycle-17",
+                "expect": 3
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": [
+            {
+              "record": "cycle-16",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(accounting AS TEXT) FROM position_cycles ORDER BY cycle_id",
+          "expect": [
+            [
+              "final"
+            ],
+            [
+              null
+            ]
+          ]
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454491000,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-35",
+              "conflict_event": "event-58"
+            },
+            "changes": [
+              {
+                "record": "intent-4",
+                "expect": null
+              },
+              {
+                "record": "event-59",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "begin_operation",
+          "operation": {
+            "scope": "binance",
+            "kind": "entry",
+            "key": "sig/main/1/trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
+            "instrument": {
+              "exchange": "BinanceLinear",
+              "symbol": "SOLUSDT",
+              "settle": "USDT"
+            },
+            "signal": "trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z",
+            "replacement": null
+          },
+          "at_ms": 1792454491000,
+          "expect": {
+            "record": "operation-9",
+            "revision": 1
+          }
+        },
+        {
+          "op": "acquire_lease",
+          "position": "binance/SOLUSDT",
+          "profile": "main",
+          "holder": "executor-b",
+          "ttl_ms": 600000,
+          "now_ms": 1792454491000,
+          "expect": {
+            "granted": {
+              "position": "binance/SOLUSDT",
+              "profile": "main",
+              "holder": "executor-b",
+              "fence": 1,
+              "epoch": 1,
+              "acquired_at_ms": 1792454491000,
+              "expires_at_ms": 1792455091000
+            }
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454491500,
+            "fence": {
+              "position": "binance/SOLUSDT",
+              "holder": "executor-b",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-45",
+                "expect": 1
+              },
+              {
+                "record": "order-33",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454492000,
+            "fence": {
+              "position": "binance/SOLUSDT",
+              "holder": "executor-b",
+              "token": 1
+            },
+            "pool": null,
+            "delivery": null,
+            "changes": [
+              {
+                "record": "intent-46",
+                "expect": 2
+              },
+              {
+                "record": "cycle-18",
+                "expect": null
+              }
+            ]
+          },
+          "expect": "applied"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": [
+            {
+              "record": "cycle-16",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "open_cycles",
+          "expect": [
+            {
+              "record": "cycle-18",
+              "revision": 1
+            }
+          ]
+        },
+        {
+          "op": "cycle",
+          "id": 1,
+          "expect": {
+            "record": "cycle-17",
+            "revision": 4
+          }
+        },
+        {
+          "op": "cycle",
+          "id": 4,
+          "expect": {
+            "record": "cycle-16",
+            "revision": 2
+          }
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(revision AS TEXT) FROM position_cycles ORDER BY cycle_id",
+          "expect": [
+            [
+              "4"
+            ],
+            [
+              "2"
+            ],
+            [
+              "1"
+            ]
+          ]
+        },
+        {
+          "op": "raw_select",
+          "sql": "SELECT CAST(accounting AS TEXT) FROM position_cycles ORDER BY cycle_id",
+          "expect": [
+            [
+              "final"
+            ],
+            [
+              null
+            ],
+            [
+              null
+            ]
+          ]
+        },
+        {
+          "op": "reopen"
+        },
+        {
+          "op": "provisional_cycles",
+          "expect": [
+            {
+              "record": "cycle-16",
+              "revision": 2
+            }
+          ]
+        },
+        {
+          "op": "cycle_operations",
+          "cycle": 1,
+          "expect": [
+            {
+              "record": "operation-18",
+              "revision": 2
+            },
+            {
+              "record": "operation-26",
+              "revision": 2
+            },
+            {
+              "record": "operation-27",
+              "revision": 2
+            }
+          ]
+        }
+      ]
     }
   ],
   "races": [
@@ -8548,50 +10327,6 @@
             "fence": null,
             "pool": null,
             "delivery": {
-              "record": "signal-34",
-              "conflict_event": "event-56"
-            },
-            "changes": [
-              {
-                "record": "intent-1",
-                "expect": null
-              },
-              {
-                "record": "event-57",
-                "expect": null
-              }
-            ]
-          }
-        },
-        {
-          "op": "commit",
-          "unit": {
-            "at_ms": 1792454406002,
-            "fence": null,
-            "pool": null,
-            "delivery": {
-              "record": "signal-35",
-              "conflict_event": "event-58"
-            },
-            "changes": [
-              {
-                "record": "intent-1",
-                "expect": null
-              },
-              {
-                "record": "event-59",
-                "expect": null
-              }
-            ]
-          }
-        },
-        {
-          "op": "commit",
-          "unit": {
-            "at_ms": 1792454406003,
-            "fence": null,
-            "pool": null,
-            "delivery": {
               "record": "signal-36",
               "conflict_event": "event-60"
             },
@@ -8610,7 +10345,7 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406004,
+            "at_ms": 1792454406002,
             "fence": null,
             "pool": null,
             "delivery": {
@@ -8632,7 +10367,7 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406005,
+            "at_ms": 1792454406003,
             "fence": null,
             "pool": null,
             "delivery": {
@@ -8654,7 +10389,7 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406006,
+            "at_ms": 1792454406004,
             "fence": null,
             "pool": null,
             "delivery": {
@@ -8676,7 +10411,7 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406007,
+            "at_ms": 1792454406005,
             "fence": null,
             "pool": null,
             "delivery": {
@@ -8690,6 +10425,50 @@
               },
               {
                 "record": "event-69",
+                "expect": null
+              }
+            ]
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454406006,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-41",
+              "conflict_event": "event-70"
+            },
+            "changes": [
+              {
+                "record": "intent-1",
+                "expect": null
+              },
+              {
+                "record": "event-71",
+                "expect": null
+              }
+            ]
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454406007,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-42",
+              "conflict_event": "event-72"
+            },
+            "changes": [
+              {
+                "record": "intent-1",
+                "expect": null
+              },
+              {
+                "record": "event-73",
                 "expect": null
               }
             ]
@@ -8736,52 +10515,8 @@
             "fence": null,
             "pool": null,
             "delivery": {
-              "record": "signal-41",
-              "conflict_event": "event-70"
-            },
-            "changes": [
-              {
-                "record": "intent-2",
-                "expect": null
-              },
-              {
-                "record": "event-57",
-                "expect": null
-              }
-            ]
-          }
-        },
-        {
-          "op": "commit",
-          "unit": {
-            "at_ms": 1792454406002,
-            "fence": null,
-            "pool": null,
-            "delivery": {
-              "record": "signal-35",
-              "conflict_event": "event-58"
-            },
-            "changes": [
-              {
-                "record": "intent-1",
-                "expect": null
-              },
-              {
-                "record": "event-59",
-                "expect": null
-              }
-            ]
-          }
-        },
-        {
-          "op": "commit",
-          "unit": {
-            "at_ms": 1792454406003,
-            "fence": null,
-            "pool": null,
-            "delivery": {
-              "record": "signal-42",
-              "conflict_event": "event-71"
+              "record": "signal-43",
+              "conflict_event": "event-74"
             },
             "changes": [
               {
@@ -8798,7 +10533,7 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406004,
+            "at_ms": 1792454406002,
             "fence": null,
             "pool": null,
             "delivery": {
@@ -8820,12 +10555,12 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406005,
+            "at_ms": 1792454406003,
             "fence": null,
             "pool": null,
             "delivery": {
-              "record": "signal-43",
-              "conflict_event": "event-72"
+              "record": "signal-44",
+              "conflict_event": "event-75"
             },
             "changes": [
               {
@@ -8842,7 +10577,7 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406006,
+            "at_ms": 1792454406004,
             "fence": null,
             "pool": null,
             "delivery": {
@@ -8864,12 +10599,12 @@
         {
           "op": "commit",
           "unit": {
-            "at_ms": 1792454406007,
+            "at_ms": 1792454406005,
             "fence": null,
             "pool": null,
             "delivery": {
-              "record": "signal-44",
-              "conflict_event": "event-73"
+              "record": "signal-45",
+              "conflict_event": "event-76"
             },
             "changes": [
               {
@@ -8878,6 +10613,50 @@
               },
               {
                 "record": "event-69",
+                "expect": null
+              }
+            ]
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454406006,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-41",
+              "conflict_event": "event-70"
+            },
+            "changes": [
+              {
+                "record": "intent-1",
+                "expect": null
+              },
+              {
+                "record": "event-71",
+                "expect": null
+              }
+            ]
+          }
+        },
+        {
+          "op": "commit",
+          "unit": {
+            "at_ms": 1792454406007,
+            "fence": null,
+            "pool": null,
+            "delivery": {
+              "record": "signal-46",
+              "conflict_event": "event-77"
+            },
+            "changes": [
+              {
+                "record": "intent-2",
+                "expect": null
+              },
+              {
+                "record": "event-73",
                 "expect": null
               }
             ]

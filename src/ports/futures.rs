@@ -16,18 +16,19 @@
 //! side or index, never leave its adapter.
 //!
 //! The protection port is in `protection`, with what a stop's replacement
-//! fails with.
+//! fails with, and the port of an account's private stream in `events`.
 
+mod events;
 mod protection;
 
+pub use events::PrivateEventConnector;
 pub use protection::{ProtectionConnector, StopReplaceError};
 
 use super::{ExchangeError, ExchangeErrorKind};
 use crate::model::futures::{
     AccountSnapshot, ClientOrderId, EntryOrder, FeeRates, FuturesFill, FuturesInstrument,
     FuturesOrder, InstrumentSettings, LedgerRecord, LeverageBracket, OrderAck, OrderLookup,
-    OrderLookupGuarantee, PositionSnapshot, PriceSnapshot, PrivateEvent, Rejection, TimeWindow,
-    UsdIndex,
+    OrderLookupGuarantee, PositionSnapshot, PriceSnapshot, Rejection, TimeWindow, UsdIndex,
 };
 use crate::model::{AccountRef, Asset, Environment, ExchangeId, InstrumentId, Leverage};
 use async_trait::async_trait;
@@ -86,6 +87,19 @@ pub struct FuturesCapabilities {
     pub event_order: EventOrder,
     /// What a lookup by client ID can prove.
     pub order_lookup: OrderLookupGuarantee,
+    /// How far back the venue's own records of an account reach, its fills
+    /// and its ledger: a window that starts earlier is refused, since what
+    /// it was answered with could not be told from a whole history.
+    pub history_kept_ms: i64,
+    /// How long after a fill, or a funding time, the venue may still be
+    /// writing the ledger entries of it. A cycle's accounting is final
+    /// only on a ledger read later than that after its position closed.
+    pub ledger_settle_ms: i64,
+    /// How long the venue's private stream may bring nothing, its own
+    /// keepalives among it, before the connection is taken for lost: what
+    /// a [`StreamHealth`](crate::model::futures::StreamHealth) is judged
+    /// stale by.
+    pub stream_quiet_ms: i64,
 }
 
 impl Default for FuturesCapabilities {
@@ -98,6 +112,9 @@ impl Default for FuturesCapabilities {
             account_id: AccountIdSource::KeyFingerprint,
             event_order: EventOrder::EventTime,
             order_lookup: OrderLookupGuarantee::default(),
+            history_kept_ms: 0,
+            ledger_settle_ms: i64::MAX,
+            stream_quiet_ms: 0,
         }
     }
 }
@@ -269,18 +286,35 @@ pub trait OrderQueryConnector: FuturesConnector {
         window: TimeWindow,
     ) -> Result<Vec<FuturesOrder>, ExchangeError>;
 
-    /// The account's ledger within `window`: funding, fees, realized PnL,
-    /// transfers and any per-close summaries.
-    async fn ledger(&self, window: TimeWindow) -> Result<Vec<LedgerRecord>, ExchangeError>;
-}
-
-/// The account's private stream.
-#[async_trait]
-pub trait PrivateEventConnector: FuturesConnector {
-    /// The next private event, waiting until one arrives. Losing and
-    /// restoring the connection are events too; after a restore the caller
-    /// reconciles from snapshots before entries resume.
-    async fn next_event(&self) -> Result<PrivateEvent, ExchangeError>;
+    /// The account's ledger of the instrument within `window`, oldest
+    /// first: every entry the venue booked against it, however many
+    /// requests that takes, each once. Funding, fees, realized PnL and
+    /// whatever else the venue charged or returned are entries, and a
+    /// venue's summary of a close is a record of its own, never added to
+    /// the entries it sums.
+    ///
+    /// An entry is told from another by its product line, its kind and the
+    /// venue's ID together
+    /// ([`LedgerEntry::key`](crate::model::futures::LedgerEntry::key)): a
+    /// venue's IDs are unique within one kind of record alone. What the
+    /// venue lists twice is one entry, and two that differ under one key
+    /// are an answer that cannot be read.
+    ///
+    /// A venue writes an entry a while after what it is of
+    /// ([`FuturesCapabilities::ledger_settle_ms`]), so a caller that reads
+    /// on from where it last read to starts a little before that, and
+    /// tells what it already holds by the key.
+    ///
+    /// A window that starts before what the venue still keeps
+    /// ([`FuturesCapabilities::history_kept_ms`]) is refused, unasked, and
+    /// so is one of [`Self::fills`] or of [`Self::forced_orders`]: a caller
+    /// asks for what can still be read, and holds what came before as
+    /// history that is no longer the venue's to give.
+    async fn ledger(
+        &self,
+        instrument: &InstrumentId,
+        window: TimeWindow,
+    ) -> Result<Vec<LedgerRecord>, ExchangeError>;
 }
 
 /// Every port of one product line on one account. All are required; which

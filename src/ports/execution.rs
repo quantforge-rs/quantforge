@@ -1,9 +1,10 @@
 //! The execution store port (ADR 0002 §15): a store's signal inbox, its
-//! operations, its ledger of intents, orders, fills, position cycles,
-//! reservations and incidents, its event outbox, and the leases that fence
-//! each position. `docs/execution-store.md` is the contract,
-//! `docs/storage-schema.md` the schema, and `docs/storage-conformance.md`
-//! the behavior every backend passes.
+//! operations, its ledger of intents, orders, fills, position cycles, the
+//! venue's own ledger entries, reservations and incidents, its event
+//! outbox, and the leases that fence each position.
+//! `docs/execution-store.md` is the contract, `docs/storage-schema.md` the
+//! schema, and `docs/storage-conformance.md` the behavior every backend
+//! passes.
 //!
 //! **One write.** Everything a caller changes at once is one
 //! [`ExecutionUnit`], and [`ExecutionStore::commit`] applies it whole or
@@ -39,10 +40,11 @@
 use super::StorageError;
 use crate::model::execution::{
     Commit, CycleRecord, EventKey, ExecutionScope, ExecutionUnit, Fence, FillRecord, Incident,
-    IncidentKey, IntentRecord, Lease, LeaseAnswer, LeaseRequest, NewOperation, OperationRecord,
-    OrderRecord, OutboxEvent, PoolReservations, Reservation, SignalDelivery, SignalRecord, Stored,
+    IncidentKey, IntentRecord, Lease, LeaseAnswer, LeaseRequest, LedgerEntryRecord, NewOperation,
+    OperationRecord, OrderRecord, OutboxEvent, PoolReservations, Reservation, SignalDelivery,
+    SignalRecord, Stored,
 };
-use crate::model::futures::{PoolScope, PositionCycleId, PositionKey, SignalId};
+use crate::model::futures::{LedgerKind, PoolScope, PositionCycleId, PositionKey, SignalId};
 use crate::model::{AccountRef, InstrumentId, OperationId, TimestampMs, VenueTradeId};
 
 pub trait ExecutionStore: Send + Sync {
@@ -121,6 +123,13 @@ pub trait ExecutionStore: Send + Sync {
 
     fn operation(&self, id: OperationId) -> Result<Option<Stored<OperationRecord>>, StorageError>;
 
+    /// The operations that name a cycle, by their numbers: the entry that
+    /// opened it, and whatever closed or protected it since.
+    fn cycle_operations(
+        &self,
+        cycle: PositionCycleId,
+    ) -> Result<Vec<Stored<OperationRecord>>, StorageError>;
+
     /// Every replacement still pending or of unknown outcome, by its
     /// operation's number.
     fn unsettled_replacements(&self) -> Result<Vec<Stored<OperationRecord>>, StorageError>;
@@ -146,6 +155,22 @@ pub trait ExecutionStore: Send + Sync {
     /// A cycle's fills, in the order they were recorded.
     fn fills(&self, cycle: PositionCycleId) -> Result<Vec<FillRecord>, StorageError>;
 
+    /// The entry recorded under a venue's kind and ID, within the scope's
+    /// account: a venue's IDs are unique only within one kind of record.
+    fn ledger_entry(
+        &self,
+        scope: &ExecutionScope,
+        kind: &LedgerKind,
+        id: &str,
+    ) -> Result<Option<LedgerEntryRecord>, StorageError>;
+
+    /// The ledger entries counted to a cycle, in the order they were
+    /// recorded.
+    fn ledger_entries(
+        &self,
+        cycle: PositionCycleId,
+    ) -> Result<Vec<LedgerEntryRecord>, StorageError>;
+
     fn cycle(&self, id: PositionCycleId) -> Result<Option<Stored<CycleRecord>>, StorageError>;
 
     /// The open cycle on a position: at most one.
@@ -153,6 +178,11 @@ pub trait ExecutionStore: Send + Sync {
 
     /// Every open cycle in the store, by its number.
     fn open_cycles(&self) -> Result<Vec<Stored<CycleRecord>>, StorageError>;
+
+    /// Every closed cycle whose accounting is not final yet, by its
+    /// number: one with no PnL recorded, or with one that is provisional.
+    /// It is what a process that starts takes up again.
+    fn provisional_cycles(&self) -> Result<Vec<Stored<CycleRecord>>, StorageError>;
 
     /// What is held against one pool of one account, with the pool's
     /// revision, read in one snapshot.

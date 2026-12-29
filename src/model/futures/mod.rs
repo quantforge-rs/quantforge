@@ -24,6 +24,8 @@ mod account;
 mod accounting;
 mod client_order_id;
 mod coverage;
+mod cycle_accounting;
+mod cycle_fills;
 mod events;
 mod identity;
 mod instrument;
@@ -48,7 +50,12 @@ pub use account::{
 pub use accounting::{AccountingStatus, PnlFigure, PnlSource, RealizedPnl};
 pub use client_order_id::{ClientOrderId, OrderLeg};
 pub use coverage::{CoverageGap, CoveredStop, RecordedStop, StopOwner};
-pub use events::{ConnectionChange, EventMeta, MarginCall, PrivateEvent, PrivateEventKind};
+pub use cycle_accounting::{AccountingGap, CycleAccounting, HistoryRead};
+pub use cycle_fills::{Counted, CycleFills};
+pub use events::{
+    ConnectionChange, EventMeta, MarginCall, PrivateEvent, PrivateEventKind, SettingsUpdate,
+    StreamHealth, StreamLoss, StreamState, TriggerRejected, WalletCause, WalletUpdate,
+};
 pub use identity::{
     ActivationEpoch, OwnerTag, PositionCycleId, PositionKey, ProfileId, ProfileIdentity, SignalId,
 };

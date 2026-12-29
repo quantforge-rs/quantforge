@@ -119,6 +119,16 @@ macro_rules! execution_reads {
             $crate::storage::execution::reads::operation(self, id)
         }
 
+        fn cycle_operations(
+            &self,
+            cycle: $crate::model::futures::PositionCycleId,
+        ) -> Result<
+            Vec<$crate::model::execution::Stored<$crate::model::execution::OperationRecord>>,
+            $crate::ports::StorageError,
+        > {
+            $crate::storage::execution::reads::cycle_operations(self, cycle)
+        }
+
         fn unsettled_replacements(
             &self,
         ) -> Result<
@@ -165,6 +175,26 @@ macro_rules! execution_reads {
             $crate::storage::execution::reads::fills(self, cycle)
         }
 
+        fn ledger_entry(
+            &self,
+            scope: &$crate::model::execution::ExecutionScope,
+            kind: &$crate::model::futures::LedgerKind,
+            id: &str,
+        ) -> Result<
+            Option<$crate::model::execution::LedgerEntryRecord>,
+            $crate::ports::StorageError,
+        > {
+            $crate::storage::execution::reads::ledger_entry(self, scope, kind, id)
+        }
+
+        fn ledger_entries(
+            &self,
+            cycle: $crate::model::futures::PositionCycleId,
+        ) -> Result<Vec<$crate::model::execution::LedgerEntryRecord>, $crate::ports::StorageError>
+        {
+            $crate::storage::execution::reads::ledger_entries(self, cycle)
+        }
+
         fn cycle(
             &self,
             id: $crate::model::futures::PositionCycleId,
@@ -192,6 +222,15 @@ macro_rules! execution_reads {
             $crate::ports::StorageError,
         > {
             $crate::storage::execution::reads::open_cycles(self)
+        }
+
+        fn provisional_cycles(
+            &self,
+        ) -> Result<
+            Vec<$crate::model::execution::Stored<$crate::model::execution::CycleRecord>>,
+            $crate::ports::StorageError,
+        > {
+            $crate::storage::execution::reads::provisional_cycles(self)
         }
 
         fn pool(

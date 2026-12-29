@@ -1,8 +1,7 @@
 //! What of a line's orders no case can say: a window with more trades than
 //! an answer holds, whichever of them a full answer gives; a close whose
-//! position could not be read; that nothing but reads goes before an
-//! account is proved; and that the income records are refused until their
-//! story carries them.
+//! position could not be read; and that nothing but reads goes before an
+//! account is proved.
 
 use serde_json::{Value, json};
 
@@ -289,18 +288,4 @@ async fn a_line_whose_account_is_not_confirmed_sends_no_order_and_no_cancel() {
         venue.paths(),
         ["GET /fapi/v1/time", "GET /fapi/v3/positionRisk"]
     );
-}
-
-// Until its story lands, the account's income records are refused before
-// anything is asked: no half of them is carried.
-#[tokio::test]
-async fn the_ledger_is_refused_unasked_until_its_story_carries_it() {
-    let venue = StandIn::answering(|_| (500, Vec::new(), json!({}))).await;
-    let ports = confirmed(&venue, Lane::Protective);
-    let window = TimeWindow::new(0, 1).expect("a window");
-    let error = ports.orders.ledger(window).await;
-    let error = error.expect_err("what this build does not carry");
-    assert_eq!(error.kind(), ExchangeErrorKind::InvalidRequest, "{error}");
-    assert!(error.to_string().contains("this build"), "{error}");
-    assert!(venue.taken().is_empty(), "nothing is asked for it");
 }

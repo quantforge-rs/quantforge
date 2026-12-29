@@ -22,6 +22,8 @@
 //!   on each backend.
 //! - `stops`: a position's stop on Binance's futures demo, on a run told to
 //!   twice, and what cleans up after it.
+//! - `stream`: an account's stream and its ledger on Binance's futures
+//!   demo, on a run told to, with its orders' events on one told twice.
 //! - `docs`: `docs/automation-policy.md` held to the code and to the cases.
 
 mod account;
@@ -42,6 +44,7 @@ mod races;
 mod routes;
 mod service;
 mod stops;
+mod stream;
 mod support;
 
 /// A venue's futures played on this machine, as the gateway's own tests use

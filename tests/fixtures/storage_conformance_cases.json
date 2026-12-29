@@ -11260,7 +11260,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": null,
       "activation": "inactive",
       "activation_epoch": 0
@@ -11270,7 +11270,7 @@
      "op": "migrations",
      "expect": [
       {
-       "to_version": 13,
+       "to_version": 14,
        "from_version": 0
       }
      ]
@@ -11285,7 +11285,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": null,
       "activation": "inactive",
       "activation_epoch": 0
@@ -11319,7 +11319,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "testnet",
       "activation": "inactive",
       "activation_epoch": 0
@@ -11342,7 +11342,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "testnet",
       "activation": "active",
       "activation_epoch": 1
@@ -11366,7 +11366,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "testnet",
       "activation": "deactivated",
       "activation_epoch": 1
@@ -11382,7 +11382,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "testnet",
       "activation": "active",
       "activation_epoch": 2
@@ -11472,7 +11472,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "demo",
       "activation": "inactive",
       "activation_epoch": 0
@@ -11497,7 +11497,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "demo",
       "activation": "active",
       "activation_epoch": 1
@@ -11518,7 +11518,7 @@
     {
      "op": "store_record",
      "expect": {
-      "schema_version": 13,
+      "schema_version": 14,
       "environment": "demo",
       "activation": "deactivated",
       "activation_epoch": 1
@@ -14071,7 +14071,7 @@
       "job_id": "00000000000000000000000000000001",
       "identity": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"币安人生USDT\"},\"strategy\":\"kept as given ✓\"}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400150
      }
     },
@@ -14100,7 +14100,7 @@
       "job_id": "00000000000000000000000000000001",
       "identity": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"币安人生USDT\"},\"strategy\":\"kept as given ✓\"}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400150
      }
     },
@@ -14145,7 +14145,7 @@
       "job_id": "00000000000000000000000000000001",
       "identity": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"币安人生USDT\"},\"strategy\":\"kept as given ✓\"}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400150
      }
     }
@@ -14277,7 +14277,7 @@
       "job_id": "00000000000000000000000000000001",
       "identity": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"币安人生USDT\"},\"strategy\":\"kept as given ✓\"}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400100
      }
     },
@@ -14288,7 +14288,7 @@
       "job_id": "00000000000000000000000000000002",
       "identity": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"币安人生USDT\"},\"strategy\":\"kept as given ✓\"}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400200
      }
     },
@@ -14299,7 +14299,7 @@
       "job_id": "00000000000000000000000000000003",
       "identity": "sha256:2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"BTCUSDT\"}}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400300
      }
     }
@@ -14407,7 +14407,7 @@
       "job_id": "00000000000000000000000000000001",
       "identity": "sha256:1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a",
       "provenance_json": "{\"format\":1,\"inputs\":{\"symbol\":\"币安人生USDT\"},\"strategy\":\"kept as given ✓\"}",
-      "schema_version": 13,
+      "schema_version": 14,
       "recorded_at_ms": 1792454400200
      }
     },

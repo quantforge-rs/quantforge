@@ -2,7 +2,14 @@
 //! `docs/storage-schema.md` shows them and SQLite declares them, column
 //! for column. Every number is a `BIGINT`, so one parameter type serves
 //! them all; every table a transfer copies is keyed by a number, so none
-//! needs a collation of its own.
+//! needs a collation of its own. Schema 14 (QUA-188) adds the venue's
+//! ledger entries, and says of each position cycle whether its accounting
+//! is final.
+
+use tokio_postgres::types::Type;
+use tokio_postgres::{Error, Transaction};
+
+use crate::storage::execution::rows;
 
 pub(in crate::storage::postgres) const SCHEMA_10: &str = r#"
 CREATE TABLE signal_inbox (
@@ -255,3 +262,67 @@ CREATE TABLE store_control_events (
   changed_at_ms BIGINT NOT NULL
 );
 "#;
+
+pub(in crate::storage::postgres) const SCHEMA_14: &str = r#"
+CREATE TABLE execution_ledger_entries (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  venue TEXT NOT NULL,
+  category TEXT NOT NULL,
+  environment TEXT NOT NULL,
+  account_kind TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  profile_id TEXT,
+  symbol TEXT,
+  entry_kind TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  trade_id TEXT,
+  cycle_id BIGINT,
+  ledger_entry_json TEXT NOT NULL,
+  time_ms BIGINT NOT NULL,
+  recorded_at_ms BIGINT NOT NULL,
+  UNIQUE (venue, category, environment, account_kind, account_id, entry_kind, entry_id)
+);
+CREATE INDEX idx_execution_ledger_entries_cycle
+  ON execution_ledger_entries(cycle_id, seq);
+
+CREATE INDEX idx_execution_operations_cycle
+  ON execution_operations(cycle_id, operation_id);
+
+ALTER TABLE position_cycles ADD COLUMN accounting TEXT;
+CREATE INDEX idx_position_cycles_provisional
+  ON position_cycles(cycle_id)
+  WHERE protection = 'closed' AND (accounting IS NULL OR accounting <> 'final');
+"#;
+
+/// Gives every cycle an earlier build wrote the `accounting` its document
+/// decides, by the code that decides it for every later write. A cycle
+/// with no PnL keeps none, which is what its document says.
+pub(in crate::storage::postgres) async fn account_cycles(
+    transaction: &Transaction<'_>,
+) -> Result<(), Error> {
+    let mut cycles: Vec<(i64, String)> = Vec::new();
+    let found = transaction
+        .query_typed(
+            "SELECT cycle_id, cycle_json FROM position_cycles ORDER BY cycle_id",
+            &[],
+        )
+        .await?;
+    for row in &found {
+        cycles.push((row.try_get(0)?, row.try_get(1)?));
+    }
+    drop(found);
+    for (cycle_id, document) in cycles {
+        let Some(accounting) = rows::accounting_of(&document) else {
+            continue;
+        };
+        transaction
+            .execute_typed(
+                "UPDATE position_cycles SET accounting = $1 WHERE cycle_id = $2",
+                &[(&accounting, Type::TEXT), (&cycle_id, Type::INT8)],
+            )
+            .await?;
+    }
+    Ok(())
+}

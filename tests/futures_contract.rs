@@ -20,7 +20,7 @@ use quantforge::model::futures::{
     PositionSnapshot, PriceProtection, PriceSnapshot, PrivateEvent, ProfileId, ProfileIdentity,
     ProfilePolicy, ProtectionState, RecordSource, RecordedStop, RiskPercent, SignalId,
     StopFallback, StopLookup, StopOrder, StopPlacement, StopRef, StopRequest, StopScope,
-    StopStatus, TimeWindow, TradingStatus, TriggerBasis, UsdIndex,
+    StopStatus, StreamHealth, TimeWindow, TradingStatus, TriggerBasis, UsdIndex,
 };
 use quantforge::model::{
     AccountRef, Asset, Category, Environment, ExchangeId, InstrumentId, Leverage, Money,
@@ -468,7 +468,11 @@ impl OrderQueryConnector for FakeVenue {
         Ok(Vec::new())
     }
 
-    async fn ledger(&self, _window: TimeWindow) -> Result<Vec<LedgerRecord>, ExchangeError> {
+    async fn ledger(
+        &self,
+        _instrument: &InstrumentId,
+        _window: TimeWindow,
+    ) -> Result<Vec<LedgerRecord>, ExchangeError> {
         Ok(Vec::new())
     }
 }
@@ -477,6 +481,10 @@ impl OrderQueryConnector for FakeVenue {
 impl PrivateEventConnector for FakeVenue {
     async fn next_event(&self) -> Result<PrivateEvent, ExchangeError> {
         Err(Self::unscripted())
+    }
+
+    fn health(&self) -> StreamHealth {
+        StreamHealth::unopened(0)
     }
 }
 
@@ -524,12 +532,13 @@ async fn every_port_is_implemented_outside_the_crate_and_handed_out_together() {
     assert!(
         ports
             .orders
-            .ledger(window)
+            .ledger(&instrument(), window)
             .await
             .expect("ledger")
             .is_empty()
     );
     assert!(ports.events.next_event().await.is_err());
+    assert!(ports.events.health().is_stale(0, i64::MAX));
     let capabilities = ports.protection.capabilities();
     assert_eq!(capabilities.stop_replacement, StopReplacement::AmendInPlace);
     assert_eq!(

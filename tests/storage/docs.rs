@@ -57,7 +57,24 @@ pub(crate) struct Table {
     pub(crate) columns: Vec<Column>,
 }
 
-/// The tables and indexes of a fenced DDL block, in order.
+/// A column as one line of a table's DDL declares it, or as the `ADD
+/// COLUMN` of a later step does.
+fn column(line: &str) -> Column {
+    let mut words = line.split_whitespace();
+    let name = words.next().expect("column name").to_string();
+    let kind = words.next().expect("column type").to_string();
+    Column {
+        name,
+        kind,
+        not_null: line.contains("NOT NULL"),
+        primary_key: line.contains("PRIMARY KEY"),
+        identity: line.contains("GENERATED ALWAYS AS IDENTITY"),
+    }
+}
+
+/// The tables and indexes of a fenced DDL block, in order. A column a
+/// later step adds to a table joins it after the columns it had, which is
+/// where both backends put it.
 pub(crate) fn parse(lines: &[String]) -> (Vec<Table>, Vec<String>) {
     let mut tables = Vec::new();
     let mut indexes = Vec::new();
@@ -86,6 +103,17 @@ pub(crate) fn parse(lines: &[String]) -> (Vec<Table>, Vec<String>) {
             );
             continue;
         }
+        if let Some((name, added)) = line
+            .strip_prefix("ALTER TABLE ")
+            .and_then(|rest| rest.split_once(" ADD COLUMN "))
+        {
+            let table = tables
+                .iter_mut()
+                .find(|table: &&mut Table| table.name == name)
+                .unwrap_or_else(|| panic!("{name} gains a column before it is created"));
+            table.columns.push(column(added.trim_end_matches(';')));
+            continue;
+        }
         if line == ");" {
             let mut table = current.take().expect("a table to close");
             for column in &mut table.columns {
@@ -111,16 +139,7 @@ pub(crate) fn parse(lines: &[String]) -> (Vec<Table>, Vec<String>) {
         if line.starts_with("UNIQUE") || line.starts_with("CHECK") {
             continue;
         }
-        let mut words = line.split_whitespace();
-        let name = words.next().expect("column name").to_string();
-        let kind = words.next().expect("column type").to_string();
-        table.columns.push(Column {
-            name,
-            kind,
-            not_null: line.contains("NOT NULL"),
-            primary_key: line.contains("PRIMARY KEY"),
-            identity: line.contains("GENERATED ALWAYS AS IDENTITY"),
-        });
+        table.columns.push(column(line));
     }
     (tables, indexes)
 }
@@ -280,6 +299,7 @@ fn the_postgres_ddl_names_the_same_tables_and_columns_in_the_same_order() {
     postgres_ddl.extend(section("postgres step 11"));
     postgres_ddl.extend(section("postgres step 12"));
     postgres_ddl.extend(section("postgres step 13"));
+    postgres_ddl.extend(section("postgres step 14"));
     let (postgres, postgres_indexes) = parse(&postgres_ddl);
     let names = |tables: &[Table]| -> Vec<(String, Vec<String>)> {
         tables

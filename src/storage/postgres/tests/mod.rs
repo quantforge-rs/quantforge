@@ -8,12 +8,14 @@
 //! one order it takes its locks in, and [`durability`] what a commit
 //! means and how long a call may take. [`scratch`] gives a test a
 //! database of its own, and [`seeds`] the rows the chain's tests write
-//! into one.
+//! into one; [`steps`] takes each real step up to schema 12 from the
+//! schema before it, and [`later_steps`] the ones since.
 
 mod candles;
 mod database;
 mod durability;
 mod execution;
+mod later_steps;
 mod lock_order;
 mod migrate;
 mod reading;

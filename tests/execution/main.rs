@@ -32,6 +32,12 @@
 //!   profile's own route: a stop's identity recorded before its request,
 //!   what Binance called it and the order it became, and the position's
 //!   protection decided on a stop read back.
+//! - `recovery`: one position's life on Binance's futures as a third
+//!   independent model wrote it, followed on its account's stream, which
+//!   `account_venue` plays with the venue's answers, and read back into
+//!   the store: what a restart finds, what an event asks for, a cycle that
+//!   closes only where the snapshot and the fills agree, and what it made,
+//!   provisional until its ledger has settled.
 //! - `isolation`: the same alert on two venues.
 //! - `crash`: a writer that dies right after each step of a signal's
 //!   life, and one killed at no step in particular, with what each left
@@ -39,6 +45,7 @@
 //! - `docs`: `docs/execution-store.md` held to the code and to the shared
 //!   cases.
 
+mod account_venue;
 mod admission;
 mod between;
 mod binance;
@@ -47,6 +54,7 @@ mod docs;
 mod fixtures;
 mod isolation;
 mod orders;
+mod recovery;
 mod replace;
 mod smoke;
 mod spot_venue;

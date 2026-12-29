@@ -1,9 +1,9 @@
 //! The records an execution store keeps (ADR 0002 §15): the signal inbox,
-//! operations, intents, orders, fills, position cycles, reservations,
-//! incidents and the event outbox, with the lease that fences a position
-//! and the one unit every write is made in. `docs/execution-store.md` is
-//! the contract, and [`crate::ports::ExecutionStore`] the port that keeps
-//! them.
+//! operations, intents, orders, fills, position cycles, the venue's ledger
+//! entries, reservations, incidents and the event outbox, with the lease
+//! that fences a position and the one unit every write is made in.
+//! `docs/execution-store.md` is the contract, and
+//! [`crate::ports::ExecutionStore`] the port that keeps them.
 //!
 //! Three identities stay apart, and none stands in for another:
 //! - **a signal** is known by its profile and its ID, with the hash of its
@@ -33,6 +33,7 @@ mod fill;
 mod incident;
 mod intent;
 mod lease;
+mod ledger;
 mod operation;
 mod order;
 mod outbox;
@@ -51,6 +52,7 @@ pub use incident::{
 };
 pub use intent::{INTENT_RECORD_FORMAT, IntentRecord};
 pub use lease::{Fence, FenceToken, Lease, LeaseAnswer, LeaseHolder, LeaseRequest};
+pub use ledger::{LEDGER_RECORD_FORMAT, LedgerEntryRecord};
 pub use operation::{NewOperation, OPERATION_FORMAT, OperationKey, OperationKind, OperationRecord};
 pub use order::{ORDER_RECORD_FORMAT, OrderEvidence, OrderPhase, OrderRecord, OrderRefusal};
 pub use outbox::{DeliveryState, EVENT_FORMAT, EventKey, EventKind, OutboxEvent};

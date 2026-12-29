@@ -4,9 +4,9 @@
 
 use crate::model::execution::RecordKind;
 use crate::model::{
-    EXECUTION_FILLS, EXECUTION_INCIDENTS, EXECUTION_INTENTS, EXECUTION_OPERATIONS,
-    EXECUTION_ORDERS, MARGIN_RESERVATIONS, OUTBOX_EVENTS, POSITION_CYCLES, SIGNAL_DELIVERIES,
-    SIGNAL_INBOX, TRANSFER_TABLES, TimestampMs, TransferTable, TransferValue,
+    EXECUTION_FILLS, EXECUTION_INCIDENTS, EXECUTION_INTENTS, EXECUTION_LEDGER_ENTRIES,
+    EXECUTION_OPERATIONS, EXECUTION_ORDERS, MARGIN_RESERVATIONS, OUTBOX_EVENTS, POSITION_CYCLES,
+    SIGNAL_DELIVERIES, SIGNAL_INBOX, TRANSFER_TABLES, TimestampMs, TransferTable, TransferValue,
 };
 use crate::ports::StorageError;
 
@@ -165,6 +165,35 @@ pub(crate) const CYCLES: Table = Table {
     )
 };
 
+/// The cycles still to settle: closed, with no PnL recorded or with a
+/// provisional one. It is the condition `idx_position_cycles_provisional`
+/// is declared with on both backends, word for word, so the index holds
+/// those cycles and nothing else, and the read that lists them is planned
+/// on it however long the store's history is.
+pub(crate) const CYCLES_TO_SETTLE: &str =
+    "protection = 'closed' AND (accounting IS NULL OR accounting <> 'final')";
+
+/// A ledger entry is known by its venue's kind of record and the ID the
+/// venue gives it within that kind, and is written once, as a fill is.
+pub(crate) const LEDGER_ENTRIES: Table = Table {
+    revised: false,
+    created: Some("recorded_at_ms"),
+    ..table(
+        RecordKind::LedgerEntry,
+        &EXECUTION_LEDGER_ENTRIES,
+        &[
+            "venue",
+            "category",
+            "environment",
+            "account_kind",
+            "account_id",
+            "entry_kind",
+            "entry_id",
+        ],
+        "ledger_entry_json",
+    )
+};
+
 pub(crate) const RESERVATIONS: Table = table(
     RecordKind::Reservation,
     &MARGIN_RESERVATIONS,
@@ -209,6 +238,7 @@ pub(crate) const fn table_of(kind: RecordKind) -> &'static Table {
         RecordKind::Order => &ORDERS,
         RecordKind::Fill => &FILLS,
         RecordKind::Cycle => &CYCLES,
+        RecordKind::LedgerEntry => &LEDGER_ENTRIES,
         RecordKind::Reservation => &RESERVATIONS,
         RecordKind::Incident => &INCIDENTS,
         RecordKind::Event => &EVENTS,

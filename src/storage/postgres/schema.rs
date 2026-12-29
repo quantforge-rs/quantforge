@@ -19,7 +19,7 @@ pub(super) const LOCK_KEY: i64 = 0x5146_5343_4845_4D41;
 
 /// The tables of the current schema. A database holding any of them but no
 /// recorded version is not a QuantForge store, and `init` refuses it.
-pub(super) const TABLES: [&str; 32] = [
+pub(super) const TABLES: [&str; 33] = [
     "meta",
     "candles",
     "bot_runs",
@@ -46,6 +46,7 @@ pub(super) const TABLES: [&str; 32] = [
     "execution_orders",
     "execution_fills",
     "position_cycles",
+    "execution_ledger_entries",
     "margin_reservations",
     "execution_incidents",
     "outbox_events",

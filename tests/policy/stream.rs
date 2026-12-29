@@ -1,0 +1,194 @@
+//! An account's stream and its ledger on Binance's futures demo, on a run
+//! told to. With an account's keys alone it sends signed reads and no
+//! order: each line's stream is opened under the account's own key, and the
+//! last days of its ledger are read whole. Told to trade as well, it sends
+//! the smallest market entry each line's reference contract takes and its
+//! reduce-only close, waits for their events on the stream, and reads the
+//! ledger until it books each trade's commission, which is what
+//! `docs/futures-venues.md` still lacks of an account's own stream and of
+//! how soon income is written (items 11 and 41).
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use quantforge::exchange::Lane;
+use quantforge::model::futures::{
+    ConnectionChange, FuturesOrderStatus, LedgerKind, LedgerRecord, PrivateEventKind, StreamState,
+    TimeWindow,
+};
+use quantforge::model::{Category, PositionSide};
+use tokio::time::{sleep, timeout};
+
+use crate::account::{demo_route, turn};
+use crate::orders::{DEMO_ORDERS, Ids, left_flat, listed, round_trip};
+use crate::routes::demo_credentials;
+
+/// How long the demo is given to open an account's stream.
+const OPENS_WITHIN: Duration = Duration::from_secs(30);
+/// How long an order's events are waited for once the order has ended.
+const EVENTS_WITHIN: Duration = Duration::from_secs(30);
+/// How long the ledger is given to book a trade's commission.
+const BOOKED_WITHIN: Duration = Duration::from_secs(180);
+const DAY_MS: i64 = 86_400_000;
+
+// Signed reads of Binance's futures demo, on a run told to, and orders only
+// on one told twice. It answers two items of docs/futures-venues.md for the
+// account of the keys: that each line's stream is served where the adapter
+// opens it, under the account's own key, and brings its orders' events
+// (11); and how long after a trade its income record is written, which the
+// test prints (41). Each contract has to be flat with no order open before
+// it trades, and is left flat.
+#[tokio::test]
+async fn on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger_books_them() {
+    let _turn = turn().await;
+    let Some(credentials) = demo_credentials() else {
+        return;
+    };
+    let trades = std::env::var(DEMO_ORDERS).is_ok_and(|told| told == "1");
+    for (category, traded) in [
+        (Category::Linear, "BTCUSDT"),
+        (Category::Inverse, "BTCUSD_PERP"),
+    ] {
+        let (_gateway, route) = demo_route(&credentials, category).await;
+        let instrument = listed(&route, traded).await;
+        let id = instrument.id();
+
+        // The stream opens under the account's own key, on the line's route.
+        let events = route.events(Lane::Monitoring);
+        let first = timeout(OPENS_WITHIN, events.next_event()).await;
+        let first = first
+            .unwrap_or_else(|_| panic!("{traded}: the stream did not open in time"))
+            .unwrap_or_else(|error| panic!("{traded}: {error}"));
+        assert_eq!(
+            first.kind,
+            PrivateEventKind::Connection(ConnectionChange::Connected),
+            "{traded}"
+        );
+        let health = events.health();
+        assert_eq!(health.state, StreamState::Connected, "{traded}");
+        assert!(
+            health
+                .subscription_until_ms
+                .is_some_and(|until| until > first.meta.received_at_ms),
+            "{traded}: a key that is held: {health:?}"
+        );
+
+        // The last days of its ledger, read whole: signed reads, no order.
+        let orders = route.orders(Lane::Protective);
+        let now_ms = quantforge::now_utc_ms();
+        let days = TimeWindow::new(now_ms - 6 * DAY_MS, now_ms).expect("a window");
+        let ledger = orders.ledger(id, days).await;
+        let ledger = ledger.unwrap_or_else(|error| panic!("{traded}: {error}"));
+        let mut known = HashSet::new();
+        for record in &ledger {
+            let LedgerRecord::Entry(entry) = record else {
+                panic!("{traded}: binance has no summary of a close: {record:?}");
+            };
+            assert_eq!(entry.instrument.as_ref(), Some(id), "{traded}");
+            assert!(
+                (days.start_ms()..=days.end_ms()).contains(&entry.time_ms),
+                "{traded}: {entry:?}"
+            );
+            let key = (entry.kind.as_str().to_string(), entry.id.clone());
+            assert!(known.insert(key), "{traded}: listed twice: {entry:?}");
+        }
+        eprintln!(
+            "the futures demo, {traded}: its stream is open, and its ledger holds {} entries of \
+             the last six days",
+            ledger.len()
+        );
+        if !trades {
+            eprintln!("skipping its orders: {DEMO_ORDERS} is unset");
+            continue;
+        }
+
+        let before = route.account(Lane::Protective).position(id).await;
+        assert!(
+            before.expect("the position").is_flat(),
+            "{traded} has to be flat before this test trades it"
+        );
+        let open = orders.open_orders(id).await;
+        assert!(
+            open.expect("the open orders").is_empty(),
+            "{traded} has to have no order open before this test trades it"
+        );
+        let began_ms = quantforge::now_utc_ms();
+        let mut ids = Ids {
+            route: &route,
+            next: 0,
+        };
+        let mut unsettled = None;
+        let side = PositionSide::Long;
+        let round = round_trip(&route, &instrument, side, &mut ids, &mut unsettled).await;
+        let left = left_flat(&route, &instrument, unsettled, &mut ids).await;
+        let told = match (round, left) {
+            (Ok(told), Ok(())) => told,
+            (round, left) => panic!("{traded} {side}: {round:?}; left flat: {left:?}"),
+        };
+
+        // Its orders' events came on the stream: each order as filled, a
+        // fill of each, and the position they moved.
+        let (mut filled, mut fills, mut moved) = (0, 0, 0);
+        let until = Instant::now() + EVENTS_WITHIN;
+        while filled < 2 || fills < 2 || moved < 1 {
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(event) = timeout(left, events.next_event()).await else {
+                break;
+            };
+            let event = event.unwrap_or_else(|error| panic!("{traded}: {error}"));
+            match event.kind {
+                PrivateEventKind::Order(order)
+                    if &order.instrument == id && order.status == FuturesOrderStatus::Filled =>
+                {
+                    filled += 1;
+                }
+                PrivateEventKind::Fill(fill) if &fill.instrument == id => fills += 1,
+                PrivateEventKind::Position(position) if &position.instrument == id => moved += 1,
+                _ => {}
+            }
+        }
+        assert!(
+            filled >= 2 && fills >= 2 && moved >= 1,
+            "{traded}: the stream brought {filled} filled orders, {fills} fills and {moved} \
+             updates of the position"
+        );
+
+        // The ledger books each trade's commission, a while after the
+        // trade: how long is what no page says.
+        let since = |end_ms: i64| TimeWindow::new(began_ms - 1_000, end_ms).expect("a window");
+        let made = orders.fills(id, since(quantforge::now_utc_ms())).await;
+        let made = made.unwrap_or_else(|error| panic!("{traded}: {error}"));
+        assert!(made.len() >= 2, "{traded}: the trades of two orders");
+        let asked = Instant::now();
+        let lag_ms = loop {
+            let read_ms = quantforge::now_utc_ms();
+            let ledger = orders.ledger(id, since(read_ms)).await;
+            let ledger = ledger.unwrap_or_else(|error| panic!("{traded}: {error}"));
+            let booked = |trade| {
+                ledger.iter().any(|record| {
+                    matches!(record, LedgerRecord::Entry(entry)
+                        if entry.kind == LedgerKind::Fee && entry.trade_id.as_ref() == Some(trade))
+                })
+            };
+            if made.iter().all(|fill| booked(&fill.trade_id)) {
+                let last = made
+                    .iter()
+                    .map(|fill| fill.time_ms)
+                    .max()
+                    .unwrap_or(read_ms);
+                break read_ms - last;
+            }
+            assert!(
+                asked.elapsed() < BOOKED_WITHIN,
+                "{traded}: the ledger does not book every trade's commission after {} s",
+                BOOKED_WITHIN.as_secs()
+            );
+            sleep(Duration::from_secs(2)).await;
+        };
+        eprintln!(
+            "the futures demo, {told}; its stream brought {filled} filled orders, {fills} fills \
+             and {moved} updates of the position, and its ledger held every trade's commission \
+             on a reading {lag_ms} ms after the last trade"
+        );
+    }
+}

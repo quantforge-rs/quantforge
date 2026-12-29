@@ -4,15 +4,17 @@
 //! the lock. Each test works in a scratch database of its own on the server
 //! `QUANTFORGE_TEST_POSTGRES_URL` names, dropped when the test ends, and
 //! skips without the variable. Two tests need no database: the chain's
-//! shape, and its DDL held to the doc. `steps.rs` takes each real step
-//! from the schema before it, with the helpers kept here and the rows of
-//! `seeds.rs`.
+//! shape, and its DDL held to the doc. `steps.rs` and `later_steps.rs`
+//! take each real step from the schema before it, with the helpers kept
+//! here and the rows of `seeds.rs`.
 
 use super::database::{DATABASE, database_url};
 use super::scratch::{Scratch, rows};
-use super::seeds::{SEED, SEED_6, SEED_7, SEED_8, SEED_9, SEED_10, SEED_11, SEED_12, SEED_13};
+use super::seeds::{
+    SEED, SEED_6, SEED_7, SEED_8, SEED_9, SEED_10, SEED_11, SEED_12, SEED_13, SEED_14,
+};
 use super::*;
-use crate::storage::postgres::execution::schema::SCHEMA_10;
+use crate::storage::postgres::execution::schema::{SCHEMA_10, SCHEMA_14};
 use crate::storage::postgres::migrate::{STEPS, Step, StepWork, ensure_current_with};
 use crate::storage::postgres::schema::{
     SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_11, SCHEMA_12, SCHEMA_13,
@@ -66,6 +68,7 @@ fn the_schema_is_the_ddl_the_doc_shows() {
         ("postgres step 11", SCHEMA_11),
         ("postgres step 12", SCHEMA_12),
         ("postgres step 13", SCHEMA_13),
+        ("postgres step 14", SCHEMA_14),
     ] {
         let run: Vec<&str> = run.trim_matches('\n').lines().collect();
         assert_eq!(run, shown(name), "{name}");
@@ -73,7 +76,7 @@ fn the_schema_is_the_ddl_the_doc_shows() {
 }
 
 /// Adds a table and a column, and fills the table from rows already there.
-fn step_14_notes<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
+fn step_15_notes<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     Box::pin(async move {
         transaction
             .batch_execute(
@@ -86,7 +89,7 @@ fn step_14_notes<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
 }
 
 /// Creates a table and writes a row, then fails.
-fn step_14_fails<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
+fn step_15_fails<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     Box::pin(async move {
         transaction
             .batch_execute(
@@ -100,7 +103,7 @@ fn step_14_fails<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
 
 /// Takes long enough that every store starting together reaches the lock
 /// while one holds it.
-fn step_14_slow<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
+fn step_15_slow<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     Box::pin(async move {
         transaction
             .batch_execute("SELECT pg_sleep(0.3); CREATE TABLE notes (note TEXT);")
@@ -108,8 +111,8 @@ fn step_14_slow<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     })
 }
 
-/// The real chain, then a step 14 that `apply` takes.
-const fn with_step_14(apply: for<'t> fn(&'t Transaction<'t>) -> StepWork<'t>) -> [Step; 10] {
+/// The real chain, then a step 15 that `apply` takes.
+const fn with_step_15(apply: for<'t> fn(&'t Transaction<'t>) -> StepWork<'t>) -> [Step; 11] {
     [
         STEPS[0],
         STEPS[1],
@@ -120,13 +123,14 @@ const fn with_step_14(apply: for<'t> fn(&'t Transaction<'t>) -> StepWork<'t>) ->
         STEPS[6],
         STEPS[7],
         STEPS[8],
-        Step { to: 14, apply },
+        STEPS[9],
+        Step { to: 15, apply },
     ]
 }
 
-const UPGRADE: [Step; 10] = with_step_14(step_14_notes);
-const FAILING: [Step; 10] = with_step_14(step_14_fails);
-const SLOW: [Step; 10] = with_step_14(step_14_slow);
+const UPGRADE: [Step; 11] = with_step_15(step_15_notes);
+const FAILING: [Step; 11] = with_step_15(step_15_fails);
+const SLOW: [Step; 11] = with_step_15(step_15_slow);
 
 /// The scratch database, or `None` to skip.
 pub(super) fn scratch() -> Option<Scratch> {
@@ -214,7 +218,7 @@ fn an_upgrade_keeps_every_row_it_found() {
         return;
     };
     let store = scratch.store();
-    store.init().expect("schema 13");
+    store.init().expect("schema 14");
     rows(&store, SEED);
     rows(&store, SEED_6);
     rows(&store, SEED_7);
@@ -224,24 +228,25 @@ fn an_upgrade_keeps_every_row_it_found() {
     rows(&store, SEED_11);
     rows(&store, SEED_12);
     rows(&store, SEED_13);
+    rows(&store, SEED_14);
     let before = snapshot(&store);
     assert!(before.iter().all(|(_, found)| !found.is_empty()), "seeded");
 
-    ensure_current_with(&store.bridge, &UPGRADE, 14, "scratch").expect("the upgrade");
+    ensure_current_with(&store.bridge, &UPGRADE, 15, "scratch").expect("the upgrade");
     assert_eq!(reread(&store, &before), before);
     let added = "SELECT CAST(column_name AS TEXT) FROM information_schema.columns WHERE \
                  table_schema = current_schema() AND table_name = 'candles' AND column_name = 'note'";
     assert_eq!(column(&store, added), ["note"]);
-    assert_eq!(version(&store), ["14"]);
-    assert_eq!(log(&store), ["13<-0", "14<-13"]);
+    assert_eq!(version(&store), ["15"]);
+    assert_eq!(log(&store), ["14<-0", "15<-14"]);
     assert_eq!(
         column(&store, "SELECT note FROM notes ORDER BY run_id"),
         ["stopped", "running"]
     );
 
     // Run again, it finds the work done.
-    ensure_current_with(&store.bridge, &UPGRADE, 14, "scratch").expect("a repeat");
-    assert_eq!(log(&store), ["13<-0", "14<-13"]);
+    ensure_current_with(&store.bridge, &UPGRADE, 15, "scratch").expect("a repeat");
+    assert_eq!(log(&store), ["14<-0", "15<-14"]);
 }
 
 #[test]
@@ -251,7 +256,7 @@ fn a_failed_step_leaves_a_fresh_database_empty_and_the_lock_free() {
     };
     let store = scratch.store();
     let failed =
-        ensure_current_with(&store.bridge, &FAILING, 14, "scratch").expect_err("division by zero");
+        ensure_current_with(&store.bridge, &FAILING, 15, "scratch").expect_err("division by zero");
     assert!(matches!(failed, StorageError::Other(_)), "{failed:?}");
     assert_eq!(
         tables(&store),
@@ -260,9 +265,9 @@ fn a_failed_step_leaves_a_fresh_database_empty_and_the_lock_free() {
     );
 
     // Nothing holds the lock: the real chain runs at once.
-    store.init().expect("schema 13");
-    assert_eq!(version(&store), ["13"]);
-    assert_eq!(log(&store), ["13<-0"]);
+    store.init().expect("schema 14");
+    assert_eq!(version(&store), ["14"]);
+    assert_eq!(log(&store), ["14<-0"]);
 }
 
 #[test]
@@ -271,7 +276,7 @@ fn a_failed_upgrade_leaves_the_store_at_its_version_with_its_rows() {
         return;
     };
     let store = scratch.store();
-    store.init().expect("schema 13");
+    store.init().expect("schema 14");
     rows(&store, SEED);
     rows(&store, SEED_6);
     rows(&store, SEED_7);
@@ -281,10 +286,11 @@ fn a_failed_upgrade_leaves_the_store_at_its_version_with_its_rows() {
     rows(&store, SEED_11);
     rows(&store, SEED_12);
     rows(&store, SEED_13);
+    rows(&store, SEED_14);
     let (before, tables_before) = (snapshot(&store), tables(&store));
 
     let failed =
-        ensure_current_with(&store.bridge, &FAILING, 14, "scratch").expect_err("division by zero");
+        ensure_current_with(&store.bridge, &FAILING, 15, "scratch").expect_err("division by zero");
     let StorageError::Other(source) = &failed else {
         panic!("{failed:?}");
     };
@@ -293,12 +299,12 @@ fn a_failed_upgrade_leaves_the_store_at_its_version_with_its_rows() {
         .and_then(tokio_postgres::Error::code);
     assert_eq!(code, Some(&SqlState::DIVISION_BY_ZERO), "{failed:?}");
     assert_eq!(tables(&store), tables_before, "the step's table is gone");
-    assert_eq!(version(&store), ["13"]);
-    assert_eq!(log(&store), ["13<-0"]);
+    assert_eq!(version(&store), ["14"]);
+    assert_eq!(log(&store), ["14<-0"]);
     assert_eq!(reread(&store, &before), before);
 
-    ensure_current_with(&store.bridge, &UPGRADE, 14, "scratch").expect("a working step");
-    assert_eq!(log(&store), ["13<-0", "14<-13"]);
+    ensure_current_with(&store.bridge, &UPGRADE, 15, "scratch").expect("a working step");
+    assert_eq!(log(&store), ["14<-0", "15<-14"]);
 }
 
 #[test]
@@ -306,10 +312,10 @@ fn stores_starting_together_apply_each_step_once() {
     let Some(url) = database_url(DATABASE) else {
         return;
     };
-    for from_schema_13 in [false, true] {
+    for from_schema_14 in [false, true] {
         let scratch = Scratch::create(&url);
-        if from_schema_13 {
-            scratch.store().init().expect("schema 13");
+        if from_schema_14 {
+            scratch.store().init().expect("schema 14");
         }
         // Connected before the barrier, so they reach the chain together,
         // and each waits for the chain's lock past its own lock budget.
@@ -322,7 +328,7 @@ fn stores_starting_together_apply_each_step_once() {
                     let barrier = &barrier;
                     scope.spawn(move || {
                         barrier.wait();
-                        ensure_current_with(&store.bridge, &SLOW, 14, "scratch")
+                        ensure_current_with(&store.bridge, &SLOW, 15, "scratch")
                     })
                 })
                 .collect();
@@ -334,15 +340,15 @@ fn stores_starting_together_apply_each_step_once() {
         for outcome in &outcomes {
             assert!(outcome.is_ok(), "{outcome:?}");
         }
-        let expected = if from_schema_13 {
-            vec!["13<-0", "14<-13"]
+        let expected = if from_schema_14 {
+            vec!["14<-0", "15<-14"]
         } else {
-            vec!["14<-0"]
+            vec!["15<-0"]
         };
         assert_eq!(
             log(&stores[0]),
             expected,
-            "from schema 13: {from_schema_13}"
+            "from schema 14: {from_schema_14}"
         );
         assert_eq!(
             column(

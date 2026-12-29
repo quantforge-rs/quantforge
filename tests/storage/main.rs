@@ -29,6 +29,10 @@
 //!   log, from a store the build before it wrote, with every row kept, no
 //!   row made up for a run an earlier build drove, and the orders that
 //!   build left open still found;
+//! - [`migration_ledger`]: the step that gives a store its ledger entries
+//!   and each position cycle the word for its accounting, from a store the
+//!   build before it wrote, with every row kept, every cycle given what
+//!   its own document says, and the closed ones not final yet found;
 //! - [`docs`]: the documents held to the code and the fixtures;
 //! - [`boundary`]: nothing opens a store but the factory, and nothing asks
 //!   the factory but the CLI's context;
@@ -55,6 +59,7 @@ mod measure;
 mod migration;
 mod migration_account_events;
 mod migration_execution;
+mod migration_ledger;
 mod migration_provenance;
 mod migration_transitions;
 #[cfg(feature = "postgres")]

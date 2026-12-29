@@ -95,7 +95,7 @@ impl BinanceFuturesClient {
             });
         }
         let name = ws::stream_name(symbol, interval);
-        let url = stream_url(self.market_stream(), &name)?;
+        let url = stream_url(&self.endpoints.market_stream, &name)?;
         debug!(url = %url, "opening binance's futures kline stream");
         let what = format!("{} kline stream {name}", self.line.product.name);
         let socket = Socket::open(&url, what.clone(), limits)

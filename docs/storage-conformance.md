@@ -575,6 +575,19 @@ rows behind the store's back.
   its own units exactly: whole contracts for quantities, the coin for margin,
   risk and fees, each decimal with the scale it was written with, and a signal
   that names its exchange and family keeps both
+- `execution.ledger_entries_recorded_once`: a venue's ledger entry is recorded
+  once, under its kind and its ID within its account, with the cycle it is
+  counted to: the same entry read again, and another under the same kind and ID,
+  find the one recorded and write nothing, and no change replaces one; one ID
+  under two kinds, and one kind and ID on two accounts, are entries that never
+  meet; an entry of an instrument is written under that position's lease, and
+  one of no instrument under none; a cycle's entries are listed in the order
+  they were recorded
+- `execution.cycle_accounting_and_its_operations`: a cycle's row says whether
+  its accounting is final: nothing while no PnL is recorded for it, then
+  provisional, then final; every closed cycle whose accounting is not final is
+  listed by its number for whoever settles it, an open cycle never is, and the
+  operations that name a cycle are listed by their numbers
 - `execution.first_deliveries_racing`: of eight deliveries of one signal at
   once, one is recorded with its intent and its event, and seven are
   duplicates that name it: the inbox holds one signal, one intent and one
@@ -644,7 +657,8 @@ store's:
   each under a name the steps use: one venue account with two profiles on
   its linear line and one on its coin-margined line, a profile of the same
   name that trades the same symbol on the other venue, the first account
-  again on testnet, and its Spot line, which has no profile;
+  again on testnet, its Spot line, which has no profile, and its linear
+  line as the account's own, with no profile either;
 - `records`: every record a step names, with its kind and its stored text;
 - `scenarios`: each an `id`, the statement listed above, and its `steps`;
 - `races`: each an `id`, its statement, the `setup` steps and the `writers`.
@@ -665,7 +679,7 @@ A step is one operation and its answer: a result, or a refusal of a kind
 | `store_record`, `migrations`, `bind_environment`, `activate`, `deactivate`, `control_events`, `legacy_runs`, `adopt_run` | the store's record, its activation and the log of it |
 | `commit` | a unit of the execution store: its answer, `applied`, a `duplicate` or a `conflict` naming the signal recorded, `stale` with what was found, `fenced` with why, or a refusal |
 | `begin_operation`, `acquire_lease`, `renew_lease`, `release_lease`, `lease` | an operation's number, and a position's lease |
-| `signal`, `received_signals`, `deliveries`, `intent`, `position_intents`, `unsettled_intents`, `operation`, `unsettled_replacements`, `order`, `orders`, `fill`, `fills`, `cycle`, `open_cycle`, `open_cycles`, `pool`, `reservation`, `incident`, `open_incidents`, `event`, `pending_events` | the execution store's reads, every record compared with the fixture's and written again to its text |
+| `signal`, `received_signals`, `deliveries`, `intent`, `position_intents`, `unsettled_intents`, `operation`, `cycle_operations`, `unsettled_replacements`, `order`, `orders`, `fill`, `fills`, `ledger_entry`, `ledger_entries`, `cycle`, `open_cycle`, `open_cycles`, `provisional_cycles`, `pool`, `reservation`, `incident`, `open_incidents`, `event`, `pending_events` | the execution store's reads, every record compared with the fixture's and written again to its text |
 | `raw_select`, `raw_contains`, `raw_execute`, `value_types` | the backend's own tables, for what the ports do not show: the text a column holds, a row written behind the store's back, the type a value is stored as |
 | `reopen` | the same database opened again, as a restarted process opens it |
 

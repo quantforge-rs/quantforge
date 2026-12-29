@@ -27,10 +27,17 @@
 //!   nothing of who placed its order, so a liquidation's trades are told
 //!   from these orders, by Binance's ID for each
 //!   ([`FuturesFill::told_by`]).
+//! - **Nothing is read past what Binance keeps.** It keeps an account's
+//!   trades and its income records for three months, and the orders it
+//!   placed itself for 90 days, and answers for an older span with whatever
+//!   it has left, without a word of what it dropped. So a window that starts
+//!   earlier than [`HISTORY_KEPT_MS`] ago is refused, unasked: its caller
+//!   asks for what can still be read whole, and knows what came before as
+//!   history Binance no longer gives.
 //!
-//! The account's income records, the ledger of ADR 0002 §12, are read by
-//! the story that builds a cycle's PnL from them (ALG-764): until then the
-//! port refuses them.
+//! The account's income records, the ledger of ADR 0002 §12, are listed the
+//! same way, an answer at a time and each span whole: [`super::income`]
+//! reads them.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -58,11 +65,21 @@ pub(super) const TRADES_SPAN_MS: i64 = 7 * 86_400_000 - 1;
 /// The most forced orders Binance gives in one answer.
 pub(super) const FORCED_ORDERS_PER_PAGE: usize = 100;
 
+/// The most income records Binance gives in one answer.
+pub(super) const INCOME_PER_PAGE: usize = 1_000;
+
+/// How far back a line's own records of an account are relied on: its
+/// trades, its income records and the orders it placed itself. Three months
+/// are 89 days at the least, and a day less is relied on, so that nothing
+/// at the edge of what Binance is dropping is taken for whole.
+pub(super) const HISTORY_KEPT_MS: i64 = 88 * 86_400_000;
+
 /// What a line lists by when it was made, an answer at a time.
 #[derive(Clone, Copy, Debug)]
-enum Listed {
+pub(super) enum Listed {
     Trades,
     ForcedOrders,
+    Income,
 }
 
 impl Listed {
@@ -71,6 +88,7 @@ impl Listed {
         match self {
             Self::Trades => TRADES_PER_PAGE,
             Self::ForcedOrders => FORCED_ORDERS_PER_PAGE,
+            Self::Income => INCOME_PER_PAGE,
         }
     }
 
@@ -78,13 +96,14 @@ impl Listed {
         match self {
             Self::Trades => "trades",
             Self::ForcedOrders => "forced orders",
+            Self::Income => "income records",
         }
     }
 }
 
 /// One span of a window, both ends included, with the rows Binance listed
 /// for it.
-type Span = (TimestampMs, TimestampMs, Vec<Value>);
+pub(super) type Span = (TimestampMs, TimestampMs, Vec<Value>);
 
 /// How long Binance goes on finding an order that ended without a fill:
 /// three days from when it was created.
@@ -213,12 +232,12 @@ impl OrderQueryConnector for BinanceFuturesClient {
         Ok(forced)
     }
 
-    async fn ledger(&self, _window: TimeWindow) -> Result<Vec<LedgerRecord>, ExchangeError> {
-        Err(ExchangeError::InvalidRequest {
-            message: "binance's futures income records are not read by this build yet: nothing \
-                      was asked"
-                .to_string(),
-        })
+    async fn ledger(
+        &self,
+        instrument: &InstrumentId,
+        window: TimeWindow,
+    ) -> Result<Vec<LedgerRecord>, ExchangeError> {
+        self.income(instrument, window).await
     }
 }
 
@@ -226,14 +245,27 @@ impl BinanceFuturesClient {
     /// Every row Binance lists of `symbol` within `window`, read whole: a
     /// week at a time, and a span whose answer comes full read again as two
     /// halves, since nothing says which rows a full answer leaves out. The
-    /// spans come oldest first, each with the rows of its own answer.
-    async fn read_whole(
+    /// spans come oldest first, each with the rows of its own answer. A
+    /// window that starts before what Binance still keeps is refused,
+    /// unasked.
+    pub(super) async fn read_whole(
         &self,
         listed: Listed,
         symbol: &str,
         window: TimeWindow,
     ) -> Result<Vec<Span>, ExchangeError> {
         let (per_page, name) = (listed.per_page(), listed.name());
+        let kept_from_ms = self.now_ms().saturating_sub(HISTORY_KEPT_MS);
+        if window.start_ms() < kept_from_ms {
+            return Err(ExchangeError::InvalidRequest {
+                message: format!(
+                    "binance keeps an account's {name} for three months, and those of {symbol} \
+                     from {} were asked for, before {kept_from_ms}, from when they can still be \
+                     read whole: nothing was asked",
+                    window.start_ms()
+                ),
+            });
+        }
         // The spans still to be read, oldest first: a week at a time.
         let mut spans = VecDeque::new();
         let mut start = window.start_ms();
@@ -291,6 +323,7 @@ impl BinanceFuturesClient {
         let path = match listed {
             Listed::Trades => self.line.paths.trades,
             Listed::ForcedOrders => self.line.paths.forced_orders,
+            Listed::Income => self.line.paths.income,
         };
         let answer = self.signed_alone(path, params).await?;
         self::listed(answer, listed.name())

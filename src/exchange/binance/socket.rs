@@ -185,6 +185,9 @@ pub(super) struct Socket {
     /// Frames read while an answer was awaited, which the next reads
     /// return first.
     kept: VecDeque<Utf8Bytes>,
+    /// Told of everything that comes on the connection, Binance's pings
+    /// among it, where its reader asked to be.
+    heard: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl fmt::Debug for Socket {
@@ -234,7 +237,15 @@ impl Socket {
             opened: Instant::now(),
             limits,
             kept: VecDeque::new(),
+            heard: None,
         })
+    }
+
+    /// Has `heard` told of whatever comes on the connection from now on, a
+    /// ping as much as a frame: what says that the connection lives where
+    /// its account does nothing.
+    pub(super) fn on_heard(&mut self, heard: impl Fn() + Send + Sync + 'static) {
+        self.heard = Some(Box::new(heard));
     }
 
     /// What the connection carries, as its errors name it.
@@ -289,6 +300,9 @@ impl Socket {
                 }
                 Ok(Some(Ok(message))) => message,
             };
+            if let Some(heard) = &self.heard {
+                heard();
+            }
             match message {
                 Message::Text(text) => return Ok(Read::Text(text)),
                 Message::Close(frame) => {

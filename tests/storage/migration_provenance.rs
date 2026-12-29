@@ -42,7 +42,7 @@ fn a_schema_10_store_gains_the_provenance_table_and_keeps_every_row() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 3, "three steps logged");
+                assert_eq!(after.len(), rows_before.len() + 4, "four steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -64,7 +64,8 @@ fn a_schema_10_store_gains_the_provenance_table_and_keeps_every_row() {
             (9, 10),
             (10, 11),
             (11, 12),
-            (12, 13)
+            (12, 13),
+            (13, 14)
         ]
     );
     assert_eq!(
@@ -119,5 +120,5 @@ fn a_schema_10_store_gains_the_provenance_table_and_keeps_every_row() {
     );
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 9);
+    assert_eq!(store.migrations().expect("log").len(), 10);
 }

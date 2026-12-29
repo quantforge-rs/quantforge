@@ -3,9 +3,9 @@
 
 use super::TRANSFER_FORMAT;
 use super::execution::{
-    EXECUTION_FILLS, EXECUTION_INCIDENTS, EXECUTION_INTENTS, EXECUTION_OPERATIONS,
-    EXECUTION_ORDERS, MARGIN_RESERVATIONS, OUTBOX_EVENTS, POSITION_CYCLES, SIGNAL_DELIVERIES,
-    SIGNAL_INBOX,
+    EXECUTION_FILLS, EXECUTION_INCIDENTS, EXECUTION_INTENTS, EXECUTION_LEDGER_ENTRIES,
+    EXECUTION_OPERATIONS, EXECUTION_ORDERS, MARGIN_RESERVATIONS, OUTBOX_EVENTS, POSITION_CYCLES,
+    SIGNAL_DELIVERIES, SIGNAL_INBOX,
 };
 use super::jobs::{BUNDLES, JOB_LOGS, JOB_PROVENANCE, JOB_RESULTS, JOBS};
 
@@ -344,9 +344,10 @@ pub const POLICY_REVISIONS: TransferTable = TransferTable {
 /// provenance, every segment before the provenance naming it, a profile
 /// before the revisions of its policy, a signal before its deliveries and
 /// its intent, an operation before its orders, its fills, the cycle it
-/// opened and its reservation, and every record before the events that
-/// tell of it. Each part of a target is whole when read.
-pub const TRANSFER_TABLES: [TransferTable; 26] = [
+/// opened and its reservation, a cycle before the ledger entries counted
+/// to it, and every record before the events that tell of it. Each part
+/// of a target is whole when read.
+pub const TRANSFER_TABLES: [TransferTable; 27] = [
     CANDLES,
     BOT_RUNS,
     ORDER_EVENTS,
@@ -370,6 +371,7 @@ pub const TRANSFER_TABLES: [TransferTable; 26] = [
     EXECUTION_ORDERS,
     EXECUTION_FILLS,
     POSITION_CYCLES,
+    EXECUTION_LEDGER_ENTRIES,
     MARGIN_RESERVATIONS,
     EXECUTION_INCIDENTS,
     OUTBOX_EVENTS,

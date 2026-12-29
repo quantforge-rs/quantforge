@@ -37,7 +37,7 @@ pub(super) struct Step {
 }
 
 /// The chain, in order. A step's DDL never changes once a build ran it.
-pub(super) const STEPS: [Step; 9] = [
+pub(super) const STEPS: [Step; 10] = [
     Step {
         to: 5,
         apply: step_5_schema,
@@ -73,6 +73,10 @@ pub(super) const STEPS: [Step; 9] = [
     Step {
         to: 13,
         apply: step_13_account_events,
+    },
+    Step {
+        to: 14,
+        apply: step_14_ledger_entries,
     },
 ];
 
@@ -337,4 +341,17 @@ fn step_12_order_transitions<'t>(transaction: &'t Transaction<'t>) -> StepWork<'
 /// drove has a row, since no earlier build kept any.
 fn step_13_account_events<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
     Box::pin(async move { transaction.batch_execute(schema::SCHEMA_13).await })
+}
+
+/// Schema 14 (QUA-188): the venue's ledger entries, which no earlier build
+/// kept, an index for the operations of a cycle, and each cycle's
+/// `accounting`, with the index that finds the closed ones not final yet.
+/// Every cycle an earlier build wrote is given what its own document says.
+fn step_14_ledger_entries<'t>(transaction: &'t Transaction<'t>) -> StepWork<'t> {
+    Box::pin(async move {
+        transaction
+            .batch_execute(super::execution::schema::SCHEMA_14)
+            .await?;
+        super::execution::schema::account_cycles(transaction).await
+    })
 }

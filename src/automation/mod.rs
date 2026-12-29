@@ -2,7 +2,7 @@
 //! a risk-sized, protected position. It uses [`crate::model`] and
 //! [`crate::ports`], as the engines do, and never a candle strategy.
 //!
-//! Three parts are here:
+//! Four parts are here:
 //! - [`policy`], the service an operator's commands keep a profile's policy
 //!   through, which also gives an entry on a known instrument the policy it
 //!   is admitted under;
@@ -14,17 +14,24 @@
 //!   identity recorded before it is sent, the venue's evidence that
 //!   settles it, and the query that resumes an intent after a restart; and
 //!   a Spot replacement an operator asks for, recorded as one operation of
-//!   the same ledger, with no signal and no position.
+//!   the same ledger, with no signal and no position; and a position read
+//!   back from its venue, with what a cycle made;
+//! - [`readiness`], what an account's private stream asks to be read back,
+//!   and whether a position's entries may go.
 //!
-//! The webhook route, the executor and monitoring arrive with their own
-//! stories.
+//! The webhook route, the executor and the monitor that runs these arrive
+//! with their own stories.
 
 pub mod ledger;
 pub mod policy;
+pub mod readiness;
 pub mod signal;
 
 pub use ledger::{
-    Admission, Evidence, ExecutionLedger, LedgerError, Replaced, Resumed, SpotReplacement,
+    Accounted, Accounting, Admission, Coverage, Difference, Evidence, ExecutionLedger,
+    HISTORY_OVERLAP_MS, LedgerError, PositionReaders, Reconciled, Recorded, Replaced, Resumed,
+    SpotReplacement,
 };
 pub use policy::{AssetSettings, PolicyCheck, PolicyError, PolicyOutcome, PolicyService};
+pub use readiness::{Hold, Prompt, Readiness, prompt_of};
 pub use signal::{SignalError, SignalService};

@@ -44,7 +44,7 @@ fn a_schema_12_store_gains_the_account_log_and_keeps_every_row() {
             ),
             "schema_migrations" => {
                 assert_eq!(after[..rows_before.len()], rows_before[..], "the log kept");
-                assert_eq!(after.len(), rows_before.len() + 1, "one step logged");
+                assert_eq!(after.len(), rows_before.len() + 2, "two steps logged");
             }
             _ => assert_eq!(&after, rows_before, "{table}"),
         }
@@ -57,7 +57,7 @@ fn a_schema_12_store_gains_the_account_log_and_keeps_every_row() {
         .collect();
     assert_eq!(
         steps,
-        (4..13).map(|from| (from, from + 1)).collect::<Vec<_>>()
+        (4..14).map(|from| (from, from + 1)).collect::<Vec<_>>()
     );
 
     // No run the earlier build drove has a row: nothing is made up of what
@@ -128,5 +128,5 @@ fn a_schema_12_store_gains_the_account_log_and_keeps_every_row() {
     );
 
     CandleStore::init(&store).expect("second init");
-    assert_eq!(store.migrations().expect("log").len(), 9);
+    assert_eq!(store.migrations().expect("log").len(), 10);
 }

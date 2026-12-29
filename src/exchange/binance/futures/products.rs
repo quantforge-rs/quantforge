@@ -24,7 +24,9 @@ pub(in crate::exchange::binance) struct Line {
 
 /// Where a line is asked what [`super::reads`] and [`super::leverage`] read
 /// and set, where [`super::orders`] and [`super::lookup`] send an order and
-/// read one back, and where [`super::stops`] holds a position's stop. The two
+/// read one back, where [`super::stops`] holds a position's stop, where
+/// [`super::income`] reads what the account was paid and charged, and where
+/// [`super::listen_key`] asks for the key of the account's events. The two
 /// APIs are laid out alike but for what `modes`, `account` and
 /// `symbol_config` say.
 #[derive(Debug)]
@@ -68,6 +70,11 @@ pub(super) struct Paths {
     /// The orders Binance itself placed to liquidate or to deleverage a
     /// position.
     pub(super) forced_orders: &'static str,
+    /// What the account was paid and charged: funding, fees, realized PnL.
+    pub(super) income: &'static str,
+    /// The key the account's stream of events is opened by: asked for with
+    /// POST, and kept with PUT.
+    pub(super) listen_key: &'static str,
 }
 
 /// The header of the request weight the IP has used on both lines.
@@ -128,6 +135,8 @@ pub(in crate::exchange::binance) static LINEAR: Line = Line {
         trades: "fapi/v1/userTrades",
         stop: "fapi/v1/algoOrder",
         forced_orders: "fapi/v1/forceOrders",
+        income: "fapi/v1/income",
+        listen_key: "fapi/v1/listenKey",
     },
     symbol_type: 1,
 };
@@ -167,6 +176,8 @@ pub(in crate::exchange::binance) static INVERSE: Line = Line {
         trades: "dapi/v1/userTrades",
         stop: "dapi/v1/algoOrder",
         forced_orders: "dapi/v1/forceOrders",
+        income: "dapi/v1/income",
+        listen_key: "dapi/v1/listenKey",
     },
     symbol_type: 2,
 };
