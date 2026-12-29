@@ -1,0 +1,157 @@
+# The navigation of QuantForge's documentation: its sections and their pages,
+# in the order they are read. The docs site takes it from the ref it shows, so
+# every release carries its own. `cargo test --test docs_nav` holds this file to
+# the pages.
+#
+# Format 1. A reader refuses a format it does not know. Every key is required,
+# and there are no others.
+#
+# - `sections`: each has a `title`, which no other section has, and its
+#   `pages`, at least one.
+# - A page names its source, by one of two keys, and its `audience`:
+#   - `file`: a file of the repository, by its path from the root: one under
+#     `docs/`, or one in the root itself, `README.md` apart.
+#   - `heading`: a heading that `README.md` has once, as its line has it after
+#     the `#`s. The page is that heading's part of the file, up to the next
+#     heading of its level or above, without the parts whose headings are
+#     listed too.
+#   - `audience`: whom the page is for. `users` write strategies, call the
+#     library or a server; `operators` run stores, servers and live trading;
+#     `contributors` change QuantForge.
+# - `exclude`: the Markdown pages under `docs/` that the navigation leaves out,
+#   each with its `file` and the `reason`.
+#
+# Every Markdown page under `docs/` is listed or excluded, and no source is
+# named twice. A page's title is its own first heading, so none is given here.
+
+format = 1
+
+[[sections]]
+title = "Get started"
+pages = [
+  { heading = "🚀 Quickstart", audience = "users" },
+]
+
+[[sections]]
+title = "Guides"
+pages = [
+  { heading = "📚 Cookbook", audience = "users" },
+  { heading = "📥 Market data", audience = "users" },
+  { heading = "🧪 Backtests", audience = "users" },
+  { heading = "🐍 Python strategies", audience = "users" },
+  { heading = "🤖 Trading bot", audience = "operators" },
+  { heading = "👀 Monitor and intervene", audience = "operators" },
+  { heading = "🦀 Use it as a library", audience = "users" },
+  { heading = "🎯 Determinism", audience = "users" },
+]
+
+# "CLI reference" goes here, with the reference generated from the parser.
+
+[[sections]]
+title = "Configuration"
+pages = [
+  { heading = "🔧 Configuration", audience = "users" },
+  { file = "docs/configuration.md", audience = "operators" },
+]
+
+[[sections]]
+title = "Python package"
+pages = [
+  { file = "docs/python-package.md", audience = "users" },
+  { file = "docs/python-types.md", audience = "users" },
+  { file = "docs/python-numpy.md", audience = "users" },
+  { file = "docs/python-pandas.md", audience = "users" },
+  { file = "docs/python-reader.md", audience = "users" },
+  { file = "docs/python-bundles.md", audience = "users" },
+  { file = "docs/python-client.md", audience = "users" },
+  { file = "docs/python-jobs.md", audience = "users" },
+  { file = "docs/decimal-float-policy.md", audience = "users" },
+]
+
+[[sections]]
+title = "Storage"
+pages = [
+  { heading = "💾 The store", audience = "operators" },
+  { heading = "🐘 PostgreSQL", audience = "operators" },
+  { file = "docs/storage-migration.md", audience = "operators" },
+  { file = "docs/storage-durability.md", audience = "operators" },
+  { file = "docs/storage-schema.md", audience = "contributors" },
+  { file = "docs/storage-conformance.md", audience = "contributors" },
+  { file = "docs/postgres-query-plans.md", audience = "contributors" },
+]
+
+[[sections]]
+title = "Server and remote jobs"
+pages = [
+  { heading = "🌐 HTTP server", audience = "operators" },
+  { heading = "🛰️ Remote backtests", audience = "users" },
+  { file = "docs/python-worker.md", audience = "operators" },
+  { file = "docs/worker-isolation.md", audience = "operators" },
+  { file = "docs/security/remote-execution.md", audience = "operators" },
+]
+
+[[sections]]
+title = "Automation and futures"
+pages = [
+  { file = "docs/automation-policy.md", audience = "operators" },
+  { file = "docs/risk-sizing.md", audience = "operators" },
+  { file = "docs/signal-payload.md", audience = "operators" },
+  { file = "docs/execution-store.md", audience = "contributors" },
+  { file = "docs/futures-venues.md", audience = "contributors" },
+]
+
+[[sections]]
+title = "Exchanges"
+pages = [
+  { file = "docs/exchange-feature-matrix.md", audience = "users" },
+  { file = "docs/adding-an-exchange.md", audience = "contributors" },
+]
+
+[[sections]]
+title = "Specifications"
+pages = [
+  { file = "docs/bundle-spec.md", audience = "users" },
+  { file = "docs/segment-spec.md", audience = "users" },
+  { file = "docs/result-spec.md", audience = "users" },
+]
+
+[[sections]]
+title = "Operations"
+pages = [
+  { heading = "🚦 Dry-run and live", audience = "operators" },
+  { heading = "🔐 Credentials", audience = "operators" },
+  { file = "docs/reconciliation.md", audience = "operators" },
+  { file = "docs/upgrading.md", audience = "operators" },
+  { file = "SECURITY.md", audience = "operators" },
+]
+
+[[sections]]
+title = "Contributing"
+pages = [
+  { file = "CONTRIBUTING.md", audience = "contributors" },
+  { file = "docs/architecture.md", audience = "contributors" },
+  { file = "docs/ci.md", audience = "contributors" },
+  { file = "docs/golden-parity.md", audience = "contributors" },
+  { file = "docs/adr/README.md", audience = "contributors" },
+  { file = "docs/adr/0001-postgres-client-strategy.md", audience = "contributors" },
+  { file = "docs/adr/0002-automation-architecture.md", audience = "contributors" },
+  { file = "docs/parity/README.md", audience = "contributors" },
+]
+
+[[sections]]
+title = "Changelog"
+pages = [
+  { file = "CHANGELOG.md", audience = "users" },
+]
+
+[[exclude]]
+file = "docs/automation-requirements.md"
+reason = "traces the automation's requirements to the stories that deliver them: a plan, and no guide to anything released"
+
+[[exclude]]
+file = "docs/shared-model.md"
+reason = "tracks, story by story, the changes the automation's model needed: a record of the work"
+
+[[exclude]]
+file = "docs/parity/matrix.md"
+reason = "a generated table of every cell a release has to prove, which docs/parity/README.md explains and links to"
