@@ -413,7 +413,19 @@ impl ProtectionConnector for FakeVenue {
         })
     }
 
-    async fn cancel_stop(&self, _stop: &StopRef) -> Result<(), ExchangeError> {
+    async fn stop_sent_as(
+        &self,
+        _instrument: &InstrumentId,
+        _client_order_id: &ClientOrderId,
+    ) -> Result<StopLookup, ExchangeError> {
+        Ok(StopLookup::NotFound { queried_at_ms: 9 })
+    }
+
+    async fn cancel_stop(
+        &self,
+        _instrument: &InstrumentId,
+        _stop: &StopRef,
+    ) -> Result<(), ExchangeError> {
         Ok(())
     }
 }
@@ -445,6 +457,14 @@ impl OrderQueryConnector for FakeVenue {
         _instrument: &InstrumentId,
         _window: TimeWindow,
     ) -> Result<Vec<FuturesFill>, ExchangeError> {
+        Ok(Vec::new())
+    }
+
+    async fn forced_orders(
+        &self,
+        _instrument: &InstrumentId,
+        _window: TimeWindow,
+    ) -> Result<Vec<FuturesOrder>, ExchangeError> {
         Ok(Vec::new())
     }
 

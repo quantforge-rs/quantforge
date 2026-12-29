@@ -269,13 +269,15 @@ impl FuturesConnector for BinanceFuturesClient {
         self.environment
     }
 
-    /// What this client carries so far: the stories that bring stops and
-    /// events state what Binance does of each. Of an order's lookup it says
-    /// the least it can: an order that ended without a fill is found for
-    /// three days, and how soon Binance finds one it has just taken is not
-    /// measured yet, so a lookup that finds nothing proves nothing here.
+    /// How Binance's lines carry the contract. A stop is placed after the
+    /// entry's first fill and replaced through a bridge, as the default
+    /// says; it carries a client ID, and its status tells who cancelled it.
+    /// An order that ended unfilled is found for three days, and how soon
+    /// one just taken is found is not measured: "not found" proves nothing.
     fn capabilities(&self) -> FuturesCapabilities {
         FuturesCapabilities {
+            stop_client_ids: true,
+            cancel_attribution: true,
             account_id: AccountIdSource::Venue,
             order_lookup: OrderLookupGuarantee {
                 visibility_verified: false,

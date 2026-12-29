@@ -146,7 +146,7 @@ QUANTFORGE_TEST_TESTNET_ORDERS=1 \
   python -m pytest tests/test_cli_trade.py -k testnet
 ```
 
-Four tests ask Binance's futures demo, which its own keys open. One has a
+Five tests ask Binance's futures demo, which its own keys open. One has a
 profile of each futures line created on the venue's word and opened again
 (`tests/policy/routes.rs`). One reads each line as a route does: its
 instruments, prices and USD index, and, signed, the account, its positions,
@@ -208,6 +208,40 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
   QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
   QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
   cargo test --test policy on_the_futures_demo_an_entry -- --nocapture
+```
+
+A fifth places stops there under the same two variables and keys
+(`tests/policy/stops.rs`). On `BTCUSDT` and on `BTCUSD_PERP`, long and then
+short, it sends the smallest market entry and that position's stop through
+Binance's algo order API, three per cent from the mark price, finds the
+stop by its client ID, in the open list and by its reference, and reads it
+back as covering what is held. It asks for a cancel of that only stop,
+which the adapter refuses without sending it, replaces the stop through a
+bridge by one three hundredths of a per cent from the mark price, and waits
+up to three minutes for the mark price to reach that one: the stop is then
+read with the order it became, that order's trades, and no forced order. It
+prints each step as it reaches it, with how long after it was sent each
+first stop was found, and its run is the evidence
+[docs/futures-venues.md](docs/futures-venues.md#unverified-items) still
+lacks of both lines, COIN-M's above all (items 1 and 32). Each contract has
+to be flat with no order and no stop open before it runs, and is left so: a
+side that fails part-way, or whose stop the mark price does not reach, ends
+its entry, closes what the account holds, reduce-only, cancels each stop it
+placed that still waits, and says what is left. Where that leaves the
+account as it was found, the other sides still have their turn, and the run
+fails once they have: run it again for the trigger a quiet market did not
+bring. What ends the run at once is an account that is not left so: an
+entry nobody saw end, a stop of the test's own profile that is still open,
+or one whose request may have left a stop that Binance still does not show
+once the propagation delay has passed. Look at the account then, since a
+stop left waiting can close a later position on that contract. Nobody may
+trade those two contracts on the account while it runs.
+
+```bash
+QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
+  cargo test --test policy on_the_futures_demo_a_stop -- --nocapture
 ```
 
 ## The conformance suite

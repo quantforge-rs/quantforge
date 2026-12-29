@@ -1,8 +1,8 @@
 //! What of a line's orders no case can say: a window with more trades than
 //! an answer holds, whichever of them a full answer gives; a close whose
 //! position could not be read; that nothing but reads goes before an
-//! account is proved; and that the stops and the income records are refused
-//! until their stories carry them.
+//! account is proved; and that the income records are refused until their
+//! story carries them.
 
 use serde_json::{Value, json};
 
@@ -13,13 +13,11 @@ use crate::exchange::Lane;
 use crate::exchange::futures::LinePorts;
 use crate::exchange::futures::tests::{API_KEY, StandIn, Taken, credentials};
 use crate::model::futures::{ClientOrderId, CloseOrder, EntryOrder, TimeWindow};
-use crate::model::{
-    Category, Environment, InstrumentId, PositionSide, Price, Quantity, VenueAccountId,
-};
+use crate::model::{Category, Environment, InstrumentId, PositionSide, Quantity, VenueAccountId};
 use crate::ports::ExchangeErrorKind;
 
 /// The value of the parameter `name` of a request's query.
-fn param<'a>(taken: &'a Taken, name: &str) -> Option<&'a str> {
+pub(super) fn param<'a>(taken: &'a Taken, name: &str) -> Option<&'a str> {
     let prefix = format!("{name}=");
     taken
         .query
@@ -27,7 +25,7 @@ fn param<'a>(taken: &'a Taken, name: &str) -> Option<&'a str> {
         .find_map(|pair| pair.strip_prefix(prefix.as_str()))
 }
 
-fn sol() -> InstrumentId {
+pub(super) fn sol() -> InstrumentId {
     serde_json::from_value(json!({
         "exchange": "BinanceLinear", "symbol": "SOLUSDT", "settle": "USDT"
     }))
@@ -82,7 +80,7 @@ async fn trading(first: i64, count: u64, newest: bool) -> StandIn {
     .await
 }
 
-fn confirmed(stand_in: &StandIn, lane: Lane) -> LinePorts {
+pub(super) fn confirmed(stand_in: &StandIn, lane: Lane) -> LinePorts {
     let lines = played(Environment::Demo, &stand_in.url);
     let account = VenueAccountId::issued("9001234").expect("an account");
     line_of(&lines, "linear")
@@ -293,56 +291,16 @@ async fn a_line_whose_account_is_not_confirmed_sends_no_order_and_no_cancel() {
     );
 }
 
-// Until their stories land, the stops and the income records are refused
-// before anything is asked: no half of either is carried.
+// Until its story lands, the account's income records are refused before
+// anything is asked: no half of them is carried.
 #[tokio::test]
-async fn the_stops_and_the_ledger_are_refused_unasked_until_their_stories_carry_them() {
-    use crate::model::VenueAlgoId;
-    use crate::model::futures::{PriceProtection, StopRef, StopRequest, StopScope, TriggerBasis};
-
+async fn the_ledger_is_refused_unasked_until_its_story_carries_it() {
     let venue = StandIn::answering(|_| (500, Vec::new(), json!({}))).await;
     let ports = confirmed(&venue, Lane::Protective);
-    let stop = |leg: &str| {
-        let id: ClientOrderId = format!("qf1-k3x9p2-1-c-{leg}1").parse().expect("an id");
-        let scope = if leg == "s" {
-            StopScope::WholePosition
-        } else {
-            let quantity = Quantity::for_category(Category::Linear, decimal("4.38"));
-            StopScope::Quantity(quantity.expect("quantity"))
-        };
-        StopRequest::new(
-            sol(),
-            PositionSide::Long,
-            Price::new(decimal("200.00")).expect("a price"),
-            TriggerBasis::Mark,
-            PriceProtection::Disabled,
-            scope,
-            id,
-        )
-        .expect("a stop request")
-    };
-    let current = StopRef::Algo {
-        algo_id: VenueAlgoId::new("2146760").expect("an algo id"),
-        client_id: None,
-    };
-    let protection = &ports.protection;
     let window = TimeWindow::new(0, 1).expect("a window");
-    let refused = [
-        protection.place_stop(&stop("s")).await.err(),
-        protection.stops(&sol()).await.err(),
-        protection.stop(&sol(), &current).await.err(),
-        protection.cancel_stop(&current).await.err(),
-        ports.orders.ledger(window).await.err(),
-    ];
-    for error in refused {
-        let error = error.expect("what this build does not carry");
-        assert_eq!(error.kind(), ExchangeErrorKind::InvalidRequest, "{error}");
-        assert!(error.to_string().contains("this build"), "{error}");
-    }
-    let replaced = protection
-        .replace_stop(&current, &stop("s"), &stop("b"))
-        .await;
-    let left = replaced.expect_err("no replacement");
-    assert_eq!(left.remaining, [current], "the stop there was remains");
-    assert!(venue.taken().is_empty(), "nothing is asked for either");
+    let error = ports.orders.ledger(window).await;
+    let error = error.expect_err("what this build does not carry");
+    assert_eq!(error.kind(), ExchangeErrorKind::InvalidRequest, "{error}");
+    assert!(error.to_string().contains("this build"), "{error}");
+    assert!(venue.taken().is_empty(), "nothing is asked for it");
 }

@@ -324,6 +324,28 @@ impl FuturesFill {
             .as_deref()
             .and_then(ClientOrderId::parse_ours)
     }
+
+    /// The fill, told who placed its order by `orders` read back from the
+    /// venue: where one of them is the fill's own, by its instrument and
+    /// the venue's order ID, the fill takes that order's origin, and its
+    /// client ID where the fill's own record carried none. A fill of none
+    /// of them is unchanged.
+    ///
+    /// A venue whose trade records name an order by its ID alone reports
+    /// every fill as an account holder's. Its own orders, a liquidation's
+    /// and a deleveraging's, are read back apart, and say so of their fills
+    /// here.
+    #[must_use]
+    pub fn told_by(mut self, orders: &[FuturesOrder]) -> Self {
+        let own = orders.iter().find(|order| {
+            order.instrument == self.instrument && order.venue_order_id == self.venue_order_id
+        });
+        if let Some(order) = own {
+            self.origin = order.origin;
+            self.client_id = self.client_id.or_else(|| order.client_id.clone());
+        }
+        self
+    }
 }
 
 /// A venue's definitive refusal of one order: it answered, and nothing was

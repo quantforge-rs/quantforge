@@ -622,9 +622,11 @@ restart, and `docs.rs` holds this page.
   its account, sets a leverage (ALG-760), and sends its own profile's
   orders and reads them back (ALG-762,
   [futures-venues.md](futures-venues.md#what-a-line-sends)); a line's
-  candles come through the gateway itself (ALG-761). The position's stops
-  come with ALG-763, and the account's income records and events with
-  ALG-764: until then a route refuses a stop and the ledger, unasked.
+  candles come through the gateway itself (ALG-761). It holds a position's
+  stop as well: placed, read back, replaced and cancelled (ALG-763,
+  [futures-venues.md](futures-venues.md#a-positions-stop)). The account's
+  income records and events come with ALG-764: until then a route refuses
+  the ledger, unasked.
 - **The account checks.** The reads and the model's refusals are there;
   running them before a profile arms, at start and after every reconnect,
   and blocking entries on one that fails, is ALG-750's and ALG-767's.

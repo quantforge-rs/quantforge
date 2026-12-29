@@ -27,6 +27,11 @@
 //!   venue played on this machine and carried through the ledger: an answer
 //!   that is lost, a partial fill and its cancel, a close sent twice, and a
 //!   position its operator reduced or closed by hand.
+//! - `stops`: one position's life with its stop on Binance's futures, as
+//!   another independent model wrote it, kept in the store through a
+//!   profile's own route: a stop's identity recorded before its request,
+//!   what Binance called it and the order it became, and the position's
+//!   protection decided on a stop read back.
 //! - `isolation`: the same alert on two venues.
 //! - `crash`: a writer that dies right after each step of a signal's
 //!   life, and one killed at no step in particular, with what each left
@@ -45,6 +50,7 @@ mod orders;
 mod replace;
 mod smoke;
 mod spot_venue;
+mod stops;
 mod support;
 mod venue;
 mod workers;

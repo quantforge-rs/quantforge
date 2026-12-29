@@ -34,9 +34,9 @@
 //!   the order is looked up by its client ID before anything else.
 //!
 //! Binance attaches no stop to an entry, so an entry that asks for one is
-//! refused, unsent. The stops themselves are placed and read through the
-//! algo order API, which arrives with ALG-763: until then the protection
-//! port refuses each of them.
+//! refused, unsent. A position's stop is an order of another API, the algo
+//! orders': the protection port hands each of its stop methods to
+//! [`super::stops`], and a replacement to [`super::stop_replace`].
 
 use async_trait::async_trait;
 use tracing::warn;
@@ -55,13 +55,13 @@ use crate::ports::{ExchangeError, ExchangeErrorKind};
 
 /// Binance's refusal of a new order whose client ID an open order of the
 /// account already carries.
-const DUPLICATE_CLIENT_ORDER_ID: i64 = -4116;
+pub(super) const DUPLICATE_CLIENT_ORDER_ID: i64 = -4116;
 
-fn refused(message: String) -> ExchangeError {
+pub(super) fn refused(message: String) -> ExchangeError {
     ExchangeError::InvalidRequest { message }
 }
 
-fn lane_name(lane: Lane) -> &'static str {
+pub(super) fn lane_name(lane: Lane) -> &'static str {
     match lane {
         Lane::Monitoring => "monitoring",
         Lane::Ordinary => "ordinary",
@@ -69,7 +69,7 @@ fn lane_name(lane: Lane) -> &'static str {
     }
 }
 
-fn unknown(message: String) -> ExchangeError {
+pub(super) fn unknown(message: String) -> ExchangeError {
     ExchangeError::api(ExchangeErrorKind::OutcomeUnknown, None, message)
 }
 
@@ -216,16 +216,6 @@ impl EntryConnector for BinanceFuturesClient {
     }
 }
 
-/// What every stop of the protection port fails with until the algo order
-/// API is carried (ALG-763).
-fn stops_to_come() -> ExchangeError {
-    refused(
-        "binance's futures stops are placed and read through its algo order api, which this \
-         build does not carry yet: nothing was sent"
-            .to_string(),
-    )
-}
-
 #[async_trait]
 impl ProtectionConnector for BinanceFuturesClient {
     async fn submit_close(&self, order: &CloseOrder) -> Result<OrderAck, ExchangeError> {
@@ -303,37 +293,46 @@ impl ProtectionConnector for BinanceFuturesClient {
         }
     }
 
-    async fn place_stop(&self, _stop: &StopRequest) -> Result<StopPlacement, ExchangeError> {
-        Err(stops_to_come())
+    async fn place_stop(&self, stop: &StopRequest) -> Result<StopPlacement, ExchangeError> {
+        self.place_stop_order(stop).await
     }
 
-    async fn stops(&self, _instrument: &InstrumentId) -> Result<Vec<StopOrder>, ExchangeError> {
-        Err(stops_to_come())
+    async fn stops(&self, instrument: &InstrumentId) -> Result<Vec<StopOrder>, ExchangeError> {
+        self.open_stops(instrument).await
     }
 
     async fn stop(
         &self,
-        _instrument: &InstrumentId,
-        _stop: &StopRef,
+        instrument: &InstrumentId,
+        stop: &StopRef,
     ) -> Result<StopLookup, ExchangeError> {
-        Err(stops_to_come())
+        self.stop_of(instrument, stop).await
     }
 
-    /// Nothing is sent, so the stop there was is the one that remains.
+    async fn stop_sent_as(
+        &self,
+        instrument: &InstrumentId,
+        client_order_id: &ClientOrderId,
+    ) -> Result<StopLookup, ExchangeError> {
+        self.stop_under(instrument, client_order_id).await
+    }
+
     async fn replace_stop(
         &self,
         current: &StopRef,
-        _replacement: &StopRequest,
-        _bridge: &StopRequest,
+        replacement: &StopRequest,
+        bridge: &StopRequest,
     ) -> Result<StopRef, StopReplaceError> {
-        Err(StopReplaceError {
-            remaining: vec![current.clone()],
-            source: stops_to_come(),
-        })
+        self.replace_stop_bridged(current, replacement, bridge)
+            .await
     }
 
-    async fn cancel_stop(&self, _stop: &StopRef) -> Result<(), ExchangeError> {
-        Err(stops_to_come())
+    async fn cancel_stop(
+        &self,
+        instrument: &InstrumentId,
+        stop: &StopRef,
+    ) -> Result<(), ExchangeError> {
+        self.cancel_own_stop(instrument, stop).await
     }
 }
 

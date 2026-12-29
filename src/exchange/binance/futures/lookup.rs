@@ -1,6 +1,7 @@
 //! What became of an order: the order read back by its client ID, an
-//! instrument's open orders, and the account's trades of an instrument.
-//! Signed, and reads alone: nothing here sends or cancels an order.
+//! instrument's open orders, the account's trades of an instrument, and the
+//! orders Binance itself placed on it. Signed, and reads alone: nothing here
+//! sends or cancels an order.
 //!
 //! - **An order is asked for by the client ID it was sent under,** which
 //!   was recorded before its request. Binance answers −2013 where it knows
@@ -18,6 +19,14 @@
 //!   of its span. A millisecond that still fills an answer cannot be read
 //!   whole, and fails the call. The fills come out oldest first, by time
 //!   and then by Binance's own number for the trade.
+//! - **The orders Binance placed itself are listed apart.** Where it
+//!   liquidates or deleverages a position it places the order, under a
+//!   client ID of its own (`autoclose-…`, `adl_autoclose`), and lists it
+//!   among the account's forced orders, a hundred to an answer at most. A
+//!   window of them is read whole as a window of trades is. A trade says
+//!   nothing of who placed its order, so a liquidation's trades are told
+//!   from these orders, by Binance's ID for each
+//!   ([`FuturesFill::told_by`]).
 //!
 //! The account's income records, the ledger of ADR 0002 §12, are read by
 //! the story that builds a cycle's PnL from them (ALG-764): until then the
@@ -33,7 +42,7 @@ use super::order_wire::{self, Trade};
 use super::reads::by_symbol;
 use super::wire::unreadable;
 use crate::model::futures::{
-    ClientOrderId, FuturesFill, FuturesOrder, LedgerRecord, OrderLookup, TimeWindow,
+    ClientOrderId, FuturesFill, FuturesOrder, LedgerRecord, OrderLookup, OrderOrigin, TimeWindow,
 };
 use crate::model::{InstrumentId, TimestampMs};
 use crate::ports::futures::OrderQueryConnector;
@@ -45,6 +54,37 @@ pub(super) const TRADES_PER_PAGE: usize = 1_000;
 /// The longest span of time one request for trades may name: seven days,
 /// less a millisecond, since both ends are part of the span.
 pub(super) const TRADES_SPAN_MS: i64 = 7 * 86_400_000 - 1;
+
+/// The most forced orders Binance gives in one answer.
+pub(super) const FORCED_ORDERS_PER_PAGE: usize = 100;
+
+/// What a line lists by when it was made, an answer at a time.
+#[derive(Clone, Copy, Debug)]
+enum Listed {
+    Trades,
+    ForcedOrders,
+}
+
+impl Listed {
+    /// The most of them Binance gives in one answer.
+    const fn per_page(self) -> usize {
+        match self {
+            Self::Trades => TRADES_PER_PAGE,
+            Self::ForcedOrders => FORCED_ORDERS_PER_PAGE,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Trades => "trades",
+            Self::ForcedOrders => "forced orders",
+        }
+    }
+}
+
+/// One span of a window, both ends included, with the rows Binance listed
+/// for it.
+type Span = (TimestampMs, TimestampMs, Vec<Value>);
 
 /// How long Binance goes on finding an order that ended without a fill:
 /// three days from when it was created.
@@ -111,42 +151,9 @@ impl OrderQueryConnector for BinanceFuturesClient {
         window: TimeWindow,
     ) -> Result<Vec<FuturesFill>, ExchangeError> {
         let symbol = self.symbol_of(instrument)?;
-        // The spans still to be read, oldest first: a week at a time.
-        let mut spans = VecDeque::new();
-        let mut start = window.start_ms();
-        loop {
-            let end = start.saturating_add(TRADES_SPAN_MS).min(window.end_ms());
-            spans.push_back((start, end));
-            if end >= window.end_ms() {
-                break;
-            }
-            start = end + 1;
-        }
         let mut trades: Vec<Trade> = Vec::new();
         let mut seen = HashSet::new();
-        while let Some((start, end)) = spans.pop_front() {
-            let rows = self.trades_of(symbol, start, end).await?;
-            if rows.len() > TRADES_PER_PAGE {
-                return Err(unreadable(format!(
-                    "binance answered with {} trades of {symbol} where {TRADES_PER_PAGE} were \
-                     asked for",
-                    rows.len()
-                )));
-            }
-            if rows.len() == TRADES_PER_PAGE {
-                // A full answer may leave trades out, and nothing says
-                // which: each half of its span is asked again.
-                if start == end {
-                    return Err(unreadable(format!(
-                        "binance lists {TRADES_PER_PAGE} trades of {symbol} or more in one \
-                         millisecond, {start}, which no answer holds whole"
-                    )));
-                }
-                let middle = start + (end - start) / 2;
-                spans.push_front((middle + 1, end));
-                spans.push_front((start, middle));
-                continue;
-            }
+        for (start, end, rows) in self.read_whole(Listed::Trades, symbol, window).await? {
             for row in rows {
                 let trade = order_wire::trade(instrument, row)?;
                 if !(start..=end).contains(&trade.time_ms) {
@@ -169,6 +176,43 @@ impl OrderQueryConnector for BinanceFuturesClient {
         Ok(trades.into_iter().map(|trade| trade.fill).collect())
     }
 
+    async fn forced_orders(
+        &self,
+        instrument: &InstrumentId,
+        window: TimeWindow,
+    ) -> Result<Vec<FuturesOrder>, ExchangeError> {
+        let symbol = self.symbol_of(instrument)?;
+        let mut forced: Vec<FuturesOrder> = Vec::new();
+        let mut seen = HashSet::new();
+        let spans = self.read_whole(Listed::ForcedOrders, symbol, window);
+        for (_, _, rows) in spans.await? {
+            for row in rows {
+                let order = order_wire::order(instrument, row)?;
+                let number = &order.venue_order_id;
+                if order.origin == OrderOrigin::Client {
+                    return Err(unreadable(format!(
+                        "binance lists the order {number} of {symbol} among those it placed \
+                         itself, under the client order id {}, which says an account holder \
+                         placed it",
+                        order.client_id.as_deref().unwrap_or_default()
+                    )));
+                }
+                if !seen.insert(number.clone()) {
+                    return Err(unreadable(format!(
+                        "binance lists the forced order {number} of {symbol} twice"
+                    )));
+                }
+                forced.push(order);
+            }
+        }
+        // A whole number, as Binance writes an order's ID, counts as one.
+        forced.sort_by_key(|order| {
+            let number = order.venue_order_id.as_str();
+            (order.updated_at_ms, number.len(), number.to_string())
+        });
+        Ok(forced)
+    }
+
     async fn ledger(&self, _window: TimeWindow) -> Result<Vec<LedgerRecord>, ExchangeError> {
         Err(ExchangeError::InvalidRequest {
             message: "binance's futures income records are not read by this build yet: nothing \
@@ -179,11 +223,61 @@ impl OrderQueryConnector for BinanceFuturesClient {
 }
 
 impl BinanceFuturesClient {
-    /// The account's trades of `symbol` made from `start` to `end`, both
-    /// included, as one answer gives them: all of them where it has room
-    /// left.
-    async fn trades_of(
+    /// Every row Binance lists of `symbol` within `window`, read whole: a
+    /// week at a time, and a span whose answer comes full read again as two
+    /// halves, since nothing says which rows a full answer leaves out. The
+    /// spans come oldest first, each with the rows of its own answer.
+    async fn read_whole(
         &self,
+        listed: Listed,
+        symbol: &str,
+        window: TimeWindow,
+    ) -> Result<Vec<Span>, ExchangeError> {
+        let (per_page, name) = (listed.per_page(), listed.name());
+        // The spans still to be read, oldest first: a week at a time.
+        let mut spans = VecDeque::new();
+        let mut start = window.start_ms();
+        loop {
+            let end = start.saturating_add(TRADES_SPAN_MS).min(window.end_ms());
+            spans.push_back((start, end));
+            if end >= window.end_ms() {
+                break;
+            }
+            start = end + 1;
+        }
+        let mut read = Vec::new();
+        while let Some((start, end)) = spans.pop_front() {
+            let rows = self.page_of(listed, symbol, start, end).await?;
+            if rows.len() > per_page {
+                return Err(unreadable(format!(
+                    "binance answered with {} {name} of {symbol} where {per_page} were asked for",
+                    rows.len()
+                )));
+            }
+            if rows.len() == per_page {
+                // A full answer may leave rows out, and nothing says which:
+                // each half of its span is asked again.
+                if start == end {
+                    return Err(unreadable(format!(
+                        "binance lists {per_page} {name} of {symbol} or more in one millisecond, \
+                         {start}, which no answer holds whole"
+                    )));
+                }
+                let middle = start + (end - start) / 2;
+                spans.push_front((middle + 1, end));
+                spans.push_front((start, middle));
+                continue;
+            }
+            read.push((start, end, rows));
+        }
+        Ok(read)
+    }
+
+    /// What Binance lists of `symbol` from `start` to `end`, both included,
+    /// as one answer gives it: all of it where the answer has room left.
+    async fn page_of(
+        &self,
+        listed: Listed,
         symbol: &str,
         start: TimestampMs,
         end: TimestampMs,
@@ -192,9 +286,13 @@ impl BinanceFuturesClient {
             ("symbol", symbol.to_string()),
             ("startTime", start.to_string()),
             ("endTime", end.to_string()),
-            ("limit", TRADES_PER_PAGE.to_string()),
+            ("limit", listed.per_page().to_string()),
         ];
-        let answer = self.signed_alone(self.line.paths.trades, params).await?;
-        listed(answer, "trades")
+        let path = match listed {
+            Listed::Trades => self.line.paths.trades,
+            Listed::ForcedOrders => self.line.paths.forced_orders,
+        };
+        let answer = self.signed_alone(path, params).await?;
+        self::listed(answer, listed.name())
     }
 }

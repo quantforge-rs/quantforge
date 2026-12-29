@@ -14,19 +14,25 @@
 //! an acknowledgement is never read as a fill, a value the venue did not
 //! report stays unknown, and a venue's own fields, such as its position
 //! side or index, never leave its adapter.
+//!
+//! The protection port is in `protection`, with what a stop's replacement
+//! fails with.
+
+mod protection;
+
+pub use protection::{ProtectionConnector, StopReplaceError};
 
 use super::{ExchangeError, ExchangeErrorKind};
 use crate::model::futures::{
-    AccountSnapshot, ClientOrderId, CloseOrder, EntryOrder, FeeRates, FuturesFill,
-    FuturesInstrument, FuturesOrder, InstrumentSettings, LedgerRecord, LeverageBracket, OrderAck,
-    OrderLookup, OrderLookupGuarantee, PositionSnapshot, PriceSnapshot, PrivateEvent, Rejection,
-    StopLookup, StopOrder, StopPlacement, StopRef, StopRequest, TimeWindow, UsdIndex,
+    AccountSnapshot, ClientOrderId, EntryOrder, FeeRates, FuturesFill, FuturesInstrument,
+    FuturesOrder, InstrumentSettings, LedgerRecord, LeverageBracket, OrderAck, OrderLookup,
+    OrderLookupGuarantee, PositionSnapshot, PriceSnapshot, PrivateEvent, Rejection, TimeWindow,
+    UsdIndex,
 };
 use crate::model::{AccountRef, Asset, Environment, ExchangeId, InstrumentId, Leverage};
 use async_trait::async_trait;
 use std::fmt;
 use std::sync::Arc;
-use thiserror::Error;
 
 /// How a venue replaces a stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -218,83 +224,6 @@ pub trait EntryConnector: FuturesConnector {
     async fn submit_entry(&self, order: &EntryOrder) -> Result<OrderAck, ExchangeError>;
 }
 
-/// The port that can only reduce: a reduce-only close, and the position's
-/// stop. Every order it sends is reduce-only, so a duplicate can never add
-/// exposure.
-#[async_trait]
-pub trait ProtectionConnector: FuturesConnector {
-    /// Sends a reduce-only market close. Like an entry, its answer is an
-    /// acknowledgement only, and an unknown outcome is looked up.
-    ///
-    /// The close is held to what the account still holds, read from the
-    /// venue just before it is sent: nothing is sent where the position is
-    /// flat or held on the other side, and no more than is still held is
-    /// sent, so a close of a position that was reduced or closed meanwhile
-    /// closes what is left of it, or nothing. What is sent is reduce-only
-    /// at the venue as well, which holds where the position moves between
-    /// that reading and the order. A close that was not sent fails with an
-    /// error whose [`ExchangeError::rejection`] says that nothing executed.
-    async fn submit_close(&self, order: &CloseOrder) -> Result<OrderAck, ExchangeError>;
-
-    /// Cancels what is still open of the order QuantForge sent as
-    /// `client_order_id`; never an order anyone else placed. A cancel can
-    /// only take away what might still fill. Its answer is an
-    /// acknowledgement too: how the order ended, and what it had filled,
-    /// is read back with [`OrderQueryConnector::order`]. The request goes
-    /// once, whatever the venue proves of one that failed, since a venue
-    /// may let the ID name a later order once this one has ended: a caller
-    /// that still wants the cancel asks again.
-    ///
-    /// An error of kind [`ExchangeErrorKind::UnknownOrder`] says the venue
-    /// holds no open order under the ID: it has ended already, or was never
-    /// placed. One of kind [`ExchangeErrorKind::OutcomeUnknown`] says the
-    /// cancel may stand.
-    async fn cancel_order(
-        &self,
-        instrument: &InstrumentId,
-        client_order_id: &ClientOrderId,
-    ) -> Result<(), ExchangeError>;
-
-    /// Places a stop on the mark price, or reports that the price has
-    /// already crossed it, which is final.
-    async fn place_stop(&self, stop: &StopRequest) -> Result<StopPlacement, ExchangeError>;
-
-    /// The instrument's stops: its stop inventory, kept apart from
-    /// ordinary open orders.
-    async fn stops(&self, instrument: &InstrumentId) -> Result<Vec<StopOrder>, ExchangeError>;
-
-    /// One stop, finished ones included.
-    async fn stop(
-        &self,
-        instrument: &InstrumentId,
-        stop: &StopRef,
-    ) -> Result<StopLookup, ExchangeError>;
-
-    /// Replaces `current` with `replacement` without ever leaving the
-    /// position bare, bridging with `bridge` where the venue cannot change
-    /// a stop in place. On failure the error lists every stop still in
-    /// place, and protection failure handling takes over.
-    async fn replace_stop(
-        &self,
-        current: &StopRef,
-        replacement: &StopRequest,
-        bridge: &StopRequest,
-    ) -> Result<StopRef, StopReplaceError>;
-
-    /// Cancels a stop QuantForge placed; never one the operator placed.
-    async fn cancel_stop(&self, stop: &StopRef) -> Result<(), ExchangeError>;
-}
-
-/// A stop replacement that stopped part-way, and the stops it left in
-/// place.
-#[derive(Debug, Error)]
-#[error("stop replacement stopped part-way, leaving {} stops in place", .remaining.len())]
-pub struct StopReplaceError {
-    pub remaining: Vec<StopRef>,
-    #[source]
-    pub source: ExchangeError,
-}
-
 /// Orders, fills and the ledger: signed, read only.
 #[async_trait]
 pub trait OrderQueryConnector: FuturesConnector {
@@ -322,6 +251,23 @@ pub trait OrderQueryConnector: FuturesConnector {
         instrument: &InstrumentId,
         window: TimeWindow,
     ) -> Result<Vec<FuturesFill>, ExchangeError>;
+
+    /// The orders the venue itself placed on the instrument within
+    /// `window`, to liquidate its position or to deleverage it, oldest
+    /// first: every one of them. Each is read as an order is, and its
+    /// origin says which of the two it is.
+    ///
+    /// Their fills are among [`Self::fills`], under the venue's order ID.
+    /// Where a venue's trade records do not say who placed a fill's order,
+    /// which a fill without a client ID shows, the fill is read as an
+    /// account holder's, and
+    /// [`FuturesFill::told_by`](crate::model::futures::FuturesFill::told_by)
+    /// tells it by these orders.
+    async fn forced_orders(
+        &self,
+        instrument: &InstrumentId,
+        window: TimeWindow,
+    ) -> Result<Vec<FuturesOrder>, ExchangeError>;
 
     /// The account's ledger within `window`: funding, fees, realized PnL,
     /// transfers and any per-close summaries.

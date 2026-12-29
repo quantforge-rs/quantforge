@@ -7,9 +7,14 @@
 //! handed to this route. So an order never reaches an account by another
 //! profile's way.
 //!
+//! A stop is held to the same tag wherever its reference carries a client ID
+//! QuantForge wrote: a stop recorded for another profile is neither cancelled
+//! nor replaced by this route.
+//!
 //! What it does not check is what a route cannot know: the store's
 //! activation epoch, which the ledger holds an order to as it is recorded,
-//! and whose stop a venue's stop is, which is told from the ledger.
+//! and whose stop one without such a client ID is, which the ledger and the
+//! line say.
 
 use std::sync::Arc;
 
@@ -51,6 +56,22 @@ impl<P: ?Sized> Owned<P> {
                 self.profile.id()
             ),
         })
+    }
+
+    /// Refuses a stop whose reference carries the client ID of an order
+    /// recorded for another profile. One that carries no client ID of
+    /// QuantForge's is not the route's to judge.
+    fn own_stop(&self, stop: &StopRef) -> Result<(), ExchangeError> {
+        let client_id = match stop {
+            StopRef::Algo { client_id, .. } | StopRef::Order { client_id, .. } => {
+                client_id.as_deref()
+            }
+            StopRef::Position { .. } => None,
+        };
+        match client_id.and_then(ClientOrderId::parse_ours) {
+            Some(id) => self.own(&id),
+            None => Ok(()),
+        }
     }
 }
 
@@ -109,204 +130,43 @@ impl ProtectionConnector for Owned<dyn ProtectionConnector> {
         self.port.stop(instrument, stop).await
     }
 
+    async fn stop_sent_as(
+        &self,
+        instrument: &InstrumentId,
+        client_order_id: &ClientOrderId,
+    ) -> Result<StopLookup, ExchangeError> {
+        self.port.stop_sent_as(instrument, client_order_id).await
+    }
+
     async fn replace_stop(
         &self,
         current: &StopRef,
         replacement: &StopRequest,
         bridge: &StopRequest,
     ) -> Result<StopRef, StopReplaceError> {
-        for stop in [replacement, bridge] {
-            if let Err(source) = self.own(stop.client_order_id()) {
-                // Nothing was sent, so the stop there was remains.
-                return Err(StopReplaceError {
-                    remaining: vec![current.clone()],
-                    source,
-                });
-            }
+        let owned = [replacement, bridge]
+            .into_iter()
+            .try_for_each(|stop| self.own(stop.client_order_id()))
+            .and_then(|()| self.own_stop(current));
+        if let Err(source) = owned {
+            // Nothing was sent, so the stop there was remains.
+            return Err(StopReplaceError {
+                remaining: vec![current.clone()],
+                source,
+            });
         }
         self.port.replace_stop(current, replacement, bridge).await
     }
 
-    async fn cancel_stop(&self, stop: &StopRef) -> Result<(), ExchangeError> {
-        self.port.cancel_stop(stop).await
+    async fn cancel_stop(
+        &self,
+        instrument: &InstrumentId,
+        stop: &StopRef,
+    ) -> Result<(), ExchangeError> {
+        self.own_stop(stop)?;
+        self.port.cancel_stop(instrument, stop).await
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use rust_decimal::Decimal;
-
-    use super::*;
-    use crate::ExchangeErrorKind;
-    use crate::model::futures::{ActivationEpoch, OrderLeg, OwnerTag, ProfileId};
-    use crate::model::{
-        AccountRef, Asset, Category, OperationId, PositionSide, Quantity, Symbol, Venue,
-        VenueAccountId,
-    };
-
-    /// A line's protection port that takes whatever reaches it, and counts
-    /// it.
-    #[derive(Default)]
-    struct Line {
-        reached: AtomicUsize,
-    }
-
-    impl Line {
-        fn reach(&self) {
-            self.reached.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
-    impl FuturesConnector for Line {
-        fn exchange_id(&self) -> ExchangeId {
-            ExchangeId::BybitLinear
-        }
-
-        fn environment(&self) -> Environment {
-            Environment::Demo
-        }
-
-        fn capabilities(&self) -> FuturesCapabilities {
-            FuturesCapabilities::default()
-        }
-    }
-
-    #[async_trait]
-    impl ProtectionConnector for Line {
-        async fn submit_close(&self, order: &CloseOrder) -> Result<OrderAck, ExchangeError> {
-            self.reach();
-            Ok(OrderAck {
-                client_order_id: order.client_order_id().clone(),
-                venue_order_id: None,
-                acknowledged_at_ms: 1,
-            })
-        }
-
-        async fn cancel_order(
-            &self,
-            _instrument: &InstrumentId,
-            _client_order_id: &ClientOrderId,
-        ) -> Result<(), ExchangeError> {
-            self.reach();
-            Ok(())
-        }
-
-        async fn place_stop(&self, _stop: &StopRequest) -> Result<StopPlacement, ExchangeError> {
-            self.reach();
-            Ok(StopPlacement::PriceCrossed)
-        }
-
-        async fn stops(&self, _instrument: &InstrumentId) -> Result<Vec<StopOrder>, ExchangeError> {
-            self.reach();
-            Ok(Vec::new())
-        }
-
-        async fn stop(
-            &self,
-            _instrument: &InstrumentId,
-            _stop: &StopRef,
-        ) -> Result<StopLookup, ExchangeError> {
-            self.reach();
-            Ok(StopLookup::NotFound { queried_at_ms: 1 })
-        }
-
-        async fn replace_stop(
-            &self,
-            current: &StopRef,
-            _replacement: &StopRequest,
-            _bridge: &StopRequest,
-        ) -> Result<StopRef, StopReplaceError> {
-            self.reach();
-            Ok(current.clone())
-        }
-
-        async fn cancel_stop(&self, _stop: &StopRef) -> Result<(), ExchangeError> {
-            self.reach();
-            Ok(())
-        }
-    }
-
-    fn instrument() -> InstrumentId {
-        InstrumentId::new(
-            ExchangeId::BybitLinear,
-            Symbol::new("SOLUSDT").expect("a symbol"),
-            Asset::new("USDT").expect("an asset"),
-        )
-    }
-
-    fn close(owner: &OwnerTag) -> CloseOrder {
-        let operation = OperationId::new(7).expect("an operation");
-        let id = ClientOrderId::new(
-            owner.clone(),
-            ActivationEpoch(1),
-            operation,
-            OrderLeg::Close,
-            1,
-        );
-        let quantity = Quantity::for_category(Category::Linear, Decimal::from(4));
-        CloseOrder::new(
-            instrument(),
-            PositionSide::Long,
-            quantity.expect("a quantity"),
-            id.expect("a client order id"),
-        )
-        .expect("a close order")
-    }
-
-    // The guard is the venue's to know nothing of: whatever line is behind
-    // it, an order of another profile never reaches that line.
-    #[tokio::test]
-    async fn a_port_held_to_a_profile_hands_its_line_that_profiles_orders_and_no_others() {
-        let account = VenueAccountId::issued("SgsR").expect("an account id");
-        let profile = ProfileIdentity::new(
-            ProfileId::new("trend").expect("a profile id"),
-            AccountRef::new(Venue::Bybit, Environment::Demo, account).expect("an account"),
-            Category::Linear,
-            OwnerTag::generate(),
-        )
-        .expect("a profile");
-        let line = Arc::new(Line::default());
-        let port: Arc<dyn ProtectionConnector> = line.clone();
-        let owned = Owned::by(&profile, port);
-        assert_eq!(owned.exchange_id(), ExchangeId::BybitLinear);
-
-        let own = close(profile.owner_tag());
-        owned.submit_close(&own).await.expect("its own close");
-        let cancelled = owned
-            .cancel_order(&instrument(), own.client_order_id())
-            .await;
-        cancelled.expect("its own cancel");
-        assert_eq!(line.reached.load(Ordering::SeqCst), 2);
-
-        let other = close(&OwnerTag::new("zz9zz9").expect("another profile's tag"));
-        let refused = [
-            owned.submit_close(&other).await.err(),
-            owned
-                .cancel_order(&instrument(), other.client_order_id())
-                .await
-                .err(),
-        ];
-        for error in refused {
-            let error = error.expect("an order of another profile");
-            assert_eq!(error.kind(), ExchangeErrorKind::InvalidRequest);
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "invalid request: the order {} was recorded for another profile, and this is \
-                     the route of profile trend: nothing was sent",
-                    other.client_order_id()
-                )
-            );
-        }
-        assert_eq!(
-            line.reached.load(Ordering::SeqCst),
-            2,
-            "nothing more reached the line"
-        );
-        // What reads, and what a venue's own stop is told from, passes.
-        owned.stops(&instrument()).await.expect("the stops");
-        assert_eq!(line.reached.load(Ordering::SeqCst), 3);
-    }
-}
+mod tests;
