@@ -23,6 +23,9 @@
 #
 # Every Markdown page under `docs/` is listed or excluded, and no source is
 # named twice. A page's title is its own first heading, so none is given here.
+# `docs/cli.json` is the one page with no heading: it is data, from which the
+# reader makes the CLI reference (docs/configuration.md, "The command line as
+# data").
 
 format = 1
 
@@ -45,7 +48,11 @@ pages = [
   { heading = "🎯 Determinism", audience = "users" },
 ]
 
-# "CLI reference" goes here, with the reference generated from the parser.
+[[sections]]
+title = "CLI reference"
+pages = [
+  { file = "docs/cli.json", audience = "users" },
+]
 
 [[sections]]
 title = "Configuration"

@@ -34,7 +34,9 @@ global flags, and the dispatch into each group are in `src/cli/mod.rs`.
 Each command's `--help` output is locked in `tests/snapshots/`, named by its
 words after `quantforge` joined with dashes: the help of
 `quantforge monitor cancel-order` is `tests/snapshots/monitor-cancel-order.txt`,
-and the root's is `root.txt`.
+and the root's is `root.txt`. The same commands and flags are data in
+[`cli.json`](cli.json), made from the parser
+([configuration.md](configuration.md#the-command-line-as-data)).
 
 ## Source tree
 
@@ -62,6 +64,8 @@ src/
 │   │   └── tests.rs            the manifest written from the flags, every value read back, and a strategy bundled as it was read, whatever becomes of its path
 │   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
+│   ├── tests/                  the rest of its unit tests, beside it for the line budget
+│   │   └── snapshot.rs         docs/cli.json, the command line as data, made from the parser and held to it
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch
 │   │   ├── sync.rs             quantforge data sync: pull klines from the exchange into the store, of the product line --category names
@@ -862,8 +866,8 @@ code.
   Cargo knows the program as the example `stand-in-worker`: a `cargo test`
   builds it beside the tests, one test target alone needs
   `cargo build --example stand-in-worker` first, and no install has it
-- `tests/snapshots/`: the committed `--help` output of every command, plus
-  `version.txt` for `--version`
+- `tests/snapshots/`: the committed `--help` output of every command, to
+  which `docs/cli.json` is held too, plus `version.txt` for `--version`
 - `tests/backtest_engine.rs`, `tests/candle_validation.rs`,
   `tests/candle_batch.rs`, `tests/decimal_float.rs`,
   `tests/live_engine.rs`, and `tests/backtest_jobs/`: library

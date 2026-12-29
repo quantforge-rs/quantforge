@@ -1,0 +1,2003 @@
+{
+  "format": 1,
+  "commands": [
+    {
+      "path": "quantforge",
+      "summary": "CLI-first market data ingestion, research, and controlled live trading framework.",
+      "usage": [
+        "quantforge [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--db",
+          "short": null,
+          "value_name": "DB",
+          "env": "QF_DB",
+          "default": "data/market.sqlite",
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": "Storage",
+          "help": "SQLite database path; refused with --storage postgres"
+        },
+        {
+          "long": "--storage",
+          "short": null,
+          "value_name": "STORAGE",
+          "env": "QF_STORAGE",
+          "default": "sqlite",
+          "possible_values": [
+            "sqlite",
+            "postgres"
+          ],
+          "required": false,
+          "global": true,
+          "help_heading": "Storage",
+          "help": "Storage backend"
+        },
+        {
+          "long": "--postgres-url",
+          "short": null,
+          "value_name": "POSTGRES_URL",
+          "env": "QF_POSTGRES_URL",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": "Storage",
+          "help": "PostgreSQL URL, postgres://USER:PASSWORD@HOST:PORT/DATABASE, optionally with sslmode and sslrootcert; prefer QF_POSTGRES_URL: command-line values can land in shell history and process listings"
+        },
+        {
+          "long": "--postgres-pool-size",
+          "short": null,
+          "value_name": "POSTGRES_POOL_SIZE",
+          "env": "QF_POSTGRES_POOL_SIZE",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": "Storage",
+          "help": "Most PostgreSQL connections this process opens; omitted, 2, or 8 for serve run"
+        },
+        {
+          "long": "--postgres-connect-timeout-secs",
+          "short": null,
+          "value_name": "POSTGRES_CONNECT_TIMEOUT_SECS",
+          "env": "QF_POSTGRES_CONNECT_TIMEOUT_SECS",
+          "default": "5",
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": "Storage",
+          "help": "Seconds opening a PostgreSQL connection, TLS included, may take"
+        },
+        {
+          "long": "--exchange",
+          "short": null,
+          "value_name": "EXCHANGE",
+          "env": "QF_EXCHANGE",
+          "default": "binance",
+          "possible_values": [
+            "binance"
+          ],
+          "required": false,
+          "global": true,
+          "help_heading": null,
+          "help": "Exchange to connect to"
+        },
+        {
+          "long": "--base-url",
+          "short": null,
+          "value_name": "BASE_URL",
+          "env": "QF_BASE_URL",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": null,
+          "help": "Exchange API base URL; omitted, the exchange's production endpoint"
+        },
+        {
+          "long": "--log-level",
+          "short": null,
+          "value_name": "LOG_LEVEL",
+          "env": "QF_LOG",
+          "default": "info",
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": null,
+          "help": "Log filter (trace, debug, info, warn, error or a full tracing filter expression)"
+        },
+        {
+          "long": "--api-key",
+          "short": null,
+          "value_name": "API_KEY",
+          "env": "QF_API_KEY",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": "Exchange credentials",
+          "help": "API key for the exchange's signed endpoints (monitor, trade close, trade run --mode live); prefer QF_API_KEY: command-line values can land in shell history and process listings"
+        },
+        {
+          "long": "--api-secret",
+          "short": null,
+          "value_name": "API_SECRET",
+          "env": "QF_API_SECRET",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": true,
+          "help_heading": "Exchange credentials",
+          "help": "API secret paired with --api-key; prefer QF_API_SECRET: command-line values can land in shell history and process listings"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        },
+        {
+          "long": "--version",
+          "short": "-V",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print version"
+        }
+      ]
+    },
+    {
+      "path": "quantforge data",
+      "summary": "Historical and incremental data ingestion into the selected store",
+      "usage": [
+        "quantforge data [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge data sync",
+      "summary": "Sync candles from the exchange into the selected store",
+      "usage": [
+        "quantforge data sync [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--category",
+          "short": null,
+          "value_name": "CATEGORY",
+          "env": null,
+          "default": "spot",
+          "possible_values": [
+            "spot",
+            "linear",
+            "inverse"
+          ],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Product line of the exchange: spot, or its linear or inverse futures, read from the hosts of the environment the store is bound to"
+        },
+        {
+          "long": "--start",
+          "short": null,
+          "value_name": "START",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "RFC3339 start time. Omit to begin syncing from the current time"
+        },
+        {
+          "long": "--end",
+          "short": null,
+          "value_name": "END",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "RFC3339 end time. Omit to keep syncing indefinitely"
+        },
+        {
+          "long": "--limit",
+          "short": null,
+          "value_name": "LIMIT",
+          "env": null,
+          "default": "1000",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--follow",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "When --end is set, keep polling until that end boundary is reached"
+        },
+        {
+          "long": "--transport",
+          "short": null,
+          "value_name": "TRANSPORT",
+          "env": "QF_TRANSPORT",
+          "default": "rest",
+          "possible_values": [
+            "rest",
+            "ws"
+          ],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes"
+        },
+        {
+          "long": "--poll-secs",
+          "short": null,
+          "value_name": "POLL_SECS",
+          "env": null,
+          "default": "5",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--max-loops",
+          "short": null,
+          "value_name": "MAX_LOOPS",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge data validate",
+      "summary": "Validate stored candles for duplicates, gaps, ordering, and OHLC sanity",
+      "usage": [
+        "quantforge data validate [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--category",
+          "short": null,
+          "value_name": "CATEGORY",
+          "env": null,
+          "default": "spot",
+          "possible_values": [
+            "spot",
+            "linear",
+            "inverse"
+          ],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Product line of the exchange: spot, or its linear or inverse futures"
+        },
+        {
+          "long": "--start",
+          "short": null,
+          "value_name": "START",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--end",
+          "short": null,
+          "value_name": "END",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge data migrate",
+      "summary": "Copy a SQLite store into the selected PostgreSQL store, and verify the copy",
+      "usage": [
+        "quantforge data migrate [OPTIONS] --from <PATH>"
+      ],
+      "arguments": [
+        {
+          "long": "--from",
+          "short": null,
+          "value_name": "PATH",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "SQLite database to copy; opened read-only and never changed"
+        },
+        {
+          "long": "--verify",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "After copying, compare every row of the copy with the source; any difference exits non-zero"
+        },
+        {
+          "long": "--batch-size",
+          "short": null,
+          "value_name": "ROWS",
+          "env": null,
+          "default": "5000",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Rows read and written at a time"
+        },
+        {
+          "long": "--assume-quiescent",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Copy although the source records runs still starting or running, once you have checked that nothing writes to it"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge backtest",
+      "summary": "Deterministic backtest of a Python strategy over stored candles, run here in the interpreter --python names or on a --remote server",
+      "usage": [
+        "quantforge backtest [OPTIONS] --symbol <SYMBOL> --strategy <STRATEGY>",
+        "quantforge backtest [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--start",
+          "short": null,
+          "value_name": "START",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--end",
+          "short": null,
+          "value_name": "END",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--cash",
+          "short": null,
+          "value_name": "CASH",
+          "env": null,
+          "default": "10000",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--fee-bps",
+          "short": null,
+          "value_name": "FEE_BPS",
+          "env": null,
+          "default": "10",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--strategy",
+          "short": null,
+          "value_name": "STRATEGY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "Python strategy to run: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs here, in the interpreter --python names, or on --remote"
+        },
+        {
+          "long": "--entry",
+          "short": null,
+          "value_name": "ENTRY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "The strategy's file and class, as in strategy.py:MyStrategy, for a --strategy without a quantforge.toml"
+        },
+        {
+          "long": "--params",
+          "short": null,
+          "value_name": "PARAMS",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml"
+        },
+        {
+          "long": "--python",
+          "short": null,
+          "value_name": "PATH",
+          "env": "QF_PYTHON",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "Python interpreter that runs the --strategy here, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python; a run on --remote takes none"
+        },
+        {
+          "long": "--remote",
+          "short": null,
+          "value_name": "REMOTE",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Remote",
+          "help": "QuantForge server to run the backtest on, such as http://127.0.0.1:9600: it runs the --strategy bundle on the candles it stores, and the report prints here"
+        },
+        {
+          "long": "--remote-token",
+          "short": null,
+          "value_name": "REMOTE_TOKEN",
+          "env": "QF_REMOTE_TOKEN",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Remote",
+          "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
+        },
+        {
+          "long": "--no-wait",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Remote",
+          "help": "Print the job's ID once the server has queued it, and leave; `backtest jobs status` reports it later"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge backtest jobs",
+      "summary": "The jobs a QuantForge server holds: their state, their log and their report",
+      "usage": [
+        "quantforge backtest jobs [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge backtest jobs status",
+      "summary": "Where a job stands and, once it has succeeded, its report; --follow waits for it",
+      "usage": [
+        "quantforge backtest jobs status [OPTIONS] --remote <REMOTE> <JOB_ID>"
+      ],
+      "arguments": [
+        {
+          "long": null,
+          "short": null,
+          "value_name": "JOB_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "The job's ID, as `backtest --remote` printed it"
+        },
+        {
+          "long": "--remote",
+          "short": null,
+          "value_name": "REMOTE",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": "Remote",
+          "help": "QuantForge server that holds the job, such as http://127.0.0.1:9600"
+        },
+        {
+          "long": "--remote-token",
+          "short": null,
+          "value_name": "REMOTE_TOKEN",
+          "env": "QF_REMOTE_TOKEN",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Remote",
+          "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
+        },
+        {
+          "long": "--follow",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Remote",
+          "help": "Follow the job's log until the job ends, then report it; Ctrl-C leaves it running again"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge trade",
+      "summary": "Run or manually close the strategy bot",
+      "usage": [
+        "quantforge trade [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge trade run",
+      "summary": "Run the polling strategy bot against stored live candles",
+      "usage": [
+        "quantforge trade run [OPTIONS] --symbol <SYMBOL> --strategy <STRATEGY>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--quote-order-qty",
+          "short": null,
+          "value_name": "QUOTE_ORDER_QTY",
+          "env": null,
+          "default": "100",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--mode",
+          "short": null,
+          "value_name": "MODE",
+          "env": null,
+          "default": "dry-run",
+          "possible_values": [
+            "dry-run",
+            "live"
+          ],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--poll-secs",
+          "short": null,
+          "value_name": "POLL_SECS",
+          "env": null,
+          "default": "5",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--bootstrap-bars",
+          "short": null,
+          "value_name": "BOOTSTRAP_BARS",
+          "env": null,
+          "default": "300",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--bootstrap-enter",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--limit",
+          "short": null,
+          "value_name": "LIMIT",
+          "env": null,
+          "default": "1000",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--run-id",
+          "short": null,
+          "value_name": "RUN_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--max-loops",
+          "short": null,
+          "value_name": "MAX_LOOPS",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--strategy",
+          "short": null,
+          "value_name": "STRATEGY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "Python strategy to run, in either mode: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs in the interpreter --python names"
+        },
+        {
+          "long": "--entry",
+          "short": null,
+          "value_name": "ENTRY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "The strategy's file and class, as in strategy.py:MyStrategy, for a --strategy without a quantforge.toml"
+        },
+        {
+          "long": "--params",
+          "short": null,
+          "value_name": "PARAMS",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml"
+        },
+        {
+          "long": "--python",
+          "short": null,
+          "value_name": "PATH",
+          "env": "QF_PYTHON",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Python strategy",
+          "help": "Python interpreter that runs the --strategy, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge trade close",
+      "summary": "Close the bot-managed position with a market sell",
+      "usage": [
+        "quantforge trade close [OPTIONS] --symbol <SYMBOL> <--entry <ENTRY>|--run-id <RUN_ID>>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--entry",
+          "short": null,
+          "value_name": "ENTRY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Strategy whose latest run on the market is closed: its entry, as `trade run` prints it after `strategy:`"
+        },
+        {
+          "long": "--run-id",
+          "short": null,
+          "value_name": "RUN_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Run to close"
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor",
+      "summary": "Observe exchange state and manage orders manually when needed",
+      "usage": [
+        "quantforge monitor [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor status",
+      "summary": "Print balances, a run's state, open orders, and recent trades",
+      "usage": [
+        "quantforge monitor status [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--entry",
+          "short": null,
+          "value_name": "ENTRY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Strategy whose latest run on the market is reported: its entry, as `trade run` prints it after `strategy:`. With neither --entry nor --run-id the report shows the account alone"
+        },
+        {
+          "long": "--run-id",
+          "short": null,
+          "value_name": "RUN_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Run to report"
+        },
+        {
+          "long": "--recent-trades",
+          "short": null,
+          "value_name": "RECENT_TRADES",
+          "env": null,
+          "default": "10",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor watch",
+      "summary": "Poll status repeatedly",
+      "usage": [
+        "quantforge monitor watch [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--interval",
+          "short": null,
+          "value_name": "INTERVAL",
+          "env": null,
+          "default": "1m",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--entry",
+          "short": null,
+          "value_name": "ENTRY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Strategy whose latest run on the market is reported: its entry, as `trade run` prints it after `strategy:`. With neither --entry nor --run-id the report shows the account alone"
+        },
+        {
+          "long": "--run-id",
+          "short": null,
+          "value_name": "RUN_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Run to report"
+        },
+        {
+          "long": "--recent-trades",
+          "short": null,
+          "value_name": "RECENT_TRADES",
+          "env": null,
+          "default": "10",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--poll-secs",
+          "short": null,
+          "value_name": "POLL_SECS",
+          "env": null,
+          "default": "5",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--max-loops",
+          "short": null,
+          "value_name": "MAX_LOOPS",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor orders",
+      "summary": "List current open orders on the symbol",
+      "usage": [
+        "quantforge monitor orders [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor order-history",
+      "summary": "Look an order up, record it, and print every state the order journal holds of it",
+      "usage": [
+        "quantforge monitor order-history [OPTIONS] --symbol <SYMBOL> <--order-id <ORDER_ID>|--client-order-id <CLIENT_ORDER_ID>>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--order-id",
+          "short": null,
+          "value_name": "ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "The order's ID, as the exchange gave it"
+        },
+        {
+          "long": "--client-order-id",
+          "short": null,
+          "value_name": "CLIENT_ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "The order's client ID, by which an order the exchange does not know is shown as the store holds it"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor trades",
+      "summary": "List the account's recent trades on the symbol",
+      "usage": [
+        "quantforge monitor trades [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--limit",
+          "short": null,
+          "value_name": "LIMIT",
+          "env": null,
+          "default": "20",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor place-order",
+      "summary": "Place one limit order: good till cancelled, immediate or cancel, or fill or kill",
+      "usage": [
+        "quantforge monitor place-order [OPTIONS] --symbol <SYMBOL> --side <SIDE> --quantity <QUANTITY> --price <PRICE>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--side",
+          "short": null,
+          "value_name": "SIDE",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "buy or sell"
+        },
+        {
+          "long": "--quantity",
+          "short": null,
+          "value_name": "QUANTITY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "Quantity in the base asset, floored onto the market's step"
+        },
+        {
+          "long": "--price",
+          "short": null,
+          "value_name": "PRICE",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "Limit price in the quote asset, moved onto the market's tick toward the better price"
+        },
+        {
+          "long": "--time-in-force",
+          "short": null,
+          "value_name": "TIME_IN_FORCE",
+          "env": null,
+          "default": "gtc",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "How long the order rests: gtc (until cancelled), ioc (what fills at once; the rest expires) or fok (whole at once, or not at all)"
+        },
+        {
+          "long": "--client-order-id",
+          "short": null,
+          "value_name": "CLIENT_ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "The order's client ID; omitted, one is derived from the store and the time. An order already placed under it is shown, nothing is sent, and the command fails"
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor replace-order",
+      "summary": "Change a resting limit order's price or quantity, recorded in the store as one replacement",
+      "usage": [
+        "quantforge monitor replace-order [OPTIONS] --symbol <SYMBOL> --price <PRICE> --quantity <QUANTITY> <--order-id <ORDER_ID>|--client-order-id <CLIENT_ORDER_ID>>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--order-id",
+          "short": null,
+          "value_name": "ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "The resting order's ID, as the exchange gave it"
+        },
+        {
+          "long": "--client-order-id",
+          "short": null,
+          "value_name": "CLIENT_ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "The resting order's client ID"
+        },
+        {
+          "long": "--price",
+          "short": null,
+          "value_name": "PRICE",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "The new limit price in the quote asset, moved onto the market's tick toward the better price"
+        },
+        {
+          "long": "--quantity",
+          "short": null,
+          "value_name": "QUANTITY",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": "The order's new total quantity in the base asset, what it has filled included: only what is left of it is placed, and nothing where its fills already meet it"
+        },
+        {
+          "long": "--time-in-force",
+          "short": null,
+          "value_name": "TIME_IN_FORCE",
+          "env": null,
+          "default": "gtc",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "How long the new order rests: gtc (until cancelled), ioc (what fills at once; the rest expires) or fok (whole at once, or not at all)"
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor cancel-order",
+      "summary": "Cancel a specific order manually",
+      "usage": [
+        "quantforge monitor cancel-order [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--order-id",
+          "short": null,
+          "value_name": "ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--client-order-id",
+          "short": null,
+          "value_name": "CLIENT_ORDER_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge monitor close-position",
+      "summary": "Close the current free base-asset balance for the symbol",
+      "usage": [
+        "quantforge monitor close-position [OPTIONS] --symbol <SYMBOL>"
+      ],
+      "arguments": [
+        {
+          "long": "--symbol",
+          "short": null,
+          "value_name": "SYMBOL",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge serve",
+      "summary": "Run the server other QuantForge instances connect to",
+      "usage": [
+        "quantforge serve [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge serve run",
+      "summary": "Answer HTTP requests until Ctrl-C or SIGTERM, then finish the ones in progress",
+      "usage": [
+        "quantforge serve run [OPTIONS]"
+      ],
+      "arguments": [
+        {
+          "long": "--listen",
+          "short": null,
+          "value_name": "LISTEN",
+          "env": "QF_LISTEN",
+          "default": "127.0.0.1:9600",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "IP address and port to listen on; port 0 picks a free port"
+        },
+        {
+          "long": "--max-span-bars",
+          "short": null,
+          "value_name": "MAX_SPAN_BARS",
+          "env": "QF_MAX_SPAN_BARS",
+          "default": "527040",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Most bars one /v1/candles answer or backtest job may span; a longer range is refused"
+        },
+        {
+          "long": "--job-concurrency",
+          "short": null,
+          "value_name": "COUNT",
+          "env": "QF_JOB_CONCURRENCY",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Backtest jobs that run at once, the rest waiting their turn; omitted, half the CPU cores"
+        },
+        {
+          "long": "--job-cpu-secs",
+          "short": null,
+          "value_name": "SECS",
+          "env": "QF_JOB_CPU_SECS",
+          "default": "600",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Job limits",
+          "help": "CPU time one backtest job may use, in seconds; a job that uses more is stopped"
+        },
+        {
+          "long": "--job-memory-mib",
+          "short": null,
+          "value_name": "MIB",
+          "env": "QF_JOB_MEMORY_MIB",
+          "default": "4096",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Job limits",
+          "help": "Memory one backtest job may use, in MiB of address space; enforced on Linux"
+        },
+        {
+          "long": "--job-wall-secs",
+          "short": null,
+          "value_name": "SECS",
+          "env": "QF_JOB_WALL_SECS",
+          "default": "1800",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Job limits",
+          "help": "Wall-clock time one backtest job may run, in seconds, before it is stopped"
+        },
+        {
+          "long": "--job-python",
+          "short": null,
+          "value_name": "PATH",
+          "env": "QF_JOB_PYTHON",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": "Job runtime",
+          "help": "Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start"
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge store",
+      "summary": "The database's own record: its environment, identity, and legacy runs",
+      "usage": [
+        "quantforge store [OPTIONS] <COMMAND>"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge store status",
+      "summary": "Show the store's identity, environment, activation, migrations and legacy runs",
+      "usage": [
+        "quantforge store status [OPTIONS]"
+      ],
+      "arguments": [
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge store bind",
+      "summary": "Bind the store to the environment its connectors reach, once and for life",
+      "usage": [
+        "quantforge store bind [OPTIONS] --environment <ENVIRONMENT>"
+      ],
+      "arguments": [
+        {
+          "long": "--environment",
+          "short": null,
+          "value_name": "ENVIRONMENT",
+          "env": null,
+          "default": null,
+          "possible_values": [
+            "mainnet",
+            "testnet",
+            "demo"
+          ],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    },
+    {
+      "path": "quantforge store adopt-run",
+      "summary": "Give a legacy run the store's environment and this invocation's account",
+      "usage": [
+        "quantforge store adopt-run [OPTIONS] --run-id <RUN_ID>"
+      ],
+      "arguments": [
+        {
+          "long": "--run-id",
+          "short": null,
+          "value_name": "RUN_ID",
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": true,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--execution-mode",
+          "short": null,
+          "value_name": "EXECUTION_MODE",
+          "env": null,
+          "default": null,
+          "possible_values": [
+            "dry-run",
+            "live"
+          ],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--yes",
+          "short": null,
+          "value_name": null,
+          "env": null,
+          "default": "false",
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": null
+        },
+        {
+          "long": "--help",
+          "short": "-h",
+          "value_name": null,
+          "env": null,
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "global": false,
+          "help_heading": null,
+          "help": "Print help"
+        }
+      ]
+    }
+  ]
+}
