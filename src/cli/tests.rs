@@ -4,6 +4,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod snapshot;
+
 // clap's own consistency self-check, on the command `parse()` runs:
 // duplicate flags or ids and malformed argument settings panic here rather
 // than at the first user invocation. It does not parse default values;

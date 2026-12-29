@@ -394,7 +394,8 @@ the logic lives in both engines and in `trade close`.
   `--python` and `data sync --transport` have `QF_*` fallbacks. `src/`
   reads no environment variable itself: clap does.
 - Help output is locked by `tests/snapshots/`. After an intended change, run
-  `UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::` and review the diff.
+  `UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::` and review the
+  diff.
 - Exit codes: an error is 1, a clap parse error 2, and "refused without
   `--yes`" prints and exits 0. `data validate` exits 1 when it finds issues.
 - Results are `key: value` lines printed to stdout; diagnostics go through
@@ -498,7 +499,7 @@ imports as `quantforge_py`; `docs/python-package.md` is its page.
 | --- | --- |
 | a `src/**/*.rs` file added, moved or removed | the tree in `docs/architecture.md` |
 | a page added, moved or removed under `docs/` | `docs/nav.toml` |
-| a flag, default, variable or scope | `docs/configuration.md` and `tests/snapshots/` |
+| a flag, default, variable or scope | `docs/configuration.md`, `docs/cli.json` and `tests/snapshots/` |
 | the schema | both backends and the storage pages ("Storage") |
 | a wire type | its rustdoc and doctest in `src/protocol/` |
 | a CI job, its name or what it runs | `docs/ci.md`; branch protection is the maintainer's |

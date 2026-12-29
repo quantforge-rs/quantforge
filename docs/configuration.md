@@ -904,3 +904,39 @@ with no QuantForge-specific meaning, so they have no flags:
 
 `RUST_LOG` is not read: the log filter comes only from `--log-level` or
 `QF_LOG`.
+
+## The command line as data
+
+[`cli.json`](cli.json) is the command line for a program to read: every
+command, flag, variable, default and possible value of the version it comes
+with. It is generated from the parser, and tests hold it to the parser and to
+what `--help` prints, so it is never edited by hand.
+
+`format` is `1`: refuse a format you do not know. `commands` lists the
+commands in the order `--help` lists them, each before its own subcommands.
+Every key below is always there, with `null` or an empty list where there is
+nothing to say.
+
+| Key of a command | Holds |
+| --- | --- |
+| `path` | its name as it is typed: `quantforge data sync`, or `quantforge` for the program itself |
+| `summary` | the line its `--help` begins with |
+| `usage` | the forms it is typed in, as `--help` gives them after `Usage:`; a command such as `backtest`, which runs alone and holds others, has two |
+| `arguments` | its flags and positional arguments; those with `global` are listed under `quantforge` alone |
+
+| Key of an argument | Holds |
+| --- | --- |
+| `long`, `short` | its flag, as in `--symbol`, and its one-letter form, as in `-h`; a positional argument has neither |
+| `value_name` | what `--help` calls its value; `null` for a flag that takes none |
+| `env` | the variable read where the flag is absent |
+| `default` | the value it has where nothing gives one, as it would be typed; `"false"` for a flag that takes none, but for `--help` and `--version` |
+| `possible_values` | the values it takes, where the parser knows them all; an empty list says nothing about which are refused |
+| `required` | whether the parser refuses the command without it. Of flags of which one has to be given, as `trade close` needs `--entry` or `--run-id`, none is `required` by itself, and `usage` shows them together |
+| `global` | whether every command takes it, on either side of the command's name |
+| `help_heading` | the section of `--help` it is listed in; `null` for `Options` and `Arguments` |
+| `help` | its text in `--help`, without the variable, the default and the possible values that `--help` adds to it |
+
+A flag that needs another, as `--no-wait` needs `--remote`, or excludes one is
+not marked as such. Hidden commands and arguments are left out, and so is the
+`help` command that the parser gives every command with subcommands:
+`quantforge help data sync` prints what `quantforge data sync --help` prints.

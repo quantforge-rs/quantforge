@@ -7,10 +7,14 @@
 //! with:
 //!
 //! ```text
-//! UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::
+//! UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::
 //! ```
 //!
 //! and review the resulting diff — the snapshots are the CLI contract.
+//!
+//! `--bins` refreshes `docs/cli.json` too, the same surface as data, which
+//! `src/cli/tests/snapshot.rs` makes from the parser. Here it is held to the
+//! snapshots, so to what the binary prints.
 //!
 //! Commands run through [`crate::harness::isolated_cmd`], whose cleared
 //! environment is what makes the snapshots machine-independent: clap
@@ -18,6 +22,8 @@
 //! sourced would otherwise produce different bytes than CI.
 
 use crate::harness::isolated_cmd;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Every command path in the CLI, paired with the snapshot file name and
@@ -119,7 +125,7 @@ fn assert_snapshot(name: &str, actual: &str) {
 
     let expected = std::fs::read_to_string(&path).unwrap_or_else(|err| {
         panic!(
-            "missing snapshot {}: {err}; run `UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::`",
+            "missing snapshot {}: {err}; run `UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::`",
             path.display()
         )
     });
@@ -135,7 +141,7 @@ fn assert_snapshot(name: &str, actual: &str) {
              expected ({} lines):\n{expected}\n\
              actual ({} lines):\n{actual}\n\
              if this change is intentional, refresh with \
-             `UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::`",
+             `UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::`",
             line.map(|line| format!(" at line {line}"))
                 .unwrap_or_else(|| " in trailing lines".to_string()),
             expected.lines().count(),
@@ -265,6 +271,183 @@ fn every_subcommand_in_help_is_covered_by_this_file() {
                 path.join(" ")
             );
         }
+    }
+}
+
+/// `docs/cli.json`, whose format `docs/configuration.md` states.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reference {
+    format: u32,
+    commands: Vec<ReferenceCommand>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceCommand {
+    path: String,
+    summary: String,
+    usage: Vec<String>,
+    arguments: Vec<ReferenceArgument>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferenceArgument {
+    long: Option<String>,
+    short: Option<String>,
+    value_name: Option<String>,
+    env: Option<String>,
+    default: Option<String>,
+    possible_values: Vec<String>,
+    required: bool,
+    global: bool,
+    help_heading: Option<String>,
+    help: Option<String>,
+}
+
+impl ReferenceArgument {
+    /// The argument as a usage line has it: `--symbol <SYMBOL>`, `<JOB_ID>`.
+    fn typed(&self) -> String {
+        let value = self.value_name.as_ref().map(|name| format!("<{name}>"));
+        let words = [self.long.clone(), value];
+        words.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The argument's entry in `--help`, as [`shown_arguments`] reads one.
+    fn shown(&self) -> String {
+        let heading = match (&self.help_heading, &self.long) {
+            (Some(heading), _) => heading,
+            (None, Some(_)) => "Options",
+            (None, None) => "Arguments",
+        };
+        let short = self.short.as_ref().map(|short| format!("{short},"));
+        let env = self.env.as_ref().map(|name| format!("[env: {name}]"));
+        // help says nothing of a switch's default, which is always false
+        let default = match (&self.default, &self.value_name) {
+            (Some(default), Some(_)) => Some(format!("[default: {default}]")),
+            _ => None,
+        };
+        let values = (!self.possible_values.is_empty())
+            .then(|| format!("[possible values: {}]", self.possible_values.join(", ")));
+        let words = [
+            Some(format!("{heading}:")),
+            short,
+            Some(self.typed()),
+            self.help.clone(),
+            env,
+            default,
+            values,
+        ];
+        words.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    }
+}
+
+/// Every argument a command's `--help` lists, each in one line behind its
+/// section's heading, the blanks between its words made one, and `[env: X]`
+/// for the `[env: X=]` of a variable whose value help would print.
+fn shown_arguments(help: &str) -> BTreeSet<String> {
+    let mut shown = Vec::new();
+    let mut heading = "";
+    for line in help.lines().skip_while(|line| !line.is_empty()).skip(1) {
+        let indent = line.len() - line.trim_start().len();
+        let text = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        match indent {
+            0 => heading = line,
+            // ten spaces: the text of the argument on the line above
+            10 => {
+                let argument: &mut String = shown.last_mut().expect("an argument above its text");
+                argument.push_str(&format!(" {text}"));
+            }
+            _ if heading == "Commands:" || heading.starts_with("Usage:") => {}
+            _ => shown.push(format!("{heading} {text}")),
+        }
+    }
+    shown
+        .iter()
+        .map(|argument| argument.trim_end().replace("=]", "]"))
+        .collect()
+}
+
+// The reference is made from the parser's definition, the snapshots are what
+// the binary prints: a command, an argument or a fact about one that either
+// lacks, or a global flag that is not taken everywhere, fails here.
+#[test]
+fn the_reference_says_what_every_commands_help_says() {
+    if updating() {
+        // The tests that write both files run beside this one.
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/cli.json");
+    let json = std::fs::read_to_string(path).expect("read docs/cli.json");
+    let reference: Reference = serde_json::from_str(&json).expect("docs/cli.json in its format");
+    assert_eq!(reference.format, 1);
+
+    let listed: BTreeMap<&str, &ReferenceCommand> = reference
+        .commands
+        .iter()
+        .map(|command| (command.path.as_str(), command))
+        .collect();
+    assert_eq!(
+        (reference.commands.len(), listed.len()),
+        (COMMANDS.len(), COMMANDS.len()),
+        "docs/cli.json lists every command once: {:?}",
+        listed.keys()
+    );
+    let globals: Vec<&ReferenceArgument> = reference
+        .commands
+        .iter()
+        .flat_map(|command| &command.arguments)
+        .filter(|argument| argument.global)
+        .collect();
+
+    for (name, args, _) in COMMANDS {
+        let path = [&["quantforge"], *args].concat().join(" ");
+        let command = listed
+            .get(path.as_str())
+            .unwrap_or_else(|| panic!("docs/cli.json lacks `{path}`"));
+        let help = std::fs::read_to_string(snapshot_path(name)).expect("read snapshot");
+
+        assert_eq!(
+            help.lines().next(),
+            Some(command.summary.as_str()),
+            "{path}"
+        );
+        let usage: Vec<&str> = help
+            .lines()
+            .skip_while(|line| !line.starts_with("Usage:"))
+            .take_while(|line| !line.is_empty())
+            .map(|line| line.trim_start_matches("Usage:").trim())
+            .collect();
+        assert_eq!(command.usage, usage, "{path}");
+        // One of several that have to be given stands in `<…|…>`, and is not
+        // required by itself.
+        for argument in &command.arguments {
+            let typed = argument.typed();
+            assert_eq!(
+                usage[0].contains(&format!(" {typed}")),
+                argument.required,
+                "{path}: whether {typed} is required"
+            );
+        }
+
+        let own = command.arguments.iter().filter(|a| !a.global);
+        let described: Vec<String> = own
+            .chain(globals.iter().copied())
+            .map(ReferenceArgument::shown)
+            .collect();
+        let shown = shown_arguments(&help);
+        assert_eq!(
+            described.len(),
+            shown.len(),
+            "{path}: how many arguments docs/cli.json and --help list"
+        );
+        let described = BTreeSet::from_iter(described);
+        assert_eq!(
+            described.difference(&shown).collect::<Vec<_>>(),
+            shown.difference(&described).collect::<Vec<_>>(),
+            "{path}: what docs/cli.json says, and --help"
+        );
     }
 }
 

@@ -346,9 +346,9 @@ and exchange-id lines it lists.
    `handle_<name>`.
 4. Update what CI checks:
    - add the command to `COMMANDS` in `tests/e2e/snapshot.rs`, then run
-     `UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::` and review the
-     diff: the new `tests/snapshots/<group>-<name>.txt` (dashes kept) and
-     `<group>.txt`, which now lists it;
+     `UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::` and
+     review the diff: the new `tests/snapshots/<group>-<name>.txt` (dashes
+     kept), `<group>.txt`, which now lists it, and `docs/cli.json`;
    - add each new flag to the matrix in `docs/configuration.md`, and the
      command to the scope of each shared flag it takes;
      `configuration_doc_matches_every_flag_env_var_default_and_scope` names
@@ -365,12 +365,14 @@ and exchange-id lines it lists.
 
 The `--help` output of every command is locked by committed snapshots in
 `tests/snapshots/`, alongside a clap self-check and a test that the module
-tree mirrors the command tree. A renamed flag, a changed default, or a
-reordered argument fails CI. After an intentional change to the CLI
-surface, refresh the snapshots and review the diff:
+tree mirrors the command tree. `docs/cli.json` is the same surface as data,
+made from the parser and held to it and to the snapshots
+([its format](docs/configuration.md#the-command-line-as-data)). A renamed
+flag, a changed default, or a reordered argument fails CI. After an
+intentional change to the CLI surface, refresh them all and review the diff:
 
 ```bash
-UPDATE_SNAPSHOTS=1 cargo test --test e2e snapshot::
+UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::
 ```
 
 ## The goldens
