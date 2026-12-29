@@ -18,8 +18,9 @@
 //!   open another account than the profile's. A route reads the account,
 //!   its positions and its settings, and sets an instrument's leverage. It
 //!   sends the profile's own orders, an entry in the lane entries go in and
-//!   a close or a cancel in the protective one, and reads an order, the
-//!   open orders and the account's fills back.
+//!   a close or a cancel in the protective one, reads an order, the open
+//!   orders, the account's fills and its ledger back, and follows the
+//!   account's events on a stream of its own.
 //!
 //! Whatever is built from one gateway, or from its clones, shares what the
 //! venue counts against this process, by IP and by account: a process keeps
@@ -39,7 +40,7 @@ use crate::model::futures::{ProfileId, ProfileIdentity};
 use crate::model::{Category, Environment, Venue, VenueAccountId};
 use crate::ports::futures::{
     AccountIdentityConnector, AccountStateConnector, EntryConnector, InstrumentConnector,
-    LeverageConnector, OrderQueryConnector, ProtectionConnector,
+    LeverageConnector, OrderQueryConnector, PrivateEventConnector, ProtectionConnector,
 };
 use crate::ports::{Clock, ExchangeError};
 use std::fmt;
@@ -362,10 +363,21 @@ impl FuturesRoute {
     }
 
     /// What reads the account's orders and fills back: an order by the
-    /// client ID it was sent under, an instrument's open orders, and its
-    /// fills. Signed, and reads alone.
+    /// client ID it was sent under, an instrument's open orders, its fills,
+    /// and what the venue booked against it. Signed, and reads alone.
     pub fn orders(&self, lane: Lane) -> Arc<dyn OrderQueryConnector> {
         self.line.on(lane).orders
+    }
+
+    /// The profile's account as it moves: its stream of events on the
+    /// profile's line, which the connector keeps up and whoever holds it
+    /// reads. No connection is opened before it is first read, and each
+    /// call hands out a stream with a connection of its own: a caller
+    /// keeps the one it reads. Nothing on it sends or cancels an order,
+    /// and what `lane` holds back is the little it asks beside the stream:
+    /// the line's listing, and the stream's own key.
+    pub fn events(&self, lane: Lane) -> Arc<dyn PrivateEventConnector> {
+        self.line.on(lane).events
     }
 }
 

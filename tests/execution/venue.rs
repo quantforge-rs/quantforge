@@ -139,7 +139,11 @@ impl OrderQueryConnector for Venue<'_> {
         Ok(Vec::new())
     }
 
-    async fn ledger(&self, _window: TimeWindow) -> Result<Vec<LedgerRecord>, ExchangeError> {
+    async fn ledger(
+        &self,
+        _instrument: &InstrumentId,
+        _window: TimeWindow,
+    ) -> Result<Vec<LedgerRecord>, ExchangeError> {
         Err(self.no_test_asks("the ledger"))
     }
 }

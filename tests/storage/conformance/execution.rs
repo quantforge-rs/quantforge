@@ -15,7 +15,7 @@ use quantforge::model::execution::{
     OperationKind, PoolGuard, Record, RecordKind, Replacement, Stale, Stored,
 };
 use quantforge::model::futures::{
-    ActivationEpoch, PoolScope, PositionCycleId, PositionKey, ProfileId, SignalId,
+    ActivationEpoch, LedgerKind, PoolScope, PositionCycleId, PositionKey, ProfileId, SignalId,
 };
 use quantforge::model::{AccountRef, InstrumentId, OperationId, VenueTradeId};
 use quantforge::{ExecutionStore, StorageError, StoreControl};
@@ -275,6 +275,10 @@ pub enum Step {
         id: u64,
         expect: Option<StoredText>,
     },
+    CycleOperations {
+        cycle: u64,
+        expect: Vec<StoredText>,
+    },
     UnsettledReplacements {
         expect: Vec<StoredText>,
     },
@@ -297,6 +301,17 @@ pub enum Step {
         cycle: u64,
         expect: Vec<String>,
     },
+    LedgerEntry {
+        scope: String,
+        /// The kind as a document spells it.
+        kind: LedgerKind,
+        id: String,
+        expect: Option<String>,
+    },
+    LedgerEntries {
+        cycle: u64,
+        expect: Vec<String>,
+    },
     Cycle {
         id: u64,
         expect: Option<StoredText>,
@@ -306,6 +321,9 @@ pub enum Step {
         expect: Option<StoredText>,
     },
     OpenCycles {
+        expect: Vec<StoredText>,
+    },
+    ProvisionalCycles {
         expect: Vec<StoredText>,
     },
     Pool {
@@ -525,6 +543,14 @@ fn cycle_id(number: u64) -> PositionCycleId {
 
 fn signal_id(text: &str) -> SignalId {
     SignalId::new(text).expect("a signal id")
+}
+
+/// A record that is written once, as the fixture names it: at revision 1.
+fn once(name: &str) -> StoredText {
+    StoredText {
+        record: name.to_string(),
+        revision: 1,
+    }
 }
 
 /// Holds what a unit came to against what the fixture says of it.
@@ -777,6 +803,11 @@ pub fn step<S: ExecutionStore + StoreControl>(
             let found = found.map(|stored| any(stored, Record::Operation));
             cases.same(found, expect.as_ref(), &format!("operation {id}"));
         }
+        Step::CycleOperations { cycle, expect } => {
+            let found = store.cycle_operations(cycle_id(*cycle)).expect("a read");
+            let what = format!("the operations of cycle {cycle}");
+            cases.same_list(each(found, Record::Operation), expect, &what);
+        }
         Step::UnsettledReplacements { expect } => {
             let found = store.unsettled_replacements().expect("a read");
             let what = "the unsettled replacements";
@@ -831,6 +862,30 @@ pub fn step<S: ExecutionStore + StoreControl>(
                 .collect();
             cases.same_list(found, &expect, &format!("the fills of cycle {cycle}"));
         }
+        Step::LedgerEntry {
+            scope,
+            kind,
+            id,
+            expect,
+        } => {
+            let found = store
+                .ledger_entry(cases.scope(scope), kind, id)
+                .expect("a read");
+            let expect = expect.as_deref().map(once);
+            let found = found.map(|entry| (Record::LedgerEntry(entry), 1));
+            let what = format!("ledger entry {}/{id} of {scope}", kind.as_str());
+            cases.same(found, expect.as_ref(), &what);
+        }
+        Step::LedgerEntries { cycle, expect } => {
+            let found = store.ledger_entries(cycle_id(*cycle)).expect("a read");
+            let expect: Vec<StoredText> = expect.iter().map(|name| once(name)).collect();
+            let found = found
+                .into_iter()
+                .map(|entry| (Record::LedgerEntry(entry), 1))
+                .collect();
+            let what = format!("the ledger entries of cycle {cycle}");
+            cases.same_list(found, &expect, &what);
+        }
         Step::Cycle { id, expect } => {
             let found = store.cycle(cycle_id(*id)).expect("a read");
             let found = found.map(|stored| any(stored, Record::Cycle));
@@ -848,6 +903,11 @@ pub fn step<S: ExecutionStore + StoreControl>(
         Step::OpenCycles { expect } => {
             let found = store.open_cycles().expect("a read");
             cases.same_list(each(found, Record::Cycle), expect, "the open cycles");
+        }
+        Step::ProvisionalCycles { expect } => {
+            let found = store.provisional_cycles().expect("a read");
+            let what = "the closed cycles not final yet";
+            cases.same_list(each(found, Record::Cycle), expect, what);
         }
         Step::Pool {
             account,

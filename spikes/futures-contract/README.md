@@ -14,6 +14,7 @@ held to:
 | [`market_data_cases.py`](#market_data_casespy-a-futures-lines-candles) | what each line answers when asked for candles, over REST and on its streams, and what a sync stores of it | `binance_futures_market_data_cases.json` |
 | [`order_cases.py`](#order_casespy-what-a-futures-line-sends) | what each line answers an order, a cancel and a lookup with, what the shared contract holds of it, and where an intent then stands | `binance_futures_order_cases.json` |
 | [`stop_cases.py`](#stop_casespy-a-positions-stop) | what each line answers a stop placed, read, replaced or cancelled with, the orders Binance places itself, what the shared contract holds of each, and where a position's protection then stands | `binance_futures_stop_cases.json` |
+| [`recovery_cases.py`](#recovery_casespy-an-accounts-stream-its-ledger-and-a-position-read-back) | what each line pushes on an account's stream and keeps of its income, what the shared contract holds of each, what a position cycle made, and a position that is read back after a restart | `binance_futures_recovery_cases.json` |
 | [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
 | [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
 | [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
@@ -396,6 +397,107 @@ reversed, a liquidation price is the one Binance gave and never a stop's
 trigger, and every scenario ends where its name says. A window of more
 forced orders than an answer holds is read whole whichever end of it a full
 answer gives. It exits non-zero otherwise.
+
+Change a case or a scenario here, never in the fixture, and write the
+fixture again. When Binance changes a page, read it again: correct the
+script, set `READ`, and bring the adapter and the page to it in the same
+change.
+
+## `recovery_cases.py`: an account's stream, its ledger and a position read back
+
+```bash
+python3 -I spikes/futures-contract/recovery_cases.py --write tests/fixtures/binance_futures_recovery_cases.json
+python3 -I spikes/futures-contract/recovery_cases.py --record spikes/futures-contract/recovery-YYYY-MM-DD.json
+```
+
+An independent model of what Binance's futures adapter
+(`src/exchange/binance/futures/`) reads of an account's stream and of its
+income records, the contract of
+[futures-venues.md](../../docs/futures-venues.md#an-accounts-stream-and-its-ledger),
+of what a position cycle made (`CycleAccounting`), and of a position that
+the ledger service reads back into the store (`ExecutionLedger::read_back`).
+It shares no code with the Rust. `--write` writes four things:
+
+- **Ledger cases.** One call of a port: the requests it must send, in
+  order, signed, each with its query as it is encoded; the answer Binance
+  gives each; and what the call must come to. They cover income on both
+  lines, in another asset and of types the contract has no kind for, a
+  symbol outside ASCII, a record listed twice and two that differ under one
+  type and ID, records of another symbol, outside the window or that cannot
+  be read, a window of eight days, an answer Binance did not give, and a
+  window from the edge of what Binance keeps and from before it, for the
+  ledger, the trades and the forced orders alike.
+- **Event cases.** One frame of an account's stream, and the events it is:
+  every event both lines' pages and schemas list, an order in each status
+  and with each execution type, a trade that states all a fill has and one
+  that does not, a liquidation's and a deleveraging's, each reason a wallet
+  moved for, an algo order in each status, the events that are passed over,
+  and each frame that cannot be read.
+- **Accounting cases.** One cycle's fills and ledger entries, and what it
+  made: the automation PRD's close to the digit, a stop-out, a position
+  changed by hand, one sold through flat, one closed in the millisecond
+  the next opened, a fee in another asset, a liquidation with Binance's
+  clearance fee, a ledger read in the millisecond it settles and one read
+  no further than the close, and each thing that keeps a figure from
+  being known.
+- **Scenarios.** One position's life, step by step, on a small exchange of
+  the script's own, which holds a position in one-way mode, its orders and
+  conditional orders, its trades and its income, lists an income record a
+  while after what it is of, and pushes its events while a stream is
+  connected. Funding across a restart and a stop that triggers while
+  nothing runs go on both lines and both sides. On a linear LONG and an
+  inverse SHORT: events that come twice and out of order, events that
+  never came, a snapshot older than the trades, a position changed and
+  closed by hand, a stop Binance refuses and one that triggers and trades
+  nothing, a position added to ahead of its snapshot, a stop's report
+  older than the store's own, a stop listed after it ended, a stop its
+  operator moved, a liquidation and a deleveraging, readings cut short
+  where Binance does not answer, and the protector's own close. Then a
+  position sold through flat, one closed and opened again by hand, and
+  one older than Binance keeps. Each step states what is asked of the
+  venue, the frames its stream brings and the events they are, what each
+  event asks for, what a reading comes to, what the store then holds, and
+  whether entries may go. `tests/execution/` carries them through a
+  profile's own route and the store on SQLite and on PostgreSQL.
+
+`--record` asks each of the four hosts, without a key, for the paths of an
+account's income and of its stream key, and for one that does not exist,
+and opens each stream host's account route under a key nobody was given:
+a refused key says a host serves the path, a 404 that it has none, and a
+connection that opens and then brings nothing that a route takes any key.
+[`recovery-2026-12-29.json`](recovery-2026-12-29.json) is the run the docs
+quote. It exits non-zero where a host contradicts the transcription, a
+stream host that does not take the connection among them.
+Nothing it sends is signed, and no key was asked for to write a case.
+
+Where the answers come from: every one follows the response examples of
+Binance's pages and the event schemas of its own Python client, at the
+commit the fixture names, read on the day `READ` names, with made-up
+figures. COIN-M's page of user data streams lists no event of an algo
+order; its schema catalog does, and the cases read it as USDⓈ-M's. A
+listing row is the one
+[`account-2026-12-28.json`](account-2026-12-28.json) recorded. How a
+position's protection may move is read from the
+[parity matrix](../../docs/parity/matrix.toml).
+
+The script checks itself: no request names a `page`, and no window is
+wider than a week; every event the pages list has a case; the PRD's close
+comes to its figures to the digit, the same whether the ledger lists the
+trades' own rows or not; a figure that is not known is none; a net is
+gross less fees plus funding, and is given only where all three are known;
+accounting is final only with no gap. Of the scenarios: nothing but reads
+is sent, beside the request for an account's stream key; a reading that
+fails writes nothing; nothing is ready while the stream is down, nor
+before a reading that came after it was up; a cycle is closed exactly
+where its protection is; each funding payment counts once across a
+restart; a stop that triggered and traded nothing closes nothing, and
+neither does a snapshot older than the trades; no protection is judged
+where the snapshot and the trades differ in how much is held; a stop's
+report older than the store's own changes nothing, the order the stop
+became is still its stop's, and a stop listed as waiting after the store
+recorded its end covers nothing; and **what a cycle made is what the
+exchange's wallet gained**, to the digit, wherever nothing else moved it.
+It exits non-zero otherwise.
 
 Change a case or a scenario here, never in the fixture, and write the
 fixture again. When Binance changes a page, read it again: correct the

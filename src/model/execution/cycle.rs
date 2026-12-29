@@ -2,7 +2,9 @@
 
 use super::{ExecutionScope, disagrees, from_stored, not_the_same, to_stored};
 use crate::model::ModelError;
-use crate::model::futures::{PositionCycle, PositionCycleId, PositionKey, ProtectionState};
+use crate::model::futures::{
+    AccountingStatus, PositionCycle, PositionCycleId, PositionKey, ProtectionState,
+};
 use serde::{Deserialize, Serialize};
 
 /// The version of [`CycleRecord`]'s stored form.
@@ -68,7 +70,8 @@ impl CycleRecord {
     }
 
     /// Whether `self` may replace `previous`: the same cycle, its
-    /// protection moved along its state machine or not at all.
+    /// protection moved along its state machine or not at all, and what it
+    /// made left as it is once that is final.
     pub(super) fn follows(&self, previous: &Self) -> Result<(), ModelError> {
         let (old, new) = (&previous.cycle, &self.cycle);
         let same = new.id() == old.id()
@@ -87,6 +90,21 @@ impl CycleRecord {
                 from: from.as_str(),
                 to: to.as_str(),
             });
+        }
+        // Accounting moves from provisional to final and no further (ADR
+        // 0002 §12): a final figure is the venue's last word, and is
+        // neither replaced nor taken back.
+        let settled = old
+            .pnl()
+            .filter(|pnl| pnl.status() == AccountingStatus::Final);
+        if settled.is_some() && new.pnl() != settled {
+            return Err(disagrees(
+                RECORD,
+                format!(
+                    "the accounting of cycle {} is final, and a final figure is not replaced",
+                    old.id().get()
+                ),
+            ));
         }
         Ok(())
     }
@@ -142,5 +160,96 @@ impl TryFrom<CycleRecordParts> for CycleRecord {
             scope: parts.scope,
             cycle: parts.cycle,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::futures::{PnlFigure, PnlSource, ProfileId, RealizedPnl};
+    use crate::model::{
+        AccountRef, Asset, Environment, ExchangeId, InstrumentId, Money, OperationId, PositionSide,
+        Symbol, Venue, VenueAccountId,
+    };
+    use rust_decimal::Decimal;
+    use std::str::FromStr;
+
+    fn usdt(text: &str, source: PnlSource) -> PnlFigure {
+        let amount = Decimal::from_str(text).expect("a decimal");
+        PnlFigure {
+            amount: Money::new(amount, Asset::new("USDT").expect("an asset")),
+            source,
+        }
+    }
+
+    fn made(gross: &str, funding: Option<&str>) -> RealizedPnl {
+        RealizedPnl::from_components(
+            Asset::new("USDT").expect("an asset"),
+            Some(usdt(gross, PnlSource::Fills)),
+            Some(usdt("1.06046370", PnlSource::Fills)),
+            funding.map(|funding| usdt(funding, PnlSource::IncomeRecords)),
+            Vec::new(),
+        )
+        .expect("a pnl")
+    }
+
+    fn record(pnl: Option<RealizedPnl>) -> CycleRecord {
+        let id = VenueAccountId::issued("9001234").expect("an account id");
+        let account = AccountRef::new(Venue::Binance, Environment::Demo, id).expect("an account");
+        let instrument = InstrumentId::new(
+            ExchangeId::BinanceLinear,
+            Symbol::new("SOLUSDT").expect("a symbol"),
+            Asset::new("USDT").expect("an asset"),
+        );
+        let mut cycle = PositionCycle::open(
+            PositionCycleId::new(7).expect("a cycle id"),
+            PositionKey::new(account, instrument).expect("a key"),
+            ProfileId::new("main").expect("a profile id"),
+            PositionSide::Long,
+            OperationId::new(7).expect("an operation"),
+            1_792_454_405_000,
+        );
+        if let Some(pnl) = pnl {
+            cycle.set_pnl(pnl).expect("its own asset");
+        }
+        CycleRecord::new(cycle).expect("a record")
+    }
+
+    // The parity matrix has one move for a cycle's accounting, provisional to
+    // final, and a store holds a cycle to it: a pass that reads a closed
+    // cycle's ledger again cannot take a final figure back.
+    #[test]
+    fn a_cycles_accounting_moves_to_final_and_a_final_figure_is_never_replaced() {
+        let provisional = made("69.07260000", None);
+        let settled = made("69.07260000", Some("-0.05129637"))
+            .finalize()
+            .expect("every figure known");
+        let (none, pending, done) = (
+            record(None),
+            record(Some(provisional.clone())),
+            record(Some(settled.clone())),
+        );
+        // Forward, and a provisional figure corrected, are moves it takes.
+        for (next, previous) in [
+            (&pending, &none),
+            (&done, &pending),
+            (&done, &none),
+            (&record(Some(made("70.00000000", None))), &pending),
+            (&done, &done),
+        ] {
+            assert!(next.follows(previous).is_ok());
+        }
+        let other = made("70.00000000", Some("0"))
+            .finalize()
+            .expect("every figure known");
+        for next in [&pending, &none, &record(Some(other))] {
+            let refused = next.follows(&done).expect_err("a final figure replaced");
+            assert_eq!(
+                refused.to_string(),
+                "invalid cycle record: the accounting of cycle 7 is final, and a final figure is \
+                 not replaced"
+            );
+        }
+        assert!(done.with_cycle(pending.cycle().clone()).is_err());
     }
 }

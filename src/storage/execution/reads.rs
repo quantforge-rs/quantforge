@@ -4,16 +4,16 @@
 
 use super::read::{Query, RawRow, Rows, decode, delivery, unreadable};
 use super::tables::{
-    self, CYCLES, DELIVERIES, EVENTS, FILLS, INCIDENTS, INTENTS, Named, OPERATIONS, ORDERS,
-    PoolKey, RESERVATIONS, SIGNALS, Table,
+    self, CYCLES, DELIVERIES, EVENTS, FILLS, INCIDENTS, INTENTS, LEDGER_ENTRIES, Named, OPERATIONS,
+    ORDERS, PoolKey, RESERVATIONS, SIGNALS, Table,
 };
 use crate::model::execution::{
     CycleRecord, DeliveryState, EventKey, ExecutionScope, FillRecord, Incident, IncidentKey,
-    IncidentState, IntentRecord, OperationRecord, OrderRecord, OutboxEvent, PoolReservations,
-    Record, Reservation, ReservationState, SignalDelivery, SignalRecord, SignalState,
-    SpotReplaceState, Stored,
+    IncidentState, IntentRecord, LedgerEntryRecord, OperationRecord, OrderRecord, OutboxEvent,
+    PoolReservations, Record, Reservation, ReservationState, SignalDelivery, SignalRecord,
+    SignalState, SpotReplaceState, Stored,
 };
-use crate::model::futures::{PoolScope, PositionCycleId, PositionKey, SignalId};
+use crate::model::futures::{LedgerKind, PoolScope, PositionCycleId, PositionKey, SignalId};
 use crate::model::{AccountRef, InstrumentId, OperationId, TransferValue, VenueTradeId};
 use crate::ports::StorageError;
 
@@ -144,6 +144,14 @@ pub(crate) fn unsettled_replacements(
     many(store.rows(&query)?, &OPERATIONS, pick!(Operation))
 }
 
+pub(crate) fn cycle_operations(
+    store: &impl Rows,
+    cycle: PositionCycleId,
+) -> Result<Vec<Stored<OperationRecord>>, StorageError> {
+    let query = Query::of(&OPERATIONS, numbered("cycle_id", cycle.get())?);
+    many(store.rows(&query)?, &OPERATIONS, pick!(Operation))
+}
+
 pub(crate) fn order(
     store: &impl Rows,
     scope: &ExecutionScope,
@@ -183,6 +191,29 @@ pub(crate) fn fills(
     Ok(found.into_iter().map(|stored| stored.record).collect())
 }
 
+pub(crate) fn ledger_entry(
+    store: &impl Rows,
+    scope: &ExecutionScope,
+    kind: &LedgerKind,
+    id: &str,
+) -> Result<Option<LedgerEntryRecord>, StorageError> {
+    let mut columns = tables::scope_columns(scope);
+    columns.push(("entry_kind", text(kind.as_str())));
+    columns.push(("entry_id", text(id)));
+    let query = Query::of(&LEDGER_ENTRIES, LEDGER_ENTRIES.key_of(&columns)?);
+    let found = one(store.rows(&query)?, &LEDGER_ENTRIES, pick!(LedgerEntry))?;
+    Ok(found.map(|stored| stored.record))
+}
+
+pub(crate) fn ledger_entries(
+    store: &impl Rows,
+    cycle: PositionCycleId,
+) -> Result<Vec<LedgerEntryRecord>, StorageError> {
+    let query = Query::of(&LEDGER_ENTRIES, numbered("cycle_id", cycle.get())?);
+    let found = many(store.rows(&query)?, &LEDGER_ENTRIES, pick!(LedgerEntry))?;
+    Ok(found.into_iter().map(|stored| stored.record).collect())
+}
+
 pub(crate) fn cycle(
     store: &impl Rows,
     id: PositionCycleId,
@@ -211,6 +242,13 @@ pub(crate) fn open_cycles(store: &impl Rows) -> Result<Vec<Stored<CycleRecord>>,
         &CYCLES,
         pick!(Cycle),
     )
+}
+
+pub(crate) fn provisional_cycles(
+    store: &impl Rows,
+) -> Result<Vec<Stored<CycleRecord>>, StorageError> {
+    let query = Query::of(&CYCLES, Vec::new()).only(tables::CYCLES_TO_SETTLE);
+    many(store.rows(&query)?, &CYCLES, pick!(Cycle))
 }
 
 pub(crate) fn pool(

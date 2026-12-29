@@ -11,13 +11,14 @@ use crate::model::futures::{Delivery, SignalId};
 use crate::ports::StorageError;
 
 /// One read of one table: rows whose columns equal `equals` and, where
-/// given, whose `one_of` column is one of a few fixed words, in the order
-/// of `order`.
+/// given, whose `one_of` column is one of a few fixed words, and which
+/// meet the fixed condition `only`, in the order of `order`.
 #[derive(Clone, Debug)]
 pub(crate) struct Query {
     pub(crate) table: &'static Table,
     pub(crate) equals: Vec<Named>,
     pub(crate) one_of: Option<(&'static str, Vec<&'static str>)>,
+    pub(crate) only: Option<&'static str>,
     pub(crate) order: &'static str,
     pub(crate) limit: Option<usize>,
 }
@@ -30,6 +31,7 @@ impl Query {
             table,
             equals,
             one_of: None,
+            only: None,
             order: table.spec.key,
             limit: None,
         }
@@ -41,10 +43,31 @@ impl Query {
         self
     }
 
+    /// The same, of the rows that meet `condition`: the condition a
+    /// partial index was declared with, as its DDL spells it.
+    pub(crate) fn only(mut self, condition: &'static str) -> Self {
+        self.only = Some(condition);
+        self
+    }
+
     /// The same, of the first `limit` rows.
     pub(crate) fn first(mut self, limit: usize) -> Self {
         self.limit = Some(limit);
         self
+    }
+
+    /// The conditions on fixed words, as either backend writes them. The
+    /// words are the model's own state machines', never input, so they are
+    /// part of the statement's text: a backend uses a partial index only
+    /// for a statement that spells the index's own condition.
+    pub(crate) fn fixed_conditions(&self) -> Vec<String> {
+        let mut clauses = Vec::new();
+        if let Some((column, words)) = &self.one_of {
+            let listed: Vec<String> = words.iter().map(|word| format!("'{word}'")).collect();
+            clauses.push(format!("{column} IN ({})", listed.join(", ")));
+        }
+        clauses.extend(self.only.map(str::to_string));
+        clauses
     }
 }
 
@@ -208,8 +231,27 @@ pub(crate) fn lookup(kind: RecordKind, columns: &[Named]) -> Result<Query, Stora
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::futures::{OwnerTag, ProfileId, ProfileIdentity};
+    use crate::model::futures::{
+        AccountingStatus, OwnerTag, ProfileId, ProfileIdentity, ProtectionState,
+    };
     use crate::model::{AccountRef, Category, Environment, ExchangeId, Venue, VenueAccountId};
+
+    /// The cycles still to settle are named by the model's own words: a
+    /// cycle that is closed, and an accounting that is anything but final.
+    #[test]
+    fn the_cycles_to_settle_are_spelled_with_the_models_own_words() {
+        assert_eq!(
+            tables::CYCLES_TO_SETTLE,
+            format!(
+                "protection = '{}' AND (accounting IS NULL OR accounting <> '{}')",
+                ProtectionState::Closed.as_str(),
+                AccountingStatus::Final.as_str()
+            )
+        );
+        let query = Query::of(&tables::CYCLES, Vec::new()).only(tables::CYCLES_TO_SETTLE);
+        assert_eq!(query.fixed_conditions(), [tables::CYCLES_TO_SETTLE]);
+        assert_eq!(query.order, "cycle_id");
+    }
 
     /// Every venue, family, environment and kind of account reads back
     /// from its columns as the scope that wrote them.

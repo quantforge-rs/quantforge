@@ -156,7 +156,8 @@ impl ExecutionUnit {
                 // A signal is first recorded by a delivery, and an
                 // operation is numbered by its store.
                 (RecordKind::Signal | RecordKind::Operation, Expect::Absent) => false,
-                (RecordKind::Fill, Expect::Revision(_)) => false,
+                // A fill and a ledger entry are recorded once.
+                (RecordKind::Fill | RecordKind::LedgerEntry, Expect::Revision(_)) => false,
                 _ => true,
             };
             if !allowed {

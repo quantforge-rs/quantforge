@@ -29,7 +29,11 @@ pub(super) fn held_back(until_ms: TimestampMs) -> ExchangeError {
 pub(super) fn never_held(until_ms: TimestampMs, effect: Effect) -> ExchangeError {
     let what = match effect {
         Effect::Setting => "setting change",
-        Effect::Read | Effect::Order | Effect::Cancel => "order or cancel",
+        Effect::Read
+        | Effect::Order
+        | Effect::Cancel
+        | Effect::StreamKey
+        | Effect::StreamKeyRenewal => "order or cancel",
     };
     rate_limited(format!(
         "binance's rate limit holds this back until {}, and a futures {what} never waits, so it \

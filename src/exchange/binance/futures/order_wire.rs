@@ -28,6 +28,10 @@
 //!   (`autoclose-…`) or deleverages (`adl_autoclose`) a position. A fee is
 //!   in the asset the row names, and the realized PnL in the row's margin
 //!   asset, which must be the instrument's settlement asset.
+//! - **An event of the account's stream is read as a row is.** What
+//!   [`super::event_wire`] reads of an order's event it hands here as the
+//!   row a query would have given ([`order_of`], [`trade_of`]), so an order
+//!   and a trade are held to the same rules whichever way they came.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -63,49 +67,49 @@ struct Named {
 
 /// An order as `GET …/order` and `GET …/openOrders` report it.
 #[derive(Debug, Deserialize)]
-struct OrderRow {
-    symbol: String,
+pub(super) struct OrderRow {
+    pub(super) symbol: String,
     #[serde(rename = "orderId")]
-    order_id: u64,
+    pub(super) order_id: u64,
     #[serde(rename = "clientOrderId")]
-    client_order_id: String,
-    side: String,
+    pub(super) client_order_id: String,
+    pub(super) side: String,
     #[serde(rename = "positionSide")]
-    position_side: String,
-    status: String,
+    pub(super) position_side: String,
+    pub(super) status: String,
     #[serde(rename = "origQty")]
-    orig_qty: Exact,
+    pub(super) orig_qty: Exact,
     #[serde(rename = "executedQty")]
-    executed_qty: Exact,
+    pub(super) executed_qty: Exact,
     /// 0 until something fills; an answer without it reports none.
     #[serde(rename = "avgPrice")]
-    avg_price: Option<Exact>,
+    pub(super) avg_price: Option<Exact>,
     #[serde(rename = "reduceOnly")]
-    reduce_only: bool,
+    pub(super) reduce_only: bool,
     #[serde(rename = "updateTime")]
-    update_time: TimestampMs,
+    pub(super) update_time: TimestampMs,
 }
 
 /// A row of `GET …/userTrades`.
 #[derive(Debug, Deserialize)]
-struct TradeRow {
-    symbol: String,
-    id: u64,
+pub(super) struct TradeRow {
+    pub(super) symbol: String,
+    pub(super) id: u64,
     #[serde(rename = "orderId")]
-    order_id: u64,
-    side: String,
+    pub(super) order_id: u64,
+    pub(super) side: String,
     #[serde(rename = "positionSide")]
-    position_side: String,
-    price: Exact,
-    qty: Exact,
-    commission: Exact,
+    pub(super) position_side: String,
+    pub(super) price: Exact,
+    pub(super) qty: Exact,
+    pub(super) commission: Exact,
     #[serde(rename = "commissionAsset")]
-    commission_asset: String,
+    pub(super) commission_asset: String,
     #[serde(rename = "realizedPnl")]
-    realized_pnl: Exact,
+    pub(super) realized_pnl: Exact,
     #[serde(rename = "marginAsset")]
-    margin_asset: String,
-    time: TimestampMs,
+    pub(super) margin_asset: String,
+    pub(super) time: TimestampMs,
 }
 
 /// One trade read: when it was made and Binance's number for it, which a
@@ -195,7 +199,15 @@ fn status(word: &str, symbol: &str) -> Result<FuturesOrderStatus, ExchangeError>
 
 /// An order of `instrument` as Binance reports it in `row`.
 pub(super) fn order(instrument: &InstrumentId, row: Value) -> Result<FuturesOrder, ExchangeError> {
-    let row: OrderRow = wire::decode(row, "order")?;
+    order_of(instrument, wire::decode(row, "order")?, RecordSource::Query)
+}
+
+/// An order of `instrument` as `row` states it, which came from `source`.
+pub(super) fn order_of(
+    instrument: &InstrumentId,
+    row: OrderRow,
+    source: RecordSource,
+) -> Result<FuturesOrder, ExchangeError> {
     let symbol = instrument.symbol.as_str();
     if row.symbol != symbol {
         return Err(unreadable(format!(
@@ -238,14 +250,25 @@ pub(super) fn order(instrument: &InstrumentId, row: Value) -> Result<FuturesOrde
         requested: quantity(row.orig_qty)?,
         filled,
         average_price,
-        source: RecordSource::Query,
+        source,
         updated_at_ms: row.update_time,
     })
 }
 
 /// A trade of `instrument` as Binance reports it in `row`.
 pub(super) fn trade(instrument: &InstrumentId, row: Value) -> Result<Trade, ExchangeError> {
-    let row: TradeRow = wire::decode(row, "trade")?;
+    trade_of(instrument, wire::decode(row, "trade")?, None)
+}
+
+/// A trade of `instrument` as `row` states it. One that an event of the
+/// account's stream reported comes with `stream`, the client ID of its
+/// order, which says who placed that; a row of the account's trades says
+/// neither.
+pub(super) fn trade_of(
+    instrument: &InstrumentId,
+    row: TradeRow,
+    stream: Option<&str>,
+) -> Result<Trade, ExchangeError> {
     let symbol = instrument.symbol.as_str();
     if row.symbol != symbol {
         return Err(unreadable(format!(
@@ -273,16 +296,20 @@ pub(super) fn trade(instrument: &InstrumentId, row: Value) -> Result<Trade, Exch
     let fill = FuturesFill {
         trade_id: VenueTradeId::new(row.id.to_string())?,
         venue_order_id: VenueOrderId::new(row.order_id.to_string())?,
-        client_id: None,
+        client_id: stream.filter(|id| !id.is_empty()).map(str::to_string),
         instrument: instrument.clone(),
-        origin: OrderOrigin::Client,
+        origin: stream.map_or(OrderOrigin::Client, origin),
         side: side(&row.side, &what)?,
         price,
         quantity,
         fee: row.commission.of(&wire::asset(&row.commission_asset)?),
         realized_pnl: Some(row.realized_pnl.of(&settle)),
         time_ms: row.time,
-        source: RecordSource::Query,
+        source: if stream.is_some() {
+            RecordSource::Stream
+        } else {
+            RecordSource::Query
+        },
     };
     Ok(Trade {
         time_ms: row.time,

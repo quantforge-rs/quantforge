@@ -154,13 +154,7 @@ fn slot_of(record: &Record) -> Result<Option<Query>, StorageError> {
     let mut equals = tables::position_columns(key);
     equals.push((column, TransferValue::Integer(1)));
     let table = tables::table_of(record.kind());
-    Ok(Some(Query {
-        table,
-        equals,
-        one_of: None,
-        order: table.spec.key,
-        limit: None,
-    }))
+    Ok(Some(Query::of(table, equals)))
 }
 
 impl Plan {

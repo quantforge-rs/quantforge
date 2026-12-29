@@ -26,6 +26,12 @@
 //!   the new order's client ID, and each half of the change settles it as
 //!   the venue answered; one found unsettled is resumed by queries
 //!   ([`ExecutionLedger::resume_replacement`]), never sent again.
+//! - **A position is read back** ([`ExecutionLedger::read_back`]): its
+//!   snapshot, its stops apart from its ordinary orders, its fills and its
+//!   ledger, with what they say recorded in one write. A cycle closes only
+//!   where the snapshot and the fills agree, and what it made stays
+//!   provisional until its ledger has settled
+//!   ([`ExecutionLedger::account`]). Neither sends anything.
 //!
 //! Every write is one unit, so each of these either happened whole or did
 //! not happen, and none holds a transaction while a venue is asked. A
@@ -35,6 +41,7 @@
 
 mod admission;
 mod orders;
+mod read_back;
 mod replace;
 mod resume;
 
@@ -49,6 +56,10 @@ use crate::ports::{Clock, ExchangeError, ExecutionStore, StorageError};
 
 pub use admission::Admission;
 pub use orders::Evidence;
+pub use read_back::{
+    Accounted, Accounting, Coverage, Difference, HISTORY_OVERLAP_MS, PositionReaders, Reconciled,
+    Recorded,
+};
 pub use replace::{Replaced, SpotReplacement};
 pub use resume::Resumed;
 

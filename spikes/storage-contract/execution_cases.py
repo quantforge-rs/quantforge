@@ -23,10 +23,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from execution_model import (  # noqa: E402
     ACCOUNT, FINGERPRINT, INTENT_TERMINAL, RECORDED_INTENT_STATES, REPLACE_STATES,
     REPLACE_TERMINAL, ROOT, T, Alert, Line, Store, Unit, conflict_event, cycle_record,
-    event_record, exact_sum, fill_record, incident_record, intent_record, judged, moved,
-    operation_record,
-    order_record, order_ref, position_of, replacement, reservation_record, scope_columns,
-    signal_event, signal_record, snapshot, venue_order,
+    event_record, exact_sum, figure, fill_record, incident_record, intent_record, judged,
+    kind_word, ledger_entry_record, ledger_kind, moved, operation_record,
+    order_record, order_ref, position_of, realized_pnl, replacement, reservation_record,
+    scope_columns, signal_event, signal_record, snapshot, venue_order,
 )
 
 OUT = ROOT / "tests" / "fixtures" / "execution_cases.json"
@@ -34,7 +34,8 @@ FORMAT = 1
 
 # One venue account with two profiles on its linear line and one on its
 # inverse line, the same profile name and symbol on another venue, the
-# first account again on testnet, and its Spot line, which has no profile.
+# first account again on testnet, its Spot line, which has no profile, and
+# its linear line as the account's own, with no profile either.
 SYMBOLS = {"SOLUSDT": "USDT", "BTCUSDT": "USDT", "ETHUSDT": "USDT", "XRPUSDT": "USDT"}
 BYBIT = Line("bybit", "linear", "demo", "venue", "71002233", "main", "k3x9p2", SYMBOLS)
 SECOND = BYBIT.other_profile("second", "a1b2c3")
@@ -44,8 +45,9 @@ COIN = Line("bybit", "inverse", "demo", "venue", "71002233", "coin", "000000", {
 TESTNET = Line("bybit", "linear", "testnet", "venue", "71002233", "main", "k3x9p2", SYMBOLS)
 SPOT = Line("bybit", "spot", "demo", "venue", "71002233", None, None,
             {"BTCUSDT": "USDT", "BTC/USDT": "USDT", "BTC": "USDT"})
+OWN = BYBIT.other_profile(None, None)
 LINES = {"bybit": BYBIT, "bybit second": SECOND, "binance": BINANCE, "bybit coin": COIN,
-         "bybit testnet": TESTNET, "bybit spot": SPOT}
+         "bybit testnet": TESTNET, "bybit spot": SPOT, "bybit own": OWN}
 
 USDT = {"Asset": "USDT"}
 BTC = {"Asset": "BTC"}
@@ -304,6 +306,15 @@ class Scenario:
     def operation(self, number):
         return self.read_one("operation", "operation", match(operation_id=number), id=number)
 
+    def cycle_operations(self, cycle, expect):
+        """The operations that name a cycle; `expect` is their numbers."""
+        found = self.store.stored("operation", match(cycle_id=cycle))
+        self.expected([record.doc["id"] for record, _ in found], expect,
+                      f"the operations of cycle {cycle}")
+        self.step("cycle_operations", cycle=cycle,
+                  expect=[self.stored_json(one) for one in found])
+        return found
+
     def unsettled_replacements(self, expect):
         unsettled = REPLACE_STATES - REPLACE_TERMINAL
         return self.read_many("unsettled_replacements", "operation",
@@ -328,6 +339,22 @@ class Scenario:
         self.expected(len(found), expect, "the cycle's fills")
         self.step("fills", cycle=cycle, expect=[NAMES.record(record) for record, _ in found])
 
+    def ledger_entry(self, line, kind, entry_id):
+        """The entry an account holds under a venue's kind and ID; `kind`
+        is the kind's word, or the venue's own name for another."""
+        spelled = ledger_kind(kind)
+        found = self.store.one("ledger_entry", of_account(
+            line, entry_kind=kind_word(spelled), entry_id=entry_id))
+        self.step("ledger_entry", scope=NAMES.line(line), kind=spelled, id=entry_id,
+                  expect=None if found is None else NAMES.record(found[0]))
+        return None if found is None else found[0]
+
+    def ledger_entries(self, cycle, expect):
+        found = self.store.stored("ledger_entry", match(cycle_id=cycle))
+        self.expected(len(found), expect, "the cycle's ledger entries")
+        self.step("ledger_entries", cycle=cycle,
+                  expect=[NAMES.record(record) for record, _ in found])
+
     def cycle(self, number):
         return self.read_one("cycle", "cycle", match(cycle_id=number), id=number)
 
@@ -341,6 +368,16 @@ class Scenario:
 
     def open_cycles(self, expect):
         return self.read_many("open_cycles", "cycle", match(open_slot=1), expect)
+
+    def provisional_cycles(self, expect):
+        """The closed cycles whose accounting is not final yet; `expect` is
+        their numbers."""
+        found = self.store.stored(
+            "cycle", lambda row: row["open_slot"] is None and row["accounting"] != "final")
+        self.expected([record.doc["cycle"]["id"] for record, _ in found], expect,
+                      "the closed cycles not final yet")
+        self.step("provisional_cycles", expect=[self.stored_json(one) for one in found])
+        return found
 
     def pool(self, line, pool, expect):
         """A pool's revision and what is held against it; `expect` is the
@@ -1265,6 +1302,200 @@ def scenarios():
     s.column("execution_intents", "category", ["inverse"])
     out.append(s)
 
+    s = Scenario(
+        "execution.ledger_entries_recorded_once",
+        "a venue's ledger entry is recorded once, under its kind and its ID within its account, with the cycle it is counted to: the same entry read again, and another under the same kind and ID, find the one recorded and write nothing, and no change replaces one; one ID under two kinds, and one kind and ID on two accounts, are entries that never meet; an entry of an instrument is written under that position's lease, and one of no instrument under none; a cycle's entries are listed in the order they were recorded",
+        active_at=T,
+    )
+    alert = entry(BYBIT)
+    intent = started(s, BYBIT, alert, T + 1_000, 1)
+    a = s.acquire(BYBIT, "SOLUSDT", "executor-a", T + 2_000, "granted", ttl_ms=600_000)
+    first = BYBIT.client_order_id(1, 1, "entry")
+    sent, order = submitted(BYBIT, intent, first, T + 3_000)
+    s.commit(Unit(T + 3_000, changes=[(sent, 1), (order, None)], fence=a), "applied")
+    report = venue_order(BYBIT, "SOLUSDT", first, "filled", "4.38", "4.38", T + 4_000)
+    s.commit(Unit(T + 4_500, changes=[
+        (moved(sent, "filled", cycle=1), 2),
+        (order.but(venue_order_id="8389765519", evidence=report), 1),
+        (fill_record(BYBIT, "SOLUSDT", "t-1", first, "4.38", "234.25", "0.0512", T + 4_000,
+                     operation=1, cycle=1), None),
+        (cycle_record(BYBIT, "SOLUSDT", 1, T + 4_000), None),
+    ], fence=a), "applied")
+    # The venue's income records of the position: the fee of its fill and a
+    # funding payment. They share an ID, since a venue's IDs are unique
+    # within one kind of record only.
+    fee = ledger_entry_record(BYBIT, "fee", "9001", "-0.0512", "USDT", T + 4_000,
+                              symbol="SOLUSDT", trade_id="t-1", order_id="8389765519", cycle=1)
+    funding = ledger_entry_record(BYBIT, "funding", "9001", "-0.01250000", "USDT", T + 20_000,
+                                  symbol="SOLUSDT", cycle=1)
+    s.ledger_entry(BYBIT, "fee", "9001")
+    s.commit(Unit(T + 30_000, changes=[(fee, None), (funding, None)], fence=a), "applied")
+    assert s.ledger_entry(BYBIT, "fee", "9001") == fee
+    assert s.ledger_entry(BYBIT, "funding", "9001") == funding
+    s.ledger_entry(BYBIT, "funding", "9002")
+    # Read again, as a window that overlaps the last one brings it: the
+    # entry is found, and nothing is written.
+    s.commit(Unit(T + 31_000, changes=[(funding, None)], fence=a), "stale")
+    # Another amount under the same kind and ID is found the same way, and
+    # is never a replacement.
+    amended = funding.within("entry", amount={"amount": "-0.02", "asset": "USDT"})
+    s.commit(Unit(T + 31_000, changes=[(amended, None)], fence=a), "stale")
+    s.commit(Unit(T + 31_000, changes=[(amended, 1)], fence=a), "refused")
+    s.commit(Unit(T + 31_000, changes=[(funding, 1)], fence=a), "refused")
+    # An entry is its account's: under the account's other profile, the
+    # same kind and ID name the entry already recorded.
+    s.commit(Unit(T + 31_500, changes=[
+        (ledger_entry_record(SECOND, "funding", "9001", "-0.01250000", "USDT", T + 20_000,
+                             symbol="SOLUSDT"), None)], fence=a), "stale")
+    # An entry of an instrument is part of its position.
+    late = ledger_entry_record(BYBIT, "funding", "9002", "-0.01310000", "USDT", T + 40_000,
+                               symbol="SOLUSDT", cycle=1)
+    elsewhere = ledger_entry_record(BYBIT, "funding", "9003", "-0.50", "USDT", T + 40_000,
+                                    symbol="BTCUSDT")
+    b = s.acquire(BYBIT, "BTCUSDT", "executor-a", T + 32_000, "granted", ttl_ms=600_000)
+    for unit in (
+        Unit(T + 41_000, changes=[(late, None)]),
+        Unit(T + 41_000, changes=[(late, None)], fence=b),
+        Unit(T + 41_000, changes=[(late, None), (elsewhere, None)], fence=a),
+        Unit(T + 41_000, changes=[(late, None), (late, None)], fence=a),
+    ):
+        s.commit(unit, "refused")
+    s.commit(Unit(T + 41_000, changes=[(late, None)], fence=a), "applied")
+    s.commit(Unit(T + 41_500, changes=[(elsewhere, None)], fence=b), "applied")
+    # One of no instrument, a transfer into the account, is part of no
+    # position and no profile's: it needs no lease, and the account's
+    # profiles find it.
+    transfer = ledger_entry_record(OWN, "transfer", "7001", "250.00", "USDT", T + 50_000)
+    s.commit(Unit(T + 51_000, changes=[(transfer, None)]), "applied")
+    assert s.ledger_entry(BYBIT, "transfer", "7001") == transfer
+    assert s.ledger_entry(OWN, "funding", "9001") == funding
+    # A kind that is none of the model's keeps the venue's own name.
+    cleared = ledger_entry_record(BYBIT, "INSURANCE_CLEAR", "9001", "0.00000001", "USDT",
+                                  T + 52_000, symbol="SOLUSDT", cycle=1)
+    s.commit(Unit(T + 53_000, changes=[(cleared, None)], fence=a), "applied")
+    assert s.ledger_entry(BYBIT, "INSURANCE_CLEAR", "9001") == cleared
+    # The other venue's account holds the same kind and ID as its own.
+    c = s.acquire(BINANCE, "SOLUSDT", "executor-b", T + 54_000, "granted", ttl_ms=600_000)
+    theirs = ledger_entry_record(BINANCE, "funding", "9001", "-0.5", "USDT", T + 20_000,
+                                 symbol="SOLUSDT")
+    s.commit(Unit(T + 55_000, changes=[(theirs, None)], fence=c), "applied")
+    assert s.ledger_entry(BINANCE, "funding", "9001") == theirs
+    assert s.ledger_entry(BYBIT, "funding", "9001") == funding
+    s.ledger_entries(1, 4)
+    s.ledger_entries(2, 0)
+    s.count("execution_ledger_entries", 7)
+    s.column("execution_ledger_entries", "entry_kind",
+             ["fee", "funding", "funding", "funding", "transfer", "INSURANCE_CLEAR", "funding"])
+    s.column("execution_ledger_entries", "entry_id",
+             ["9001", "9001", "9002", "9003", "7001", "9001", "9001"])
+    s.column("execution_ledger_entries", "amount",
+             ["-0.0512", "-0.01250000", "-0.01310000", "-0.50", "250.00", "0.00000001", "-0.5"])
+    s.column("execution_ledger_entries", "symbol",
+             ["SOLUSDT", "SOLUSDT", "SOLUSDT", "BTCUSDT", None, "SOLUSDT", "SOLUSDT"])
+    s.column("execution_ledger_entries", "trade_id", ["t-1", None, None, None, None, None, None])
+    s.column("execution_ledger_entries", "cycle_id", ["1", "1", "1", None, None, "1", None])
+    s.column("execution_ledger_entries", "profile_id",
+             ["main", "main", "main", "main", None, "main", "main"])
+    s.column("execution_ledger_entries", "venue",
+             ["bybit", "bybit", "bybit", "bybit", "bybit", "bybit", "binance"])
+    s.column("execution_ledger_entries", "time_ms", None)
+    s.column("execution_ledger_entries", "recorded_at_ms",
+             [str(T + 30_000), str(T + 30_000), str(T + 41_000), str(T + 41_500),
+              str(T + 51_000), str(T + 53_000), str(T + 55_000)])
+    s.reopen()
+    s.ledger_entries(1, 4)
+    s.ledger_entry(BYBIT, "fee", "9001")
+    out.append(s)
+
+    s = Scenario(
+        "execution.cycle_accounting_and_its_operations",
+        "a cycle's row says whether its accounting is final: nothing while no PnL is recorded for it, then provisional, then final; every closed cycle whose accounting is not final is listed by its number for whoever settles it, an open cycle never is, and the operations that name a cycle are listed by their numbers",
+        active_at=T,
+    )
+    alert = entry(BYBIT)
+    intent = started(s, BYBIT, alert, T + 1_000, 1)
+    a = s.acquire(BYBIT, "SOLUSDT", "executor-a", T + 2_000, "granted", ttl_ms=600_000)
+    first = BYBIT.client_order_id(1, 1, "entry")
+    sent, order = submitted(BYBIT, intent, first, T + 3_000)
+    s.commit(Unit(T + 3_000, changes=[(sent, 1), (order, None)], fence=a), "applied")
+    opened = cycle_record(BYBIT, "SOLUSDT", 1, T + 4_000)
+    entered = s.operation(1)[0]
+    s.commit(Unit(T + 4_500, changes=[
+        (opened, None), (entered.but(cycle=1), 1), (moved(sent, "filled", cycle=1), 2),
+        (order.but(venue_order_id="8389765519", evidence=venue_order(
+            BYBIT, "SOLUSDT", first, "filled", "4.38", "4.38", T + 4_000)), 1),
+        (fill_record(BYBIT, "SOLUSDT", "t-1", first, "4.38", "234.23", "0.5130", T + 4_000,
+                     operation=1, cycle=1), None),
+    ], fence=a), "applied")
+    s.provisional_cycles([])
+    # Its stop and its exit are operations of the cycle too, once they
+    # name it.
+    stop = s.begin(BYBIT, "stop", "SOLUSDT", T + 5_000, 2)
+    leaving = exit_(BYBIT)
+    s.commit(admission(BYBIT, leaving, T + 60_000, cycle=1), "applied")
+    close = s.begin(BYBIT, "close", "SOLUSDT", T + 60_000, 3,
+                    key=operation_key(BYBIT, leaving), signal=leaving.id)
+    s.cycle_operations(1, [1])
+    s.commit(Unit(T + 60_500, changes=[(stop.but(cycle=1), 1), (close.but(cycle=1), 1)]),
+             "applied")
+    s.cycle_operations(1, [1, 2, 3])
+    s.cycle_operations(3, [])
+    closed = opened.within("cycle", protection="Closed", close_reason="ExitSignal",
+                           closed_at_ms=T + 62_000)
+    s.commit(Unit(T + 62_500, changes=[(closed, 1)], fence=a), "applied")
+    s.provisional_cycles([1])
+    s.column("position_cycles", "accounting", [None])
+    # Gross and fees are known from the fills; the venue's funding records
+    # are still to come, so net is too.
+    gross, fees = figure("69.0726", "USDT", "fills"), figure("1.0604637", "USDT", "fills")
+    provisional = closed.within("cycle", pnl=realized_pnl(
+        "USDT", "provisional", gross=gross, fees=fees))
+    s.commit(Unit(T + 63_000, changes=[(provisional, 2)], fence=a), "applied")
+    s.provisional_cycles([1])
+    s.column("position_cycles", "accounting", ["provisional"])
+    # A second position, closed by its stop, with nothing accounted yet.
+    other = entry(BYBIT, symbol="BTCUSDT")
+    again = started(s, BYBIT, other, T + 70_000, 4)
+    b = s.acquire(BYBIT, "BTCUSDT", "executor-a", T + 70_000, "granted", ttl_ms=600_000)
+    going, going_order = submitted(BYBIT, again, BYBIT.client_order_id(1, 4, "entry"),
+                                   T + 70_500)
+    s.commit(Unit(T + 70_500, changes=[(going, 1), (going_order, None)], fence=b), "applied")
+    stopped = cycle_record(BYBIT, "BTCUSDT", 4, T + 71_000)
+    s.commit(Unit(T + 71_500, changes=[(moved(going, "filled", cycle=4), 2), (stopped, None)],
+                  fence=b), "applied")
+    s.commit(Unit(T + 80_000, changes=[
+        (stopped.within("cycle", protection="Closed", close_reason="StopLoss",
+                        closed_at_ms=T + 79_000), 1)], fence=b), "applied")
+    s.provisional_cycles([1, 4])
+    # The venue's records are final: funding is known, and net follows
+    # from the three, 69.0726 - 1.0604637 + -0.5.
+    final = closed.within("cycle", pnl=realized_pnl(
+        "USDT", "final", gross=gross, fees=fees,
+        funding=figure("-0.5", "USDT", "income_records"),
+        net=figure("67.5121363", "USDT", "derived")))
+    s.commit(Unit(T + 90_000, changes=[(final, 3)], fence=a), "applied")
+    s.provisional_cycles([4])
+    s.column("position_cycles", "accounting", ["final", None])
+    # Another venue's open cycle is no one's to settle yet.
+    far = started(s, BINANCE, entry(BINANCE), T + 91_000, 5)
+    c = s.acquire(BINANCE, "SOLUSDT", "executor-b", T + 91_000, "granted", ttl_ms=600_000)
+    far_sent, far_order = submitted(BINANCE, far, BINANCE.client_order_id(1, 5, "entry"),
+                                    T + 91_500)
+    s.commit(Unit(T + 91_500, changes=[(far_sent, 1), (far_order, None)], fence=c), "applied")
+    s.commit(Unit(T + 92_000, changes=[
+        (moved(far_sent, "filled", cycle=5), 2),
+        (cycle_record(BINANCE, "SOLUSDT", 5, T + 92_000), None)], fence=c), "applied")
+    s.provisional_cycles([4])
+    s.open_cycles(1)
+    s.cycle(1)
+    s.cycle(4)
+    s.column("position_cycles", "revision", ["4", "2", "1"])
+    s.column("position_cycles", "accounting", ["final", None, None])
+    s.reopen()
+    s.provisional_cycles([4])
+    s.cycle_operations(1, [1, 2, 3])
+    out.append(s)
+
     return out
 
 
@@ -1375,8 +1606,10 @@ def transfer_rows():
     """The execution tables of a store on testnet that has lived a little:
     signals of every outcome, an entry filled and its exit unknown, an
     entry refused, an unresolved entry on a coin-margined line with its
-    margin held, incidents, events and a Spot replacement, on two venues.
-    Answers every transferred table's rows, in the order of the DDL."""
+    margin held, incidents, events and a Spot replacement, on two venues,
+    the venue's ledger entries, and two cycles closed with their PnL, one
+    provisional and one final. Answers every transferred table's rows, in
+    the order of the DDL."""
     main = Line("bybit", "linear", "testnet", "venue", "71002233", "main", "k3x9p2", SYMBOLS)
     coin = Line("bybit", "inverse", "testnet", "key_fingerprint", FINGERPRINT, "main-2",
                 "a1b2c3", {"BTCUSD": "BTC"})
@@ -1517,6 +1750,77 @@ def transfer_rows():
     replaced = answer[1].but(replacement=replacement(order_ref("qf-old-1"), "outcome_unknown",
                                                      order_ref("qf-new-1")))
     must(store.commit(Unit(T + 99_000, changes=[(replaced, 1)])))
+    # The venue's ledger entries of the first position: the fee of its
+    # first fill and a funding payment, which share an ID across their two
+    # kinds, and an entry of a kind the model has no name for.
+    must(store.commit(Unit(T + 100_000, changes=[
+        (ledger_entry_record(main, "fee", "9001", "-0.0512", "USDT", T + 9_000,
+                             symbol="SOLUSDT", trade_id="t-1", order_id="8389765519", cycle=1),
+         None),
+        (ledger_entry_record(main, "funding", "9001", "-0.01250000", "USDT", T + 60_000,
+                             symbol="SOLUSDT", cycle=1), None),
+        (ledger_entry_record(main, "INSURANCE_CLEAR", "9002", "0.00000001", "USDT", T + 61_000,
+                             symbol="SOLUSDT", cycle=1), None),
+    ], fence=a)))
+    # A transfer into the account, which is no position's and no profile's,
+    # and funding on the coin-margined line, counted to no cycle yet.
+    own = main.other_profile(None, None)
+    must(store.commit(Unit(T + 101_000, changes=[
+        (ledger_entry_record(own, "transfer", "7001", "250.00", "USDT", T + 100_500), None)])))
+    must(store.commit(Unit(T + 102_000, changes=[
+        (ledger_entry_record(coin, "funding", "9001", "0.00000090", "BTC", T + 101_500,
+                             symbol="BTCUSD"), None)], fence=c)))
+    # Two more positions, each entered, filled at once and closed by hand:
+    # one whose accounting waits for the venue's funding records, and one
+    # whose accounting is final, 3.3750 - 0.0612 + -0.0125. Each is written
+    # with the venue's record of what the close realized.
+    usdt = lambda amount, source: figure(amount, "USDT", source)
+    waiting = realized_pnl("USDT", "provisional", gross=usdt("-12.50", "fills"),
+                           fees=usdt("0.3438", "fills"))
+    settled = realized_pnl("USDT", "final", gross=usdt("3.3750", "fills"),
+                           fees=usdt("0.0612", "income_records"),
+                           funding=usdt("-0.0125", "income_records"),
+                           net=usdt("3.3013", "derived"))
+    for at_ms, symbol, price, exit_price, amount, margin, pool, accounted in (
+        (T + 110_000, "ETHUSDT", "3500.10", "3375.10", "0.1", "70.002", 4, waiting),
+        (T + 120_000, "XRPUSDT", "2.2500", "2.3625", "30", "13.50", 6, settled),
+    ):
+        asked = entry(main, symbol=symbol, price=price, stop=None)
+        must(store.commit(admission(main, asked, at_ms)))
+        op = number(main, asked, "entry", at_ms)
+        held_under = lease(main, symbol, "executor-a", at_ms)
+        client = main.client_order_id(1, op, "entry")
+        going, going_order = submitted(main, intent_record(main, asked), client, at_ms + 500)
+        reserved = reservation_record(main, op, symbol, margin, "149.9274", at_ms + 500)
+        must(store.commit(Unit(at_ms + 500, changes=[(going, 1), (going_order, None),
+                                                    (reserved, None)],
+                               fence=held_under, pool=pool)))
+        entry_id, exit_id = f"83897660{op}0", f"83897660{op}1"
+        lived = cycle_record(main, symbol, op, at_ms + 1_000)
+        must(store.commit(Unit(at_ms + 1_500, changes=[
+            (moved(going, "filled", cycle=op), 2),
+            (going_order.but(venue_order_id=entry_id, evidence=venue_order(
+                main, symbol, client, "filled", amount, amount, at_ms + 1_000,
+                venue_order_id=entry_id)), 1),
+            (fill_record(main, symbol, f"t-{op}0", client, amount, price, "0.1750",
+                         at_ms + 1_000, operation=op, cycle=op, venue_order_id=entry_id), None),
+            (reserved.but(released={"reason": "Opened", "at_ms": at_ms + 1_500}), 1),
+            (lived, None),
+        ], fence=held_under, pool=pool + 1)))
+        ended = lived.within("cycle", protection="Closed", close_reason="Manual",
+                             closed_at_ms=at_ms + 5_000)
+        must(store.commit(Unit(at_ms + 5_500, changes=[
+            (fill_record(main, symbol, f"t-{op}1", None, amount, exit_price, "0.1688",
+                         at_ms + 5_000, cycle=op, venue_order_id=exit_id, side="Sell"), None),
+            (ended, 1),
+        ], fence=held_under)))
+        must(store.commit(Unit(at_ms + 6_000, changes=[
+            (ended.within("cycle", pnl=accounted), 2),
+            (ledger_entry_record(main, "realized_pnl", f"500{op}",
+                                 accounted["gross"]["amount"]["amount"], "USDT", at_ms + 5_000,
+                                 symbol=symbol, trade_id=f"t-{op}1", order_id=exit_id, cycle=op),
+             None),
+        ], fence=held_under)))
     return {table: store.table(table) for table in store.rows}
 
 

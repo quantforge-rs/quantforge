@@ -35,6 +35,10 @@
 //!   cannot be read.
 //! - **The order it became** is `actualOrderId`, empty until it triggers. A
 //!   `0` there names no order either.
+//! - **An event of the account's stream is read as a row is.** What
+//!   [`super::event_wire`] reads of an algo order's event it hands here as
+//!   the row a query would have given ([`stop_of`]), so a stop is one by
+//!   the same rules whichever way it came.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -83,43 +87,52 @@ struct Cancelled {
 
 /// What says whether a conditional order is a stop of its position.
 #[derive(Debug, Deserialize)]
-struct Kind {
-    symbol: String,
+pub(super) struct Kind {
+    pub(super) symbol: String,
     #[serde(rename = "algoId")]
-    algo_id: u64,
+    pub(super) algo_id: u64,
     #[serde(rename = "clientAlgoId")]
-    client_algo_id: String,
+    pub(super) client_algo_id: String,
     #[serde(rename = "algoType")]
-    algo_type: String,
+    pub(super) algo_type: String,
     #[serde(rename = "orderType")]
-    order_type: String,
+    pub(super) order_type: String,
     #[serde(rename = "closePosition")]
-    close_position: bool,
+    pub(super) close_position: bool,
     #[serde(rename = "reduceOnly")]
-    reduce_only: bool,
+    pub(super) reduce_only: bool,
+}
+
+impl Kind {
+    /// Whether the conditional order is a stop of its position: a
+    /// stop-market order that can only close.
+    pub(super) fn is_stop(&self) -> bool {
+        let closes = self.close_position || self.reduce_only;
+        self.algo_type == CONDITIONAL && self.order_type == STOP_MARKET && closes
+    }
 }
 
 /// What else a stop states.
 #[derive(Debug, Deserialize)]
-struct Stated {
-    side: String,
+pub(super) struct Stated {
+    pub(super) side: String,
     #[serde(rename = "positionSide")]
-    position_side: String,
+    pub(super) position_side: String,
     #[serde(rename = "algoStatus")]
-    algo_status: String,
+    pub(super) algo_status: String,
     /// Read of a stop for a quantity alone: a close-all may state none.
-    quantity: Option<Value>,
+    pub(super) quantity: Option<Value>,
     #[serde(rename = "triggerPrice")]
-    trigger_price: Exact,
+    pub(super) trigger_price: Exact,
     #[serde(rename = "workingType")]
-    working_type: Option<String>,
+    pub(super) working_type: Option<String>,
     #[serde(rename = "priceProtect")]
-    price_protect: bool,
+    pub(super) price_protect: bool,
     /// Empty until the stop triggers.
     #[serde(rename = "actualOrderId")]
-    actual_order_id: Option<Value>,
+    pub(super) actual_order_id: Option<Value>,
     #[serde(rename = "updateTime")]
-    update_time: TimestampMs,
+    pub(super) update_time: TimestampMs,
 }
 
 fn algo_id(number: u64) -> Result<VenueAlgoId, String> {
@@ -241,11 +254,20 @@ pub(super) fn stop(
             kind.symbol
         )));
     }
-    let closes = kind.close_position || kind.reduce_only;
-    if kind.algo_type != CONDITIONAL || kind.order_type != STOP_MARKET || !closes {
+    if !kind.is_stop() {
         return Ok(None);
     }
-    let stated: Stated = wire::decode(row, "stop")?;
+    stop_of(instrument, kind, wire::decode(row, "stop")?).map(Some)
+}
+
+/// The stop of `instrument` that `kind` and `stated` state, which must be
+/// one ([`Kind::is_stop`]) of the instrument's own symbol.
+pub(super) fn stop_of(
+    instrument: &InstrumentId,
+    kind: Kind,
+    stated: Stated,
+) -> Result<StopOrder, ExchangeError> {
+    let symbol = instrument.symbol.as_str();
     let what = format!("the stop {} of {symbol}", kind.algo_id);
     one_way(&stated.position_side, &what)?;
     let position_side = match stated.side.as_str() {
@@ -279,7 +301,7 @@ pub(super) fn stop(
     } else {
         StopScope::Quantity(reduces_by(instrument, stated.quantity.as_ref(), &what)?)
     };
-    Ok(Some(StopOrder {
+    Ok(StopOrder {
         stop: StopRef::Algo {
             algo_id: VenueAlgoId::new(kind.algo_id.to_string())?,
             client_id: Some(kind.client_algo_id).filter(|id| !id.is_empty()),
@@ -297,5 +319,5 @@ pub(super) fn stop(
         status: status(&stated.algo_status, &what)?,
         triggered_order: triggered(stated.actual_order_id, &what)?,
         updated_at_ms: stated.update_time,
-    }))
+    })
 }

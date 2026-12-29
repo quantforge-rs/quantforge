@@ -86,9 +86,7 @@ pub(super) fn decide(turn: Turn, failure: &Failure, sends: u32, resynced: bool) 
         ExchangeErrorKind::Unavailable if !turn.is_entry() && effect != Effect::Setting => {
             backoff.map_or(Next::Fail, |after_ms| Next::Resend { after_ms })
         }
-        ExchangeErrorKind::OutcomeUnknown | ExchangeErrorKind::Transport
-            if effect == Effect::Read =>
-        {
+        ExchangeErrorKind::OutcomeUnknown | ExchangeErrorKind::Transport if effect.repeats() => {
             backoff.map_or(Next::Fail, |after_ms| Next::Resend { after_ms })
         }
         _ => Next::Fail,

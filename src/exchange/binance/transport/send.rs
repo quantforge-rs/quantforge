@@ -53,7 +53,9 @@ impl Transport {
     /// the exchange's time when it is signed, and goes again where
     /// [`retry::decide`] says so.
     async fn send_alone(&self, request: Request<'_>) -> Result<Value, ExchangeError> {
-        let credentials = if request.signed {
+        // The API key goes with a signed request and with one that carries
+        // the key alone; only the first is timed and signed.
+        let credentials = if request.signed || request.keyed {
             Some(
                 self.credentials
                     .as_ref()
@@ -62,6 +64,7 @@ impl Transport {
         } else {
             None
         };
+        let signer = credentials.filter(|_| request.signed);
         let turn = self.turn(request.effect, request.lane);
         if turn.futures && request.effect != Effect::Read && !self.confirmed {
             return Err(ExchangeError::InvalidRequest {
@@ -70,6 +73,8 @@ impl Transport {
                      confirmed to be the profile's",
                     match request.effect {
                         Effect::Setting => "setting change",
+                        Effect::StreamKey | Effect::StreamKeyRenewal =>
+                            "request for a stream's key",
                         Effect::Read | Effect::Order | Effect::Cancel => "order or cancel",
                     },
                     self.product.name
@@ -85,7 +90,7 @@ impl Transport {
         let mut unread = false;
         loop {
             self.wait_turn(turn).await?;
-            if credentials.is_some() && !unread && !self.clock().is_read() {
+            if signer.is_some() && !unread && !self.clock().is_read() {
                 // Another request may have met a pause or a ban while the
                 // clock was read: this one waits its turn again before it is
                 // signed.
@@ -113,7 +118,7 @@ impl Transport {
             } else {
                 None
             };
-            let query = match credentials {
+            let query = match signer {
                 Some(credentials) => self.signed_query(credentials, &request.params)?,
                 None => signing::encode_query(&request.params),
             };

@@ -28,7 +28,8 @@ Every row of these tables, in this order, each read in order of its key:
 a run before its journals, a segment's bytes before the index entry that
 names them, candles before the marks on their windows, a profile before
 the revisions of its policy, a signal before its deliveries and the intent
-it became, and an operation before the orders and fills made under it.
+it became, an operation before the orders and fills made under it, and a
+position cycle before the ledger entries counted to it.
 Each table's columns are those of the [DDL](storage-schema.md#sqlite-ddl).
 
 <!-- begin: transfer tables -->
@@ -55,6 +56,7 @@ Each table's columns are those of the [DDL](storage-schema.md#sqlite-ddl).
 - `execution_orders`: by `seq`, a number the store gave
 - `execution_fills`: by `seq`, a number the store gave
 - `position_cycles`: by `cycle_id`, the number of the operation that opened it
+- `execution_ledger_entries`: by `seq`, a number the store gave
 - `margin_reservations`: by `seq`, a number the store gave
 - `execution_incidents`: by `seq`, a number the store gave
 - `outbox_events`: by `seq`, a number the store gave
@@ -314,8 +316,9 @@ sha256:f334507638bb188f7f323a1895d78aa292eeef987789beaa64d7e0ac4ebf4f79
 [`tests/fixtures/storage_transfer_cases.json`](../tests/fixtures/storage_transfer_cases.json)
 holds a store's tables as rows, three product lines on two venues, a run of
 every identity source, segments with their index and marks, and an
-execution store's signals, intents, orders, fills, cycles, reservations,
-incidents and events on two venues, with the checksum of every scope. An independent Python script,
+execution store's signals, intents, orders, fills, cycles with and without
+their PnL, ledger entries, reservations, incidents and events on two
+venues, with the checksum of every scope. An independent Python script,
 `spikes/storage-contract/transfer_cases.py`, wrote it, not the Rust code
 under test, and both stores read every checksum from it.
 

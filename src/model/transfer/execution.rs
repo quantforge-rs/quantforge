@@ -163,9 +163,29 @@ pub const POSITION_CYCLES: TransferTable = TransferTable {
             integer("opened_at_ms"),
             integer("closed_at_ms"),
             integer("updated_at_ms"),
+            text("accounting"),
         ],
     )
 };
+
+/// The venue's ledger entries, in the order they were recorded.
+pub const EXECUTION_LEDGER_ENTRIES: TransferTable = documents(
+    "execution_ledger_entries",
+    "seq",
+    scoped![
+        integer("seq"),
+        text("symbol"),
+        text("entry_kind"),
+        text("entry_id"),
+        text("asset"),
+        text("amount"),
+        text("trade_id"),
+        integer("cycle_id"),
+        text("ledger_entry_json"),
+        integer("time_ms"),
+        integer("recorded_at_ms"),
+    ],
+);
 
 /// The reservations, in the order they were made.
 pub const MARGIN_RESERVATIONS: TransferTable = documents(

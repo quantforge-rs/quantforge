@@ -95,11 +95,7 @@ pub(super) async fn select<C: GenericClient>(
     let columns: Vec<&str> = spec.columns.iter().map(|column| column.name).collect();
     let mut params = Vec::new();
     let mut clauses = conditions(query.table, &query.equals, &mut params);
-    if let Some((column, words)) = &query.one_of {
-        // Fixed words of the model's own state machines, never input.
-        let listed: Vec<String> = words.iter().map(|word| format!("'{word}'")).collect();
-        clauses.push(format!("{column} IN ({})", listed.join(", ")));
-    }
+    clauses.extend(query.fixed_conditions());
     let filter = if clauses.is_empty() {
         String::new()
     } else {

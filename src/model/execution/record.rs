@@ -3,8 +3,8 @@
 //! record it replaces.
 
 use super::{
-    CycleRecord, ExecutionScope, FillRecord, Incident, IntentRecord, OperationRecord, OrderRecord,
-    OutboxEvent, Reservation, SignalRecord, disagrees,
+    CycleRecord, ExecutionScope, FillRecord, Incident, IntentRecord, LedgerEntryRecord,
+    OperationRecord, OrderRecord, OutboxEvent, Reservation, SignalRecord, disagrees,
 };
 use crate::model::ModelError;
 use crate::model::futures::PositionKey;
@@ -36,19 +36,21 @@ pub enum RecordKind {
     Order,
     Fill,
     Cycle,
+    LedgerEntry,
     Reservation,
     Incident,
     Event,
 }
 
 impl RecordKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Signal,
         Self::Operation,
         Self::Intent,
         Self::Order,
         Self::Fill,
         Self::Cycle,
+        Self::LedgerEntry,
         Self::Reservation,
         Self::Incident,
         Self::Event,
@@ -62,6 +64,7 @@ impl RecordKind {
             Self::Order => "order",
             Self::Fill => "fill",
             Self::Cycle => "cycle",
+            Self::LedgerEntry => "ledger_entry",
             Self::Reservation => "reservation",
             Self::Incident => "incident",
             Self::Event => "event",
@@ -84,6 +87,7 @@ pub enum Record {
     Order(OrderRecord),
     Fill(FillRecord),
     Cycle(CycleRecord),
+    LedgerEntry(LedgerEntryRecord),
     Reservation(Reservation),
     Incident(Incident),
     Event(OutboxEvent),
@@ -98,6 +102,7 @@ impl Record {
             Self::Order(_) => RecordKind::Order,
             Self::Fill(_) => RecordKind::Fill,
             Self::Cycle(_) => RecordKind::Cycle,
+            Self::LedgerEntry(_) => RecordKind::LedgerEntry,
             Self::Reservation(_) => RecordKind::Reservation,
             Self::Incident(_) => RecordKind::Incident,
             Self::Event(_) => RecordKind::Event,
@@ -106,7 +111,7 @@ impl Record {
 
     /// What the record is known by among its kind, for a person to read:
     /// `main/trend:entry:long:SOLUSDT.P:…` for a signal, `7` for an
-    /// operation.
+    /// operation, `funding/9001` for a ledger entry.
     pub fn name(&self) -> String {
         match self {
             Self::Signal(signal) => format!("{}/{}", signal.profile(), signal.id()),
@@ -117,6 +122,7 @@ impl Record {
                 format!("{}/{}", fill.fill().instrument.symbol, fill.trade_id())
             }
             Self::Cycle(cycle) => cycle.id().get().to_string(),
+            Self::LedgerEntry(entry) => format!("{}/{}", entry.kind().as_str(), entry.id()),
             Self::Reservation(reservation) => format!("operation {}", reservation.operation()),
             Self::Incident(incident) => incident.key().to_string(),
             Self::Event(event) => event.key().to_string(),
@@ -125,17 +131,20 @@ impl Record {
 
     /// What a store knows the record by among its kind, so that two
     /// changes with one identity are changes of one record: a signal and
-    /// its intent within their profile, an order, a fill, an incident and
-    /// an event within their account, and an operation, its reservation
-    /// and a cycle by the number the store gave. A name alone says less: a
-    /// profile of the same name on another account has records of its own.
+    /// its intent within their profile, an order, a fill, a ledger entry,
+    /// an incident and an event within their account, and an operation,
+    /// its reservation and a cycle by the number the store gave. A name
+    /// alone says less: a profile of the same name on another account has
+    /// records of its own.
     pub(super) fn identity(&self) -> (RecordKind, Option<ExecutionScope>, Vec<String>) {
         let scope = self.scope();
         let within = match self {
             Self::Signal(_) | Self::Intent(_) => Some(scope.clone()),
-            Self::Order(_) | Self::Fill(_) | Self::Incident(_) | Self::Event(_) => {
-                Some(scope.of_its_account())
-            }
+            Self::Order(_)
+            | Self::Fill(_)
+            | Self::LedgerEntry(_)
+            | Self::Incident(_)
+            | Self::Event(_) => Some(scope.of_its_account()),
             Self::Operation(_) | Self::Cycle(_) | Self::Reservation(_) => None,
         };
         let named = match self {
@@ -145,6 +154,11 @@ impl Record {
                 fill.fill().instrument.symbol.to_string(),
                 fill.trade_id().to_string(),
             ],
+            // So is a ledger entry: by its venue's kind of record, and the
+            // ID the venue gives it within that kind.
+            Self::LedgerEntry(entry) => {
+                vec![entry.kind().as_str().to_string(), entry.id().to_string()]
+            }
             _ => vec![self.name()],
         };
         (self.kind(), within, named)
@@ -160,6 +174,7 @@ impl Record {
             Self::Order(record) => record.scope(),
             Self::Fill(record) => record.scope(),
             Self::Cycle(record) => record.scope(),
+            Self::LedgerEntry(record) => record.scope(),
             Self::Reservation(record) => record.scope(),
             Self::Incident(record) => record.scope(),
             Self::Event(record) => record.scope(),
@@ -168,7 +183,8 @@ impl Record {
 
     /// The futures position the record is part of, whose lease a unit
     /// that changes it is written under. A signal, an operation, an
-    /// incident, an event and anything on Spot is part of none.
+    /// incident, an event, a ledger entry that names no instrument and
+    /// anything on Spot is part of none.
     pub fn position(&self) -> Result<Option<PositionKey>, ModelError> {
         let on = |scope: &ExecutionScope, instrument| {
             if scope.category().is_futures() {
@@ -183,6 +199,10 @@ impl Record {
             Self::Reservation(held) => on(held.scope(), held.instrument()),
             Self::Order(order) => on(order.scope(), order.instrument()),
             Self::Fill(fill) => on(fill.scope(), &fill.fill().instrument),
+            Self::LedgerEntry(entry) => match &entry.entry().instrument {
+                Some(instrument) => on(entry.scope(), instrument),
+                None => Ok(None),
+            },
             Self::Signal(_) | Self::Operation(_) | Self::Incident(_) | Self::Event(_) => Ok(None),
         }
     }
@@ -215,6 +235,7 @@ impl Record {
             Self::Order(record) => record.to_stored(),
             Self::Fill(record) => record.to_stored(),
             Self::Cycle(record) => record.to_stored(),
+            Self::LedgerEntry(record) => record.to_stored(),
             Self::Reservation(record) => record.to_stored(),
             Self::Incident(record) => record.to_stored(),
             Self::Event(record) => record.to_stored(),
@@ -230,6 +251,7 @@ impl Record {
             RecordKind::Order => Self::Order(OrderRecord::from_stored(text)?),
             RecordKind::Fill => Self::Fill(FillRecord::from_stored(text)?),
             RecordKind::Cycle => Self::Cycle(CycleRecord::from_stored(text)?),
+            RecordKind::LedgerEntry => Self::LedgerEntry(LedgerEntryRecord::from_stored(text)?),
             RecordKind::Reservation => Self::Reservation(Reservation::from_stored(text)?),
             RecordKind::Incident => Self::Incident(Incident::from_stored(text)?),
             RecordKind::Event => Self::Event(OutboxEvent::from_stored(text)?),

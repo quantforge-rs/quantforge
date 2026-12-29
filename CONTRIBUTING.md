@@ -146,7 +146,7 @@ QUANTFORGE_TEST_TESTNET_ORDERS=1 \
   python -m pytest tests/test_cli_trade.py -k testnet
 ```
 
-Five tests ask Binance's futures demo, which its own keys open. One has a
+Six tests ask Binance's futures demo, which its own keys open. One has a
 profile of each futures line created on the venue's word and opened again
 (`tests/policy/routes.rs`). One reads each line as a route does: its
 instruments, prices and USD index, and, signed, the account, its positions,
@@ -242,6 +242,28 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
   QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
   QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
   cargo test --test policy on_the_futures_demo_a_stop -- --nocapture
+```
+
+A sixth follows the account's own stream (`tests/policy/stream.rs`). Under
+the first variable and the keys alone it sends signed reads and no order:
+on `BTCUSDT` and on `BTCUSD_PERP` it asks for the account's stream key,
+opens the stream at the line's route, and reads the last six days of the
+contract's ledger whole. With `QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1` as
+well it then sends the smallest market entry and its reduce-only close,
+waits for both orders' events on the stream, and reads the ledger until it
+books every trade's commission. It prints what the stream brought and how
+long after the last trade the ledger held its commission, which is the
+evidence [docs/futures-venues.md](docs/futures-venues.md#unverified-items)
+still lacks of both lines (items 11 and 41). Each contract has to be flat
+with no order open before it trades, and is left flat, by the cleanup of
+the fourth test. Nobody may trade those two contracts on the account while
+it runs.
+
+```bash
+QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
+  cargo test --test policy on_the_futures_demo_an_accounts_stream -- --nocapture
 ```
 
 ## The conformance suite

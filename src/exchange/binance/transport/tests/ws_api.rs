@@ -125,6 +125,36 @@ async fn the_weight_an_answer_states_counts_for_every_read_after_it() {
     stand_in.played().await;
 }
 
+// A call waits for its turn under a limit before it goes, which may take
+// longer than a connection is allowed to stay silent: what it asks for is
+// given that silence whole from when it went, not from when the connection
+// was opened.
+#[tokio::test]
+async fn a_call_that_goes_long_after_its_connection_opened_has_its_answer_waited_for() {
+    let late = play(|mut session| async move {
+        let call = session.call().await;
+        // Not at once: the answer has to be waited for.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let accepted = json!({ "result": { "subscriptionId": 7 } });
+        session.answer(&call, 200, accepted).await;
+        session.gone().await;
+    });
+    let (transport, stand_in, _) = at(vec![late]).await;
+    let limits = Limits {
+        silence: Duration::from_millis(1_000),
+        ..Limits::BINANCE
+    };
+    let mut socket = transport
+        .connect("user data stream", limits)
+        .await
+        .expect("a connection");
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let subscribed = transport.call(&mut socket, SUBSCRIBE).await;
+    assert_eq!(subscribed.expect("an answer")["subscriptionId"], 7);
+    drop(socket);
+    stand_in.played().await;
+}
+
 #[tokio::test]
 async fn each_rest_host_calls_its_own_websocket_api() {
     for (rest, api) in [

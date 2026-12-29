@@ -471,6 +471,55 @@ def cycle_record(line, symbol, number, opened_at_ms, side="long", protection="pr
     })
 
 
+def figure(amount, asset, source):
+    """One amount of a cycle's PnL, and the venue's records it came from."""
+    return {"amount": {"amount": amount, "asset": asset}, "source": token(source)}
+
+
+def realized_pnl(settle, status, gross=None, fees=None, funding=None, net=None):
+    """A cycle's realized PnL (ADR 0002 section 12): gross, fees, funding
+    and net, each a figure or still pending, and whether the venue's
+    records are final. The model takes the figures as they are given: what
+    they must add up to is the accounting's to say, not a store's."""
+    return {"settle": settle, "gross": gross, "fees": fees, "funding": funding, "net": net,
+            "other_fees": [], "status": token(status)}
+
+
+def ledger_kind(kind):
+    """A ledger entry's kind as a document spells it: one of the four the
+    model knows, or any other under the venue's own name for it."""
+    known = ("funding", "fee", "realized_pnl", "transfer")
+    return token(kind) if kind in known else {"Other": kind}
+
+
+def kind_word(kind):
+    """A document's kind as a column spells it, and a name does: funding,
+    realized_pnl, or the venue's own name as it is."""
+    return wire(kind) if isinstance(kind, str) else kind["Other"]
+
+
+def ledger_entry_record(line, kind, entry_id, amount, asset, time_ms, symbol=None,
+                        trade_id=None, order_id=None, cycle=None):
+    """One entry of a venue's income records or transaction log, with the
+    cycle it was counted to. An entry of no instrument, a transfer among
+    them, names no symbol."""
+    return Rec("ledger_entry", {
+        "format": 1,
+        "scope": line.scope(),
+        "entry": {
+            "exchange": token(line.venue) + token(line.category),
+            "id": entry_id,
+            "kind": ledger_kind(kind),
+            "instrument": None if symbol is None else line.instrument(symbol),
+            "amount": {"amount": amount, "asset": asset},
+            "trade_id": trade_id,
+            "order_id": order_id,
+            "time_ms": time_ms,
+        },
+        "cycle": cycle,
+    })
+
+
 def reservation_record(line, operation, symbol, margin, risk, reserved_at_ms, pool=None,
                        released=None):
     """Margin held for an entry until its order has ended. `released` is
@@ -553,6 +602,7 @@ TABLES = {
     "order": "execution_orders",
     "fill": "execution_fills",
     "cycle": "position_cycles",
+    "ledger_entry": "execution_ledger_entries",
     "reservation": "margin_reservations",
     "incident": "execution_incidents",
     "event": "outbox_events",
@@ -564,6 +614,7 @@ DOCUMENT = {
     "order": "order_json",
     "fill": "fill_json",
     "cycle": "cycle_json",
+    "ledger_entry": "ledger_entry_json",
     "reservation": "reservation_json",
     "incident": "incident_json",
     "event": "event_json",
@@ -588,7 +639,10 @@ COLUMNS = {
                         "cycle_id", "fill_json", "time_ms", "recorded_at_ms"],
     "position_cycles": ["cycle_id", *SCOPE, "symbol", "side", "protection", "open_slot",
                         "revision", "cycle_json", "opened_at_ms", "closed_at_ms",
-                        "updated_at_ms"],
+                        "updated_at_ms", "accounting"],
+    "execution_ledger_entries": ["seq", *SCOPE, "symbol", "entry_kind", "entry_id", "asset",
+                                 "amount", "trade_id", "cycle_id", "ledger_entry_json",
+                                 "time_ms", "recorded_at_ms"],
     "margin_reservations": ["seq", *SCOPE, "operation_id", "symbol", "pool", "state", "revision",
                             "reservation_json", "reserved_at_ms", "released_at_ms"],
     "execution_incidents": ["seq", *SCOPE, "incident_key", "kind", "symbol", "state", "revision",
@@ -606,13 +660,15 @@ KEYS = {
     "order": [*ACCOUNT, "client_order_id"],
     "fill": [*ACCOUNT, "symbol", "trade_id"],
     "cycle": ["cycle_id"],
+    "ledger_entry": [*ACCOUNT, "entry_kind", "entry_id"],
     "reservation": ["operation_id"],
     "incident": [*ACCOUNT, "incident_key"],
     "event": [*ACCOUNT, "event_key"],
 }
 # The columns a unit's time fills: when a row is first written, and when
 # it was last.
-CREATED = {"operation": "created_at_ms", "intent": "created_at_ms", "fill": "recorded_at_ms"}
+CREATED = {"operation": "created_at_ms", "intent": "created_at_ms", "fill": "recorded_at_ms",
+           "ledger_entry": "recorded_at_ms"}
 UPDATED = {"operation": "updated_at_ms", "intent": "updated_at_ms", "order": "updated_at_ms",
            "cycle": "updated_at_ms"}
 
@@ -650,6 +706,8 @@ def name_of(record):
         return f"{doc['fill']['instrument']['symbol']}/{doc['fill']['trade_id']}"
     if record.kind == "cycle":
         return str(doc["cycle"]["id"])
+    if record.kind == "ledger_entry":
+        return f"{kind_word(doc['entry']['kind'])}/{doc['entry']['id']}"
     if record.kind == "reservation":
         return f"operation {doc['operation']}"
     return doc["key"]
@@ -688,6 +746,8 @@ def position(record):
         return position_of(position_key(doc["scope"], doc["instrument"]))
     if record.kind == "fill":
         return position_of(position_key(doc["scope"], doc["fill"]["instrument"]))
+    if record.kind == "ledger_entry" and doc["entry"]["instrument"] is not None:
+        return position_of(position_key(doc["scope"], doc["entry"]["instrument"]))
     return None
 
 
@@ -759,6 +819,20 @@ def columns_of(record):
             open_slot=None if protection == "closed" else 1,
             opened_at_ms=cycle["opened_at_ms"],
             closed_at_ms=cycle["closed_at_ms"],
+            # Whether its PnL can still change; no PnL is no word at all.
+            accounting=None if cycle["pnl"] is None else wire(cycle["pnl"]["status"]),
+        )
+    elif record.kind == "ledger_entry":
+        entry = doc["entry"]
+        out.update(
+            symbol=None if entry["instrument"] is None else entry["instrument"]["symbol"],
+            entry_kind=kind_word(entry["kind"]),
+            entry_id=entry["id"],
+            asset=entry["amount"]["asset"],
+            amount=entry["amount"]["amount"],
+            trade_id=entry["trade_id"],
+            cycle_id=doc["cycle"],
+            time_ms=entry["time_ms"],
         )
     elif record.kind == "reservation":
         released = doc["released"]
@@ -953,8 +1027,8 @@ def shape(unit):
     for record, expect in unit.changes:
         if record.kind in ("signal", "operation") and expect is None:
             return f"{record.kind} {name_of(record)} cannot be first recorded by a change"
-        if record.kind == "fill" and expect is not None:
-            return f"fill {name_of(record)} cannot be replaced by a change"
+        if record.kind in ("fill", "ledger_entry") and expect is not None:
+            return f"{record.kind} {name_of(record)} cannot be replaced by a change"
         # One record is one key in a store, not one name: two accounts'
         # profiles of one name hold two records of it.
         named = (record.kind, key_of(record))
@@ -1275,7 +1349,8 @@ class Store:
             writes.append(lambda: self.pools.__setitem__(pool, revision + 1))
         for record, expect in unit.changes:
             held = self.find(record)
-            # A fill is written once, and stands at revision 1 for good.
+            # A fill and a ledger entry are written once, and stand at
+            # revision 1 for good.
             found = None if held is None else held.get("revision", 1)
             if found != expect:
                 return {"stale": {"record": {"kind": record.kind, "name": name_of(record),

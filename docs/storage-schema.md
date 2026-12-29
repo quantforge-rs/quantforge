@@ -1,6 +1,6 @@
 # The storage schema
 
-**Schema 13.** Every QuantForge store holds the same tables under one schema
+**Schema 14.** Every QuantForge store holds the same tables under one schema
 version, on SQLite and on PostgreSQL. This page is the contract between
 them: the identities their rows carry, the record a store keeps
 about itself and the activation contract behind it, who owns which tables
@@ -11,7 +11,7 @@ hold every backend to the identities. [upgrading.md](upgrading.md) is the
 operator's side of the same contract.
 
 <!-- begin: schema version -->
-13
+14
 <!-- end: schema version -->
 
 ## Contents
@@ -193,6 +193,7 @@ story exist yet.
 | `job_provenance` | QUA-352 (ALG-516) | schema 11 |
 | `order_transitions` | QUA-366 (ALG-690) | schema 12 |
 | `account_events` | QUA-365 (ALG-691) | schema 13 |
+| `execution_ledger_entries`, and the `accounting` column of `position_cycles` | QUA-188 (ALG-764) | schema 14 |
 | Notifications | ALG-749 | a later schema |
 <!-- end: table owners -->
 
@@ -251,6 +252,7 @@ untouched (`StorageError::SchemaUnsupported`).
 | 10 → 11 | QUA-352 | `job_provenance`: each job's provenance, the reproducibility ledger. No job an earlier build ran has one, since no earlier build recorded any. |
 | 11 → 12 | QUA-366 | `order_transitions`: the order journal, each order's lifecycle as its rows. No order an earlier build sent has any, since no earlier build kept one, and its `order_events` stay as they were. |
 | 12 → 13 | QUA-365 | `account_events`: the account log, what an exchange told each live run of its fills and balances, and what fed the run. No run an earlier build drove has a row, since no earlier build kept any. |
+| 13 → 14 | QUA-188 | `execution_ledger_entries`: a venue's own records of funding, fees, realized PnL and transfers, each kept once. It starts empty, since no earlier build kept any. `position_cycles` gains `accounting`, which says whether a cycle's PnL is final: every cycle an earlier build wrote is given what its own document says, and one with no PnL keeps none. Two indexes, for the operations that name a cycle and for the closed cycles whose accounting is not final. |
 
 ## The chain on PostgreSQL
 
@@ -280,6 +282,7 @@ committed, and the waiting process would apply the step again.
 | 10 → 11 | QUA-352 | `job_provenance`, as [below](#schema-11-on-postgresql), its job IDs collated `"C"` from the start. |
 | 11 → 12 | QUA-366 | `order_transitions`, as [below](#schema-12-on-postgresql). A transfer reads it by its sequence number, so it needs no collation of its own. |
 | 12 → 13 | QUA-365 | `account_events`, as [below](#schema-13-on-postgresql), read by a transfer by its sequence number too. |
+| 13 → 14 | QUA-188 | `execution_ledger_entries`, `position_cycles.accounting` and two indexes, as [below](#schema-14-on-postgresql); every cycle an earlier build wrote is given what its own document says. A transfer reads the new table by its sequence number, so it needs no collation of its own. |
 
 Refused untouched, before anything is created:
 
@@ -874,6 +877,7 @@ CREATE TABLE position_cycles (
   opened_at_ms INTEGER NOT NULL,
   closed_at_ms INTEGER,
   updated_at_ms INTEGER NOT NULL,
+  accounting TEXT,
   UNIQUE (venue, category, environment, account_kind, account_id, symbol, open_slot)
 );
 CREATE INDEX idx_position_cycles_open
@@ -1023,6 +1027,36 @@ CREATE TABLE account_events (
 );
 CREATE INDEX idx_account_events_run
   ON account_events(run_id, kind, seq DESC);
+
+CREATE TABLE execution_ledger_entries (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  venue TEXT NOT NULL,
+  category TEXT NOT NULL,
+  environment TEXT NOT NULL,
+  account_kind TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  profile_id TEXT,
+  symbol TEXT,
+  entry_kind TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  trade_id TEXT,
+  cycle_id INTEGER,
+  ledger_entry_json TEXT NOT NULL,
+  time_ms INTEGER NOT NULL,
+  recorded_at_ms INTEGER NOT NULL,
+  UNIQUE (venue, category, environment, account_kind, account_id, entry_kind, entry_id)
+);
+CREATE INDEX idx_execution_ledger_entries_cycle
+  ON execution_ledger_entries(cycle_id, seq);
+
+CREATE INDEX idx_execution_operations_cycle
+  ON execution_operations(cycle_id, operation_id);
+
+CREATE INDEX idx_position_cycles_provisional
+  ON position_cycles(cycle_id)
+  WHERE protection = 'closed' AND (accounting IS NULL OR accounting <> 'final');
 ```
 <!-- end: sqlite schema -->
 
@@ -1612,6 +1646,54 @@ CREATE INDEX idx_account_events_run
 ```
 <!-- end: postgres step 13 -->
 
+### Schema 14 on PostgreSQL
+
+The step after schema 13, `SCHEMA_14` in
+`src/storage/postgres/execution/schema.rs`, held to this text the same way.
+It is the first step that gives a table of an earlier one a column, which
+PostgreSQL adds after the columns the table had, as SQLite does:
+
+<!-- begin: postgres step 14 -->
+```sql
+CREATE TABLE execution_ledger_entries (
+  seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  venue TEXT NOT NULL,
+  category TEXT NOT NULL,
+  environment TEXT NOT NULL,
+  account_kind TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  profile_id TEXT,
+  symbol TEXT,
+  entry_kind TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  amount TEXT NOT NULL,
+  trade_id TEXT,
+  cycle_id BIGINT,
+  ledger_entry_json TEXT NOT NULL,
+  time_ms BIGINT NOT NULL,
+  recorded_at_ms BIGINT NOT NULL,
+  UNIQUE (venue, category, environment, account_kind, account_id, entry_kind, entry_id)
+);
+CREATE INDEX idx_execution_ledger_entries_cycle
+  ON execution_ledger_entries(cycle_id, seq);
+
+CREATE INDEX idx_execution_operations_cycle
+  ON execution_operations(cycle_id, operation_id);
+
+ALTER TABLE position_cycles ADD COLUMN accounting TEXT;
+CREATE INDEX idx_position_cycles_provisional
+  ON position_cycles(cycle_id)
+  WHERE protection = 'closed' AND (accounting IS NULL OR accounting <> 'final');
+```
+<!-- end: postgres step 14 -->
+
+After the DDL, in the same pass and on both backends, the step reads every
+row of `position_cycles` and writes each cycle's `accounting` from its own
+document, by the code that decides the column for every later write. A
+cycle with no PnL keeps NULL. Nothing else of a row changes: not its
+document, its revision or its times.
+
 ## Segments on PostgreSQL
 
 The segment tables are SQLite's, and so is the protocol over them, which
@@ -1963,7 +2045,7 @@ write is made in, the order its checks answer in, leases, activation and
 what is kept for good. This section is what the tables hold.
 
 - **A row is a record's document and the columns it decides.** Each of the
-  nine record tables keeps one JSON document for each record
+  ten record tables keeps one JSON document for each record
   (`signal_json`, `intent_json` and so on), which names its format, with
   every decimal as exact text. The other columns say again what the
   document says, to find and to list rows by, and are worked out from the
@@ -1978,14 +2060,34 @@ what is kept for good. This section is what the tables hold.
   rows of the environment it is bound to, and none before it is bound.
 - **`revision`** is 1 when a record is first written and one more for each
   replacement. A replacement is one `UPDATE … WHERE revision = <the one
-  read>`, in the transaction that read the row. `execution_fills` and
-  `signal_deliveries` have none: their rows are written once.
+  read>`, in the transaction that read the row. `execution_fills`,
+  `execution_ledger_entries` and `signal_deliveries` have none: their rows
+  are written once.
 - **The keys a record is found by** are unique: a signal and an intent by
   the account, the profile and `signal_id`; an order by the account and
-  `client_order_id`; a fill by the account, `symbol` and `trade_id`; an
-  incident and an event by the account and their key; an operation by the
-  account and `operation_key`, where it has one, and always by
-  `operation_id`; a cycle by `cycle_id`; a reservation by `operation_id`.
+  `client_order_id`; a fill by the account, `symbol` and `trade_id`; a
+  ledger entry by the account, `entry_kind` and `entry_id`; an incident
+  and an event by the account and their key; an operation by the account
+  and `operation_key`, where it has one, and always by `operation_id`; a
+  cycle by `cycle_id`; a reservation by `operation_id`.
+- **A ledger entry is the venue's own record** of money that moved on the
+  account: funding, a fee, realized PnL, a transfer. `entry_kind` spells
+  its kind, `funding`, `fee`, `realized_pnl` or `transfer`, or the venue's
+  own name for any other, and `entry_id` is the venue's ID for it, which
+  is unique within one kind of record only. `asset` and `amount` are the
+  cash flow as exact text, signed: money received is positive. `symbol`,
+  `trade_id` and `cycle_id` are NULL where the entry names none, as a
+  transfer names no instrument.
+- **`position_cycles.accounting`** says whether a cycle's PnL can still
+  change: NULL while its document holds no PnL, then `provisional`, then
+  `final`. `idx_position_cycles_provisional` holds the closed cycles that
+  are not `final`, which are the ones still to settle, and nothing else:
+  it stays as small as the work that is left. The read that lists them
+  spells the index's own condition, with a cycle named closed by its
+  `protection`: either backend reads through a partial index only for a
+  statement that does, and SQLite, asked for the cycles with no open slot
+  instead, reads every closed cycle the store ever held through
+  `idx_position_cycles_open`.
 - **The store numbers what it writes.** `seq` numbers the rows of a table
   as they are written, and `execution_operations.operation_id` is the
   operation's number in every client order ID. `position_cycles.cycle_id`
@@ -1999,8 +2101,9 @@ what is kept for good. This section is what the tables hold.
   whatever a writer intends.
 - **`created_at_ms` and `updated_at_ms`** are the time of the unit that
   first wrote a row and of the one that last did, by its writer's clock,
-  and `execution_fills.recorded_at_ms` is the first of the two; the other
-  times are the record's own. The store decides nothing by any of them.
+  and `recorded_at_ms` of a fill and of a ledger entry is the first of the
+  two; the other times are the record's own. The store decides nothing by
+  any of them.
 - **Three tables are the store's own**, and no transfer copies them
   ([storage-migration.md](storage-migration.md#what-is-copied)):
   `position_leases`, one row for each position ever leased, which keeps the

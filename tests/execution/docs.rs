@@ -11,12 +11,14 @@ use quantforge::automation::ExecutionLedger;
 use quantforge::model::execution::{
     CYCLE_RECORD_FORMAT, Change, Commit, DeliveryState, DeliveryWrite, EVENT_FORMAT, EventKey,
     EventKind, ExecutionScope, ExecutionUnit, FILL_RECORD_FORMAT, Fence, FenceToken,
-    INCIDENT_FORMAT, INTENT_RECORD_FORMAT, IncidentKind, IncidentState, OPERATION_FORMAT,
-    ORDER_RECORD_FORMAT, OperationKey, OperationKind, OrderPhase, OutboxEvent, PoolGuard,
-    RESERVATION_FORMAT, Record, RecordKind, ReleaseReason, ReservationState, SIGNAL_RECORD_FORMAT,
-    SignalState, Stale,
+    INCIDENT_FORMAT, INTENT_RECORD_FORMAT, IncidentKind, IncidentState, LEDGER_RECORD_FORMAT,
+    OPERATION_FORMAT, ORDER_RECORD_FORMAT, OperationKey, OperationKind, OrderPhase, OutboxEvent,
+    PoolGuard, RESERVATION_FORMAT, Record, RecordKind, ReleaseReason, ReservationState,
+    SIGNAL_RECORD_FORMAT, SignalState, Stale,
 };
-use quantforge::model::futures::{OwnerTag, PoolScope, ProfileId, ProfileIdentity};
+use quantforge::model::futures::{
+    AccountingStatus, OwnerTag, PoolScope, ProfileId, ProfileIdentity,
+};
 use quantforge::model::{
     Asset, Environment, ExchangeId, KEPT_BY_EACH_STORE, TRANSFER_TABLES, VenueAccountId,
 };
@@ -102,6 +104,7 @@ fn the_page_lists_every_kind_of_record_with_its_table_and_the_format_this_build_
         (RecordKind::Order, ORDER_RECORD_FORMAT),
         (RecordKind::Fill, FILL_RECORD_FORMAT),
         (RecordKind::Cycle, CYCLE_RECORD_FORMAT),
+        (RecordKind::LedgerEntry, LEDGER_RECORD_FORMAT),
         (RecordKind::Reservation, RESERVATION_FORMAT),
         (RecordKind::Incident, INCIDENT_FORMAT),
         (RecordKind::Event, EVENT_FORMAT),
@@ -178,6 +181,10 @@ fn the_page_spells_every_word_a_column_holds() {
             spelled(SignalState::ALL, SignalState::as_str),
         ),
         ("order phases", spelled(OrderPhase::ALL, OrderPhase::as_str)),
+        (
+            "accounting states",
+            spelled(AccountingStatus::ALL, AccountingStatus::as_str),
+        ),
         (
             "reservation states",
             spelled(ReservationState::ALL, ReservationState::as_str),

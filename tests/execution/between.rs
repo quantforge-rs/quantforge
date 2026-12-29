@@ -12,11 +12,11 @@ use quantforge::automation::{Admission, Evidence, ExecutionLedger, LedgerError};
 use quantforge::model::execution::{
     Change, Commit, CycleRecord, EventKey, ExecutionScope, ExecutionUnit, Fence, FillRecord, Halt,
     Incident, IncidentKey, IncidentKind, IntentRecord, Lease, LeaseAnswer, LeaseRequest,
-    NewOperation, OperationRecord, OrderRecord, OutboxEvent, PoolReservations, Record, Reservation,
-    SignalDelivery, SignalRecord, SignalState, Stored,
+    LedgerEntryRecord, NewOperation, OperationRecord, OrderRecord, OutboxEvent, PoolReservations,
+    Record, Reservation, SignalDelivery, SignalRecord, SignalState, Stored,
 };
 use quantforge::model::futures::{
-    FuturesOrderStatus, IntentState, PoolScope, PositionCycleId, PositionKey, SignalId,
+    FuturesOrderStatus, IntentState, LedgerKind, PoolScope, PositionCycleId, PositionKey, SignalId,
 };
 use quantforge::model::{AccountRef, InstrumentId, OperationId, Refusal, VenueTradeId};
 use quantforge::ports::StorageError;
@@ -101,14 +101,19 @@ impl<S: ExecutionStore> ExecutionStore for Meanwhile<'_, S> {
         intent(scope: &ExecutionScope, signal: &SignalId) -> Option<Stored<IntentRecord>>;
         unsettled_intents() -> Vec<Stored<IntentRecord>>;
         operation(id: OperationId) -> Option<Stored<OperationRecord>>;
+        cycle_operations(cycle: PositionCycleId) -> Vec<Stored<OperationRecord>>;
         unsettled_replacements() -> Vec<Stored<OperationRecord>>;
         order(scope: &ExecutionScope, client_order_id: &str) -> Option<Stored<OrderRecord>>;
         orders(operation: OperationId) -> Vec<Stored<OrderRecord>>;
         fill(scope: &ExecutionScope, instrument: &InstrumentId, trade: &VenueTradeId)
             -> Option<FillRecord>;
         fills(cycle: PositionCycleId) -> Vec<FillRecord>;
+        ledger_entry(scope: &ExecutionScope, kind: &LedgerKind, id: &str)
+            -> Option<LedgerEntryRecord>;
+        ledger_entries(cycle: PositionCycleId) -> Vec<LedgerEntryRecord>;
         cycle(id: PositionCycleId) -> Option<Stored<CycleRecord>>;
         open_cycles() -> Vec<Stored<CycleRecord>>;
+        provisional_cycles() -> Vec<Stored<CycleRecord>>;
         pool(account: &AccountRef, pool: &PoolScope) -> PoolReservations;
         reservation(operation: OperationId) -> Option<Stored<Reservation>>;
         incident(scope: &ExecutionScope, key: &IncidentKey) -> Option<Stored<Incident>>;

@@ -39,7 +39,7 @@ struct Step {
 
 /// The chain, in order. Each step's DDL is the text the build that
 /// introduced it wrote, which never changes again.
-const STEPS: [Step; 13] = [
+const STEPS: [Step; 14] = [
     Step {
         to: 1,
         apply: step_1_candles,
@@ -91,6 +91,10 @@ const STEPS: [Step; 13] = [
     Step {
         to: 13,
         apply: step_13_account_events,
+    },
+    Step {
+        to: 14,
+        apply: step_14_ledger_entries,
     },
 ];
 
@@ -283,6 +287,15 @@ fn step_12_order_transitions(transaction: &Transaction<'_>) -> Result<(), Storag
 /// drove has a row, since no earlier build kept any.
 fn step_13_account_events(transaction: &Transaction<'_>) -> Result<(), StorageError> {
     batch(transaction, journal::account_events::SCHEMA_DDL)
+}
+
+/// Schema 14 (QUA-188): the venue's ledger entries, which no earlier build
+/// kept, an index for the operations of a cycle, and each cycle's
+/// `accounting`, with the index that finds the closed ones not final yet.
+/// Every cycle an earlier build wrote is given what its own document says.
+fn step_14_ledger_entries(transaction: &Transaction<'_>) -> Result<(), StorageError> {
+    batch(transaction, execution::LEDGER_DDL)?;
+    execution::account_cycles(transaction)
 }
 
 fn mark_every_window(transaction: &Transaction<'_>) -> Result<(), StorageError> {

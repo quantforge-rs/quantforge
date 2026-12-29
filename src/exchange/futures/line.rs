@@ -12,7 +12,7 @@ use crate::exchange::ApiCredentials;
 use crate::model::{Environment, VenueAccountId};
 use crate::ports::futures::{
     AccountIdentityConnector, AccountStateConnector, EntryConnector, InstrumentConnector,
-    LeverageConnector, OrderQueryConnector, ProtectionConnector,
+    LeverageConnector, OrderQueryConnector, PrivateEventConnector, ProtectionConnector,
 };
 use crate::ports::{Clock, ExchangeError, MarketDataConnector};
 
@@ -88,8 +88,7 @@ pub(crate) trait FuturesLine: Send + Sync {
 }
 
 /// The ports of one line's connector, each with the line's credentials and
-/// in the same lane. The port that follows the account's events joins them
-/// as its story lands.
+/// in the same lane.
 #[derive(Clone)]
 pub(crate) struct LinePorts {
     pub(crate) identity: Arc<dyn AccountIdentityConnector>,
@@ -101,8 +100,12 @@ pub(crate) struct LinePorts {
     /// What sends a reduce-only close and cancels an order, and holds the
     /// position's stop.
     pub(crate) protection: Arc<dyn ProtectionConnector>,
-    /// What reads an order, the open orders and the account's fills back.
+    /// What reads an order, the open orders, the account's fills and its
+    /// ledger back.
     pub(crate) orders: Arc<dyn OrderQueryConnector>,
+    /// The account's stream of events: one connection of its own, which
+    /// whoever holds these ports reads.
+    pub(crate) events: Arc<dyn PrivateEventConnector>,
     /// The line's candles, their stream and its clock, for whatever symbol
     /// it is asked: [`super::FuturesMarketData`] holds a symbol to the
     /// line's listing before it asks here.
@@ -110,8 +113,13 @@ pub(crate) struct LinePorts {
 }
 
 impl LinePorts {
-    /// Every port `connector` carries, with the line's `candles`.
-    pub(crate) fn of<C>(connector: C, candles: Arc<dyn MarketDataConnector>) -> Self
+    /// Every port `connector` carries, with the line's `candles` and the
+    /// account's `events`.
+    pub(crate) fn of<C>(
+        connector: C,
+        candles: Arc<dyn MarketDataConnector>,
+        events: Arc<dyn PrivateEventConnector>,
+    ) -> Self
     where
         C: AccountIdentityConnector
             + InstrumentConnector
@@ -131,6 +139,7 @@ impl LinePorts {
             entry: connector.clone(),
             protection: connector.clone(),
             orders: connector,
+            events,
             candles,
         }
     }

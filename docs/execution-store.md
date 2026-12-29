@@ -2,9 +2,9 @@
 
 The **execution store** is where automated trading keeps what it was asked,
 what it decided and what it did: the signal inbox, the operations, the
-ledger of intents, orders, fills, position cycles and margin reservations,
-the incidents, the event outbox, and the leases that say who may act on a
-position. This page is its contract: what a store keeps, the one kind of
+ledger of intents, orders, fills, position cycles, the venue's own ledger
+entries and margin reservations, the incidents, the event outbox, and the
+leases that say who may act on a position. This page is its contract: what a store keeps, the one kind of
 write it takes, the order that write is checked in, who holds a lease, and
 what is never deleted. It is what the webhook route (ALG-743) and the entry
 executor (ALG-745) are written against, and it stands without them: the
@@ -19,9 +19,11 @@ entry, no pyramiding, no reversal), §9 (signals and unknown outcomes) and
 [automation-requirements.md](automation-requirements.md) lists as OBS-R007
 with the decisions D06, D09, D14, D16 and D23 (the automation PRD
 (iteration 3), §7 on p.13). The tables are
-[storage-schema.md](storage-schema.md)'s, schema 10; what every backend is
-held to is [storage-conformance.md](storage-conformance.md#the-execution-store)'s;
-and a store copied into another is
+[storage-schema.md](storage-schema.md)'s, schema 10, with the ledger
+entries and each cycle's accounting of schema 14 (ADR 0002 §12, ALG-764);
+what every backend is held to is
+[storage-conformance.md](storage-conformance.md#the-execution-store)'s; and
+a store copied into another is
 [storage-migration.md](storage-migration.md)'s.
 
 ## Contents
@@ -36,6 +38,7 @@ and a store copied into another is
 - [Activation](#activation)
 - [Slots](#slots)
 - [Reservations](#reservations)
+- [Ledger entries and accounting](#ledger-entries-and-accounting)
 - [Incidents and the outbox](#incidents-and-the-outbox)
 - [The ledger service](#the-ledger-service)
 - [What a store keeps for good](#what-a-store-keeps-for-good)
@@ -56,13 +59,14 @@ is refused, and nothing of it is written.
 The scope is part of what each record is known by, as far as its kind
 goes. A signal and its intent are known within their **profile**: the same
 signal ID under two profiles is two signals, on one account as on two. An
-order, a fill, an incident and an event are known within their **account**,
-the venue, the family, the environment and the account itself, by a key
-that already says whose it is: a client order ID carries its profile's own
-tag, an event's key names the profile or the operation it tells of, and a
-fill is the account's trade. Two profiles of one account therefore never
-hold two orders under one client order ID or two events under one key: the
-second finds the first. An operation, its reservation and a cycle are known
+order, a fill, a ledger entry, an incident and an event are known within
+their **account**, the venue, the family, the environment and the account
+itself, by a key that already says whose it is: a client order ID carries
+its profile's own tag, an event's key names the profile or the operation
+it tells of, and a fill is the account's trade, as a ledger entry is the
+account's money. Two profiles of one account therefore never hold two
+orders under one client order ID or two events under one key: the second
+finds the first. An operation, its reservation and a cycle are known
 by the number the store gave the operation.
 
 For Spot the account is the fingerprint of the API key in use, as a run's
@@ -121,7 +125,11 @@ format this build writes and reads:
 - `fill`: `execution_fills`, format `1`. One fill as its venue reported it,
   recorded once.
 - `cycle`: `position_cycles`, format `1`. One position cycle: its side, its
-  protection, and how it closed.
+  protection, how it closed, and its realized PnL once any of it is known.
+- `ledger_entry`: `execution_ledger_entries`, format `1`. One entry of a
+  venue's income records or transaction log, funding, a fee, realized PnL
+  or a transfer, as the venue recorded it, with the cycle it was counted
+  to. Recorded once.
 - `reservation`: `margin_reservations`, format `1`. The margin and the risk
   an entry holds until its order has ended.
 - `incident`: `execution_incidents`, format `1`. What halts entries until
@@ -199,7 +207,10 @@ A record changes only into the same record, moved as its kind allows:
 - `fill`: never replaced.
 - `cycle`: its number, position, profile, side and opening never change;
   its protection moves along the matrix's `futures_position` machine or
-  stays.
+  stays. Its PnL is written as it is then known while it is provisional,
+  and once it is final it is neither replaced nor taken back, as the
+  matrix's `accounting` machine has it.
+- `ledger_entry`: never replaced.
 - `reservation`: released once, and otherwise unchanged.
 - `incident`: cleared once, and otherwise unchanged.
 - `event`: its delivery ends once, `delivered` or `outcome_unknown`, and
@@ -212,6 +223,7 @@ The words a column spells a state with:
 - signal states: `received`, `admitted`, `rejected`, `noop`
 - order phases: `recorded`, `outcome_unknown`, `acknowledged`, `refused`,
   `reported`
+- accounting states: `provisional`, `final`
 - reservation states: `held`, `released`
 - release reasons: `opened`, `not_opened`
 - incident states: `open`, `cleared`
@@ -227,6 +239,12 @@ An order's phase is what is known of it, the most telling first: `reported`
 once the venue has reported the order itself, else `refused`, else
 `acknowledged` once it has a venue ID, else `outcome_unknown` once its
 request ended with no answer, else `recorded`.
+
+A cycle's accounting is the status of its PnL (ADR 0002 §12): no word while
+none is recorded, `provisional` while a figure is pending or the venue's
+records can still change, and `final` once they cannot. A ledger entry's
+kind is spelled `funding`, `fee`, `realized_pnl` or `transfer`, and any
+other kind with the venue's own name for it.
 
 ## The unit
 
@@ -256,17 +274,19 @@ store applies:
 
 - it changes nothing;
 - it first records a signal or an operation by a change, or replaces a
-  fill: a signal is first recorded by its delivery, an operation by being
-  numbered, and a fill once;
+  fill or a ledger entry: a signal is first recorded by its delivery, an
+  operation by being numbered, and a fill and a ledger entry once;
 - it changes one record twice. One record is what a store knows under
   one key, not what carries one name: two accounts' signals of one name
   are two records, which one unit may change, and one event key under two
   profiles of an account is one;
 - it changes a record that is part of a futures position, an intent, an
-  order, a fill, a cycle or a reservation, without that position's lease,
-  under another position's lease, or it changes two positions. The one
-  exception is an intent's first write, which admission makes and which
-  holds no lease, since nothing is sent for an intent until it is changed;
+  order, a fill, a cycle, a ledger entry that names an instrument or a
+  reservation, without that position's lease, under another position's
+  lease, or it changes two positions. The one exception is an intent's
+  first write, which admission makes and which holds no lease, since
+  nothing is sent for an intent until it is changed. A ledger entry that
+  names no instrument, a transfer among them, is part of no position;
 - it reserves from two pools, changes a reservation without naming its
   pool's revision, or names one and changes none;
 - it admits a signal without recording its intent, or first records an
@@ -502,6 +522,51 @@ and without its trailing zeros where it does not; a total that fits neither
 way is refused, and never rounded. A `Decimal`'s own addition rounds what
 does not fit and says nothing, so the total is not added with it.
 
+## Ledger entries and accounting
+
+A venue keeps its own record of the money that moved on an account, in its
+income records or its transaction log: one **ledger entry** for each
+funding payment, fee, realized PnL and transfer. The store keeps each one
+it is given as the venue recorded it: the amount as a signed cash flow in
+its own asset, exact to the digit, the trade and the order it names, and
+the position cycle it was counted to, where it belongs to one.
+
+- An entry is known within its account by its **kind and the venue's ID**
+  for it, both: a venue's IDs are unique within one kind of record only,
+  so a fee and a funding payment may share one. A kind the model has no
+  name for is kept under the venue's own.
+- It is **recorded once** and never replaced. A venue's records are read a
+  window at a time, and windows overlap: the same entry written again
+  finds the one recorded, its unit is `stale` at revision 1, and nothing
+  is written. Another entry under the same kind and ID is found the same
+  way, and `ledger_entry` reads the one recorded for its writer to compare.
+- An entry that names an instrument is part of that instrument's position
+  and is written under its lease, in the unit that counts it. One that
+  names none, a transfer among them, is part of no position, names no
+  cycle and needs no lease.
+- `ledger_entries` lists the entries counted to a cycle, in the order they
+  were recorded.
+
+A cycle's realized PnL (ADR 0002 §12) is part of its record: gross, fees,
+funding and net, each with the venue's records it came from, and whether
+it is final. The store says so of each cycle's row, and
+`provisional_cycles` lists every **closed cycle whose accounting is not
+final**, by its number: one with no PnL recorded yet, and one whose PnL is
+provisional. It is what a process that starts takes up again, as it takes
+up its unsettled intents. An open cycle is never listed, and a closed one
+leaves the list with the unit that records its PnL as final.
+`cycle_operations` lists the operations that name a cycle, by their
+numbers: the entry that opened it, and its stop and its close once they
+name it.
+
+The store keeps all of it and decides nothing by it. Which entries a cycle
+counts, what they add up to and when a venue's records are final are the
+accounting's to say ([the ledger service](#the-ledger-service)). The one
+move a cycle's accounting makes, from provisional to final, the store
+holds it to: a cycle's successor rule keeps its identity, moves its
+protection along its machine, and refuses a record that replaces a final
+PnL or takes one back.
+
 ## Incidents and the outbox
 
 An **incident** halts entries until an operator has looked: on one
@@ -619,32 +684,94 @@ records, each step one unit.
   it lands. Nothing is placed either way. QUA-673 stores the time to wait
   from.
 
+- **`read_back`** reads one position back from its venue, under its lease,
+  and records what the venue holds of it in one write. It **sends and
+  cancels nothing**, and a read that fails writes nothing. It asks for the
+  position's snapshot, the ordinary orders open on its instrument and,
+  apart from them, the instrument's stops: no ordinary order is a stop, and
+  a stop is in no list of ordinary orders. Where the store holds an open
+  cycle on the position, it then asks what became of each stop of the
+  cycle's that is not among the open ones, by the client ID it was recorded
+  under, and for the account's fills, the orders the venue placed itself
+  and its ledger, each since five minutes before the cycle's first fill.
+
+  The cycle's fills are the store's and those read that it lacks, from its
+  first until the position is back at nothing; each new one is recorded
+  with the operation whose order it is of, by the venue's own ID for that
+  order: an entry's or a close's, the order a stop became, or none where
+  nobody of the store's sent it. **A cycle moves only where the snapshot
+  and the fills agree.** Where its fills bring it to nothing and the
+  account holds what they leave, it closes, by the fill that took the last
+  of it: `exit_signal`, `protective`, `stop_loss`, `liquidation`, `adl` or
+  `manual`. Where they differ, one of them is the older: the cycle stays as
+  it is, and the reading says `position_mismatch`. A stop that triggered
+  closes nothing, and neither does a snapshot that shows nothing held: only
+  fills do, beside a snapshot that agrees. A held cycle's protection is
+  judged on the stops read back with it, `CoveredStop::ours` and then
+  `CoveredStop::operators`, where the snapshot and the fills agree on how
+  much is held, and stays as it was recorded where they differ; one that
+  was called protected and has no covering stop is `protection_unknown`
+  until its protector decides (ALG-746). A stop's report older than the
+  store's own replaces nothing, and the stop it shows waiting covers
+  nothing. What the cycle made is derived from the fills and the ledger
+  entries the store then holds (`CycleAccounting::derive`), and written
+  with it.
+
+  The reading says what it found: what is held, by whose stop, why the
+  cycle closed, how much it recorded, the open orders and stops the store
+  did not record, the order a stop of the cycle's became not among them,
+  and each difference: `position_mismatch`,
+  `manual_increase` and `manual_reduction` for a fill by hand that the
+  cycle keeps, `unowned_position` for a position no open cycle's fills
+  account for, `stop_left_open` for a stop of the store's that is open
+  where no cycle is, and `unsettled_intent`. A position with an intent
+  whose attempt is not settled is **not read back**: its fills are
+  `settle`'s to record, through `resume` after a restart, and nothing is
+  asked of the venue.
+- **`account`** reads a closed cycle's ledger once more and derives what it
+  made again, until that is final: its position read to be gone, its fills
+  bringing it to nothing, and its ledger read whole later than its venue
+  takes to list what it booked for the close
+  (`FuturesCapabilities::ledger_settle_ms`). Each thing still missing is an
+  `AccountingGap`, and a figure that is not known is none, never nothing. A
+  cycle whose accounting is final is not read again.
+
 An intent's operation is the one its latest attempt was sent under, which
 its client order ID names.
+
+`automation::Readiness` is what holds a position's entries back around
+those readings (ADR 0002 §11). An event of an account's private stream
+records nothing: `automation::prompt_of` says which positions it asks to be
+read back, and a position is ready only while the stream is up, it was
+read back since the stream came up and since the last event that asked for
+it, and that reading found nothing that holds entries.
 
 ## What a store keeps for good
 
 **Nothing in the execution store is deleted**, by any call of the port or
 any command of this release: not a signal, a delivery's note, an intent,
-an order, a fill, a cycle, a reservation, an incident or an event. A
+an order, a fill, a cycle, a ledger entry, a reservation, an incident or an
+event. A
 signal ID is therefore deduplicated for the store's life, and every
 decision can be read back with what it was decided on.
 
 <!-- begin: retention -->
 - kept for good: `signal_inbox`, `signal_deliveries`,
   `execution_operations`, `execution_intents`, `execution_orders`,
-  `execution_fills`, `position_cycles`, `margin_reservations`,
-  `execution_incidents`, `outbox_events`, `store_control_events`
+  `execution_fills`, `position_cycles`, `execution_ledger_entries`,
+  `margin_reservations`, `execution_incidents`, `outbox_events`,
+  `store_control_events`
 - the store's own, rewritten in place: `position_leases`,
   `reservation_pools`
 <!-- end: retention -->
 
 A later release may add a command that reclaims old rows. The rule it has
 to keep is written here so that it is not invented then: it never removes
-an intent that is not settled, an open cycle, a reservation still held, an
-open incident, a pending event, a received signal not yet judged, a
-replacement whose outcome is open, or anything one of them refers to: the
-signal of an intent, the operation of an order, the fills of a cycle. And
+an intent that is not settled, an open cycle, a closed one whose accounting
+is not final, a reservation still held, an open incident, a pending event,
+a received signal not yet judged, a replacement whose outcome is open, or
+anything one of them refers to: the signal of an intent, the operation of
+an order, the fills and the ledger entries of a cycle. And
 it never removes a signal while a delivery of it could still arrive, which
 only an operator can say.
 
@@ -736,6 +863,15 @@ where the position's protection stands, and to why its cycle closed.
 - Sizing an entry, sending it and confirming its fill (ALG-745), the stop
   (ALG-746), exits and their races (ALG-747), and recovery drills against
   real venues (ALG-748). They record what they do through this store.
+- The monitor that follows each account's stream, reads its positions back
+  as `Readiness` asks, takes up the cycles `provisional_cycles` lists, and
+  raises what a reading finds (ALG-744), and the drills that take it
+  through a venue's outages (ALG-748). `read_back` and `account` are what
+  it calls.
+- A mark of how far a cycle's history was read. A reading asks for the
+  cycle's whole history each time, so a cycle that was never read while
+  its first days could still be, on a venue that keeps three months, stays
+  provisional with `history_expired`.
 - Arming a profile, and the commands that activate and deactivate a store
   (ALG-750, ALG-767, ALG-768). Until then `store status` shows a store's
   activation, and no command changes it.

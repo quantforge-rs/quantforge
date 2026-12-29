@@ -20,8 +20,7 @@
 //! the account still holds, and cancels what is still open of one; `lookup`
 //! reads an order back by its client ID, the open orders, and the account's
 //! trades; and `order_wire` reads what Binance answers each with, an
-//! acknowledgement for the order's name alone. The account's income records
-//! are refused until their story carries them.
+//! acknowledgement for the order's name alone.
 //!
 //! What protects a position is an order of another API, the algo orders'.
 //! `stops` places a position's stop there, lists the open ones and reads one
@@ -30,6 +29,14 @@
 //! from what is still held; `stop_wire` reads what Binance answers each
 //! with. `lookup` lists the orders Binance placed itself, to liquidate a
 //! position or to deleverage it.
+//!
+//! What an account is followed and accounted by is its own: `listen_key`
+//! asks for the key of its stream and keeps it, `private_stream` holds the
+//! connection up behind the port its caller reads, and `event_wire` reads
+//! each frame into the shared contract's events; `income` reads what
+//! Binance booked against an instrument, the ledger a position cycle's PnL
+//! is derived from, a window at a time and whole, as `lookup` reads the
+//! trades.
 //!
 //! A line's candles are public too: `klines` reads the bars of a contract's
 //! trades a page at a time, `stream` each one as it closes, and `market`
@@ -79,6 +86,13 @@
 //!   does, and each line's page of user data streams, last modified on
 //!   2026-12-28, for an algo order's statuses and for how an order Binance
 //!   places itself is named;
+//! - each line's page of user data streams again, read on 2026-12-29 for
+//!   what `listen_key`, `private_stream` and `event_wire` do: the key's
+//!   three requests, how long a key and a connection last, and every event
+//!   with its fields, beside the schemas of each line's catalog, which
+//!   alone list COIN-M's events of an algo order; and each line's income
+//!   history, which has no `page` since 2026-10-16, for what `income`
+//!   reads;
 //! - the [change log](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/change-log),
 //!   whose newest entry is of 2026-12-03.
 //!
@@ -89,23 +103,29 @@
 //! `tests/fixtures/binance_futures_account_cases.json` what Binance answers
 //! each read with beside what an independent model makes of it,
 //! `tests/fixtures/binance_futures_order_cases.json` the same of an order,
-//! its cancel and its lookup, and
+//! its cancel and its lookup,
 //! `tests/fixtures/binance_futures_stop_cases.json` the same of a position's
-//! stop. This module's tests hold the code to all five.
+//! stop, and `tests/fixtures/binance_futures_recovery_cases.json` the same
+//! of an account's income and of each frame of its stream. This module's
+//! tests hold the code to all six.
 
 mod account;
 mod client;
 mod endpoints;
 mod errors;
+mod event_wire;
+mod income;
 mod instruments;
 mod klines;
 mod leverage;
+mod listen_key;
 mod lookup;
 mod market;
 mod order_wire;
 mod orders;
 mod positions;
 mod prices;
+mod private_stream;
 mod products;
 mod reads;
 mod settings;

@@ -41,6 +41,7 @@ const ENTRY_SLOT: &str = "execution_intents_venue_category_environment_account_k
 const ORDER_KEY: &str = "execution_orders_venue_category_environment_account_kind_ac_key";
 const FILL_KEY: &str = "execution_fills_venue_category_environment_account_kind_acc_key";
 const OPEN_SLOT: &str = "position_cycles_venue_category_environment_account_kind_acc_key";
+const LEDGER_KEY: &str = "execution_ledger_entries_venue_category_environment_account_key";
 const INCIDENT_KEY: &str = "execution_incidents_venue_category_environment_account_kind_key";
 const EVENT_KEY: &str = "outbox_events_venue_category_environment_account_kind_accou_key";
 
@@ -85,6 +86,12 @@ pub(super) const QUERIES: &[Query] = &[
         " \
          AND operation_key = 'sig/main/1/trend:entry:long:SYM0USDT.P:40000' \
          ORDER BY operation_id FOR UPDATE"
+    ),
+    read!(
+        "execution.cycle_operations",
+        "execution_operations",
+        ["idx_execution_operations_cycle"],
+        "SELECT * FROM execution_operations WHERE cycle_id = 15000 ORDER BY operation_id"
     ),
     read!(
         "execution.unsettled_replacements",
@@ -161,6 +168,21 @@ pub(super) const QUERIES: &[Query] = &[
         "SELECT * FROM execution_fills WHERE cycle_id = 15000 ORDER BY seq"
     ),
     read!(
+        "execution.ledger_entry",
+        "execution_ledger_entries",
+        [LEDGER_KEY],
+        "SELECT * FROM execution_ledger_entries WHERE ",
+        scope!(),
+        " AND entry_kind = 'funding' \
+         AND entry_id = '40000' ORDER BY seq FOR UPDATE"
+    ),
+    read!(
+        "execution.ledger_entries",
+        "execution_ledger_entries",
+        ["idx_execution_ledger_entries_cycle"],
+        "SELECT * FROM execution_ledger_entries WHERE cycle_id = 15000 ORDER BY seq"
+    ),
+    read!(
         "execution.cycle",
         "position_cycles",
         ["position_cycles_pkey"],
@@ -180,6 +202,13 @@ pub(super) const QUERIES: &[Query] = &[
         "position_cycles",
         ["idx_position_cycles_open"],
         "SELECT * FROM position_cycles WHERE open_slot = 1 ORDER BY cycle_id"
+    ),
+    read!(
+        "execution.provisional_cycles",
+        "position_cycles",
+        ["idx_position_cycles_provisional"],
+        "SELECT * FROM position_cycles WHERE protection = 'closed' \
+         AND (accounting IS NULL OR accounting <> 'final') ORDER BY cycle_id"
     ),
     read!(
         "execution.reservation",
@@ -279,10 +308,12 @@ const LINES: &str = "(VALUES (0, 'bybit', 'linear', 'venue', '71002233', 'main')
 /// An execution store some years in, over four profiles' lines and 200
 /// symbols: 60,000 signals with 80,000 deliveries and as many operations
 /// and orders, 54,000 intents of which 40 are entries still on their way,
-/// 100,000 fills over 20,000 cycles of which 30 are open, 54,000
-/// reservations of which 40 are held, 5,000 incidents of which 5 are open,
-/// 200,000 events of which 100 are pending, and a lease row for each of
-/// 800 positions.
+/// 100,000 fills over 20,000 cycles of which 30 are open and 30 more are
+/// closed with their accounting not final, 10 with no PnL and 20 with a
+/// provisional one, 150,000 ledger entries counted to those cycles and
+/// 2,000 transfers that are no position's, 54,000 reservations of which
+/// 40 are held, 5,000 incidents of which 5 are open, 200,000 events of
+/// which 100 are pending, and a lease row for each of 800 positions.
 pub(super) fn seed() -> String {
     format!(
         "INSERT INTO signal_inbox(venue, category, environment, account_kind, account_id, \
@@ -358,15 +389,37 @@ pub(super) fn seed() -> String {
          INSERT INTO position_cycles(cycle_id, venue, category, environment, account_kind, \
                                      account_id, profile_id, symbol, side, protection, \
                                      open_slot, revision, cycle_json, opened_at_ms, \
-                                     closed_at_ms, updated_at_ms) \
+                                     closed_at_ms, updated_at_ms, accounting) \
          SELECT i, l.venue, l.category, 'demo', l.account_kind, l.account_id, l.profile_id, \
                 'SYM' || (i % 200) || 'USDT', 'long', \
                 CASE WHEN i > 19970 THEN 'protected' ELSE 'closed' END, \
                 CASE WHEN i > 19970 THEN 1 END, 3, '{{\"format\":1,\"cycle\":' || i || '}}', \
                 1792454400000 + i * 3000, \
                 CASE WHEN i <= 19970 THEN 1792454400000 + i * 3000 + 2000 END, \
-                1792454400000 + i * 3000 + 2000 \
+                1792454400000 + i * 3000 + 2000, \
+                CASE WHEN i <= 19940 THEN 'final' WHEN i > 19950 AND i <= 19970 \
+                     THEN 'provisional' END \
          FROM generate_series(1, 20000) AS i JOIN {LINES} ON l.n = i % 4; \
+         INSERT INTO execution_ledger_entries(venue, category, environment, account_kind, \
+                                              account_id, profile_id, symbol, entry_kind, \
+                                              entry_id, asset, amount, trade_id, cycle_id, \
+                                              ledger_entry_json, time_ms, recorded_at_ms) \
+         SELECT l.venue, l.category, 'demo', l.account_kind, l.account_id, l.profile_id, \
+                'SYM' || (i % 200) || 'USDT', \
+                (ARRAY['fee', 'funding', 'realized_pnl'])[1 + i % 3], CAST(i AS TEXT), \
+                CASE WHEN l.category = 'inverse' THEN 'BTC' ELSE 'USDT' END, \
+                '-0.' || lpad(CAST(i % 100000 AS TEXT), 8, '0'), \
+                CASE WHEN i % 3 <> 1 THEN 't-' || i END, 1 + i % 20000, \
+                '{{\"format\":1,\"entry\":' || i || '}}', 1792454400000 + i * 400, \
+                1792454400000 + i * 400 + 60000 \
+         FROM generate_series(1, 150000) AS i JOIN {LINES} ON l.n = i % 4; \
+         INSERT INTO execution_ledger_entries(venue, category, environment, account_kind, \
+                                              account_id, entry_kind, entry_id, asset, amount, \
+                                              ledger_entry_json, time_ms, recorded_at_ms) \
+         SELECT l.venue, l.category, 'demo', l.account_kind, l.account_id, 'transfer', \
+                CAST(i AS TEXT), 'USDT', '250.00', '{{\"format\":1,\"transfer\":' || i || '}}', \
+                1792454400000 + i * 30000, 1792454400000 + i * 30000 + 60000 \
+         FROM generate_series(1, 2000) AS i JOIN {LINES} ON l.n = i % 4; \
          INSERT INTO margin_reservations(venue, category, environment, account_kind, \
                                          account_id, profile_id, operation_id, symbol, pool, \
                                          state, revision, reservation_json, reserved_at_ms, \

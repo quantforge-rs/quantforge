@@ -6,9 +6,23 @@ use super::columns::{
     Named, number, optional, optional_number, pool_text, scope_columns, slot, text, time,
 };
 use super::tables::table_of;
-use crate::model::execution::{Halt, Record};
+use crate::model::TransferValue;
+use crate::model::execution::{Halt, Record, RecordKind};
 use crate::model::futures::IntentKind;
 use crate::ports::StorageError;
+
+/// The `accounting` a stored cycle's document decides, for the step that
+/// gives the column to the cycles an earlier build wrote: `None` where
+/// the document holds no PnL, and where it is no cycle this build reads,
+/// which the step leaves as unreadable as it found it.
+pub(crate) fn accounting_of(document: &str) -> Option<String> {
+    let cycle = Record::from_stored(RecordKind::Cycle, document).ok()?;
+    let decided = derived(&cycle).ok()?;
+    decided.into_iter().find_map(|(column, value)| match value {
+        TransferValue::Text(word) if column == "accounting" => Some(word),
+        _ => None,
+    })
+}
 
 /// Every column of `record`'s row that its document decides, the document
 /// itself among them.
@@ -117,6 +131,31 @@ pub(crate) fn derived(record: &Record) -> Result<Vec<Named>, StorageError> {
                 ("open_slot", slot(cycle.is_open())),
                 ("opened_at_ms", time(Some(held.opened_at_ms()))),
                 ("closed_at_ms", time(held.closed_at_ms())),
+                // Whether its PnL can still change: none recorded is no
+                // word at all.
+                (
+                    "accounting",
+                    optional(held.pnl().map(|pnl| pnl.status().as_str())),
+                ),
+            ]);
+            columns
+        }
+        Record::LedgerEntry(record) => {
+            let entry = record.entry();
+            let symbol = entry.instrument.as_ref().map(|held| &held.symbol);
+            let mut columns = scope_columns(record.scope());
+            columns.extend([
+                ("symbol", optional(symbol)),
+                ("entry_kind", text(entry.kind.as_str())),
+                ("entry_id", text(&entry.id)),
+                ("asset", text(entry.amount.asset())),
+                ("amount", text(entry.amount.amount())),
+                ("trade_id", optional(entry.trade_id.as_ref())),
+                (
+                    "cycle_id",
+                    optional_number(record.cycle().map(|cycle| cycle.get()))?,
+                ),
+                ("time_ms", time(Some(entry.time_ms))),
             ]);
             columns
         }

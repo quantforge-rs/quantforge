@@ -9,7 +9,7 @@ mod engine;
 mod leases;
 mod schema;
 
-pub(super) use schema::SCHEMA_DDL;
+pub(super) use schema::{LEDGER_DDL, SCHEMA_DDL, account_cycles};
 
 use rusqlite::TransactionBehavior;
 

@@ -1,7 +1,14 @@
 //! Schema 10 on SQLite (QUA-206): the execution store's tables, as
 //! `docs/storage-schema.md` shows them. The ten a transfer copies each
 //! start with their number and their scope; the last three are the
-//! store's own.
+//! store's own. Schema 14 (QUA-188) adds the venue's ledger entries, and
+//! says of each position cycle whether its accounting is final.
+
+use rusqlite::{Transaction, params};
+
+use super::super::errors::failed;
+use crate::ports::StorageError;
+use crate::storage::execution::rows;
 
 // Indentation inside this literal is load-bearing: SQLite records the exact
 // statement text in `sqlite_master`, so reformatting it would change the
@@ -257,3 +264,66 @@ pub(in crate::storage::sqlite) const SCHEMA_DDL: &str = r#"
                   changed_at_ms INTEGER NOT NULL
                 );
 "#;
+
+// Indentation inside this literal is load-bearing, as it is above.
+pub(in crate::storage::sqlite) const LEDGER_DDL: &str = r#"
+                CREATE TABLE IF NOT EXISTS execution_ledger_entries (
+                  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                  venue TEXT NOT NULL,
+                  category TEXT NOT NULL,
+                  environment TEXT NOT NULL,
+                  account_kind TEXT NOT NULL,
+                  account_id TEXT NOT NULL,
+                  profile_id TEXT,
+                  symbol TEXT,
+                  entry_kind TEXT NOT NULL,
+                  entry_id TEXT NOT NULL,
+                  asset TEXT NOT NULL,
+                  amount TEXT NOT NULL,
+                  trade_id TEXT,
+                  cycle_id INTEGER,
+                  ledger_entry_json TEXT NOT NULL,
+                  time_ms INTEGER NOT NULL,
+                  recorded_at_ms INTEGER NOT NULL,
+                  UNIQUE (venue, category, environment, account_kind, account_id, entry_kind, entry_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_execution_ledger_entries_cycle
+                  ON execution_ledger_entries(cycle_id, seq);
+
+                CREATE INDEX IF NOT EXISTS idx_execution_operations_cycle
+                  ON execution_operations(cycle_id, operation_id);
+
+                ALTER TABLE position_cycles ADD COLUMN accounting TEXT;
+                CREATE INDEX IF NOT EXISTS idx_position_cycles_provisional
+                  ON position_cycles(cycle_id)
+                  WHERE protection = 'closed' AND (accounting IS NULL OR accounting <> 'final');
+"#;
+
+/// Gives every cycle an earlier build wrote the `accounting` its document
+/// decides, by the code that decides it for every later write. A cycle
+/// with no PnL keeps none, which is what its document says.
+pub(in crate::storage::sqlite) fn account_cycles(
+    transaction: &Transaction<'_>,
+) -> Result<(), StorageError> {
+    let cycles: Vec<(i64, String)> = {
+        let mut statement = transaction
+            .prepare("SELECT cycle_id, cycle_json FROM position_cycles ORDER BY cycle_id")
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)?
+    };
+    for (cycle_id, document) in cycles {
+        let Some(accounting) = rows::accounting_of(&document) else {
+            continue;
+        };
+        transaction
+            .execute(
+                "UPDATE position_cycles SET accounting = ?1 WHERE cycle_id = ?2",
+                params![accounting, cycle_id],
+            )
+            .map_err(failed)?;
+    }
+    Ok(())
+}

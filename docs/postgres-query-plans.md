@@ -41,8 +41,12 @@ binaries on Linux (x86-64), with the same default settings. The candle
 store's read of the newest candles up to a time was measured on
 2026-12-04, when QUA-566 added it, against PostgreSQL 16.16 from Homebrew
 on macOS 26.7.3 (arm64), with the same default settings, and kept its index
-on 18.7. Each query was explained with literal values, reads with
-`EXPLAIN (ANALYZE, BUFFERS)` and writes without running them.
+on 18.7. The reads schema 14 brought, a ledger entry, a cycle's ledger
+entries and operations, and the closed cycles not final yet, were measured
+on 2026-12-29, when QUA-188 added them, against PostgreSQL 16.15 in Docker
+on macOS 26.4.1 (arm64), with the same default settings, and kept their
+indexes on 17.11 and 18.6. Each query was explained with literal values,
+reads with `EXPLAIN (ANALYZE, BUFFERS)` and writes without running them.
 The PostgreSQL stores send the same values as parameters of unnamed
 statements (tokio-postgres' `query_typed`), which PostgreSQL plans when
 they are bound, for those values, as it plans the literals.
@@ -71,9 +75,12 @@ A store some years in:
   other venue, and the first account's coin-margined line. 60,000 signals
   with 80,000 deliveries and as many operations and orders; 54,000 intents,
   45 of them entries still on their way; 100,000 fills over 20,000 position
-  cycles, 30 of them open; 54,000 reservations, 45 of them held; 5,000
-  incidents, 5 of them open; 200,000 events, 100 of them pending; and a
-  lease row for each of 800 positions.
+  cycles, 30 of them open and 30 more closed with their accounting not
+  final, 10 with no PnL and 20 with a provisional one; 150,000 ledger
+  entries counted to those cycles, and 2,000 transfers that are no
+  position's; 54,000 reservations, 45 of them held; 5,000 incidents, 5 of
+  them open; 200,000 events, 100 of them pending; and a lease row for each
+  of 800 positions.
 
 Bybit's lines in this data are names reserved for a release after 0.3
 (scope change SC-3 in the
@@ -133,6 +140,7 @@ it, with the indexes its plan uses:
 - `execution.deliveries`: `idx_signal_deliveries_signal`
 - `execution.operation`: `execution_operations_pkey`
 - `execution.operation_by_key`: `execution_operations_venue_category_environment_account_kin_key`
+- `execution.cycle_operations`: `idx_execution_operations_cycle`
 - `execution.unsettled_replacements`: `idx_execution_operations_replace`
 - `execution.intent`: `execution_intents_venue_category_environment_account_kind_a_key`
 - `execution.entry_slot`: `execution_intents_venue_category_environment_account_kind__key1`
@@ -142,9 +150,12 @@ it, with the indexes its plan uses:
 - `execution.orders`: `idx_execution_orders_operation`
 - `execution.fill`: `execution_fills_venue_category_environment_account_kind_acc_key`
 - `execution.fills`: `idx_execution_fills_cycle`
+- `execution.ledger_entry`: `execution_ledger_entries_venue_category_environment_account_key`
+- `execution.ledger_entries`: `idx_execution_ledger_entries_cycle`
 - `execution.cycle`: `position_cycles_pkey`
 - `execution.open_cycle`: `position_cycles_venue_category_environment_account_kind_acc_key`
 - `execution.open_cycles`: `idx_position_cycles_open`
+- `execution.provisional_cycles`: `idx_position_cycles_provisional`
 - `execution.reservation`: `margin_reservations_operation_id_key`
 - `execution.pool`: `idx_margin_reservations_pool`
 - `execution.incident`: `execution_incidents_venue_category_environment_account_kind_key`
@@ -203,6 +214,7 @@ market by market; where the other order differs, it is in brackets.
 | `execution.deliveries` | `deliveries` | Index Scan on `idx_signal_deliveries_signal` | 1 | 4 | 0.04 ms |
 | `execution.operation` | `operation`, and a unit's look for one | Index Scan on `execution_operations_pkey`, under `LockRows` | 1 | 7 | 0.07 ms (0.06) |
 | `execution.operation_by_key` | `begin_operation`, asked under a key | Index Scan on the operations' key, under `LockRows` | 1 | 8 | 0.09 ms (0.08) |
+| `execution.cycle_operations` | `cycle_operations` | Index Scan on `idx_execution_operations_cycle`, in the read's own order | 1 | 6 | 0.02 ms (0.03) |
 | `execution.unsettled_replacements` | `unsettled_replacements` | Index Scan on `idx_execution_operations_replace`, then a sort | 10 | 11 | 0.05 ms |
 | `execution.intent` | `intent`, and a unit's look for one | Index Scan on the intents' key, under `LockRows` | 1 | 8 | 0.08 ms |
 | `execution.entry_slot` | a unit's look for the holder of a position's entry slot | Index Scan on the entry slot's unique key, under `LockRows` | 0 | 8 | 0.06 ms |
@@ -212,9 +224,12 @@ market by market; where the other order differs, it is in brackets.
 | `execution.orders` | `orders` | Index Scan on `idx_execution_orders_operation` | 1 | 6 | 0.03 ms (0.05) |
 | `execution.fill` | `fill`, and a unit's look for one | Index Scan on the fills' key, under `LockRows` | 1 | 8 | 0.08 ms (0.07) |
 | `execution.fills` | `fills` | Bitmap Index Scan on `idx_execution_fills_cycle`, then a sort | 5 | 14 | 0.08 ms (0.11) |
+| `execution.ledger_entry` | `ledger_entry`, and a unit's look for one | Index Scan on the ledger entries' key, under `LockRows` | 1 | 8 | 0.06 ms (0.07) |
+| `execution.ledger_entries` | `ledger_entries` | Bitmap Index Scan on `idx_execution_ledger_entries_cycle`, then a sort | 7 | 16 | 0.05 ms (0.06) |
 | `execution.cycle` | `cycle`, and a unit's look for one | Index Scan on `position_cycles_pkey`, under `LockRows` | 1 | 7 | 0.06 ms (0.07) |
 | `execution.open_cycle` | `open_cycle`, and a unit's look for the holder of a position's open slot | Index Scan on the open slot's unique key, under `LockRows` | 1 | 10 | 0.09 ms (0.08) |
 | `execution.open_cycles` | `open_cycles` | Index Scan on `idx_position_cycles_open` | 30 | 7 | 0.04 ms |
+| `execution.provisional_cycles` | `provisional_cycles` | Index Scan on `idx_position_cycles_provisional`, the whole of a partial index, in the read's own order | 30 | 3 | 0.02 ms |
 | `execution.reservation` | `reservation`, and a unit's look for one | Index Scan on the reservations' key, under `LockRows` | 1 | 10 | 0.08 ms |
 | `execution.pool` | `pool` | Index Scan on `idx_margin_reservations_pool` | 22 | 4 | 0.08 ms (0.06) |
 | `execution.incident` | `incident`, and a unit's look for one | Index Scan on the incidents' key, under `LockRows` | 1 | 7 | 0.08 ms |
@@ -234,7 +249,11 @@ reads by a key (`LockRows`), and the lists read without locks. What stays
 small however long a store lives is what the lists read: signals not yet
 judged, intents not yet settled, open cycles, held reservations, open
 incidents and pending events are each found through an index that leads
-with their state, so none of them reads the history beside it.
+with their state, so none of them reads the history beside it. The closed
+cycles whose accounting is not final are found through a partial index
+that holds them and nothing else: the read's own condition is the
+index's, word for word, which is why the store writes that condition into
+its statement and binds no parameter for it.
 
 Three plans are worth knowing:
 

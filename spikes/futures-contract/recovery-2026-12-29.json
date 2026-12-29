@@ -1,0 +1,236 @@
+{
+ "read": "2026-12-29",
+ "note": "What each futures host answers, without a key, at the paths of its income records and of an account's stream key, and at a path it does not have: a refused key (401, -2014) says the host serves the path, and a 404 that it has none. And what each stream host does with a connection to its account route under a key nobody was given: the status of the handshake, and what came in the five seconds after it.",
+ "asked": [
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "method": "GET",
+   "path": "fapi/v1/income",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "method": "POST",
+   "path": "fapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "method": "PUT",
+   "path": "fapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "method": "DELETE",
+   "path": "fapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "method": "GET",
+   "path": "fapi/v1/noSuchPath",
+   "status": 404,
+   "code": null,
+   "served": false
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "method": "GET",
+   "path": "fapi/v1/income",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "method": "POST",
+   "path": "fapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "method": "PUT",
+   "path": "fapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "method": "DELETE",
+   "path": "fapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "method": "GET",
+   "path": "fapi/v1/noSuchPath",
+   "status": 404,
+   "code": -5000,
+   "served": false
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "method": "GET",
+   "path": "dapi/v1/income",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "method": "POST",
+   "path": "dapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "method": "PUT",
+   "path": "dapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "method": "DELETE",
+   "path": "dapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "method": "GET",
+   "path": "dapi/v1/noSuchPath",
+   "status": 404,
+   "code": null,
+   "served": false
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "method": "GET",
+   "path": "dapi/v1/income",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "method": "POST",
+   "path": "dapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "method": "PUT",
+   "path": "dapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "method": "DELETE",
+   "path": "dapi/v1/listenKey",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "method": "GET",
+   "path": "dapi/v1/noSuchPath",
+   "status": 404,
+   "code": -5000,
+   "served": false
+  }
+ ],
+ "streams": [
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "url": "wss://fstream.binance.com/private/ws/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "status": 101,
+   "then": "silence"
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "url": "wss://demo-fstream.binance.com/private/ws/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "status": 101,
+   "then": "silence"
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "url": "wss://dstream.binance.com/ws/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "status": 101,
+   "then": "silence"
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "url": "wss://demo-dstream.binance.com/ws/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "status": 101,
+   "then": "silence"
+  }
+ ]
+}
