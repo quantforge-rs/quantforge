@@ -95,7 +95,7 @@ struct Stands {
 
 /// One request a step's venue is to be sent, and what it answers.
 #[derive(Clone, Deserialize)]
-struct Asked {
+pub(crate) struct Asked {
     method: String,
     path: String,
     query: String,
@@ -112,24 +112,24 @@ fn fixture() -> Fixture {
 /// What a scenario's venue is still to be sent, and what it was sent that
 /// its step does not have.
 #[derive(Default)]
-struct Script {
+pub(crate) struct Script {
     left: Mutex<VecDeque<Asked>>,
     wrong: Mutex<Vec<String>>,
 }
 
 impl Script {
-    fn expect(&self, asked: VecDeque<Asked>) {
+    pub(crate) fn expect(&self, asked: VecDeque<Asked>) {
         *self.left.lock().expect("the script") = asked;
     }
 
     /// What the venue was sent that it was not to be, and how many of the
     /// requests it was to be sent never came.
-    fn faults(&self) -> (Vec<String>, usize) {
+    pub(crate) fn faults(&self) -> (Vec<String>, usize) {
         let wrong = std::mem::take(&mut *self.wrong.lock().expect("the mismatches"));
         (wrong, self.left.lock().expect("the script").len())
     }
 
-    fn answer(&self, account: &str, taken: &Taken) -> Answer {
+    pub(crate) fn answer(&self, account: &str, taken: &Taken) -> Answer {
         if taken.path.ends_with("/time") {
             return (200, Vec::new(), json!({ "serverTime": T }));
         }

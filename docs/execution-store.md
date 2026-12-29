@@ -712,6 +712,22 @@ and holds the store, on both backends, to where the model says each
 signal's intent then stands, which order records and fills it holds, and
 whether the position's cycle is open.
 
+A third holds it to a position's stop:
+[`tests/fixtures/binance_futures_stop_cases.json`](../tests/fixtures/binance_futures_stop_cases.json),
+written by a third model ([futures-venues.md](futures-venues.md#a-positions-stop)).
+Each scenario is one position's life with its stop, on either line and
+either side: a stop read back after a partial fill, one that triggers while
+nobody watches, an exit that finds the position gone, a replacement through
+a bridge, a stop its operator cancels or moves, one Binance rejects as it
+triggers, a position changed or closed by hand, a liquidation and a
+deleveraging. `tests/execution/` places, reads, replaces and cancels each
+stop through a profile's own route, as the least a protector does: it
+records a stop's order record before its request, then Binance's number for
+it, how it ended and the order it became, and moves the cycle's protection
+only on a stop read back with the position. After every step the store, on
+both backends, is held to what the model says it keeps of each stop, to
+where the position's protection stands, and to why its cycle closed.
+
 ## What this leaves to later stories
 
 - The webhook route that authenticates a delivery and answers it with a

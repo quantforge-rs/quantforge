@@ -20,8 +20,16 @@
 //! the account still holds, and cancels what is still open of one; `lookup`
 //! reads an order back by its client ID, the open orders, and the account's
 //! trades; and `order_wire` reads what Binance answers each with, an
-//! acknowledgement for the order's name alone. The position's stops and the
-//! account's income records are refused until their stories carry them.
+//! acknowledgement for the order's name alone. The account's income records
+//! are refused until their story carries them.
+//!
+//! What protects a position is an order of another API, the algo orders'.
+//! `stops` places a position's stop there, lists the open ones and reads one
+//! back by either of its names; `stop_replace` replaces one through a
+//! bridge, and `stop_cancel` cancels one only where that takes no protection
+//! from what is still held; `stop_wire` reads what Binance answers each
+//! with. `lookup` lists the orders Binance placed itself, to liquidate a
+//! position or to deleverage it.
 //!
 //! A line's candles are public too: `klines` reads the bars of a contract's
 //! trades a page at a time, `stream` each one as it closes, and `market`
@@ -65,6 +73,12 @@
 //!   the integration notice's C.1, by which the immediate answer to an
 //!   order, a change or a cancel carries no `avgPrice` and no cumulative
 //!   value on either line;
+//! - the trade page of each line once more, read on 2026-12-29 for what
+//!   `stops` sends and asks and for the forced orders `lookup` lists: the
+//!   six requests of the algo order API, which COIN-M's page has as USDⓈ-M's
+//!   does, and each line's page of user data streams, last modified on
+//!   2026-12-28, for an algo order's statuses and for how an order Binance
+//!   places itself is named;
 //! - the [change log](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/change-log),
 //!   whose newest entry is of 2026-12-03.
 //!
@@ -73,9 +87,11 @@
 //! and `tests/fixtures/binance_futures_errors.json` hold the endpoints, the
 //! limits and the error codes as `spikes/futures-contract/` transcribed them,
 //! `tests/fixtures/binance_futures_account_cases.json` what Binance answers
-//! each read with beside what an independent model makes of it, and
+//! each read with beside what an independent model makes of it,
 //! `tests/fixtures/binance_futures_order_cases.json` the same of an order,
-//! its cancel and its lookup. This module's tests hold the code to all four.
+//! its cancel and its lookup, and
+//! `tests/fixtures/binance_futures_stop_cases.json` the same of a position's
+//! stop. This module's tests hold the code to all five.
 
 mod account;
 mod client;
@@ -93,6 +109,10 @@ mod prices;
 mod products;
 mod reads;
 mod settings;
+mod stop_cancel;
+mod stop_replace;
+mod stop_wire;
+mod stops;
 mod stream;
 mod wire;
 

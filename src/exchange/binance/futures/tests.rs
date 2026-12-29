@@ -7,8 +7,9 @@
 //! order to the cases of a second model, each against the venue `script`
 //! plays, `order_guards` what of an order no case can say, `route` what a
 //! profile's route sends of them, `market` its candles and their stream to
-//! the cases of a third, and `page` the venue's page in `docs/` to all of
-//! them.
+//! the cases of a third, `stops` a position's stop and the orders Binance
+//! placed itself to the cases of a fourth, `stop_guards` what of a stop no
+//! case can say, and `page` the venue's page in `docs/` to all of them.
 
 mod cases;
 mod market;
@@ -18,6 +19,8 @@ mod page;
 mod reads;
 mod route;
 mod script;
+mod stop_guards;
+mod stops;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -39,7 +42,7 @@ use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine};
 use crate::exchange::{Lane, binance::signing};
 use crate::model::futures::OrderLookupGuarantee;
 use crate::model::{AccountRef, Environment, Venue, VenueAccountId};
-use crate::ports::futures::{AccountIdSource, FuturesCapabilities};
+use crate::ports::futures::{AccountIdSource, FuturesCapabilities, StopReplacement};
 use crate::{ExchangeError, ExchangeErrorKind};
 
 /// The fixtures `endpoints.py` and `error_cases.py` write.
@@ -362,10 +365,9 @@ async fn a_line_without_credentials_asks_for_no_account() {
     assert!(stand_in.taken().is_empty());
 }
 
-// What a line says of itself is what its stories have carried so far, and
-// of a lookup it says the least it can: how soon Binance finds an order it
-// has just taken is not measured, so a lookup that finds nothing proves
-// nothing on either line.
+// What a line says of itself. Of a lookup, the least it can: how soon
+// Binance finds an order is not measured, so "not found" proves nothing. Of
+// a stop, ADR 0002 §7: after the first fill, bridged, its end attributed.
 #[test]
 fn each_line_names_its_account_by_binances_id_and_takes_no_lookup_that_finds_nothing_for_proof() {
     let lines = played(
@@ -378,6 +380,10 @@ fn each_line_names_its_account_by_binances_id_and_takes_no_lookup_that_finds_not
             .orders
             .capabilities();
         let expected = FuturesCapabilities {
+            stop_replacement: StopReplacement::Bridge,
+            stop_at_entry: false,
+            stop_client_ids: true,
+            cancel_attribution: true,
             account_id: AccountIdSource::Venue,
             order_lookup: OrderLookupGuarantee {
                 visibility_verified: false,

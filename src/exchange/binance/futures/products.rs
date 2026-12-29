@@ -23,9 +23,10 @@ pub(in crate::exchange::binance) struct Line {
 }
 
 /// Where a line is asked what [`super::reads`] and [`super::leverage`] read
-/// and set, and where [`super::orders`] and [`super::lookup`] send an order
-/// and read one back. The two APIs are laid out alike but for what `modes`,
-/// `account` and `symbol_config` say.
+/// and set, where [`super::orders`] and [`super::lookup`] send an order and
+/// read one back, and where [`super::stops`] holds a position's stop. The two
+/// APIs are laid out alike but for what `modes`, `account` and
+/// `symbol_config` say.
 #[derive(Debug)]
 pub(super) struct Paths {
     /// Every instrument the line lists.
@@ -61,6 +62,12 @@ pub(super) struct Paths {
     pub(super) order: &'static str,
     /// The account's own trades of a symbol.
     pub(super) trades: &'static str,
+    /// One conditional order of the algo order API, which a position's stop
+    /// is: placed with POST, read back with GET and cancelled with DELETE.
+    pub(super) stop: &'static str,
+    /// The orders Binance itself placed to liquidate or to deleverage a
+    /// position.
+    pub(super) forced_orders: &'static str,
 }
 
 /// The header of the request weight the IP has used on both lines.
@@ -119,6 +126,8 @@ pub(in crate::exchange::binance) static LINEAR: Line = Line {
         open_stops: "fapi/v1/openAlgoOrders",
         order: "fapi/v1/order",
         trades: "fapi/v1/userTrades",
+        stop: "fapi/v1/algoOrder",
+        forced_orders: "fapi/v1/forceOrders",
     },
     symbol_type: 1,
 };
@@ -156,6 +165,8 @@ pub(in crate::exchange::binance) static INVERSE: Line = Line {
         open_stops: "dapi/v1/openAlgoOrders",
         order: "dapi/v1/order",
         trades: "dapi/v1/userTrades",
+        stop: "dapi/v1/algoOrder",
+        forced_orders: "dapi/v1/forceOrders",
     },
     symbol_type: 2,
 };

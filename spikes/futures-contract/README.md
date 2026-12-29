@@ -13,6 +13,7 @@ held to:
 | [`account_cases.py`](#account_casespy-what-a-futures-line-reads) | what each line answers a read with, and what the shared contract holds of it | `binance_futures_account_cases.json` |
 | [`market_data_cases.py`](#market_data_casespy-a-futures-lines-candles) | what each line answers when asked for candles, over REST and on its streams, and what a sync stores of it | `binance_futures_market_data_cases.json` |
 | [`order_cases.py`](#order_casespy-what-a-futures-line-sends) | what each line answers an order, a cancel and a lookup with, what the shared contract holds of it, and where an intent then stands | `binance_futures_order_cases.json` |
+| [`stop_cases.py`](#stop_casespy-a-positions-stop) | what each line answers a stop placed, read, replaced or cancelled with, the orders Binance places itself, what the shared contract holds of each, and where a position's protection then stands | `binance_futures_stop_cases.json` |
 | [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
 | [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
 | [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
@@ -304,6 +305,97 @@ pages list is read, the cases cover both lines and both sides, no
 scenario's position is ever reversed and no entry is sent twice, and a
 window of more trades than an answer holds is read whole whichever end of
 it a full answer gives. It exits non-zero otherwise.
+
+Change a case or a scenario here, never in the fixture, and write the
+fixture again. When Binance changes a page, read it again: correct the
+script, set `READ`, and bring the adapter and the page to it in the same
+change.
+
+## `stop_cases.py`: a position's stop
+
+```bash
+python3 -I spikes/futures-contract/stop_cases.py --write tests/fixtures/binance_futures_stop_cases.json
+python3 -I spikes/futures-contract/stop_cases.py --record spikes/futures-contract/stops-YYYY-MM-DD.json
+```
+
+An independent model of the stops of Binance's futures adapter
+(`src/exchange/binance/futures/`), the contract of
+[futures-venues.md](../../docs/futures-venues.md#a-positions-stop), of the
+orders Binance places itself to liquidate a position or to deleverage it,
+and of a position whose protection is carried through the store on them. It
+shares no code with the Rust. `--write` writes two things:
+
+- **Cases.** A case is one call of a port: the requests it must send, in
+  order, signed, each with its query as it is encoded; the answer Binance
+  gives each; and what the call must come to, in the shared model's stored
+  form. They cover a stop placed for a LONG and for a SHORT on both lines,
+  one that closes the whole position and a bridge that closes a quantity; a
+  placement whose price has crossed, one whose outcome stays open, and every
+  refusal that is final; what is refused before anything is sent; the open
+  stops, with the conditional orders that are none; a stop by its reference
+  and by its client ID, in each of the seven statuses; a cancel that is
+  sent, and each one that is not, because the stop is not QuantForge's or
+  is a held position's last; a replacement that ends at each of its steps,
+  with what it leaves in place; and the forced orders of a window.
+- **Scenarios.** A scenario is one position's life with its stop, step by
+  step, on a small exchange of the script's own, which holds a position in
+  one-way mode and its conditional orders, triggers one as the mark price
+  reaches it, and takes a position to liquidate or to deleverage it. Five
+  run on both lines and both sides:
+  a stop read back after a partial fill, one that triggers while QuantForge
+  is away, an exit after the stop closed the position, a replacement
+  through a bridge, and a liquidation. Eleven more run on a linear LONG and
+  an inverse SHORT: a stop its operator cancels, and one moved; a stop
+  Binance rejects as it triggers; a position changed by hand; a bridge
+  sized before an addition; a deleveraging; a stop whose answer is lost; one
+  the price has crossed; an exit that closes the position; a bridge left
+  after the position closed; and a position closed by hand. Each step
+  states what is asked of the venue, what the call comes to, what the store
+  holds of each stop, the liquidation price Binance gave, where the
+  position's protection then stands and, once it has closed, why.
+  `tests/execution/` carries them through a profile's own route and the
+  store on SQLite and on PostgreSQL.
+
+`--record` asks each of the four hosts, without a key, for the paths the
+cases use and for one that does not exist, and writes what each answered: a
+refused key says a host serves the path, and a 404 that it has none.
+[`stops-2026-12-29.json`](stops-2026-12-29.json) is the run the docs quote.
+It exits non-zero where a host contradicts the transcription. Nothing it
+sends is signed, and no stop was placed to write a case.
+
+Where the answers come from: every one follows the response examples of
+Binance's pages, read on the day `READ` names, with made-up figures, since
+no key was used. Binance's own Python client, at the commit the fixture
+names, carries each path, weight and example, and was where they were taken
+from. A refusal means what
+[`error_cases.py`](#error_casespy-what-binances-futures-refuse-with) says
+its code means on that line, with two exceptions: a client ID that an open
+algo order already carries leaves the stop's outcome open, and a stop that
+would trigger at once is the price having crossed it. How a position's
+protection may move is read from the
+[parity matrix](../../docs/parity/matrix.toml).
+
+The script checks itself: a stop goes to the algo order endpoint and to no
+other, is a stop-market order on the mark price in one-way mode, and states
+either that it closes the position or a quantity with reduce-only, never
+both; no request cancels every stop of a symbol; a cancel names a stop or a
+bridge of QuantForge's by its client ID, is the last request of its call,
+and follows a read of the stop; a read places and cancels nothing; nothing
+is placed or cancelled outside the protective lane; a replacement sends
+nothing before the stop it replaces was read as waiting on the
+replacement's own instrument; in it the old stop is cancelled only after
+the bridge was read back with the position, the new stop is placed only
+once the old one is gone, and the bridge is cancelled only after the new
+stop was read back; a failed replacement says what it left; every status is
+read, the cases cover both lines, both sides and both scopes, and no amount
+is a float. Of
+the scenarios: a position is called protected only on a stop read back
+beside a read of the position, no cancel takes the last stop of a position
+still held, its protection moves only as the matrix allows, no position is
+reversed, a liquidation price is the one Binance gave and never a stop's
+trigger, and every scenario ends where its name says. A window of more
+forced orders than an answer holds is read whole whichever end of it a full
+answer gives. It exits non-zero otherwise.
 
 Change a case or a scenario here, never in the fixture, and write the
 fixture again. When Binance changes a page, read it again: correct the

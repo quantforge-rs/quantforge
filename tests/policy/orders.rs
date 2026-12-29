@@ -119,7 +119,7 @@ const ENTRIES: [Entry; 4] = [
 ];
 
 /// The listing mainnet gave `line`, as the cases recorded it.
-fn listing(line: &str) -> Value {
+pub(crate) fn listing(line: &str) -> Value {
     let cases: Value = serde_json::from_str(CASES).expect("the cases");
     let name = format!("{line}-mainnet-instruments");
     let case = cases["cases"]
@@ -216,7 +216,7 @@ fn orders(venue: &StandIn) -> Vec<[String; 4]> {
 }
 
 /// The contract `name` as the line lists it now.
-async fn listed(route: &FuturesRoute, name: &str) -> FuturesInstrument {
+pub(crate) async fn listed(route: &FuturesRoute, name: &str) -> FuturesInstrument {
     let instruments = route.instruments(Lane::Ordinary);
     let listed = instruments.instruments().await.expect("the listing");
     let found = listed
@@ -397,19 +397,19 @@ async fn an_entry_is_sized_from_what_its_line_reads_and_sent_in_the_lines_own_un
 /// Set to `1` beside `QUANTFORGE_TEST_FUTURES_DEMO`, it tells the test
 /// below to place orders on the demo account: a market entry of the
 /// smallest size each line takes, on both sides, each closed again.
-const DEMO_ORDERS: &str = "QUANTFORGE_TEST_FUTURES_DEMO_ORDERS";
+pub(crate) const DEMO_ORDERS: &str = "QUANTFORGE_TEST_FUTURES_DEMO_ORDERS";
 
 /// How long the demo test waits for an order to end.
-const SETTLES_WITHIN: Duration = Duration::from_secs(20);
+pub(crate) const SETTLES_WITHIN: Duration = Duration::from_secs(20);
 
 /// One run's client order IDs, of the route's own profile.
-struct Ids<'r> {
-    route: &'r FuturesRoute,
-    next: u64,
+pub(crate) struct Ids<'r> {
+    pub(crate) route: &'r FuturesRoute,
+    pub(crate) next: u64,
 }
 
 impl Ids<'_> {
-    fn next(&mut self, leg: OrderLeg) -> ClientOrderId {
+    pub(crate) fn next(&mut self, leg: OrderLeg) -> ClientOrderId {
         self.next += 1;
         let operation = OperationId::new(self.next).expect("an operation");
         let owner = self.route.profile().owner_tag().clone();
@@ -421,7 +421,7 @@ impl Ids<'_> {
 /// answers it with its trades and how long after `sent` it was first found:
 /// counted to the answer that found it, since the order had until then to
 /// show, the lookup's own way there and back included.
-async fn settled(
+pub(crate) async fn settled(
     route: &FuturesRoute,
     instrument: &InstrumentId,
     id: &ClientOrderId,
@@ -472,7 +472,7 @@ async fn settled(
 
 /// The smallest quantity `instrument`'s market orders take that is worth
 /// its minimum notional at `price`, with a tenth to spare.
-fn smallest(instrument: &FuturesInstrument, price: Price) -> Quantity {
+pub(crate) fn smallest(instrument: &FuturesInstrument, price: Price) -> Quantity {
     let spec = instrument.spec();
     let (step, least) = (spec.market_step.value(), spec.market_min_qty.value());
     let needed = match &spec.min_notional {
@@ -488,9 +488,9 @@ fn smallest(instrument: &FuturesInstrument, price: Price) -> Quantity {
 /// position read as flat says nothing of an order that may still fill, so
 /// what cleans up after a round trip ends such an entry before it reads the
 /// position.
-struct Unsettled {
-    id: ClientOrderId,
-    known_by: Instant,
+pub(crate) struct Unsettled {
+    pub(crate) id: ClientOrderId,
+    pub(crate) known_by: Instant,
 }
 
 /// One side of the demo test on one contract: an entry, found and read
@@ -723,7 +723,7 @@ async fn closed_out(
 /// what the account then holds is closed, reduce-only, and read to be gone.
 /// It is `Ok` only where nothing was left; otherwise the error says what
 /// was, and how the account stands now.
-async fn left_flat(
+pub(crate) async fn left_flat(
     route: &FuturesRoute,
     instrument: &FuturesInstrument,
     unsettled: Option<Unsettled>,

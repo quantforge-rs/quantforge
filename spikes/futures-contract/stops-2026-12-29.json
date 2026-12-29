@@ -1,0 +1,150 @@
+{
+ "read": "2026-12-29",
+ "note": "What each futures host answers, without a key, at the paths of its algo orders and of its forced orders, and at a path it does not have: a refused key (401, -2014) says the host serves the path, and a 404 that it has none.",
+ "asked": [
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "path": "fapi/v1/algoOrder",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "path": "fapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "path": "fapi/v1/forceOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "mainnet",
+   "host": "https://fapi.binance.com/",
+   "path": "fapi/v1/noSuchPath",
+   "status": 404,
+   "code": null,
+   "served": false
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "path": "fapi/v1/algoOrder",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "path": "fapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "path": "fapi/v1/forceOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "linear",
+   "environment": "demo",
+   "host": "https://demo-fapi.binance.com/",
+   "path": "fapi/v1/noSuchPath",
+   "status": 404,
+   "code": -5000,
+   "served": false
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "path": "dapi/v1/algoOrder",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "path": "dapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "path": "dapi/v1/forceOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "mainnet",
+   "host": "https://dapi.binance.com/",
+   "path": "dapi/v1/noSuchPath",
+   "status": 404,
+   "code": null,
+   "served": false
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "path": "dapi/v1/algoOrder",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "path": "dapi/v1/openAlgoOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "path": "dapi/v1/forceOrders",
+   "status": 401,
+   "code": -2014,
+   "served": true
+  },
+  {
+   "line": "inverse",
+   "environment": "demo",
+   "host": "https://demo-dapi.binance.com/",
+   "path": "dapi/v1/noSuchPath",
+   "status": 404,
+   "code": -5000,
+   "served": false
+  }
+ ]
+}

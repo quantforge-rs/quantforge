@@ -2,7 +2,8 @@
 //! endpoints, its limits, its changes and the day they were read, to the
 //! transcription; what each line is asked, and at what weight, to the cases;
 //! what it sends and asks of an order, and at what weight, to the cases of
-//! its orders; where it is asked for its candles, and what a page of them
+//! its orders; what it sends and asks of a position's stop, to the cases of
+//! its stops; where it is asked for its candles, and what a page of them
 //! weighs, to the cases of its market data; and its lanes, to the shares
 //! the transport gives each. A table sits between `<!-- begin: name -->` and
 //! `<!-- end: name -->`.
@@ -175,6 +176,69 @@ fn the_page_lists_what_each_line_sends_and_asks_of_an_order_at_its_documented_pa
         ),
     ] {
         assert!(words.contains(&said), "the page does not say: {said}");
+    }
+}
+
+#[test]
+fn the_page_lists_what_each_line_sends_and_asks_of_a_stop_at_its_documented_path_and_weight() {
+    let fixture = super::stops::fixture();
+    let sent = [
+        ("A stop, placed", "place_stop"),
+        ("A stop, cancelled", "cancel_stop"),
+        ("A stop, by either of its names", "stop"),
+        ("The orders Binance placed itself", "forced_orders"),
+    ];
+    let expected: Vec<Vec<String>> = sent
+        .into_iter()
+        .map(|(what, role)| {
+            let mut cells = vec![what.to_string()];
+            for line in ["linear", "inverse"] {
+                let at = &fixture.requests[line][role];
+                let weight = match at.orders {
+                    0 => at.weight.to_string(),
+                    1 => format!("{}, and one order", at.weight),
+                    more => panic!("a request that counts as {more} orders"),
+                };
+                cells.extend([format!("`{} /{}`", at.method, at.path), weight]);
+            }
+            cells
+        })
+        .collect();
+    assert_eq!(table("stops"), expected);
+    // The open conditional orders are a read, and listed with the reads.
+    let cases: serde_json::Value = serde_json::from_str(CASES).expect("the cases");
+    for line in ["linear", "inverse"] {
+        let at = &fixture.requests[line]["open_stops"];
+        let read = &cases["paths"][line]["open_stops"];
+        assert_eq!(Some(at.path.as_str()), read["path"].as_str(), "{line}");
+        assert_eq!(
+            Some(u64::from(at.weight)),
+            read["weight"].as_u64(),
+            "{line}"
+        );
+    }
+    // However the page's lines are wrapped and ended.
+    let page = page();
+    let words: Vec<&str> = page.split_whitespace().collect();
+    let words = words.join(" ");
+    for said in [
+        format!(
+            "with the orders Binance places itself, was read on {}.",
+            fixture.read
+        ),
+        format!(
+            "Binance gives {} of them in one answer at most",
+            fixture.forced_orders.per_page
+        ),
+        // The one request that would take an operator's stops as well.
+        "`DELETE …/algoOpenOrders`, which cancels every conditional order of a symbol at once, \
+         is never sent"
+            .to_string(),
+    ] {
+        assert!(words.contains(&said), "the page does not say: {said}");
+    }
+    for never in fixture.never_sent.values() {
+        assert!(never.ends_with("/algoOpenOrders"), "{never}");
     }
 }
 

@@ -153,9 +153,9 @@ fn side(word: &str, what: &str) -> Result<Side, ExchangeError> {
     }
 }
 
-/// Refuses what only an account in hedge mode has: an order or a trade of
-/// one position side.
-fn one_way(position_side: &str, what: &str) -> Result<(), ExchangeError> {
+/// Refuses what only an account in hedge mode has: an order, a stop or a
+/// trade of one position side.
+pub(super) fn one_way(position_side: &str, what: &str) -> Result<(), ExchangeError> {
     if position_side == ONE_WAY {
         return Ok(());
     }

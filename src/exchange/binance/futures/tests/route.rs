@@ -1,8 +1,8 @@
 //! What a profile's route sends on Binance's lines: its own profile's
-//! orders, an entry in the lane entries go in and a close or a cancel in the
-//! protective one, and nothing that was recorded for another profile. The
-//! route is opened as a caller opens one, through the gateway, on a venue
-//! played on this machine.
+//! orders, an entry in the lane entries go in and a close, a cancel or a
+//! stop in the protective one, and nothing that was recorded for another
+//! profile. The route is opened as a caller opens one, through the gateway,
+//! on a venue played on this machine.
 
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -13,7 +13,7 @@ use crate::exchange::{FuturesGateway, FuturesRoute, Lane};
 use crate::model::futures::{
     ActivationEpoch, ClientOrderId, CloseOrder, ContractKind, EntryOrder, FuturesInstrument,
     InstrumentSpec, OrderLeg, OrderLookup, OwnerTag, PriceProtection, ProfileId, ProfileIdentity,
-    StopRef, StopRequest, StopScope, TradingStatus, TriggerBasis,
+    StopLookup, StopPlacement, StopRef, StopRequest, StopScope, TradingStatus, TriggerBasis,
 };
 use crate::model::{
     AccountRef, Asset, Category, Environment, ExchangeId, InstrumentId, OperationId, PositionSide,
@@ -68,9 +68,21 @@ fn param<'a>(taken: &'a Taken, name: &str) -> &'a str {
 }
 
 /// A venue whose account `SgsR` holds 4.38 SOL long, and which takes every
-/// order and cancel it is sent, and knows every order it is asked for.
+/// order, stop and cancel it is sent, and knows every order and every stop
+/// it is asked for: each stop a close-all that waits at 200.00. The stop it
+/// lists as open is an operator's, under a number of its own.
 async fn venue() -> StandIn {
     StandIn::answering(|taken| {
+        let stop = |id: &str, number: u64| {
+            json!({
+                "algoId": number, "clientAlgoId": id, "algoType": "CONDITIONAL",
+                "orderType": "STOP_MARKET", "symbol": "SOLUSDT", "side": "SELL",
+                "positionSide": "BOTH", "quantity": "0", "algoStatus": "NEW",
+                "actualOrderId": "", "triggerPrice": "200.00", "workingType": "MARK_PRICE",
+                "closePosition": true, "priceProtect": false, "reduceOnly": false,
+                "updateTime": 1_800_000_020_000_i64,
+            })
+        };
         let named = |id: &str| {
             json!({
                 "symbol": param(taken, "symbol"), "orderId": 8_389_765_519_u64,
@@ -91,11 +103,23 @@ async fn venue() -> StandIn {
             }]),
             ("POST", "/fapi/v1/order") => named(param(taken, "newClientOrderId")),
             (_, "/fapi/v1/order") => named(param(taken, "origClientOrderId")),
+            (_, "/fapi/v1/algoOrder") => stop(param(taken, "clientAlgoId"), 2_146_760),
+            (_, "/fapi/v1/openAlgoOrders") => json!([stop(&last_stop(taken), 2_148_627)]),
+            (_, "/fapi/v1/symbolConfig") => json!([{
+                "symbol": "SOLUSDT", "marginType": "CROSSED", "isAutoAddMargin": false,
+                "leverage": 5, "maxNotionalValue": "1000000",
+            }]),
             _ => return (500, Vec::new(), json!({})),
         };
         (200, Vec::new(), body)
     })
     .await
+}
+
+/// The client ID of the one stop the venue lists as open: an operator's,
+/// under no ID QuantForge wrote.
+fn last_stop(taken: &Taken) -> String {
+    format!("web_{}", taken.api_key.len())
 }
 
 /// The route of the profile `trend`, whose account is `SgsR`, on the
@@ -257,6 +281,92 @@ async fn a_route_sends_nothing_that_was_recorded_for_another_profile() {
                 "was recorded for another profile, and this is the route of profile trend"
             ) && said.ends_with("nothing was sent"),
             "{said}"
+        );
+    }
+    assert_eq!(venue.paths().len(), asked, "nothing was sent or asked");
+}
+
+// A stop is an order of the protective lane, as a close is, and the adapter
+// places one in no other: a route's stop going through says which lane its
+// protection port is of. It is read back and cancelled by the client ID its
+// own profile wrote, and the only stop of a position still held stays.
+#[tokio::test]
+async fn a_route_places_and_reads_its_own_profiles_stop_and_cancels_no_stop_of_another() {
+    let venue = venue().await;
+    let route = route(&venue).await;
+    let own = route.profile().owner_tag().clone();
+    let other = OwnerTag::new("zz9zz9").expect("another profile's tag");
+    let instrument = sol().id().clone();
+    let protection = route.protection();
+    let asked = venue.paths().len();
+
+    let request = stop(&own, OrderLeg::Stop);
+    let placed = protection.place_stop(&request).await.expect("a stop");
+    let StopPlacement::Placed(held_as) = placed else {
+        panic!("a stop the price has not crossed: {placed:?}");
+    };
+    let id = request.client_order_id();
+    let found = protection.stop_sent_as(&instrument, id).await;
+    let StopLookup::Found(found) = found.expect("a lookup") else {
+        panic!("a stop binance holds");
+    };
+    assert_eq!(found.stop, held_as);
+    // The position is held, and the stop the venue lists as open is an
+    // operator's that covers all of it: the cancel takes no protection away.
+    protection
+        .cancel_stop(&instrument, &held_as)
+        .await
+        .expect("a stop another covers");
+    assert_eq!(
+        venue.paths()[asked..],
+        [
+            "POST /fapi/v1/algoOrder",
+            "GET /fapi/v1/algoOrder",
+            "GET /fapi/v1/algoOrder",
+            "GET /fapi/v3/positionRisk",
+            "GET /fapi/v1/symbolConfig",
+            "GET /fapi/v1/openAlgoOrders",
+            "DELETE /fapi/v1/algoOrder",
+        ]
+    );
+    let sent = venue.taken();
+    let placed = sent.iter().find(|taken| taken.method == "POST");
+    let placed = placed.expect("the stop's request");
+    let said: Vec<&str> = [
+        "type",
+        "workingType",
+        "priceProtect",
+        "closePosition",
+        "quantity",
+    ]
+    .map(|name| param(placed, name))
+    .to_vec();
+    assert_eq!(said, ["STOP_MARKET", "MARK_PRICE", "false", "true", ""]);
+
+    // Another profile's stop, by the client ID that profile wrote: this
+    // route neither cancels it nor replaces it, and asks nothing for it.
+    let asked = venue.paths().len();
+    let theirs = StopRef::Algo {
+        algo_id: VenueAlgoId::new("2146761").expect("an algo id"),
+        client_id: Some(order_id(&other, OrderLeg::Stop).to_string()),
+    };
+    let cancelled = protection.cancel_stop(&instrument, &theirs).await;
+    let replaced = protection
+        .replace_stop(
+            &theirs,
+            &stop(&own, OrderLeg::Stop),
+            &stop(&own, OrderLeg::Bridge),
+        )
+        .await
+        .expect_err("a stop of another profile");
+    assert_eq!(replaced.remaining, [theirs]);
+    for error in [cancelled.expect_err("another profile's"), replaced.source] {
+        assert_eq!(error.kind(), ExchangeErrorKind::InvalidRequest, "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("was recorded for another profile"),
+            "{error}"
         );
     }
     assert_eq!(venue.paths().len(), asked, "nothing was sent or asked");

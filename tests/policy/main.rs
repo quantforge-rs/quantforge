@@ -20,6 +20,8 @@
 //! - `orders`: an entry sized by the shared rules from what Binance's own
 //!   adapter reads, and sent through its profile's route in its line's unit,
 //!   on each backend.
+//! - `stops`: a position's stop on Binance's futures demo, on a run told to
+//!   twice, and what cleans up after it.
 //! - `docs`: `docs/automation-policy.md` held to the code and to the cases.
 
 mod account;
@@ -39,6 +41,7 @@ mod orders;
 mod races;
 mod routes;
 mod service;
+mod stops;
 mod support;
 
 /// A venue's futures played on this machine, as the gateway's own tests use

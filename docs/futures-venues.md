@@ -43,6 +43,19 @@ from its public endpoints:
   [`binance_futures_order_cases.json`](../tests/fixtures/binance_futures_order_cases.json),
   to which tests hold the adapter, the ledger on both stores, and the table
   of that section;
+- [a position's stop](#a-positions-stop), its placement, its read-back, its
+  replacement and its cancel, with the orders Binance places itself, was
+  read on 2026-12-29.
+  [`stop_cases.py`](../spikes/futures-contract/stop_cases.py) transcribes
+  each request's path and weight and what Binance answers it with, and
+  models what the shared contract holds of the answer and where a
+  position's protection then stands, into
+  [`binance_futures_stop_cases.json`](../tests/fixtures/binance_futures_stop_cases.json),
+  to which tests hold the adapter, the store on both backends, and the
+  table of that section.
+  [`stops-2026-12-29.json`](../spikes/futures-contract/stops-2026-12-29.json)
+  is what each host answered that day, without a key, at the paths of its
+  algo orders and of its forced orders;
 - [a line's candles](#candles) were read the same day.
   [`market_data_cases.py`](../spikes/futures-contract/market_data_cases.py)
   transcribes the paths, the weights and the limits of their pages, and
@@ -223,6 +236,7 @@ at all: there a symbol is held to the line's own listing.
 | Fee rates | `GET /fapi/v1/commissionRate` | `GET /dapi/v1/commissionRate` |
 | Account kind | `GET /sapi/v1/account/info` of the wallet API, on mainnet alone | the same |
 | Fills, fees, PnL | `GET /fapi/v1/userTrades` (`realizedPnl`, `commission`); `GET /fapi/v1/income` (`REALIZED_PNL`, `COMMISSION`, `FUNDING_FEE`) | `GET /dapi/v1/userTrades`; `GET /dapi/v1/income` |
+| Liquidation and deleveraging | `GET /fapi/v1/forceOrders` | `GET /dapi/v1/forceOrders` |
 | Private events | `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ALGO_UPDATE` | `ORDER_TRADE_UPDATE`, `ACCOUNT_UPDATE`, `ALGO_UPDATE` |
 | Account identity | `accountAlias`; spot `GET /api/v3/account` has `uid` | `accountAlias` |
 
@@ -348,7 +362,8 @@ nothing.
 A profile's route sends its own profile's orders, and reads them back,
 through three ports. `FuturesRoute::entry` sends a market entry, the one
 order that opens exposure. `FuturesRoute::protection` sends a reduce-only
-market close, and cancels what is still open of an order QuantForge sent.
+market close, cancels what is still open of an order QuantForge sent, and
+holds the position's stop ([A position's stop](#a-positions-stop)).
 `FuturesRoute::orders` reads an order back by its client ID, an
 instrument's open orders, and the account's trades of an instrument. The
 weights are each line's own pages':
@@ -470,7 +485,9 @@ ID, so a fill is its order's by that ID, and does not say who placed the
 order. The order does, by its client ID, which Binance writes itself where
 it liquidates (`autoclose-…`) or deleverages (`adl_autoclose`) a position:
 an order read back says so, and a trade is read as an account holder's.
-Telling a liquidation's trades from its order is ALG-763's. A fee is in the
+Those orders are listed apart, and a liquidation's trades are told from
+them ([the orders Binance places itself](#the-orders-binance-places-itself)).
+A fee is in the
 asset the row names, and the realized PnL in the row's `marginAsset`, which
 must be the instrument's settlement asset. A window that reaches back past
 the three months Binance keeps trades for is not refused here: reading a
@@ -481,6 +498,242 @@ owner tag of the profile it was recorded for ([Order identity and
 retention](#order-identity-and-retention)), and a route holds each order,
 close and cancel to its profile's tag before the line is asked anything:
 one recorded for another profile is refused, unsent.
+
+## A position's stop
+
+Every owned position has one stop, which Binance holds (ADR 0002 §7).
+`FuturesRoute::protection` places it, reads it back, replaces it and
+cancels it, and `FuturesRoute::orders` lists the orders Binance placed
+itself. A stop is a conditional order of the algo order API on both lines,
+and never an ordinary order: `POST /fapi/v1/order` refuses one (−4120), and
+`POST /dapi/v1/order` is to. The weights are each line's own pages':
+
+<!-- begin: stops -->
+| What is sent or asked | USDⓈ-M | Weight | COIN-M | Weight |
+| --- | --- | --- | --- | --- |
+| A stop, placed | `POST /fapi/v1/algoOrder` | 0, and one order | `POST /dapi/v1/algoOrder` | 0, and one order |
+| A stop, cancelled | `DELETE /fapi/v1/algoOrder` | 1 | `DELETE /dapi/v1/algoOrder` | 1 |
+| A stop, by either of its names | `GET /fapi/v1/algoOrder` | 1 | `GET /dapi/v1/algoOrder` | 1 |
+| The orders Binance placed itself | `GET /fapi/v1/forceOrders` | 20 | `GET /dapi/v1/forceOrders` | 20 |
+<!-- end: stops -->
+
+The open conditional orders, a stop's inventory, are in the table of
+[reads](#what-a-line-reads). Every one of these paths is served on mainnet
+and on demo, on both lines: asked without a key on 2026-12-29, each refused
+the key and not the path
+([`stops-2026-12-29.json`](../spikes/futures-contract/stops-2026-12-29.json)).
+`DELETE …/algoOpenOrders`, which cancels every conditional order of a
+symbol at once, is never sent: it would take the operator's stops as well.
+
+**One kind of stop.** A stop is `algoType=CONDITIONAL`, `symbol`, `side`,
+`positionSide=BOTH`, `type=STOP_MARKET`, `triggerPrice`,
+`workingType=MARK_PRICE`, `priceProtect`, what it closes, `clientAlgoId` and
+`newOrderRespType=ACK`, in that order. It is on the side that closes its
+position: `SELL` under a LONG, and `BUY` over a SHORT. The trigger price
+goes digit for digit, scale included. An account in hedge mode takes no
+such stop (−4061).
+
+**What it closes is one of two things, never both.** The position's stop is
+`closePosition=true`: it closes whatever is held as it triggers, so it
+covers a position its operator added to, and one a later fill of the entry
+grew. It carries neither a quantity nor `reduceOnly`, each of which Binance
+refuses beside `closePosition`. A bridge, which covers a position while its
+stop is replaced, is `quantity` with `reduceOnly=true`, in the line's unit,
+and no `closePosition`.
+
+**The trigger is the mark price, and price protection is stated.** Binance's
+own defaults are the last traded price (`CONTRACT_PRICE`) and no price
+protection, and neither is relied on: both parameters are sent by name. A
+stop of QuantForge's is on the mark price, which is what liquidates a
+position, and one asked for on any other price is refused, unsent. ADR 0002
+§7 sends `priceProtect=false`: with it set, Binance holds a trigger back
+while the mark and the last price are further apart than the symbol's
+`triggerProtect`, which the listing states, so a stop could wait through
+the very move it is there for. A stop read back states both as Binance
+holds them, an operator's included.
+
+**An answer is an acknowledgement.** It is read for the stop's name alone:
+its symbol, the client ID it was sent under and Binance's own number for
+it. The status it states is not read. A position counts as protected only
+once the stop is read back, waiting, with the trigger price, the basis and
+the price protection that were asked for, and covering all that the
+account holds then (`CoveredStop::ours`).
+
+**A stop goes in the protective [lane](#limits)**, as a close does, and is
+refused in any other, unsent: an order of any other lane is counted as one
+that may open exposure. One Binance answers as not taken goes again, under
+the same client ID: it can only close, whenever it arrives. An algo order
+counts as one order in both windows, and weighs nothing by IP.
+
+**A price that has crossed the trigger is final.** Binance refuses a stop
+that would trigger as it is placed (−2021, "Order would immediately
+trigger.", and −4142 in its other words for it). That is told as
+`StopPlacement::PriceCrossed`, and not as an error: the position goes to its
+protective close. Within a replacement it ends the sequence as a refusal
+does, with the stops in place listed: the repair that follows places the
+stop again, and is told so.
+
+**An outcome that is not known is told as that**, as an order's is: an
+answer that is lost or cannot be read, one that names another stop, and
+−4116, Binance's refusal of a client ID that an open order already carries.
+The stop is looked up by its client ID (`stop_sent_as`) before another is
+placed. Any other refusal is a protection failure for its caller to answer
+(ADR 0002 §8): the 200 conditional orders an account may hold across all
+symbols (−4045) among them. Binance checks no margin before a stop
+triggers, so placing one fails for none.
+
+**What is a stop.** Of the conditional orders an account holds, a position's
+stops are the stop-market orders that can only close: `STOP_MARKET` with
+`closePosition` or with `reduceOnly`. A take-profit, a stop with a limit
+price, a trailing stop and a stop-market that may open exposure protect no
+position. None is listed as a stop, so none is ever taken for protection,
+and none is QuantForge's to cancel. The inventory lists anyone's stops,
+QuantForge's own and its operator's, and a client ID that is not
+QuantForge's stays as Binance wrote it.
+
+**A stop read back** states the side of the position it closes, its trigger
+price, what triggers it (`MARK_PRICE` the mark, `CONTRACT_PRICE` the last
+price; one that states neither reports none, and covers nothing), its price
+protection, and what it closes. What a close-all states for a quantity is
+not read. `positionSide` stays in the adapter: a stop of one side is a
+hedge-mode account's, and is refused. Its status is one of the seven its
+page lists, and any other word is an answer that cannot be read:
+
+| Binance | In the shared contract | What it says |
+| --- | --- | --- |
+| `NEW` | active | The stop waits for its trigger |
+| `TRIGGERING`, `TRIGGERED` | triggered | It met its trigger, and its order is on its way to the book or in it |
+| `FINISHED` | finished | That order ended, filled or not: what it filled is read from the order and the account's trades |
+| `CANCELED` | cancelled by the user | The account had it cancelled, by whichever interface: QuantForge's own cancels end so too |
+| `EXPIRED` | expired | Binance's system ended it, as after its position closed |
+| `REJECTED` | rejected | Binance refused it as it triggered: a protection failure |
+
+`actualOrderId` is the order a triggered stop became, by which its trades
+are found among the account's: it is empty until then. Which cancel was
+QuantForge's own and which its operator's is the ledger's to say (ADR 0002
+§10): a `CANCELED` that QuantForge did not ask for is the operator's
+intent, and the stop is not put back.
+
+**Which name a stop is asked by.** A query and a cancel take `algoId` or
+`clientAlgoId`, and no symbol, and each line's page says that the number
+"is self-increment for each specific symbol": whether it names one order
+of an account is not said (item 31). So a stop QuantForge placed is asked
+for by the client ID QuantForge wrote for it, which names one stop for
+good, since a store records a client order ID once. Anyone else's is asked
+for by Binance's number. Every answer is held to the symbol, the number and
+the client ID, as far as the reference states them: one of another order is
+an answer that cannot be read, never the stop.
+
+**A replacement bridges.** An algo order that has not triggered cannot be
+changed, and no page says whether Binance takes a second close-all stop
+beside the first (item 2). So `replace_stop` is one fixed sequence of
+seven steps, each taken once, in the protective lane alone. Nothing is
+asked before the three are known to be one replacement: a close-all and a
+bridge for a quantity, of one instrument and side, each under a client ID
+other than the old stop's, and each a stop that can be placed at all, on
+the mark price and saying its price protection. A new stop that could never
+be placed would otherwise be found out only once the old one was cancelled.
+
+1. the stop to be replaced is read. A cancel names its stop by a client ID
+   alone, and its answer names no symbol, so only the stop read back says
+   whose it is: it has to be one of the replacement's own instrument and
+   side, and still wait. One that has ended is not replaced, and nothing is
+   placed for it;
+2. the bridge is placed, for the quantity its caller read the position to
+   hold;
+3. the bridge is read back, and so is the position. The bridge has to be
+   waiting, as it was asked for, and cover all that is held by then: a
+   position that grew meanwhile is not covered;
+4. the old stop is cancelled, only now;
+5. the new stop is placed;
+6. the new stop is read back with the position, as the bridge was;
+7. the bridge is cancelled, only now.
+
+A step that fails ends the sequence. Nothing more is sent, a cancel least
+of all, and the failure lists the stops known to be in place. A reading
+that fails, or cannot be read, says that nothing was done, whatever kind it
+failed with. So a failure that is no rejection (`ExchangeError::rejection`)
+is of a request that may have been carried out: a stop whose cancel has
+such an outcome is listed, since it may stand, and one whose placement has
+it is not, since no number names it. It is looked up by the client ID its
+request carried. No step is taken again and none waits on another, so a
+replacement is eleven requests where Binance answers each: the old stop
+read, two placements, two cancels, and twice a stop read back with its
+position, which is three reads. A placement or a read that Binance says it
+did not carry out goes again as any other does, three times at most, and a
+cancel is sent once.
+
+**A cancel takes no protection from what remains** (ADR 0002 §8).
+`cancel_stop` is of a stop QuantForge placed, by its client ID: a reference
+that carries none, or anyone else's, is refused, unsent. It works in the
+protective lane alone, as a placement does, since what it is decided on is
+read from Binance each time, and a monitor's read may be the answer another
+was given a moment before. The stop is read first, and one that is no
+longer waiting is no stop to cancel. Then the position is read. Where it is
+flat, or held on the other side, the stop protects nothing and is
+cancelled. Where it is still held on the side the stop closes, the open
+stops are read, and the stop is cancelled only while another of them,
+anyone's, waits and covers all that is held. Another is one under another
+number and under another client ID: a row that shares either with the stop
+to be cancelled covers nothing, since the cancel names its stop by the
+client ID alone. The only stop of a position stays. The checks and the
+cancel are separate requests: Binance has none that makes them one, so a
+stop that is cancelled between the two, by its operator or by another
+cancel of QuantForge's own, is not seen: a caller takes one cancel of a
+position's stops at a time. The cancel itself is sent once. A cancel that
+finds no open stop fails as `unknown_order` whether the stop has ended or
+Binance does not know it: the stop is taken for gone only once it is read
+back as ended.
+
+**Nothing here needs QuantForge to be running.** A stop is Binance's to
+hold from the moment it is taken, and QuantForge cancels one only on a
+position read to be gone, or beside another stop that covers it. A process
+that stops, or loses its connection, leaves every stop where it is. What
+happened meanwhile is read back: the position, the open stops, each stop
+QuantForge placed by its client ID, the account's trades, and the orders
+Binance placed itself.
+
+### The orders Binance places itself
+
+Where Binance liquidates a position, or deleverages it, it places the order
+itself, under a client ID of its own: one that begins `autoclose-` for a
+liquidation, and `adl_autoclose` for a deleveraging. `forced_orders` lists
+those of an instrument within a window, oldest first, each read as an order
+is, with its origin. Binance gives 100 of them in one answer at most, and
+those of the last 90 days alone; a window is read a week at a time, and a
+span whose answer comes full is read again as two halves, as a window of
+trades is. An order listed there whose client ID says an account holder
+placed it is an answer that cannot be read.
+
+A trade names its order by Binance's ID and says nothing of who placed it,
+so `fills` reads every trade as an account holder's. `FuturesFill::told_by`
+tells a fill by its own order: given the forced orders of the same window,
+a liquidation's and a deleveraging's trades take their origin and their
+client ID from them.
+
+### Why a position closed
+
+A position that is read to be gone closed for one of the reasons a cycle
+records, and the fill that took the last of it says which. Each is told by
+Binance's ID for the fill's order:
+
+- **the stop:** the order a stop of QuantForge's became, which the stop
+  read back names once it has triggered;
+- **an exit, or the protective close:** the order of a close QuantForge
+  sent, which its acknowledgement named;
+- **a liquidation or a deleveraging:** an order Binance placed itself;
+- **by hand:** any other order.
+
+So an exit that arrives after the stop closed the position sends nothing,
+since nothing is held, and the stop's own trades say why the position
+closed. A stop Binance refused as it triggered leaves the position held and
+bare, which the stop read back as rejected and the position read as held
+show together. A position its operator reduced or added to is covered by
+the same close-all stop, and one its operator closed is told by an order
+that is none of the above. The scenarios of
+[`binance_futures_stop_cases.json`](../tests/fixtures/binance_futures_stop_cases.json)
+go through each on both stores; what plays the protector in them does the
+least one does, and the orchestration that acts on each is ALG-746's.
 
 ## Candles
 
@@ -822,16 +1075,29 @@ a venue that exceeds the bounds).
 
 **Binance:**
 - **Algo stop statuses:** `NEW`, `CANCELED`, `TRIGGERING`, `TRIGGERED`,
-  `FINISHED`, `REJECTED` and `EXPIRED`.
-  - `EXPIRED` is a system cancel, for example after the position closed.
+  `FINISHED`, `REJECTED` and `EXPIRED`, as the page of the algo order's
+  event lists them. [A position's stop](#a-positions-stop) has what each
+  means.
+  - `CANCELED` is a cancel the account asked for, and `EXPIRED` one that
+    Binance's system made, for example after the position closed.
+  - `FINISHED` says the order a stop became has ended, "filled or canceled
+    in the matching engine": it does not say that it filled.
 - **Defaults:** `workingType` is `CONTRACT_PRICE` and `priceProtect` is `false`,
   so ADR 0002 sets both explicitly.
+- **No margin check before a trigger:** a stop can be `REJECTED` as it
+  fires, and its reason comes with the algo order's event.
+- **How many:** an account holds 200 conditional orders at most, across all
+  symbols.
 - **Liquidation price:** `liquidationPrice` in `positionRisk`. It is `0` when
   there is none, and `ACCOUNT_UPDATE` does not carry it. A `0` on an open
   position is read as none, reported as zero; a flat position has none
-  because nothing is held, which is its own reason.
+  because nothing is held, which is its own reason. A figure that is no
+  price, such as a negative one, is read as a `0` is: no page says Binance
+  gives one. It is the venue's own figure or none: nothing estimates one
+  from a leverage, and a stop's trigger price is never shown in its place.
 - **Order events:** a liquidation's order has client ID `autoclose-…`; an ADL
-  order has `adl_autoclose`.
+  order has `adl_autoclose`. Both are listed among the account's forced
+  orders, of the last 90 days.
 - **Throttling:** reduce-only and close-position orders are exempt from −1008
   throttling.
 
@@ -887,8 +1153,8 @@ their numbers are not reused.
 
 | # | Item | Until verified | Owner |
 | --- | --- | --- | --- |
-| 1 | COIN-M algo orders, documented whole since 2026-11-27: their full lifecycle on demo, `ALGO_UPDATE` on COIN-M, `clientAlgoId`, and when `/dapi/v1/order` starts refusing stops with −4120, which is still to be announced | ALG-763 proves the algo API on demo. If it cannot carry the whole lifecycle, the Binance inverse cells block the release until Marko decides. Stops never go to the ordinary order endpoint | ALG-763 |
-| 2 | Whether Binance refuses a second `closePosition` algo stop in the same direction (−4130) | A replacement bridges with a reduce-only stop for the current quantity (ADR 0002 §7). If a second `closePosition` stop is accepted, the bridge may be one | ALG-763 |
+| 1 | COIN-M algo orders: their full lifecycle on demo, `clientAlgoId`, and when `/dapi/v1/order` starts refusing stops with −4120, which is still to be announced. Its trade page documents the six algo order requests as USDⓈ-M's, and each of its hosts serves their paths, on mainnet and on demo (asked without a key on 2026-12-29). Its page of user data streams lists no `ALGO_UPDATE`, which the change log announced for 2026-11-27 | The adapter places, reads back, replaces and cancels a COIN-M stop through the algo API alone, and reads its state from the algo order's own query and the open list, so no event is needed to know what a stop is. Its demo test ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)) creates, lists, replaces, triggers and cancels one on each line, and has not run. If the demo cannot carry the whole lifecycle, the Binance inverse cells block the release until Marko decides. Stops never go to the ordinary order endpoint | ALG-763 |
+| 2 | Whether Binance refuses a second `closePosition` algo stop in the same direction: no page says, and neither error page lists the −4130 it was expected to answer with | A replacement bridges with a reduce-only stop for the current quantity (ADR 0002 §7), so no second close-all is ever sent. If one is accepted, the bridge may be one | ALG-763 |
 | 3 | Whether Binance's `accountAlias` is stable and the same for USDⓈ-M and COIN-M, whose pages call it the account's unique code; spot `uid` with a futures-only or demo key | A profile holds the alias its own line gave, and its route opens only while that line still gives it, so an alias that changes stops the profile, and two lines that differ do not. Mainnet takes no profile without one. Elsewhere a key fingerprint stands in. One test asks the demo with an account's keys ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)); nothing reads the spot `uid` yet | ALG-759 |
 | 8 | Binance `liquidationPrice` of `0` on an open position | Shown as N/A, with a reason: `the venue reports none` on an open position, and `no position is open` on a flat one, which the adapter tells apart since ALG-760. Its demo test ([CONTRIBUTING.md](../CONTRIBUTING.md#running-the-e2e-tiers)) reads a flat position; an open one whose price is `0` is still to be seen on the demo | ALG-760 |
 | 9 | That `userTrades` and `allOrders` return both lines' data, as the change log has it since 2026-08-05 | Every query filters by symbol | ALG-764 |
@@ -911,6 +1177,13 @@ their numbers are not reused.
 | 28 | What COIN-M answers a new order whose client ID an open order already carries: USDⓈ-M's error page lists −4116, and COIN-M's lists no such code | −4116 is read on both lines as "an order stands under this ID: look it up". Any other code COIN-M may give is read by its own page, and one the page does not list is no refusal. No attempt is ever sent twice under one ID, so the answer is met only where something else used the ID | ALG-762 |
 | 29 | Which trades `userTrades` gives where a span holds more than its `limit`: neither page says whether the oldest or the newest come | No answer that comes full is taken for the whole of its span: the span is read again as two halves, so the trades are read whole whichever end Binance gives. The demo test reads its own orders' trades, which are few | ALG-762 |
 | 30 | What Binance does with a reduce-only market order for more than is held: no page says whether it is refused (−2022) or cut down to the position | The adapter reads the position first and sends no more than is held, so the question arises only where the position shrinks between that reading and the order. Either answer closes no more than is held and opens nothing | ALG-762 |
+| 31 | Whether an `algoId` names one order of an account: a query and a cancel take `algoId` or `clientAlgoId` and no symbol, and both lines' pages say the number "is self-increment for each specific symbol" | A stop QuantForge placed is asked for, and cancelled, by the client ID QuantForge wrote, which names one stop for good. Anyone else's is asked for by number, and no stop is ever cancelled by number. Every answer is held to the symbol, the number and the client ID: one of another order cannot be read | ALG-763 |
+| 32 | How soon after its acknowledgement a stop is found by its query and in the open list, and what Binance answers a query for one it does not know: no page says, and −2013 is the code both error pages have for an order that does not exist | A stop is read back once, right after it is acknowledged. One not found then is not verified: within a replacement the old stop is not cancelled, and the position is not called protected. A stop that is not found when it is to be replaced is not replaced, and stays listed as one that may stand. −2013 is read as "not found", and any other refusal as that refusal. The demo test prints how long each stop took to be found | ALG-763 |
+| 33 | Whether Binance ends an algo order as `CANCELED` for anything but a cancel the account asked for: its page says of `EXPIRED` that the system cancelled the order, and of `CANCELED` only that it was cancelled | `CANCELED` is read as a cancel by the account's user, as ADR 0002 §10 takes it, and one QuantForge did not ask for as its operator's intent: the stop is not put back, the position is unprotected by its operator, and alerts repeat. A system cancel reported so would be taken for one | ALG-763 |
+| 34 | What a close-all stop states for `quantity`, and whether `actualOrderId` is text or a number once a stop has triggered: every example of both pages is of a take-profit that never triggered | A close-all's quantity is not read. The order a stop became is read as text or as a whole number, and a `0` as none, since no order has that number. Its absence on a stop that is `FINISHED` is no error: the stop reports no order, and the close is then told from the trades alone | ALG-763 |
+| 35 | What Binance does with a reduce-only stop for a quantity once its position has closed: its page gives a close-all (`GTE_GTC`) as what the system ends then | A bridge is left in place only by a replacement that stopped part-way. It is cancelled, by its client ID, once its position is read to be gone, and a stop that is no longer waiting by then is no stop to cancel | ALG-763 |
+| 36 | Which code refuses a stop whose trigger the price has crossed, and which a `clientAlgoId` that an open algo order already carries: the pages give −2021 for a trailing stop that would trigger at once, both error pages list −4142 for a stop that "will be triggered immediately", and −4116 is of an ordinary order's client ID | −2021 and −4142 are both read as the price having crossed, which sends the position to its protective close. −4116 is read as an unknown outcome, and the stop is looked up. Any other code is read by its own line's page: a refusal ends the placement, and one the page does not list is no refusal | ALG-763 |
+| 37 | Whether the forced orders list a liquidation's order as soon as the account's trades show its fills, and whether its window is of when an order was placed or last changed | A fill is read as an account holder's unless its order is among the forced orders of the same window, so a liquidation whose order is listed late is first told as a close by hand. Each forced order is read once, whichever of its times the window is of: one that two parts of a window both list fails the read, which is asked again | ALG-763 |
 
 ## Bybit, after 0.3
 
@@ -959,6 +1232,11 @@ lists with their dates:
   lookup and the account's trades, and the two pages of definitions for an
   order's statuses, which
   [`binance_futures_order_cases.json`](../tests/fixtures/binance_futures_order_cases.json)
+  lists with the day each says it was last modified
+- the algo order requests and the forced orders of each line's trade page,
+  each line's page of user data streams, both change logs and the
+  integration notice, which
+  [`binance_futures_stop_cases.json`](../tests/fixtures/binance_futures_stop_cases.json)
   lists with the day each says it was last modified
 - the klines of each line's market data page, the two pages of definitions,
   the stream pages and the two notices, which
