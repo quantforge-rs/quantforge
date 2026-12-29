@@ -16,8 +16,10 @@
 //!   is a difference ([`Difference::PositionMismatch`]). A stop that
 //!   triggered closes nothing either: only fills do.
 //! - **A cycle's protection** is judged on the stops read back with a
-//!   position the snapshot and the fills both show held: the store's own
-//!   as it was recorded, else any other that covers all of it.
+//!   position the snapshot and the fills agree on: the store's own as it
+//!   was recorded, else any other that covers all of it. Where they
+//!   differ in how much is held, nothing is judged either: a stop for a
+//!   quantity covers one size and not the other.
 //! - **What a cycle made** is derived from the fills and the ledger
 //!   entries the store then holds ([`CycleAccounting`]), provisional until
 //!   the ledger was read whole, later than a venue takes to list what it
@@ -159,8 +161,9 @@ pub struct Reconciled {
     pub closed: Option<CloseReason>,
     pub differences: Vec<Difference>,
     pub recorded: Recorded,
-    /// Open ordinary orders on the instrument that the store did not
-    /// record.
+    /// Open ordinary orders on the instrument that are none of the
+    /// store's: neither recorded under their client ID, nor the order a
+    /// stop of the cycle's became.
     pub unowned_orders: usize,
     /// Open stops on the instrument that the store did not record.
     pub unowned_stops: usize,
@@ -170,7 +173,7 @@ pub struct Reconciled {
 }
 
 impl Reconciled {
-    fn nothing(read_at_ms: TimestampMs) -> Self {
+    pub(crate) fn nothing(read_at_ms: TimestampMs) -> Self {
         Self {
             read_at_ms,
             cycle: None,

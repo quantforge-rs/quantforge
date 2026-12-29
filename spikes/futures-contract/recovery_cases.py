@@ -1810,6 +1810,13 @@ class Exchange:
         # A snapshot of the position that the next read of it is answered
         # with, in the place of how it stands.
         self.stale = None
+        # Each stop as it was placed, by its client ID, and whether the next
+        # lookup of one answers it so, whatever became of it since.
+        self.placed, self.stale_stop = {}, False
+
+    def lag_stop(self):
+        """The next lookup of a stop answers it as it was placed."""
+        self.stale_stop = True
 
     def lag(self):
         """The next snapshot of the position is as it stands now, whatever
@@ -1861,7 +1868,12 @@ class Exchange:
         else:
             total = abs(self.held) + size
             self.entry = self.price((abs(self.held) * D(self.entry) + size * D(price)) / total)
+        before = self.held
         self.held += size if buying else -size
+        if self.held != 0 and (self.held > 0) != (before > 0) and before != 0:
+            # Through to the other side: what is left was opened by this
+            # fill, at its price.
+            self.entry = price
         worth = size * D(price) if self.line == "linear" else size * self.face / D(price)
         fee = places(worth * TAKER)
         self.trade_id += 1
@@ -1918,16 +1930,18 @@ class Exchange:
                 "trigger": trigger, "working": working, "status": "NEW", "became": "", "created": at_ms,
                 "updated": at_ms, "triggered_at": 0}
         self.algos.append(held)
+        self.placed[client_id] = copy.deepcopy(held)
         self.push(self.algo_frame(held, at_ms))
         return held
 
     def waiting(self):
         return [held for held in self.algos if held["status"] == "NEW"]
 
-    def trigger(self, at_ms, rejects=None, fills=True):
+    def trigger(self, at_ms, rejects=None, fills=True, works=False):
         """The mark price reaches the stop that waits: it becomes a market
         order for all that is held, which trades or does not, or Binance
-        refuses it."""
+        refuses it. Where the order `works`, it has not traded yet, and
+        `traded` has it trade."""
         held = self.waiting()[0]
         self.mark = held["trigger"]
         held["updated"] = held["triggered_at"] = at_ms
@@ -1938,6 +1952,14 @@ class Exchange:
         self.order_id += 1
         held["status"], held["became"] = "TRIGGERED", str(self.order_id)
         self.push(self.algo_frame(held, at_ms))
+        if works:
+            client_id = f"algo_{held['id']}"
+            self.orders[client_id] = order_row(self.line, self.instrument, self.order_id, client_id, held["side"],
+                                               self.size(abs(self.held)), self.size(0), "NEW", self.price(0),
+                                               True, at_ms + 3, at_ms + 3)
+            self.push(order_frame(self.line, self.instrument, self.order_id, client_id, held["side"],
+                                  self.size(abs(self.held)), at=at_ms + 3, reduce_only=True))
+            return held
         if fills:
             self.fill(self.order_id, f"algo_{held['id']}", held["side"], abs(self.held), held["trigger"],
                       at_ms + 3, reduce_only=True)
@@ -1954,6 +1976,15 @@ class Exchange:
         held["status"], held["updated"] = "FINISHED", at_ms + 4
         self.push(self.algo_frame(held, at_ms + 4))
         return held
+
+    def traded(self, at_ms):
+        """The order a triggered stop became trades all that is held, and
+        the stop is finished."""
+        held = next(held for held in self.algos if held["status"] == "TRIGGERED")
+        self.fill(int(held["became"]), f"algo_{held['id']}", held["side"], abs(self.held), held["trigger"], at_ms,
+                  reduce_only=True)
+        held["status"], held["updated"] = "FINISHED", at_ms + 1
+        self.push(self.algo_frame(held, at_ms + 1))
 
     def cancel_stop(self, at_ms):
         held = self.waiting()[0]
@@ -2020,6 +2051,9 @@ class Exchange:
             return (200, found) if found else (400, NO_SUCH_ORDER)
         if role == "stop":
             found = [held for held in self.algos if held["client_id"] == named["clientAlgoId"]]
+            if found and self.stale_stop:
+                self.stale_stop = False
+                return 200, algo_row(self.instrument, self.placed[named["clientAlgoId"]])
             return (200, algo_row(self.instrument, found[-1])) if found else (400, NO_SUCH_ORDER)
         if role == "trades":
             return 200, [row for row in self.trades if between(row["time"])]
@@ -2271,20 +2305,27 @@ def reconcile(store, wire, settle_ms=LEDGER_SETTLE_MS):
                "unowned_orders": 0, "unowned_stops": 0, "accounting": None, "in_step": True}
     held = outcome["held"] = position_of(wire, instrument)
     open_orders = wire.ask("open_orders", [("symbol", instrument["symbol"])])
-    outcome["unowned_orders"] = sum(1 for row in open_orders if text(row, "clientOrderId") not in store.orders)
     rows = wire.ask("open_stops", [("symbol", instrument["symbol"])])
     listed = [stop for stop in (read_stop(line, instrument, row) for row in rows) if stop is not None]
     own = [client_id for client_id, order in store.orders.items() if order["kind"] == "stop"]
     outcome["unowned_stops"] = sum(1 for stop in listed if stop["stop"]["Algo"]["client_id"] not in own)
     left_open = any(stop["stop"]["Algo"]["client_id"] in own for stop in listed)
+
+    def unowned(became):
+        """The open orders that are none of the store's: neither recorded
+        under their client ID, nor the order a stop of its own became."""
+        return sum(1 for row in open_orders if text(row, "clientOrderId") not in store.orders
+                   and str(whole(row.get("orderId"))) not in became)
+
     if cycle["close_reason"] is not None:
+        outcome["unowned_orders"] = unowned(set())
         if held is not None:
             differences.append("unowned_position")
         if left_open:
             differences.append("stop_left_open")
         outcome["in_step"] = not differences
         return outcome
-    stored, span, whole = history_of(store, now_ms)
+    stored, span, read_whole_history = history_of(store, now_ms)
     # What became of each stop of the cycle's that had not ended.
     found = []
     for client_id in own:
@@ -2313,6 +2354,8 @@ def reconcile(store, wire, settle_ms=LEDGER_SETTLE_MS):
         if newer(order["evidence"], stop):
             order["evidence"], order["venue_order_id"] = stop, stop["stop"]["Algo"]["algo_id"]
             recorded["orders"] += 1
+    outcome["unowned_orders"] = unowned({store.orders[client_id]["evidence"]["triggered_order"]
+                                         for client_id in own if store.orders[client_id]["evidence"]})
     # The cycle's fills: the store's, and those read that it lacks, from
     # its first until the position is back at nothing.
     merged = {trade: kept["fill"] for trade, kept in store.fills.items()}
@@ -2349,14 +2392,15 @@ def reconcile(store, wire, settle_ms=LEDGER_SETTLE_MS):
             differences.append("unowned_position")
         if left_open:
             differences.append("stop_left_open")
-    if last is None and held is not None and held["side"] == side:
-        # Held, by the snapshot and by the trades alike: its protection is
-        # judged on the stops read back with it. Where the trades say the
-        # cycle ended and the snapshot still shows it, the snapshot is the
-        # older, and nothing is judged on it.
+    if last is None and held is not None and after == signed(side, held):
+        # Held, and the snapshot and the trades agree on how much: its
+        # protection is judged on the stops read back with it. Where they
+        # differ, one of them is the older, and nothing is judged on a
+        # snapshot the trades contradict: a stop for a quantity covers one
+        # size and not the other.
         outcome["coverage"] = protect(store, listed, held)
     made = account_cycle(instrument, side, store.cycle_fills(), list(store.ledger.values()),
-                         cycle["close_reason"] is not None, {"window": span, "at_ms": now_ms, "whole": whole},
+                         cycle["close_reason"] is not None, {"window": span, "at_ms": now_ms, "whole": read_whole_history},
                          settle_ms)
     cycle["pnl"] = made["pnl"]
     outcome["accounting"] = {"status": made["pnl"]["status"], "gaps": made["gaps"]}
@@ -2473,7 +2517,10 @@ class Watch:
             self.prompted_ms = received_ms
 
     def reconciled(self, read_ms, in_step):
-        self.read_ms, self.in_step = read_ms, in_step
+        # Two readings of one position may end in either order: the one
+        # that began later knows more, and is not replaced by the other.
+        if self.read_ms is None or read_ms >= self.read_ms:
+            self.read_ms, self.in_step = read_ms, in_step
 
     def ready(self):
         if self.connected_ms is None:
@@ -2833,6 +2880,37 @@ def SCENARIOS(errors, recorded):
         run.reconcile("the position is read back, held and bare")
         keep(run)
 
+        # A snapshot older than an addition by hand: how much is held is
+        # not agreed, so nothing of the cycle is judged, its protection
+        # among it.
+        run = life("addition-ahead-of-its-snapshot", "its operator adds to the position and cancels its stop, "
+                   "and the snapshot read right after is from before the addition: the trades and the snapshot "
+                   "differ in how much is held, so the cycle stays as it is, its protection too, and the next "
+                   "reading judges both", line, side).entered().protected()
+        run.start().reconcile()
+        run.tell("its operator adds to it by hand, and cancels its stop", lambda exchange, at: (
+            exchange.lag(), exchange.order("web_add", opens, half, market["entry"], at),
+            exchange.cancel_stop(at + 5)))
+        run.reconcile("the snapshot is from before the addition: the fill is recorded, and nothing is judged")
+        run.reconcile("the snapshot holds what the trades do, and no stop covers it")
+        keep(run)
+
+        # A report of a stop that is older than the one the store holds.
+        run = life("stop-report-older-than-the-stores", "the stop triggers, and its order works for a moment "
+                   "before it trades; a lookup of the stop then answers as it was placed: the store keeps the "
+                   "newer word it holds of the stop, with the order it became, and that order's fill closes "
+                   "the cycle as its stop's", line, side).entered().protected()
+        run.start().reconcile()
+        run.tell("the mark price reaches the stop, whose order works",
+                 lambda exchange, at: exchange.trigger(at, works=True))
+        run.reconcile("the stop is read as triggered, with the order it became, and the position as held")
+        run.tell("the order trades, and the stop is finished",
+                 lambda exchange, at: (exchange.traded(at), exchange.lag_stop()))
+        run.reconcile("binance answers for the stop as it was placed: what the store holds of it stands")
+        run.later(2 * MINUTE)
+        run.account("the ledger has settled")
+        keep(run)
+
         # A stop that triggered is not a position that closed.
         run = life("stop-triggered-without-a-fill", "the stop triggers, and the order it becomes ends with "
                    "nothing traded: the stop is finished, the position is still held, and the cycle stays open",
@@ -3105,6 +3183,21 @@ def check_scenarios(scenarios):
             assert by_name[f"{name}-{tail}"]["steps"][-1]["holds"]["cycle"]["close_reason"] == reason, name
         cut = outcomes(f"timeout-during-reconciliation-{tail}")
         assert [list(outcome) for outcome in cut] == [["error"], ["error"], ["error"], ["ok"]], cut
+        # Where the snapshot and the trades differ in how much is held,
+        # nothing is judged on either: the stop that was cancelled leaves
+        # the cycle's protection as it was until they agree.
+        ahead, agreed = outcomes(f"addition-ahead-of-its-snapshot-{tail}")[1:3]
+        assert ahead["ok"]["differences"] == ["manual_increase", "position_mismatch"], ahead
+        assert (ahead["ok"]["coverage"], ahead["ok"]["recorded"]["orders"]) == (None, 1), ahead
+        steps = by_name[f"addition-ahead-of-its-snapshot-{tail}"]["steps"]
+        judged = [step["holds"]["cycle"]["protection"] for step in steps if step["do"] == "reconcile"]
+        assert judged == ["Protected", "Protected", "ProtectionUnknown"], judged
+        assert (agreed["ok"]["coverage"], agreed["ok"]["in_step"]) == ("none", True), agreed
+        # A report of a stop older than the store's own changes nothing,
+        # and the order the stop became still says whose its fill is.
+        working, late = outcomes(f"stop-report-older-than-the-stores-{tail}")[1:3]
+        assert (working["ok"]["unowned_orders"], working["ok"]["recorded"]["orders"]) == (0, 1), working
+        assert (late["ok"]["closed"], late["ok"]["recorded"]["orders"]) == ("StopLoss", 0), late
         moved = outcomes(f"stop-moved-by-its-operator-{tail}")[-1]["ok"]
         assert (moved["coverage"], moved["unowned_stops"]) == ("operators", 1), moved
     through = outcomes("sold-through-flat-linear-long")
@@ -3176,7 +3269,9 @@ def record(path):
     """Asks each host, without a key and for nothing but a refusal, whether
     it serves the paths the cases use, and opens each stream host's account
     route under a key nobody was given. A refused key is the evidence that
-    a host serves a path, and a 404 that it has none."""
+    a host serves a path, and a 404 that it has none; a stream host that
+    takes the connection serves the route, and one that does not
+    contradicts the transcription as well."""
     said, streams, wrong = [], [], []
     for (line, environment), (host, stream) in HOSTS.items():
         asked = [(REQUESTS[line][role]["method"], REQUESTS[line][role]["path"]) for role in PROBED]
@@ -3203,6 +3298,8 @@ def record(path):
         except OSError as failure:
             status, then = None, type(failure).__name__
         streams.append({"line": line, "environment": environment, "url": url, "status": status, "then": then})
+        if status != 101:
+            wrong.append(f"{url} answered its handshake with {status}: {then}")
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
         json.dump({"read": READ, "note": "What each futures host answers, without a key, at the paths of its "
                    "income records and of an account's stream key, and at a path it does not have: a refused key "

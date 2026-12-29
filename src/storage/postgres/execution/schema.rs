@@ -299,30 +299,44 @@ CREATE INDEX idx_position_cycles_provisional
 /// Gives every cycle an earlier build wrote the `accounting` its document
 /// decides, by the code that decides it for every later write. A cycle
 /// with no PnL keeps none, which is what its document says.
+///
+/// Two statements, however many cycles the store holds: one reads every
+/// document, and one writes every word, sent as arrays. A statement a
+/// cycle would be a round trip a cycle, within the one call's deadline
+/// that a pass of the steps has (`docs/storage-schema.md`).
 pub(in crate::storage::postgres) async fn account_cycles(
     transaction: &Transaction<'_>,
 ) -> Result<(), Error> {
-    let mut cycles: Vec<(i64, String)> = Vec::new();
     let found = transaction
         .query_typed(
             "SELECT cycle_id, cycle_json FROM position_cycles ORDER BY cycle_id",
             &[],
         )
         .await?;
+    let (mut cycle_ids, mut decided): (Vec<i64>, Vec<String>) = (Vec::new(), Vec::new());
     for row in &found {
-        cycles.push((row.try_get(0)?, row.try_get(1)?));
+        if let Some(accounting) = rows::accounting_of(row.try_get(1)?) {
+            cycle_ids.push(row.try_get(0)?);
+            decided.push(accounting);
+        }
     }
     drop(found);
-    for (cycle_id, document) in cycles {
-        let Some(accounting) = rows::accounting_of(&document) else {
-            continue;
-        };
-        transaction
-            .execute_typed(
-                "UPDATE position_cycles SET accounting = $1 WHERE cycle_id = $2",
-                &[(&accounting, Type::TEXT), (&cycle_id, Type::INT8)],
-            )
-            .await?;
+    if cycle_ids.is_empty() {
+        return Ok(());
     }
+    transaction
+        .execute_typed(
+            ACCOUNT_CYCLES,
+            &[(&cycle_ids, Type::INT8_ARRAY), (&decided, Type::TEXT_ARRAY)],
+        )
+        .await?;
     Ok(())
 }
+
+/// Every cycle named in the first array is given the word beside it in the
+/// second.
+const ACCOUNT_CYCLES: &str = r#"
+    UPDATE position_cycles AS cycle SET accounting = decided.accounting
+    FROM unnest($1::bigint[], $2::text[]) AS decided(cycle_id, accounting)
+    WHERE cycle.cycle_id = decided.cycle_id
+"#;

@@ -2,9 +2,9 @@
 //! stop and the order it became, and their fills, recovered from the
 //! records the store holds of a cycle's operations.
 
-use crate::model::OperationId;
 use crate::model::execution::{OperationKind, OperationRecord, OrderEvidence, OrderRecord};
 use crate::model::futures::{CloseReason, FuturesFill, OrderOrigin, StopOrder};
+use crate::model::{OperationId, VenueOrderId};
 
 /// Who made a fill of a position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,7 +47,8 @@ pub(super) struct Roles {
 
 impl Roles {
     /// Learns `order`, one of `operation`'s, with the newest report of it:
-    /// `stop` where the venue was just read to say more than the record.
+    /// `stop` where the venue was just read to say more than the record,
+    /// and never a report older than the record's own.
     /// An ordinary order is known by the venue's ID for it, and a stop by
     /// the order it became.
     pub(super) fn learn(
@@ -77,6 +78,12 @@ impl Roles {
         if let Some(id) = id {
             self.known.push((id, operation.id(), role));
         }
+    }
+
+    /// Whether an order of the venue's is one a cycle's operations are
+    /// known by.
+    pub(super) fn knows(&self, order: &VenueOrderId) -> bool {
+        self.known.iter().any(|(id, _, _)| id == order.as_str())
     }
 
     /// The operation a fill is of, and who made it. A liquidation's and a

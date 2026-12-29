@@ -1,6 +1,7 @@
 //! How long the next connection waits after one that did not last, what
-//! a stream says of its own health, and that no key is asked for before
-//! the account is confirmed.
+//! a stream says of its own health, how long a connection may stay silent
+//! while its key is kept, and that no key is asked for before the account
+//! is confirmed.
 
 use super::*;
 
@@ -89,6 +90,40 @@ async fn the_stream_is_stale_until_it_is_up_once_it_is_lost_and_where_nothing_co
     assert!(stale(stream.health()), "lost");
     changed(&stream, ConnectionChange::Restored).await;
     assert!(!stale(stream.health()));
+    drop(stream);
+    venue.played().await;
+}
+
+// The silence is the connection's own, counted from when something last
+// came on it: a read given up so that the key is kept, as one is each time
+// the key is due, does not start it anew.
+#[tokio::test]
+async fn a_connection_is_silent_from_when_something_last_came_though_its_key_is_kept_since() {
+    let venue = Venue::start(vec![
+        vec![Step::Send(order("SOLUSDT", 41)), Step::Hold],
+        vec![Step::Hold],
+    ])
+    .await;
+    let limits = StreamLimits {
+        socket: Limits {
+            silence: Duration::from_millis(1_000),
+            ..STILL.socket
+        },
+        // Kept several times within one silence, each a read given up.
+        keep_every: Duration::from_millis(100),
+        ..STILL
+    };
+    let stream = stream_of(&venue, &LINEAR, limits);
+    changed(&stream, ConnectionChange::Connected).await;
+    assert_eq!(order_id(&next(&stream).await), "41");
+    let heard = Instant::now();
+    changed(&stream, ConnectionChange::Lost).await;
+    // Long before the venue's own end gives up a connection it holds.
+    assert!(heard.elapsed() < BOUND / 2, "{:?}", heard.elapsed());
+    assert_eq!(stream.health().last_loss, Some(StreamLoss::Broken));
+    let kept = venue.count("PUT /fapi/v1/listenKey");
+    assert!(kept >= 1, "the key was kept {kept} times before the loss");
+    changed(&stream, ConnectionChange::Restored).await;
     drop(stream);
     venue.played().await;
 }

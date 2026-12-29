@@ -378,8 +378,8 @@ src/
 │       │   │   ├── upkeep.rs   the listing a symbol is held to, a connection opened, its key kept, and a connection given up
 │       │   │   ├── tests.rs    the listing and the key asked for, the stream opened on its line's own route, the key kept, and a connection rotated, lost and opened again
 │       │   │   └── tests/      the rest of them, and the venue they ask
-│       │   │       ├── events.rs what comes of the frames: every event in Binance's order, what cannot be read, an event of another account, and a symbol the listing lacks
-│       │   │       ├── health.rs the wait after a connection that did not last, what a stream says of its health, and no key asked for before the account is confirmed
+│       │   │       ├── events.rs what comes of the frames: every event in Binance's order, what cannot be read, an event of another account, a frame a call was given up on, a key due while frames keep coming, and a symbol the listing lacks
+│       │   │       ├── health.rs the wait after a connection that did not last, what a stream says of its health, a connection's silence while its key is kept, and no key asked for before the account is confirmed
 │       │   │       └── stand_in.rs a futures line on one port of this machine: its listing, an account's stream key, and that stream, each connection played by a script
 │       │   ├── products.rs     the two futures products and the wallet API's, the limits the lines share, and the paths each line is asked and sent at
 │       │   ├── reads.rs        the instrument and account ports: each read's requests in their order, and what each weighs

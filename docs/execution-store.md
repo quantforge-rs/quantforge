@@ -708,15 +708,18 @@ records, each step one unit.
   closes nothing, and neither does a snapshot that shows nothing held: only
   fills do, beside a snapshot that agrees. A held cycle's protection is
   judged on the stops read back with it, `CoveredStop::ours` and then
-  `CoveredStop::operators`; one that was called protected and has no
-  covering stop is `protection_unknown` until its protector decides
-  (ALG-746). What the cycle made is derived from the fills and the ledger
-  entries the store then holds (`CycleAccounting::derive`), and written
-  with it.
+  `CoveredStop::operators`, where the snapshot and the fills agree on how
+  much is held, and stays as it was recorded where they differ; one that
+  was called protected and has no covering stop is `protection_unknown`
+  until its protector decides (ALG-746). A stop's report older than the
+  store's own replaces nothing. What the cycle made is derived from the
+  fills and the ledger entries the store then holds
+  (`CycleAccounting::derive`), and written with it.
 
   The reading says what it found: what is held, by whose stop, why the
   cycle closed, how much it recorded, the open orders and stops the store
-  did not record, and each difference: `position_mismatch`,
+  did not record, the order a stop of the cycle's became not among them,
+  and each difference: `position_mismatch`,
   `manual_increase` and `manual_reduction` for a fill by hand that the
   cycle keeps, `unowned_position` for a position no open cycle's fills
   account for, `stop_left_open` for a stop of the store's that is open

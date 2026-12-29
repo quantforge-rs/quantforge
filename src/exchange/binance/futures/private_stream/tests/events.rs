@@ -1,12 +1,13 @@
 //! What comes of the frames an account's stream brings: every event in the
 //! order Binance sent it, a duplicate among them; what cannot be read, and
-//! an event of another account; a call given up while it waits; and a
+//! an event of another account; a call given up while it waits, or while
+//! it reads a frame; a key that is due while frames keep coming; and a
 //! symbol the listing lacks.
 
 use std::time::Duration;
 
 use serde_json::json;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use super::stand_in::{BOUND, KEY, Step, Venue};
 use super::{ACCOUNT, STILL, changed, next, order, order_id, stream_of};
@@ -203,6 +204,81 @@ async fn a_symbol_the_listing_lacks_has_it_read_again_no_sooner_than_it_may_be()
     assert_eq!(venue.count("GET /fapi/v1/exchangeInfo"), 2);
     assert!(!format!("{:?}", venue.paths()).contains("DELETE"));
     assert!(venue.paths().contains(&format!("GET /private/ws/{KEY}")));
+    drop(stream);
+    venue.played().await;
+}
+
+// An event is dated by when its frame came, which is what a reading of the
+// account is held against: a call given up between the frame and the event
+// moves neither.
+#[tokio::test]
+async fn a_frame_a_call_was_given_up_on_is_an_event_as_of_when_the_frame_came() {
+    let script = vec![Step::Send(order("NEWUSDT", 31)), Step::Hold];
+    let venue = Venue::start(vec![script]).await;
+    let limits = StreamLimits {
+        listing_again: Duration::ZERO,
+        ..STILL
+    };
+    let stream = stream_of(&venue, &LINEAR, limits);
+    changed(&stream, ConnectionChange::Connected).await;
+    // The listing lacks the frame's symbol and is read again, which takes
+    // longer than the call that took the frame is given.
+    venue.slow_listing(BOUND);
+    let mut reading = stream.next_event();
+    let started = Instant::now();
+    while venue.count("GET /fapi/v1/exchangeInfo") < 2 {
+        assert!(started.elapsed() < BOUND, "the listing is not read again");
+        let early = timeout(Duration::from_millis(5), &mut reading).await;
+        assert!(early.is_err(), "no event before the listing answers");
+    }
+    drop(reading);
+    let given_up_ms = crate::now_utc_ms();
+    sleep(Duration::from_millis(80)).await;
+    venue.list("NEWUSDT");
+
+    let event = timeout(BOUND, stream.next_event()).await.expect("in time");
+    let event = event.expect("an event");
+    assert_eq!(order_id(&event.kind), "31");
+    let received_ms = event.meta.received_at_ms;
+    assert!(
+        received_ms <= given_up_ms,
+        "received {} ms after the call that took the frame was given up",
+        received_ms - given_up_ms
+    );
+    assert_eq!(stream.health().last_event_ms, Some(received_ms));
+    assert_eq!(venue.count("GET /fapi/v1/exchangeInfo"), 3);
+    drop(stream);
+    venue.played().await;
+}
+
+// Frames that are there whenever the connection is asked would otherwise
+// hold a renewal up for as long as they keep coming, and a key that is not
+// kept for an hour ends.
+#[tokio::test]
+async fn a_key_that_is_due_is_kept_before_the_frames_that_keep_coming_have_all_been_read() {
+    const FRAMES: u64 = 64;
+    let mut script: Vec<Step> = (1..=FRAMES)
+        .map(|id| Step::Send(order("SOLUSDT", id)))
+        .collect();
+    script.push(Step::Hold);
+    let venue = Venue::start(vec![script]).await;
+    let limits = StreamLimits {
+        keep_every: Duration::from_millis(40),
+        ..STILL
+    };
+    let stream = stream_of(&venue, &LINEAR, limits);
+    changed(&stream, ConnectionChange::Connected).await;
+    // Nothing is read until the key is due and every frame has come.
+    sleep(Duration::from_millis(300)).await;
+    let mut kept_by = None;
+    for id in 1..=FRAMES {
+        assert_eq!(order_id(&next(&stream).await), id.to_string());
+        if kept_by.is_none() && venue.count("PUT /fapi/v1/listenKey") > 0 {
+            kept_by = Some(id);
+        }
+    }
+    assert!(kept_by.is_some(), "the key waited for every frame");
+    assert_eq!(stream.health().losses, 0);
     drop(stream);
     venue.played().await;
 }

@@ -60,6 +60,8 @@ struct Record {
     keys: VecDeque<(u16, Value)>,
     /// The symbols the listing holds from the next reading on.
     listed: Vec<&'static str>,
+    /// How long the next readings of the listing wait before they answer.
+    listing_waits: VecDeque<Duration>,
     connections: VecDeque<Vec<Step>>,
     playing: Vec<JoinHandle<()>>,
 }
@@ -131,6 +133,13 @@ impl Venue {
         self.record.lock().expect("the record").listed.push(symbol);
     }
 
+    /// Has the next reading of the listing answer only after `wait`, after
+    /// those already told.
+    pub(crate) fn slow_listing(&self, wait: Duration) {
+        let mut record = self.record.lock().expect("the record");
+        record.listing_waits.push_back(wait);
+    }
+
     /// Plays `script` on the next connection, after those already told.
     pub(crate) fn connect(&self, script: Vec<Step>) {
         let mut record = self.record.lock().expect("the record");
@@ -186,8 +195,13 @@ fn note(record: &Shared, request: &Request) {
 
 async fn rest(State(record): State<Shared>, request: Request) -> Response {
     note(&record, &request);
-    let path = request.uri().path();
+    let path = request.uri().path().to_string();
+    drop(request);
     let (status, body) = if path.ends_with("/exchangeInfo") {
+        let wait = record.lock().expect("the record").listing_waits.pop_front();
+        if let Some(wait) = wait {
+            sleep(wait).await;
+        }
         let symbols = record.lock().expect("the record").listed.clone();
         let inverse = path.starts_with("/dapi");
         let rows: Vec<Value> = symbols

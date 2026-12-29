@@ -790,7 +790,8 @@ refused the key and not the path
 **A key is the account's, and is never ended.** A request for it carries
 the API key and no signature. Binance gives the key an account already has,
 and holds it for 60 minutes from when it was asked for or last kept: it is
-kept every 30, and a renewal that fails is tried again each minute.
+kept every 30, though frames keep coming meanwhile, and a renewal that
+fails is tried again each minute.
 `DELETE …/listenKey`, which ends it, is never sent: whoever else follows the
 account holds the same key. A key Binance no longer holds, by its refusal
 of a renewal (−1125) or by its `listenKeyExpired`, loses the connection,
@@ -805,8 +806,10 @@ hosts took a connection there under a key nobody was given, and then
 brought nothing: **a connection that opens proves no key**. So a stream is
 never taken for alive on its connection alone. Binance pings a futures
 connection every three minutes, and one on which nothing has come for
-three of them is given up for lost; `StreamHealth` says when the last frame
-and the last event came, and until when the key is held.
+three of them is given up for lost, counted from when something last came
+on it, whichever read was waiting then; `StreamHealth` says when the last
+frame and the last event came, and until when the key is held. An event is
+dated by when its frame came, though a later call reads it.
 
 **A connection is rotated before Binance ends it.** Binance ends one at
 the 24-hour mark, so one open half an hour less is closed and the next
@@ -994,11 +997,22 @@ other side closes its cycle by that fill, whose fee is the fill's whole,
 and what the account then holds is no cycle's (`unowned_position`).
 
 **A cycle's protection is the stops read back with it.** A position the
-snapshot and the trades both show held is protected by the store's own
-stop where that is waiting as it was recorded, else by any other that
-covers all of it. Where none does, a cycle that was called protected is
-called so no longer: whether its stop is placed again is the protector's
-to decide, on how the stop ended, which its record now says (ALG-746).
+snapshot and the trades agree is held, and how much of it, is protected by
+the store's own stop where that is waiting as it was recorded, else by any
+other that covers all of it. Where none does, a cycle that was called
+protected is called so no longer: whether its stop is placed again is the
+protector's to decide, on how the stop ended, which its record now says
+(ALG-746). Where the two differ in how much is held, nothing is judged: a
+stop for a quantity covers one of the two sizes and not the other, so the
+cycle's protection stays as it was recorded, a stop that ended meanwhile
+has its record say so, and the next reading that finds them in step
+judges it.
+
+**A stop's report is taken by its time.** One that is older than what the
+store holds of the stop replaces nothing, and says nothing of which order
+the stop became: Binance may answer for a stop as it was a moment ago, and
+the fill of the order it became is still its stop's. That order, while it
+works, is the cycle's own, and not an order nobody of the store's placed.
 
 **An executor's orders stay its own.** A position with an intent whose
 attempt is not settled is not read back, and nothing is asked: its fills
@@ -1058,11 +1072,13 @@ go through each of these on both stores: funding across a restart, a stop
 that triggers while nothing runs, events that come twice and out of order,
 events that never came, a snapshot older than the trades, a position
 changed and closed by hand, a stop Binance refuses and one that triggers
-and trades nothing, a stop its operator moved, a liquidation and a
-deleveraging, readings cut short where Binance does not answer, the
-protector's own close, a position sold through flat, one closed and opened
-again by hand, and one older than Binance keeps. The monitor that runs the
-stream, the readings and the readiness together is ALG-744's.
+and trades nothing, a position added to ahead of its snapshot, a stop's
+report older than the store's own, a stop its operator moved, a
+liquidation and a deleveraging, readings cut short where Binance does not
+answer, the protector's own close, a position sold through flat, one
+closed and opened again by hand, and one older than Binance keeps. The
+monitor that runs the stream, the readings and the readiness together is
+ALG-744's.
 
 ## Candles
 

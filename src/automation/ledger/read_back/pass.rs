@@ -14,14 +14,16 @@ use crate::model::execution::{
     OrderEvidence, OrderRecord, Record, Stored,
 };
 use crate::model::futures::{
-    ClientOrderId, CycleAccounting, CycleFills, FuturesFill, HistoryRead, PositionSnapshot,
-    StopLookup, StopOrder,
+    ClientOrderId, CycleAccounting, CycleFills, FuturesFill, FuturesOrder, HistoryRead,
+    PositionSnapshot, StopLookup, StopOrder,
 };
 use crate::model::{PositionSide, Side};
 
 /// What a pass read of the position before it looks at its cycle.
 struct Seen<'s> {
     snapshot: &'s PositionSnapshot,
+    /// The open orders recorded under no client ID of the store's.
+    unrecorded: &'s [&'s FuturesOrder],
     /// The open stops the store recorded, and the ones it did not.
     ours: &'s [&'s StopOrder],
     others: &'s [&'s StopOrder],
@@ -92,11 +94,13 @@ impl ExecutionLedger<'_> {
         told.held = snapshot
             .exposure
             .filter(|exposure| !exposure.size.is_zero());
+        let mut unrecorded = Vec::new();
         for order in &open_orders {
             if !self.recorded(scope, order.client_id.as_deref())? {
-                told.unowned_orders += 1;
+                unrecorded.push(order);
             }
         }
+        told.unowned_orders = unrecorded.len();
         let (mut ours, mut others) = (Vec::new(), Vec::new());
         for stop in &stops {
             if self.recorded(scope, client_id(stop))? {
@@ -117,6 +121,7 @@ impl ExecutionLedger<'_> {
         };
         let seen = Seen {
             snapshot: &snapshot,
+            unrecorded: &unrecorded,
             ours: &ours,
             others: &others,
         };
@@ -136,6 +141,7 @@ impl ExecutionLedger<'_> {
     ) -> Result<Reconciled, LedgerError> {
         let Seen {
             snapshot,
+            unrecorded,
             ours,
             others,
         } = seen;
@@ -186,12 +192,21 @@ impl ExecutionLedger<'_> {
                     }
                     (None, None) => None,
                 };
+                // A report older than the store's own is no news: it neither
+                // replaces the record, nor says which order the stop became.
+                let found = found.filter(|stop| newer(order.record.evidence(), stop));
                 roles.learn(&operation.record, &order.record, found.as_ref());
                 if let Some(stop) = found {
                     reports.push((order, stop));
                 }
             }
         }
+        // The order a stop of the cycle's became is the cycle's own, under
+        // whatever client ID its venue gave it.
+        told.unowned_orders = unrecorded
+            .iter()
+            .filter(|order| !roles.knows(&order.venue_order_id))
+            .count();
         let read = venue.orders.fills(instrument, window).await?;
         let forced = venue.orders.forced_orders(instrument, window).await?;
         let booked = entries_of(venue.orders.ledger(instrument, window).await?);
@@ -200,9 +215,6 @@ impl ExecutionLedger<'_> {
         let mut unit = ExecutionUnit::at(now_ms).under(fence.clone());
         let mut recorded = Recorded::default();
         for (order, stop) in reports {
-            if !newer(order.record.evidence(), &stop) {
-                continue;
-            }
             // A stop whose answer was lost is first known by this read: its
             // record takes the venue's name for it with the report.
             let named = match (order.record.venue_order_id(), venue_id(&stop)) {
@@ -259,7 +271,8 @@ impl ExecutionLedger<'_> {
 
         let mut next = cycle.clone();
         let held_side = snapshot.side();
-        if walked.after != signed(side, snapshot) {
+        let agree = walked.after == signed(side, snapshot);
+        if !agree {
             // The snapshot is older than the fills, or the fills are: the
             // cycle stays as it is until they agree.
             told.differences.push(Difference::PositionMismatch);
@@ -281,11 +294,12 @@ impl ExecutionLedger<'_> {
                 }
             }
         }
-        if walked.last.is_none() && held_side == Some(side) {
-            // Held, by the snapshot and by the fills alike: its protection
-            // is judged on the stops read back with it. Where the fills
-            // say the cycle ended and the snapshot still shows it, the
-            // snapshot is the older, and nothing is judged on it.
+        if agree && walked.last.is_none() && held_side == Some(side) {
+            // Held, and the snapshot and the fills agree on how much: its
+            // protection is judged on the stops read back with it. Where
+            // they differ, one of them is the older, and nothing is judged
+            // on a snapshot the fills contradict: a stop for a quantity
+            // covers one size and not the other.
             told.coverage = Some(protect(&mut next, ours, others, snapshot)?);
         }
         let taken: Vec<FuturesFill> = walked.taken.iter().map(|fill| (*fill).clone()).collect();

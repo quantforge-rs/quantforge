@@ -586,7 +586,7 @@ fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
 
 fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
     let fixture = fixture();
-    assert!(fixture.scenarios.len() >= 33, "{}", fixture.scenarios.len());
+    assert!(fixture.scenarios.len() >= 37, "{}", fixture.scenarios.len());
     for told in &fixture.scenarios {
         let Some(backend) = new() else {
             return;
@@ -599,10 +599,12 @@ fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
 // every line and side; and on one side of each line: events that come
 // twice and out of order, events that never came, a snapshot older than the
 // trades, a position changed and closed by hand, a stop Binance refuses and
-// one that triggers and trades nothing, a stop its operator moved, a
-// liquidation and a deleveraging, readings cut short where Binance does not
-// answer, and the protector's own close. Then a position sold through flat,
-// one closed and opened again by hand, and one older than Binance keeps.
+// one that triggers and trades nothing, a position added to ahead of its
+// snapshot, a stop's report older than the store's own, a stop its operator
+// moved, a liquidation and a deleveraging, readings cut short where Binance
+// does not answer, and the protector's own close. Then a position sold
+// through flat, one closed and opened again by hand, and one older than
+// Binance keeps.
 #[test]
 fn every_recovery_scenario_is_read_back_into_the_store_on_sqlite() {
     every_scenario_on(|| Some(crate::support::Sqlite::new()));

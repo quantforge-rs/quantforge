@@ -138,10 +138,14 @@ impl Readiness {
         }
     }
 
-    /// Takes a reading back of `instrument`'s position.
+    /// Takes a reading back of `instrument`'s position, unless one that
+    /// began later was taken already: readings can end out of their order,
+    /// and the one that began last read the account last.
     pub fn reconciled(&mut self, instrument: &InstrumentId, told: &Reconciled) {
-        self.positions.entry(instrument.clone()).or_default().read =
-            Some((told.read_at_ms, told.in_step()));
+        let seen = self.positions.entry(instrument.clone()).or_default();
+        if Some(told.read_at_ms) >= seen.read.map(|(began_ms, _)| began_ms) {
+            seen.read = Some((told.read_at_ms, told.in_step()));
+        }
     }
 
     /// The account was proven again, after its modes changed.
@@ -226,24 +230,13 @@ mod tests {
 
     fn read(read_at_ms: TimestampMs, differences: Vec<Difference>) -> Reconciled {
         Reconciled {
-            read_at_ms,
-            cycle: None,
-            held: None,
-            coverage: None,
-            closed: None,
             differences,
-            recorded: Default::default(),
-            unowned_orders: 0,
-            unowned_stops: 0,
-            accounting: None,
+            ..Reconciled::nothing(read_at_ms)
         }
     }
 
-    fn up(at_ms: TimestampMs) -> PrivateEvent {
-        at(
-            at_ms,
-            PrivateEventKind::Connection(ConnectionChange::Connected),
-        )
+    fn link(at_ms: TimestampMs, change: ConnectionChange) -> PrivateEvent {
+        at(at_ms, PrivateEventKind::Connection(change))
     }
 
     #[test]
@@ -254,29 +247,39 @@ mod tests {
         // A reading from before the stream was up is no reading of what
         // happened while it was down.
         ready.reconciled(&sol, &read(900, Vec::new()));
-        ready.told(&up(1_000));
+        ready.told(&link(1_000, ConnectionChange::Connected));
         assert_eq!(ready.hold(&sol), Some(Hold::Unreconciled));
         ready.reconciled(&sol, &read(1_000, Vec::new()));
         assert_eq!(ready.hold(&sol), None);
         // Another position of the account was never read.
         assert_eq!(ready.hold(&instrument("BTCUSDT")), Some(Hold::Unreconciled));
-        ready.told(&at(
-            2_000,
-            PrivateEventKind::Connection(ConnectionChange::Lost),
-        ));
+        ready.told(&link(2_000, ConnectionChange::Lost));
         assert_eq!(ready.hold(&sol), Some(Hold::StreamDown));
-        ready.told(&at(
-            3_000,
-            PrivateEventKind::Connection(ConnectionChange::Restored),
-        ));
+        ready.told(&link(3_000, ConnectionChange::Restored));
         assert_eq!(ready.hold(&sol), Some(Hold::Unreconciled));
+    }
+
+    #[test]
+    fn a_reading_that_began_before_the_one_held_replaces_neither_its_start_nor_what_it_found() {
+        let sol = instrument("SOLUSDT");
+        let mut ready = Readiness::new();
+        ready.told(&link(1_000, ConnectionChange::Connected));
+        ready.told(&at(2_000, moved("SOLUSDT")));
+        ready.reconciled(&sol, &read(2_100, vec![Difference::PositionMismatch]));
+        // One that began before the event ends after the one that began
+        // after it: it read the account earlier, and says nothing newer.
+        ready.reconciled(&sol, &read(1_900, Vec::new()));
+        assert_eq!(ready.hold(&sol), Some(Hold::Differs));
+        ready.reconciled(&sol, &read(2_200, Vec::new()));
+        ready.reconciled(&sol, &read(2_150, vec![Difference::PositionMismatch]));
+        assert_eq!(ready.hold(&sol), None);
     }
 
     #[test]
     fn a_reading_an_event_overtook_is_no_reading_of_what_the_event_told() {
         let sol = instrument("SOLUSDT");
         let mut ready = Readiness::new();
-        ready.told(&up(1_000));
+        ready.told(&link(1_000, ConnectionChange::Connected));
         ready.reconciled(&sol, &read(1_500, Vec::new()));
         assert_eq!(ready.hold(&sol), None);
         // Received while a reading that began at the same moment ran, and
@@ -306,7 +309,7 @@ mod tests {
     fn a_reading_that_found_a_difference_holds_entries_unless_it_is_a_change_it_recorded() {
         let sol = instrument("SOLUSDT");
         let mut ready = Readiness::new();
-        ready.told(&up(1_000));
+        ready.told(&link(1_000, ConnectionChange::Connected));
         for held_back in [
             Difference::UnsettledIntent,
             Difference::PositionMismatch,
@@ -332,7 +335,7 @@ mod tests {
             multi_asset_margin: None,
         };
         let mut ready = Readiness::new();
-        ready.told(&up(1_000));
+        ready.told(&link(1_000, ConnectionChange::Connected));
         ready.reconciled(&sol, &read(1_500, Vec::new()));
         // A leverage is its instrument's: the position is read again.
         let leverage = SettingsUpdate {

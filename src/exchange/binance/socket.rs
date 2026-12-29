@@ -181,6 +181,9 @@ pub(super) struct Socket {
     /// stream btcusdt@kline_1m`.
     what: String,
     opened: Instant,
+    /// When something last came on it, a ping as much as a frame: what its
+    /// silence is counted from.
+    heard_at: Instant,
     limits: Limits,
     /// Frames read while an answer was awaited, which the next reads
     /// return first.
@@ -235,6 +238,7 @@ impl Socket {
             inner,
             what,
             opened: Instant::now(),
+            heard_at: Instant::now(),
             limits,
             kept: VecDeque::new(),
             heard: None,
@@ -281,7 +285,13 @@ impl Socket {
                 self.close().await;
                 return Ok(Read::Lifetime);
             }
-            let quiet = left.min(self.limits.silence);
+            // Silence is counted from when something last came, whichever
+            // call was waiting then: a read given up and begun again does
+            // not start it anew. Where it is already over, what has come
+            // meanwhile is still taken, since the connection is asked once
+            // before the time is.
+            let unheard = self.limits.silence.saturating_sub(self.heard_at.elapsed());
+            let quiet = left.min(unheard);
             let message = match timeout(quiet, self.inner.next()).await {
                 // Where the lifetime ends first, the next turn closes it.
                 Err(_) if quiet == left => continue,
@@ -300,6 +310,7 @@ impl Socket {
                 }
                 Ok(Some(Ok(message))) => message,
             };
+            self.heard_at = Instant::now();
             if let Some(heard) = &self.heard {
                 heard();
             }

@@ -447,14 +447,16 @@ It shares no code with the Rust. `--write` writes four things:
   inverse SHORT: events that come twice and out of order, events that
   never came, a snapshot older than the trades, a position changed and
   closed by hand, a stop Binance refuses and one that triggers and trades
-  nothing, a stop its operator moved, a liquidation and a deleveraging,
-  readings cut short where Binance does not answer, and the protector's
-  own close. Then a position sold through flat, one closed and opened
-  again by hand, and one older than Binance keeps. Each step states what
-  is asked of the venue, the frames its stream brings and the events they
-  are, what each event asks for, what a reading comes to, what the store
-  then holds, and whether entries may go. `tests/execution/` carries them
-  through a profile's own route and the store on SQLite and on PostgreSQL.
+  nothing, a position added to ahead of its snapshot, a stop's report
+  older than the store's own, a stop its operator moved, a liquidation and
+  a deleveraging, readings cut short where Binance does not answer, and
+  the protector's own close. Then a position sold through flat, one closed
+  and opened again by hand, and one older than Binance keeps. Each step
+  states what is asked of the venue, the frames its stream brings and the
+  events they are, what each event asks for, what a reading comes to, what
+  the store then holds, and whether entries may go. `tests/execution/`
+  carries them through a profile's own route and the store on SQLite and
+  on PostgreSQL.
 
 `--record` asks each of the four hosts, without a key, for the paths of an
 account's income and of its stream key, and for one that does not exist,
@@ -462,7 +464,8 @@ and opens each stream host's account route under a key nobody was given:
 a refused key says a host serves the path, a 404 that it has none, and a
 connection that opens and then brings nothing that a route takes any key.
 [`recovery-2026-12-29.json`](recovery-2026-12-29.json) is the run the docs
-quote. It exits non-zero where a host contradicts the transcription.
+quote. It exits non-zero where a host contradicts the transcription, a
+stream host that does not take the connection among them.
 Nothing it sends is signed, and no key was asked for to write a case.
 
 Where the answers come from: every one follows the response examples of
@@ -486,9 +489,12 @@ fails writes nothing; nothing is ready while the stream is down, nor
 before a reading that came after it was up; a cycle is closed exactly
 where its protection is; each funding payment counts once across a
 restart; a stop that triggered and traded nothing closes nothing, and
-neither does a snapshot older than the trades; and **what a cycle made is
-what the exchange's wallet gained**, to the digit, wherever nothing else
-moved it. It exits non-zero otherwise.
+neither does a snapshot older than the trades; no protection is judged
+where the snapshot and the trades differ in how much is held; a stop's
+report older than the store's own changes nothing, and the order the stop
+became is still its stop's; and **what a cycle made is what the exchange's
+wallet gained**, to the digit, wherever nothing else moved it. It exits
+non-zero otherwise.
 
 Change a case or a scenario here, never in the fixture, and write the
 fixture again. When Binance changes a page, read it again: correct the

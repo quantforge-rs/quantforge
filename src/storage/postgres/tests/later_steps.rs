@@ -100,6 +100,15 @@ fn earlier_cycles() -> String {
     cycles.join("\n")
 }
 
+/// Counts, in a sequence, each statement that updates a position cycle.
+const COUNT_CYCLE_WRITES: &str = r#"
+CREATE SEQUENCE cycle_writes;
+CREATE FUNCTION count_cycle_write() RETURNS trigger LANGUAGE plpgsql AS
+  $$ BEGIN PERFORM nextval('cycle_writes'); RETURN NULL; END $$;
+CREATE TRIGGER cycle_write AFTER UPDATE ON position_cycles
+  FOR EACH STATEMENT EXECUTE FUNCTION count_cycle_write();
+"#;
+
 #[test]
 fn schema_14_keeps_every_row_of_schema_13_and_gives_each_cycle_its_accounting() {
     let Some(scratch) = scratch() else {
@@ -113,11 +122,16 @@ fn schema_14_keeps_every_row_of_schema_13_and_gives_each_cycle_its_accounting() 
         rows(&store, seed);
     }
     rows(&store, &earlier_cycles());
+    rows(&store, COUNT_CYCLE_WRITES);
     let before = snapshot(&store);
     assert!(before.iter().all(|(_, found)| !found.is_empty()), "seeded");
     assert!(!tables(&store).contains(&"execution_ledger_entries".to_string()));
 
     store.init().expect("schema 14");
+    // Two cycles hold a PnL, and one statement gave both their word: the
+    // step's requests do not grow with the cycles, within a call's deadline.
+    let written = "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM cycle_writes";
+    assert_eq!(column(&store, written), ["1"]);
     assert_eq!(reread(&store, &before), before);
     assert_eq!(version(&store), ["14"]);
     assert_eq!(log(&store), ["13<-0", "14<-13"]);

@@ -9,11 +9,12 @@
 //!   route, and serves it at `ws/<listenKey>` under its stream host. Both
 //!   are the line's `private_stream` endpoint.
 //! - **The key is kept.** Binance holds a key for 60 minutes from when it
-//!   was asked for or last kept, so it is kept every 30. A renewal that
-//!   fails is tried again each minute. A key Binance no longer holds, by
-//!   its own refusal or by its `listenKeyExpired`, and one that could not
-//!   be kept before its hour ended, loses the connection: nothing more
-//!   comes on a key that has ended, though the connection stays open.
+//!   was asked for or last kept, so it is kept every 30, though frames
+//!   keep coming meanwhile. A renewal that fails is tried again each
+//!   minute. A key Binance no longer holds, by its own refusal or by its
+//!   `listenKeyExpired`, and one that could not be kept before its hour
+//!   ended, loses the connection: nothing more comes on a key that has
+//!   ended, though the connection stays open.
 //! - **A connection is rotated.** Binance ends one at the 24-hour mark, so
 //!   one that has been open half an hour less is closed and the next
 //!   opened at once. It pings a futures connection every three minutes, so
@@ -58,7 +59,7 @@ use super::stream;
 use crate::model::futures::{
     ConnectionChange, EventMeta, PrivateEvent, PrivateEventKind, StreamHealth, StreamLoss,
 };
-use crate::model::{Environment, ExchangeId, VenueAccountId};
+use crate::model::{Environment, ExchangeId, TimestampMs, VenueAccountId};
 use crate::ports::ExchangeError;
 use crate::ports::futures::{FuturesCapabilities, FuturesConnector, PrivateEventConnector};
 
@@ -128,9 +129,10 @@ pub(super) struct State {
     pub(super) connection: Option<Connection>,
     /// Events read and not handed on yet.
     pub(super) queue: VecDeque<PrivateEvent>,
-    /// A frame taken from the connection whose events are not queued yet:
-    /// kept, so that a call dropped while it reads the listing loses none.
-    pub(super) pending: Option<String>,
+    /// A frame that was received and not read yet, with when it was
+    /// received: a call given up while it was read leaves it here, and the
+    /// next reads it as of that moment.
+    pub(super) pending: Option<(String, TimestampMs)>,
     /// Whether a connection was up before: the next is a restoration.
     pub(super) was_up: bool,
     /// How many connections in a row could not be opened or did not last.
@@ -234,12 +236,13 @@ impl LinePrivateStream {
         Ok(told)
     }
 
-    /// Reads the frame kept as pending into the events it is.
+    /// Reads the frame kept as pending into the events it is, each as of
+    /// when the frame was received: a call given up while the listing was
+    /// read again reads the frame later, and it came no later for that.
     async fn frame(&self, state: &mut State) -> Result<(), ExchangeError> {
-        let Some(text) = state.pending.clone() else {
+        let Some((text, received_at_ms)) = state.pending.clone() else {
             return Ok(());
         };
-        let received_at_ms = self.client.now_ms();
         let told = match self.told(state, &text).await {
             Ok(told) => told,
             Err(error) => {
@@ -275,15 +278,19 @@ impl LinePrivateStream {
             return Ok(());
         };
         let due = connection.keep_at.min(connection.key_ends);
+        // Either goes first where both are ready, by turns of chance: a key
+        // that is due does not wait for frames that keep coming to stop,
+        // nor a frame behind a renewal that every call of a reader who
+        // gives each up early begins again. A read given up for the key
+        // loses no frame, and does not start the connection's silence anew.
         let read = tokio::select! {
-            biased;
-            read = connection.socket.next() => Some(read),
             () = tokio::time::sleep_until(due) => None,
+            read = connection.socket.next() => Some(read),
         };
         match read {
             None => self.keep(state).await,
             Some(Ok(Read::Text(text))) => {
-                state.pending = Some(text.as_str().to_string());
+                state.pending = Some((text.as_str().to_string(), self.client.now_ms()));
                 return self.frame(state).await;
             }
             Some(Ok(Read::Lifetime)) => self.lose(state, StreamLoss::Rotation).await,

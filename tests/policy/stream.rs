@@ -126,11 +126,24 @@ async fn on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger
             (round, left) => panic!("{traded} {side}: {round:?}; left flat: {left:?}"),
         };
 
-        // Its orders' events came on the stream: each order as filled, a
-        // fill of each, and the position they moved.
-        let (mut filled, mut fills, mut moved) = (0, 0, 0);
+        // The round trip's own orders and trades, as the account's trade
+        // records name them: what the stream has to have told of.
+        let since = |end_ms: i64| TimeWindow::new(began_ms - 1_000, end_ms).expect("a window");
+        let made = orders.fills(id, since(quantforge::now_utc_ms())).await;
+        let made = made.unwrap_or_else(|error| panic!("{traded}: {error}"));
+        let mut unfilled: HashSet<_> = made.iter().map(|fill| &fill.venue_order_id).collect();
+        let mut untold: HashSet<_> = made.iter().map(|fill| &fill.trade_id).collect();
+        let (placed, dealt) = (unfilled.len(), untold.len());
+        assert!(placed >= 2, "{traded}: the trades of {placed} orders");
+
+        // Their events came on the stream: each order as filled, each of
+        // its trades as a fill, and the position they moved. Each is told
+        // by Binance's own ID for it, so that neither an event that comes
+        // twice nor one of the other order stands in for one that never
+        // came.
+        let mut moved = 0;
         let until = Instant::now() + EVENTS_WITHIN;
-        while filled < 2 || fills < 2 || moved < 1 {
+        while !unfilled.is_empty() || !untold.is_empty() || moved < 1 {
             let left = until.saturating_duration_since(Instant::now());
             let Ok(event) = timeout(left, events.next_event()).await else {
                 break;
@@ -140,25 +153,25 @@ async fn on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger
                 PrivateEventKind::Order(order)
                     if &order.instrument == id && order.status == FuturesOrderStatus::Filled =>
                 {
-                    filled += 1;
+                    unfilled.remove(&order.venue_order_id);
                 }
-                PrivateEventKind::Fill(fill) if &fill.instrument == id => fills += 1,
+                PrivateEventKind::Fill(fill) if &fill.instrument == id => {
+                    untold.remove(&fill.trade_id);
+                }
                 PrivateEventKind::Position(position) if &position.instrument == id => moved += 1,
                 _ => {}
             }
         }
         assert!(
-            filled >= 2 && fills >= 2 && moved >= 1,
-            "{traded}: the stream brought {filled} filled orders, {fills} fills and {moved} \
-             updates of the position"
+            unfilled.is_empty() && untold.is_empty() && moved >= 1,
+            "{traded}: of {placed} orders and {dealt} trades, the stream did not tell of {} orders \
+             as filled nor of {} trades, and brought {moved} updates of the position",
+            unfilled.len(),
+            untold.len()
         );
 
         // The ledger books each trade's commission, a while after the
         // trade: how long is what no page says.
-        let since = |end_ms: i64| TimeWindow::new(began_ms - 1_000, end_ms).expect("a window");
-        let made = orders.fills(id, since(quantforge::now_utc_ms())).await;
-        let made = made.unwrap_or_else(|error| panic!("{traded}: {error}"));
-        assert!(made.len() >= 2, "{traded}: the trades of two orders");
         let asked = Instant::now();
         let lag_ms = loop {
             let read_ms = quantforge::now_utc_ms();
@@ -186,9 +199,9 @@ async fn on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger
             sleep(Duration::from_secs(2)).await;
         };
         eprintln!(
-            "the futures demo, {told}; its stream brought {filled} filled orders, {fills} fills \
-             and {moved} updates of the position, and its ledger held every trade's commission \
-             on a reading {lag_ms} ms after the last trade"
+            "the futures demo, {told}; its stream told of each of its {placed} orders as filled \
+             and of each of their {dealt} trades, with {moved} updates of the position, and its \
+             ledger held every trade's commission on a reading {lag_ms} ms after the last trade"
         );
     }
 }
