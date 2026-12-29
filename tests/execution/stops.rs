@@ -13,6 +13,10 @@
 //! read back with the position, by the shared contract's own coverage. And
 //! it says why a position closed by the fill that ended it: a stop's own
 //! order, an exit's, one Binance placed itself, or anyone else's.
+//!
+//! The tests that carry every scenario whole are in `lives`; the futures
+//! conformance gate (`tests/futures_gate/`) carries the ones its plan names
+//! for a cell by the same harness.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -46,15 +50,15 @@ use crate::support::{Backend, Manual, T, block_on, count};
 const CASES: &str = include_str!("../fixtures/binance_futures_stop_cases.json");
 
 #[derive(Deserialize)]
-struct Fixture {
+pub(crate) struct Fixture {
     format: u32,
     scenario_ms: i64,
-    scenarios: Vec<Scenario>,
+    pub(crate) scenarios: Vec<Scenario>,
 }
 
 #[derive(Deserialize)]
-struct Scenario {
-    name: String,
+pub(crate) struct Scenario {
+    pub(crate) name: String,
     line: String,
     account: String,
     instrument: InstrumentId,
@@ -102,7 +106,7 @@ struct Held {
     triggered_order: Option<String>,
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let fixture: Fixture = serde_json::from_str(CASES).expect("the cases");
     assert_eq!(fixture.format, 1, "a format this test reads");
     fixture
@@ -781,7 +785,9 @@ impl<S: ExecutionStore + StoreControl> Run<'_, S> {
     }
 }
 
-fn scenario_on<B: Backend>(backend: &B, fixture: &Fixture, told: &Scenario) {
+/// Keeps `told` in the store of `backend` through a route, and fails where
+/// a step comes to anything but what it says.
+pub(crate) fn scenario_on<B: Backend>(backend: &B, fixture: &Fixture, told: &Scenario) {
     let name = &told.name;
     let store = backend.open();
     store.activate(T).expect("activated");
@@ -886,32 +892,4 @@ fn scenario_on<B: Backend>(backend: &B, fixture: &Fixture, told: &Scenario) {
             assert_eq!(count(backend, "execution_orders"), step.stops.len(), "{at}");
         }
     });
-}
-
-fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
-    let fixture = fixture();
-    assert!(fixture.scenarios.len() >= 42, "{}", fixture.scenarios.len());
-    for told in &fixture.scenarios {
-        let Some(backend) = new() else {
-            return;
-        };
-        scenario_on(&backend, &fixture, told);
-    }
-}
-
-// The five every line and side has, and eleven more on one side of each
-// line: a stop read back before its position counts as protected, one that
-// triggers while nothing runs, an exit that finds its position closed by the
-// stop, a replacement through a bridge, a liquidation and a deleveraging,
-// what an operator does to a stop and to a position by hand, a stop Binance
-// refuses as it triggers, and what is cleaned up once a position is gone.
-#[test]
-fn every_stop_scenario_is_kept_in_the_store_on_sqlite() {
-    every_scenario_on(|| Some(crate::support::Sqlite::new()));
-}
-
-#[cfg(feature = "postgres")]
-#[test]
-fn every_stop_scenario_is_kept_in_the_store_on_postgres() {
-    every_scenario_on(crate::support::postgres::Postgres::new);
 }

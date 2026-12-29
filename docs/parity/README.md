@@ -20,6 +20,7 @@ check.
 | [matrix.md](matrix.md) | The same, rendered for people. It is generated; never edit it |
 | [cells.txt](cells.txt) | The append-only ledger of every required cell |
 | [evidence.jsonl](evidence.jsonl) | The evidence ledger: one record per line, appended by the stories that produce evidence |
+| [evidence/](evidence/) | What a live run found, one dated file for each venue, family and environment, which a live record links to |
 | [universe-v1-2026-10-22.json](universe-v1-2026-10-22.json) | What universe rule 1 selected on 2026-10-22, per venue, family and environment |
 
 `cargo test --test parity` checks all of them. After changing `matrix.toml`,
@@ -183,6 +184,12 @@ Each line of `evidence.jsonl` is one JSON record. Unknown fields are refused.
 **A record cannot name the commit that adds it,** so `commit` is the code that
 was tested. The record itself may land in a later commit that changes only
 evidence.
+
+**The futures conformance gate writes its own records,** for the futures
+cells of ALG-765 that its cases are the whole of:
+[futures-conformance.md](../futures-conformance.md#running-it) has the
+command, what a pass is there, and which cells wait for a part that is not
+written yet.
 
 ## Keeping the matrix
 

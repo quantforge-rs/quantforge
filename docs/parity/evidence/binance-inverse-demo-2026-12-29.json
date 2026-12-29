@@ -1,0 +1,155 @@
+{
+  "calls": [
+    {
+      "call": "instruments",
+      "of": null,
+      "outcome": "ok",
+      "took_ms": 1339
+    },
+    {
+      "call": "prices",
+      "of": "BTCUSD_PERP",
+      "outcome": "ok",
+      "took_ms": 513
+    },
+    {
+      "call": "prices",
+      "of": "ETHUSD_PERP",
+      "outcome": "ok",
+      "took_ms": 544
+    },
+    {
+      "call": "usd_index",
+      "of": "BTC",
+      "outcome": "ok",
+      "took_ms": 248
+    }
+  ],
+  "commit": null,
+  "contracts": {
+    "BTCUSD_PERP": {
+      "base": "BTC",
+      "contract": "Perpetual",
+      "delist_at_ms": null,
+      "id": {
+        "exchange": "BinanceInverse",
+        "settle": "BTC",
+        "symbol": "BTCUSD_PERP"
+      },
+      "inverse": {
+        "face_value": "100",
+        "source": "Metadata"
+      },
+      "leverage": null,
+      "market_max_qty": {
+        "Contracts": "30000"
+      },
+      "market_min_qty": {
+        "Contracts": "1"
+      },
+      "market_step": {
+        "Contracts": "1"
+      },
+      "min_notional": null,
+      "min_qty": {
+        "Contracts": "1"
+      },
+      "observed_at_ms": 1798581399539,
+      "quote": "USD",
+      "status": "Trading",
+      "step": {
+        "Contracts": "1"
+      },
+      "tick": "0.1"
+    },
+    "ETHUSD_PERP": {
+      "base": "ETH",
+      "contract": "Perpetual",
+      "delist_at_ms": null,
+      "id": {
+        "exchange": "BinanceInverse",
+        "settle": "ETH",
+        "symbol": "ETHUSD_PERP"
+      },
+      "inverse": {
+        "face_value": "10",
+        "source": "Metadata"
+      },
+      "leverage": null,
+      "market_max_qty": {
+        "Contracts": "100000"
+      },
+      "market_min_qty": {
+        "Contracts": "1"
+      },
+      "market_step": {
+        "Contracts": "1"
+      },
+      "min_notional": null,
+      "min_qty": {
+        "Contracts": "1"
+      },
+      "observed_at_ms": 1798581399539,
+      "quote": "USD",
+      "status": "Trading",
+      "step": {
+        "Contracts": "1"
+      },
+      "tick": "0.01"
+    }
+  },
+  "endpoints": {
+    "account_info": null,
+    "market_stream": "wss://demo-dstream.binance.com/",
+    "order_api": "wss://testnet.binancefuture.com/ws-dapi/v1",
+    "private_stream": "wss://demo-dstream.binance.com/",
+    "public_stream": "wss://demo-dstream.binance.com/",
+    "rest": "https://demo-dapi.binance.com/"
+  },
+  "environment": "demo",
+  "family": "inverse",
+  "listing": {
+    "instruments": 56,
+    "kept": 20,
+    "refused": {
+      "dated": 27,
+      "not_trading": 9
+    }
+  },
+  "prices": {
+    "BTCUSD_PERP": {
+      "ask": "48047.0",
+      "bid": "48038.3",
+      "index": "48071.02395079",
+      "instrument": {
+        "exchange": "BinanceInverse",
+        "settle": "BTC",
+        "symbol": "BTCUSD_PERP"
+      },
+      "mark": "48033.10000000",
+      "marked_at_ms": 1798581399000,
+      "quoted_at_ms": 1798581400058
+    },
+    "ETHUSD_PERP": {
+      "ask": "1538.33",
+      "bid": "1538.12",
+      "index": "1539.41620269",
+      "instrument": {
+        "exchange": "BinanceInverse",
+        "settle": "ETH",
+        "symbol": "ETHUSD_PERP"
+      },
+      "mark": "1538.33000000",
+      "marked_at_ms": 1798581400000,
+      "quoted_at_ms": 1798581400602
+    }
+  },
+  "read_at_ms": 1798581400851,
+  "usd_index": {
+    "asset": "BTC",
+    "observed_at_ms": 1798581399000,
+    "price": "48071.02395079",
+    "source": "BTCUSD index price"
+  },
+  "venue": "binance"
+}

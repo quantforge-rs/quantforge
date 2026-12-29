@@ -1,0 +1,157 @@
+{
+  "calls": [
+    {
+      "call": "instruments",
+      "of": null,
+      "outcome": "ok",
+      "took_ms": 2451
+    },
+    {
+      "call": "prices",
+      "of": "BTCUSDT",
+      "outcome": "ok",
+      "took_ms": 466
+    },
+    {
+      "call": "prices",
+      "of": "SOLUSDT",
+      "outcome": "ok",
+      "took_ms": 483
+    },
+    {
+      "call": "usd_index",
+      "of": "USDT",
+      "outcome": "ok",
+      "took_ms": 246
+    }
+  ],
+  "commit": null,
+  "contracts": {
+    "BTCUSDT": {
+      "base": "BTC",
+      "contract": "Perpetual",
+      "delist_at_ms": null,
+      "id": {
+        "exchange": "BinanceLinear",
+        "settle": "USDT",
+        "symbol": "BTCUSDT"
+      },
+      "inverse": null,
+      "leverage": null,
+      "market_max_qty": {
+        "Base": "120"
+      },
+      "market_min_qty": {
+        "Base": "0.0001"
+      },
+      "market_step": {
+        "Base": "0.0001"
+      },
+      "min_notional": {
+        "amount": "50",
+        "asset": "USDT"
+      },
+      "min_qty": {
+        "Base": "0.0001"
+      },
+      "observed_at_ms": 1798581396978,
+      "quote": "USDT",
+      "status": "Trading",
+      "step": {
+        "Base": "0.0001"
+      },
+      "tick": "0.10"
+    },
+    "SOLUSDT": {
+      "base": "SOL",
+      "contract": "Perpetual",
+      "delist_at_ms": null,
+      "id": {
+        "exchange": "BinanceLinear",
+        "settle": "USDT",
+        "symbol": "SOLUSDT"
+      },
+      "inverse": null,
+      "leverage": null,
+      "market_max_qty": {
+        "Base": "6000"
+      },
+      "market_min_qty": {
+        "Base": "0.01"
+      },
+      "market_step": {
+        "Base": "0.01"
+      },
+      "min_notional": {
+        "amount": "5",
+        "asset": "USDT"
+      },
+      "min_qty": {
+        "Base": "0.01"
+      },
+      "observed_at_ms": 1798581396978,
+      "quote": "USDT",
+      "status": "Trading",
+      "step": {
+        "Base": "0.01"
+      },
+      "tick": "0.0100"
+    }
+  },
+  "endpoints": {
+    "account_info": null,
+    "market_stream": "wss://demo-fstream.binance.com/market/",
+    "order_api": "wss://testnet.binancefuture.com/ws-fapi/v1",
+    "private_stream": "wss://demo-fstream.binance.com/private/",
+    "public_stream": "wss://demo-fstream.binance.com/public/",
+    "rest": "https://demo-fapi.binance.com/"
+  },
+  "environment": "demo",
+  "family": "linear",
+  "listing": {
+    "instruments": 745,
+    "kept": 528,
+    "refused": {
+      "dated": 20,
+      "not_trading": 108,
+      "not_usdt_settled": 42,
+      "tradfi": 47
+    }
+  },
+  "prices": {
+    "BTCUSDT": {
+      "ask": "48062.80",
+      "bid": "48062.20",
+      "index": "48122.55304348",
+      "instrument": {
+        "exchange": "BinanceLinear",
+        "settle": "USDT",
+        "symbol": "BTCUSDT"
+      },
+      "mark": "48075.41010870",
+      "marked_at_ms": 1798581397000,
+      "quoted_at_ms": 1798581397474
+    },
+    "SOLUSDT": {
+      "ask": "59.2900",
+      "bid": "58.9900",
+      "index": "59.37296315",
+      "instrument": {
+        "exchange": "BinanceLinear",
+        "settle": "USDT",
+        "symbol": "SOLUSDT"
+      },
+      "mark": "59.29000000",
+      "marked_at_ms": 1798581397000,
+      "quoted_at_ms": 1798581397958
+    }
+  },
+  "read_at_ms": 1798581398205,
+  "usd_index": {
+    "asset": "USDT",
+    "observed_at_ms": 1798581398000,
+    "price": "0.99898941",
+    "source": "USDTUSD asset index"
+  },
+  "venue": "binance"
+}

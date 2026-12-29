@@ -80,7 +80,9 @@ from its public endpoints:
   [`market-data-2026-12-28.json`](../spikes/futures-contract/market-data-2026-12-28.json)
   is what the public hosts and their streams answered that day.
 
-None were checked with signed requests.
+None were checked with signed requests. What the demo's two lines said
+without a key on 2026-12-29, asked through the gateway itself, is kept by
+the conformance gate ([futures-conformance.md](futures-conformance.md#evidence)).
 
 The [TradingView section](#tradingview-webhooks) was read again on 2026-11-12,
 for the alert payload of [signal-payload.md](signal-payload.md). Nothing in it

@@ -1866,7 +1866,16 @@ the one that places orders there (`tests/policy/orders.rs`), a market entry
 it closes again, only where `QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1` is. One
 test asks Binance's public futures hosts for candles, with no key
 (`tests/futures_data/live.rs`), only where
-`QUANTFORGE_TEST_FUTURES_MARKET_DATA=1` is set, which no job sets. Every
+`QUANTFORGE_TEST_FUTURES_MARKET_DATA=1` is set, which no job sets. Two
+tests of the futures conformance gate ask the futures demo through the
+gateway (`tests/futures_gate/live.rs`), one for each line's public listing
+and prices and one, signed, for an account's kind and modes, and send no
+order: only where `QUANTFORGE_TEST_FUTURES_GATE_LIVE=1` is set, and the
+second where `QUANTFORGE_TEST_FUTURES_DEMO=1` and an account's keys are
+too, which no job sets either. The gate itself runs in every job with the
+other tests: its PostgreSQL cells are not run, and not passed, where a job
+has no server, and must run where `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`
+is set ([futures-conformance.md](futures-conformance.md#what-a-pass-is)). Every
 other live test trades at an exchange of the test's own. Only the conformance
 suite's `testnet` job trades: on its schedule or a maintainer's dispatch,
 its step that runs the suite is handed its environment's testnet keys, and

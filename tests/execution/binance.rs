@@ -11,6 +11,10 @@
 //! attempt, any other failure leaves it unknown, and an acknowledgement
 //! settles nothing: the order is then read back by `resume`, which sends
 //! nothing.
+//!
+//! The tests that carry every scenario whole are in `lives`; the futures
+//! conformance gate (`tests/futures_gate/`) carries the ones its plan names
+//! for a cell by the same harness.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -40,18 +44,18 @@ use crate::support::{Backend, Manual, T, block_on, count};
 const CASES: &str = include_str!("../fixtures/binance_futures_order_cases.json");
 
 #[derive(Deserialize)]
-struct Fixture {
-    format: u32,
+pub(crate) struct Fixture {
+    pub(crate) format: u32,
     scenario_ms: i64,
-    scenarios: Vec<Scenario>,
+    pub(crate) scenarios: Vec<Scenario>,
 }
 
 #[derive(Deserialize)]
-struct Scenario {
-    name: String,
+pub(crate) struct Scenario {
+    pub(crate) name: String,
     line: String,
     account: String,
-    instrument: InstrumentId,
+    pub(crate) instrument: InstrumentId,
     side: PositionSide,
     /// The alert that enters: the price it expects, and its stop.
     signal: Alert,
@@ -103,7 +107,7 @@ pub(crate) struct Asked {
     answer: Value,
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let fixture: Fixture = serde_json::from_str(CASES).expect("the cases");
     assert_eq!(fixture.format, 1, "a format this test reads");
     fixture
@@ -411,7 +415,9 @@ impl<S: ExecutionStore + StoreControl> Run<'_, S> {
     }
 }
 
-fn scenario_on<B: Backend>(backend: &B, fixture: &Fixture, told: &Scenario) {
+/// Carries `told` through a route and the ledger on `backend`, a store of
+/// its own, and fails where a step comes to anything but what it says.
+pub(crate) fn scenario_on<B: Backend>(backend: &B, fixture: &Fixture, told: &Scenario) {
     let name = &told.name;
     let store = backend.open();
     store.activate(T).expect("activated");
@@ -542,30 +548,4 @@ fn scenario_on<B: Backend>(backend: &B, fixture: &Fixture, told: &Scenario) {
             assert_eq!(cycle.is_some(), opened, "{at}: the position's cycle");
         }
     });
-}
-
-fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
-    let fixture = fixture();
-    assert!(fixture.scenarios.len() >= 26, "{}", fixture.scenarios.len());
-    for told in &fixture.scenarios {
-        let Some(backend) = new() else {
-            return;
-        };
-        scenario_on(&backend, &fixture, told);
-    }
-}
-
-// The five the story names, on both lines and both sides, and what follows
-// an answer that is lost while Binance does not know the order yet, an
-// entry Binance ends unfilled, and one it ends partly filled: each carried
-// through the ledger on a store of its own.
-#[test]
-fn every_scenario_is_carried_through_the_ledger_on_sqlite() {
-    every_scenario_on(|| Some(crate::support::Sqlite::new()));
-}
-
-#[cfg(feature = "postgres")]
-#[test]
-fn every_scenario_is_carried_through_the_ledger_on_postgres() {
-    every_scenario_on(crate::support::postgres::Postgres::new);
 }

@@ -266,6 +266,25 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
   cargo test --test policy on_the_futures_demo_an_accounts_stream -- --nocapture
 ```
 
+Two more ask the demo for the futures conformance gate
+(`tests/futures_gate/live.rs`,
+[docs/futures-conformance.md](docs/futures-conformance.md#running-it)), and
+neither sends an order or changes a setting. The first needs no key: each
+line's listing with what rule 1 keeps of it, the reference contracts in
+their own units, and their prices. The second signs with a futures demo
+account's keys, where `QUANTFORGE_TEST_FUTURES_DEMO=1` is set too: whose
+account they open, its kind, and each reference contract's modes,
+position, brackets and fee rates. Each writes what it found, without the
+account's ID or any amount it holds, to the directory named:
+
+```bash
+QUANTFORGE_TEST_FUTURES_GATE_LIVE=1 QUANTFORGE_TEST_FUTURES_DEMO=1 \
+  QUANTFORGE_TEST_FUTURES_GATE_EVIDENCE=docs/parity/evidence \
+  QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
+  cargo test --test futures_gate live:: -- --nocapture
+```
+
 ## The conformance suite
 
 `src/exchange/conformance/` holds every exchange connector to one contract,
@@ -309,6 +328,12 @@ The checks that script faults no testnet produces on demand — clock skew,
 rate limits and the pauses and bans that follow them, outages, garbled
 responses — run against hand-written fixtures only, and record mode leaves
 those alone.
+
+Binance's two futures lines have a gate of their own, `tests/futures_gate/`,
+which holds each cell of the parity matrix to the cases an independent
+model names for it, on SQLite and on PostgreSQL:
+[docs/futures-conformance.md](docs/futures-conformance.md) says what a pass
+is there, and how a run records its evidence.
 
 ## Adding an exchange
 

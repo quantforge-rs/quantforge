@@ -837,6 +837,8 @@ And the reports after the fills:
   and need its keys.
 - **Evidence on live venues.** The parity matrix's cells for
   `futures.sizing` take their evidence from the conformance story
-  (ALG-765).
+  (ALG-765), whose gate replays every case here beside matched entries of
+  its own on four contracts
+  ([futures-conformance.md](futures-conformance.md#matched-lives)).
 - **Messages.** Telling the operator what was sized and what filled is
   ALG-751's.
