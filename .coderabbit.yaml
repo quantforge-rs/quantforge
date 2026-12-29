@@ -1,11 +1,11 @@
 reviews:
-  # CodeRabbit comments and never approves or blocks: with one maintainer, no
-  # approval is required, and `main` waits for every review thread to be
-  # resolved instead.
+  # CodeRabbit approves a pull request or requests changes. `main` requires one
+  # approval, which GitHub does not let the one maintainer give their own pull
+  # request, so a merge waits for CodeRabbit's.
   auto_approvals:
-    enabled: false
-    # Refuse the author's `@coderabbitai approve` and `resolve`: even with
-    # approvals off, they close every thread without a fix.
+    enabled: true
+    # Refuse the author's `@coderabbitai approve` and `resolve`: they close
+    # every thread without a fix.
     allow_author_approval: false
   # A review that ends in an error fails the required `CodeRabbit` check.
   fail_commit_status: true
