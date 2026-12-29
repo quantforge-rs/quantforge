@@ -12,6 +12,7 @@ held to:
 | [`error_cases.py`](#error_casespy-what-binances-futures-refuse-with) | what each line's error codes and answers mean | `binance_futures_errors.json` |
 | [`account_cases.py`](#account_casespy-what-a-futures-line-reads) | what each line answers a read with, and what the shared contract holds of it | `binance_futures_account_cases.json` |
 | [`market_data_cases.py`](#market_data_casespy-a-futures-lines-candles) | what each line answers when asked for candles, over REST and on its streams, and what a sync stores of it | `binance_futures_market_data_cases.json` |
+| [`order_cases.py`](#order_casespy-what-a-futures-line-sends) | what each line answers an order, a cancel and a lookup with, what the shared contract holds of it, and where an intent then stands | `binance_futures_order_cases.json` |
 | [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
 | [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
 | [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
@@ -250,6 +251,64 @@ Change a case here, never in the fixture, and write the fixture again. When
 Binance changes a page or a host answers otherwise, read and record again:
 correct the script, set `READ` and `RECORD`, and bring the adapter and the
 page to it in the same change.
+
+## `order_cases.py`: what a futures line sends
+
+```bash
+python3 -I spikes/futures-contract/order_cases.py --write tests/fixtures/binance_futures_order_cases.json
+```
+
+An independent model of the orders of Binance's futures adapter
+(`src/exchange/binance/futures/`), the contract of
+[futures-venues.md](../../docs/futures-venues.md#what-a-line-sends), and of
+an intent that the execution ledger carries on them. It shares no code with
+the Rust. It writes two things:
+
+- **Cases.** A case is one call of a port: the requests it must send, in
+  order, signed, each with its query as it is encoded; the answer Binance
+  gives each; and what the call must come to, in the shared model's stored
+  form. They cover a market entry and a reduce-only close, LONG and SHORT,
+  on both lines, in base asset and in whole contracts; an acknowledgement
+  that still states the fields Binance removed; every answer that leaves an
+  order's outcome open, and every refusal that is final; a close of more
+  than is held, of nothing, and of the other side; what is refused before
+  anything is sent; a cancel; an order read back in each of its statuses;
+  the open orders; and the trades of a window.
+- **Scenarios.** A scenario is one position's life, step by step, on a
+  small exchange of the script's own, which holds a position in one-way
+  mode and refuses what a reduce-only order may not do: an entry whose
+  answer is lost, a partial fill followed by a cancel, a close sent twice, a
+  close after its operator reduced the position by hand and one after it
+  was closed whole, on both lines and both sides; and an order Binance does
+  not know yet, one it ends unfilled, and one it ends partly filled. Each
+  step states what is asked of the venue, what the call comes to, where each
+  signal's intent then stands, which fills are recorded and what the account
+  holds. `tests/execution/` sends them through a profile's own route and
+  carries them through the ledger on SQLite and on PostgreSQL.
+
+Where the answers come from: every one follows the response examples of
+Binance's pages, read on the day `READ` names, with made-up figures, since
+no key was used. Binance's own Python client, at the commit the fixture
+names, carries each example in its tests, and was where they were taken
+from. Refusals mean what
+[`error_cases.py`](#error_casespy-what-binances-futures-refuse-with) says
+the code means on that line, but for the one an order's placement reads
+otherwise: a client ID that an open order already carries is no refusal of
+the order sent, which is looked up.
+
+The script checks itself: an entry is one request and never reduce-only, a
+cancel is one request, a close is read before it is sent and is always
+reduce-only, no more is sent than was asked, nothing but a placement places
+and nothing but a cancel cancels, no amount is a float, every status both
+pages list is read, the cases cover both lines and both sides, no
+scenario's position is ever reversed and no entry is sent twice, and a
+window of more trades than an answer holds is read whole whichever end of
+it a full answer gives. It exits non-zero otherwise.
+
+Change a case or a scenario here, never in the fixture, and write the
+fixture again. When Binance changes a page, read it again: correct the
+script, set `READ`, and bring the adapter and the page to it in the same
+change.
 
 ## `sizing.py`: risk sizing and accounting
 

@@ -3,14 +3,21 @@
 //! and what every error code and answer means, on both lines. And whose
 //! account a key opens, asked of a server on this machine. `cases` holds
 //! what it reads to the cases an independent model wrote, `reads` where it
-//! asks to the same cases, `market` its candles and their stream to the
-//! cases of another model, and `page` the venue's page in `docs/` to all of
+//! asks to the same cases, `orders` what it sends and reads back of an
+//! order to the cases of a second model, each against the venue `script`
+//! plays, `order_guards` what of an order no case can say, `route` what a
+//! profile's route sends of them, `market` its candles and their stream to
+//! the cases of a third, and `page` the venue's page in `docs/` to all of
 //! them.
 
 mod cases;
 mod market;
+mod order_guards;
+mod orders;
 mod page;
 mod reads;
+mod route;
+mod script;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -30,6 +37,7 @@ pub(in crate::exchange::binance) use super::products::{INVERSE, LINEAR};
 use crate::exchange::futures::tests::{API_KEY, SECRET, StandIn, credentials};
 use crate::exchange::futures::{ByLine, FuturesEndpoints, FuturesLine};
 use crate::exchange::{Lane, binance::signing};
+use crate::model::futures::OrderLookupGuarantee;
 use crate::model::{AccountRef, Environment, Venue, VenueAccountId};
 use crate::ports::futures::{AccountIdSource, FuturesCapabilities};
 use crate::{ExchangeError, ExchangeErrorKind};
@@ -350,13 +358,37 @@ async fn a_line_without_credentials_asks_for_no_account() {
         let connector = line_of(&lines, name).on(Lane::Ordinary).identity;
         let error = connector.account_ref().await.expect_err("no credentials");
         assert_eq!(error.kind(), ExchangeErrorKind::MissingCredentials);
-        assert_eq!(
-            connector.capabilities(),
-            FuturesCapabilities {
-                account_id: AccountIdSource::Venue,
-                ..FuturesCapabilities::default()
-            }
-        );
     }
     assert!(stand_in.taken().is_empty());
+}
+
+// What a line says of itself is what its stories have carried so far, and
+// of a lookup it says the least it can: how soon Binance finds an order it
+// has just taken is not measured, so a lookup that finds nothing proves
+// nothing on either line.
+#[test]
+fn each_line_names_its_account_by_binances_id_and_takes_no_lookup_that_finds_nothing_for_proof() {
+    let lines = played(
+        Environment::Demo,
+        &Url::parse("http://127.0.0.1:9/").expect("a url"),
+    );
+    for (name, _) in LINES {
+        let capabilities = line_of(&lines, name)
+            .on(Lane::Ordinary)
+            .orders
+            .capabilities();
+        let expected = FuturesCapabilities {
+            account_id: AccountIdSource::Venue,
+            order_lookup: OrderLookupGuarantee {
+                visibility_verified: false,
+                unfilled_retention_ms: 3 * 86_400_000,
+            },
+            ..FuturesCapabilities::default()
+        };
+        assert_eq!(capabilities, expected, "{name}");
+        assert!(
+            !capabilities.stop_at_entry,
+            "{name}: binance attaches no stop to an entry"
+        );
+    }
 }

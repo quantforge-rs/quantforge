@@ -116,6 +116,16 @@ venue.
 | `MarketDataCapabilities::klines_settle_ms`: how long after a candle's close an exchange's pages may still change its row. Data sync, and a live run's own sync, store no candle of the pages sooner; one a stream closed is stored at once. A sync that follows a stream reads the candles before one the stream closes from the pages, each at least an interval after its close, so a connector states no longer a time than the shortest interval it streams. Binance Spot states none, and is synced as it was; Binance's futures lines state a minute | `quantforge::MarketDataCapabilities` | No |
 | A candle's prices are those of its trades. A venue's bars of its mark price, of an index or of a continuous contract are other series, which no connector reads into a candle store; the mark and the index stay a `PriceSnapshot`'s | `quantforge::ports`, by its contract | No |
 
+## Changed by QUA-190
+
+| Change | Where | Reaches the Python FFI |
+| --- | --- | --- |
+| Binance's two futures lines implement `EntryConnector`, `ProtectionConnector` and `OrderQueryConnector` ([futures-venues.md](futures-venues.md#what-a-line-sends)): a market entry, a reduce-only market close, an order's cancel, and an order, an instrument's open orders and the account's trades read back. A `FuturesRoute` carries them (`entry`, `protection`, `orders`). The first two take no lane: an entry goes in `Lane::Ordinary` and a close or a cancel in `Lane::Protective`, and each sends the orders of the route's own profile alone, by the owner tag in their client IDs. The stops of `ProtectionConnector` and the ledger of `OrderQueryConnector` are refused, unasked, until ALG-763 and ALG-764 bring them | `quantforge::exchange` | No |
+| `ProtectionConnector::cancel_order`: the cancel of what is still open of an order QuantForge sent, by its client ID. ALG-733's ports had a cancel for a stop and none for an ordinary order | `quantforge::ports::futures` | No |
+| The ports' contract says three things more. `submit_close` is held to what the account still holds, read just before it is sent: nothing goes where the position is flat or held on the other side, and no more than is still held. An order that may stand, because its answer was lost or cannot be read, or because an open order already carries its client ID, fails as `ExchangeErrorKind::OutcomeUnknown`, for which `ExchangeError::rejection` is `None`. And `fills` gives every fill of its window, oldest first | `quantforge::ports::futures` | No |
+| `EntryOrder::new` refuses a quantity that its instrument's market orders do not take: one off their step, below their minimum or above their maximum. The instrument is the listing its caller holds as the order is built, so a quantity sized on an older listing is refused there, and never rounded | `quantforge::model::futures` | No |
+| Binance's lines state what a lookup by client ID can prove, `FuturesCapabilities::order_lookup`: an order that ended without a fill is found for three days, and how soon an accepted order is found is not measured yet, so a lookup is not verified and a "not found" settles no entry as never placed ([futures-venues.md](futures-venues.md#unknown-outcomes)) | `quantforge::ports::futures` | No |
+
 ## Bound to Python by QUA-469
 
 What the tables above mark as reaching the Python FFI, as the Python

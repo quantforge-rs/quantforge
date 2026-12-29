@@ -133,6 +133,11 @@ impl LinearRow {
         !self.position_amt.0.is_zero()
     }
 
+    /// What the row holds: below zero for a short.
+    pub(super) fn amount(&self) -> Exact {
+        self.position_amt
+    }
+
     pub(super) fn figures(&self, margin_mode: MarginMode) -> Figures {
         Figures {
             amount: self.position_amt,
@@ -154,6 +159,11 @@ impl InverseRow {
     /// every trading symbol, flat or not.
     pub(super) fn holds(&self) -> bool {
         !self.position_amt.0.is_zero()
+    }
+
+    /// What the row holds: below zero for a short.
+    pub(super) fn amount(&self) -> Exact {
+        self.position_amt
     }
 
     /// The leverage and the margin type the row states.

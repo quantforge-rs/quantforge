@@ -699,6 +699,19 @@ in turn, and one killed at no step in particular. The
 [transfer's fixture](storage-migration.md#the-canonical-text) holds an
 execution store's tables too, and a copy is read back record by record.
 
+A second fixture holds the ledger to a venue that takes orders:
+[`tests/fixtures/binance_futures_order_cases.json`](../tests/fixtures/binance_futures_order_cases.json),
+whose scenarios another independent model wrote
+([futures-venues.md](futures-venues.md#what-a-line-sends)). Each is one
+position's life on Binance's futures, on either line and either side: an
+entry whose answer is lost, a partial fill and its cancel, a close sent
+twice, a position its operator reduced or closed by hand. `tests/execution/`
+sends each through a profile's own route to a venue played on this machine,
+records every attempt before its request, settles what each answer proves,
+and holds the store, on both backends, to where the model says each
+signal's intent then stands, which order records and fills it holds, and
+whether the position's cycle is open.
+
 ## What this leaves to later stories
 
 - The webhook route that authenticates a delivery and answers it with a

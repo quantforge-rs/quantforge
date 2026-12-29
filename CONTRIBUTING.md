@@ -146,7 +146,7 @@ QUANTFORGE_TEST_TESTNET_ORDERS=1 \
   python -m pytest tests/test_cli_trade.py -k testnet
 ```
 
-Three tests ask Binance's futures demo, which its own keys open. One has a
+Four tests ask Binance's futures demo, which its own keys open. One has a
 profile of each futures line created on the venue's word and opened again
 (`tests/policy/routes.rs`). One reads each line as a route does: its
 instruments, prices and USD index, and, signed, the account, its positions,
@@ -184,6 +184,31 @@ has to be flat with no order open, as the adapter requires. Before it
 changes a leverage it writes the one it found, since a run that is cut short
 between the two leaves the one it set: put that back by hand, or the next
 run takes it for the account's own.
+
+A fourth places orders on that account, and so needs
+`QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1` beside the first variable and the
+keys (`tests/policy/orders.rs`). On `BTCUSDT` and on `BTCUSD_PERP` it sends
+the smallest market entry the contract takes, long and then short, finds
+each order by its client order ID, reads it back with its trades, closes it
+reduce-only, sends a second close, which finds nothing held and is not
+sent, and cancels an order that has ended. It prints how long after it was
+sent each order was first found, counted to the answer that found it, which
+is what [docs/futures-venues.md](docs/futures-venues.md#unverified-items)
+still lacks of the demo (item 15). Each contract has to be flat with no
+order open before it runs, and is left flat: a run that fails part-way ends
+the entry it did not see end, cancelling what is still open of it, closes
+what the account still holds, reduce-only, reads the position again once
+that close has ended, and says how the account stands then. An entry that
+Binance still does not know by then may stand, and the run says so: look
+at the account. Nobody may trade those two contracts on the account while
+it runs.
+
+```bash
+QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
+  cargo test --test policy on_the_futures_demo_an_entry -- --nocapture
+```
 
 ## The conformance suite
 

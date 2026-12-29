@@ -265,24 +265,24 @@ async fn a_policy_is_held_to_the_listing_its_own_line_reads_and_its_account_to_t
 /// back.
 const DEMO_SETTINGS: &str = "QUANTFORGE_TEST_FUTURES_DEMO_SETTINGS";
 
-/// The turn of a test that reads or changes the demo account's settings:
-/// one changes the leverage another compares across two reads. A test takes
+/// The turn of a test that reads or changes the demo account: one changes
+/// the leverage another compares across two reads, and one opens positions
+/// that another would read (`orders`). A test takes
 /// it before it looks for its keys, so that every run under cargo-nextest,
 /// the ones that skip included, holds the group's filter to the test's name.
-async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
+pub(crate) async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
     static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     crate::faults::takes_turns("futures-demo-account");
     TURN.lock().await
 }
 
-/// The demo's gateway, and the route of an account's profile on `category`,
-/// made from what the venue itself says of the credentials.
-async fn demo_route(
+/// The route of an account's profile on `category` through `gateway`, made
+/// from what the venue itself says of the credentials.
+pub(crate) async fn route_through(
+    gateway: &FuturesGateway,
     credentials: &quantforge::exchange::ApiCredentials,
     category: Category,
-) -> (FuturesGateway, FuturesRoute) {
-    let gateway =
-        FuturesGateway::new(VenueName::Binance, Environment::Demo).expect("the demo's gateway");
+) -> FuturesRoute {
     let venue = gateway
         .connect(category, credentials.clone())
         .expect("a connector");
@@ -294,10 +294,18 @@ async fn demo_route(
         quantforge::model::futures::OwnerTag::generate(),
     )
     .expect("a profile");
-    let route = gateway
-        .open(&profile, credentials.clone())
-        .await
-        .expect("a route");
+    let route = gateway.open(&profile, credentials.clone()).await;
+    route.expect("a route")
+}
+
+/// The demo's gateway, and the route of an account's profile on `category`.
+pub(crate) async fn demo_route(
+    credentials: &quantforge::exchange::ApiCredentials,
+    category: Category,
+) -> (FuturesGateway, FuturesRoute) {
+    let gateway =
+        FuturesGateway::new(VenueName::Binance, Environment::Demo).expect("the demo's gateway");
+    let route = route_through(&gateway, credentials, category).await;
     (gateway, route)
 }
 

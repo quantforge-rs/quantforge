@@ -1,9 +1,10 @@
 //! `docs/futures-venues.md` held to what the adapter is held to: its
 //! endpoints, its limits, its changes and the day they were read, to the
 //! transcription; what each line is asked, and at what weight, to the cases;
-//! where it is asked for its candles, and what a page of them weighs, to
-//! the cases of its market data; and its lanes, to the shares the transport
-//! gives each. A table sits between `<!-- begin: name -->` and
+//! what it sends and asks of an order, and at what weight, to the cases of
+//! its orders; where it is asked for its candles, and what a page of them
+//! weighs, to the cases of its market data; and its lanes, to the shares
+//! the transport gives each. A table sits between `<!-- begin: name -->` and
 //! `<!-- end: name -->`.
 
 use std::path::Path;
@@ -11,6 +12,7 @@ use std::path::Path;
 use super::super::super::transport::tests::{
     ENTRY_SHARE_PERCENT, MONITORING_SHARE_PERCENT, READ_SHARE_PERCENT,
 };
+use super::super::lookup::TRADES_PER_PAGE;
 use super::{Row, documented};
 use crate::exchange::Lane;
 
@@ -130,6 +132,50 @@ fn the_page_lists_what_each_line_is_asked_at_its_documented_path_and_weight() {
         words.join(" ").contains(&read),
         "the page does not say: {read}"
     );
+}
+
+#[test]
+fn the_page_lists_what_each_line_sends_and_asks_of_an_order_at_its_documented_path_and_weight() {
+    let fixture = super::orders::fixture();
+    let sent = [
+        ("A market order, placed", "place"),
+        ("An order, cancelled", "cancel"),
+        ("An order, by its client ID", "order"),
+        ("The account's trades", "trades"),
+    ];
+    let expected: Vec<Vec<String>> = sent
+        .into_iter()
+        .map(|(what, role)| {
+            let mut cells = vec![what.to_string()];
+            for line in ["linear", "inverse"] {
+                let at = &fixture.requests[line][role];
+                let weight = match at.orders {
+                    0 => at.weight.to_string(),
+                    1 => format!("{}, and one order", at.weight),
+                    more => panic!("a request that counts as {more} orders"),
+                };
+                cells.extend([format!("`{} /{}`", at.method, at.path), weight]);
+            }
+            cells
+        })
+        .collect();
+    assert_eq!(table("orders"), expected);
+    // However the page's lines are wrapped and ended.
+    let page = page();
+    let words: Vec<&str> = page.split_whitespace().collect();
+    let words = words.join(" ");
+    for said in [
+        format!(
+            "its lookup and the account's trades, was read on {}.",
+            fixture.read
+        ),
+        format!(
+            "at most seven days, and at most {} of them, in one answer",
+            grouped(u32::try_from(TRADES_PER_PAGE).expect("a page"))
+        ),
+    ] {
+        assert!(words.contains(&said), "the page does not say: {said}");
+    }
 }
 
 #[test]
