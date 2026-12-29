@@ -748,14 +748,18 @@ async fn the_demo_tests_cleanup_cancels_its_own_waiting_stops_and_says_what_is_l
 
     // The bridge still waits, and nothing is held: it is cancelled, and the
     // operator's stop stays where it is. The stop nothing was placed for is
-    // asked for once, and not waited for.
-    let (asked, began) = (venue.taken().len(), Instant::now());
+    // asked for once, and not again while a delay passes.
+    let asked = venue.taken().len();
     let left = left_without_a_stop(&route, &instrument, &placed).await;
     assert_eq!(left, Ok(()));
-    assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "{:?}",
-        began.elapsed()
+    let of_never = format!("clientAlgoId={never}");
+    let lookups = venue.taken()[asked..]
+        .iter()
+        .filter(|taken| taken.method == "GET" && taken.query.starts_with(&of_never))
+        .count();
+    assert_eq!(
+        lookups, 1,
+        "a stop nothing was placed for is asked for once"
     );
     let sent = wrote(&venue, asked);
     assert_eq!(sent.len(), 1, "{sent:?}");
@@ -841,17 +845,20 @@ async fn the_demo_tests_cleanup_takes_no_stop_that_may_stand_for_gone_because_it
     // Binance never comes to show the stop: once the delay has passed for
     // it, it is unresolved, though no stop is open and none was cancelled.
     let lost = ids.next(OrderLeg::Bridge);
+    let known_by = Instant::now() + Duration::from_millis(600);
     let placed = [Named {
         id: lost.clone(),
-        known_by: within(600),
+        known_by: Some(known_by),
     }];
-    let (asked, began) = (venue.taken().len(), Instant::now());
+    let asked = venue.taken().len();
     let left = left_without_a_stop(&route, &instrument, &placed).await;
     let left = left.expect_err("a stop that may stand");
+    // It was given up on only once the moment it was to be known by had
+    // passed: the very moment the cleanup was handed, read from no other
+    // clock.
     assert!(
-        began.elapsed() >= Duration::from_millis(600),
-        "{:?}",
-        began.elapsed()
+        Instant::now() >= known_by,
+        "the stop was said to be unresolved before its delay had passed"
     );
     assert!(
         left.contains(&format!("the stop {lost} may stand"))
