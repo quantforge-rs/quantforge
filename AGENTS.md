@@ -497,6 +497,7 @@ imports as `quantforge_py`; `docs/python-package.md` is its page.
 | A change to | also updates |
 | --- | --- |
 | a `src/**/*.rs` file added, moved or removed | the tree in `docs/architecture.md` |
+| a page added, moved or removed under `docs/` | `docs/nav.toml` |
 | a flag, default, variable or scope | `docs/configuration.md` and `tests/snapshots/` |
 | the schema | both backends and the storage pages ("Storage") |
 | a wire type | its rustdoc and doctest in `src/protocol/` |
@@ -555,5 +556,3 @@ where action is needed.
   boundaries, invariants. The history of a pull request belongs in its
   description and a story's design in `docs/` beside the code; notes about
   one machine stay out of the repository.
-- `CLAUDE.md` holds the import of this file and what Claude Code alone
-  needs, and nothing else.
