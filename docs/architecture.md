@@ -296,7 +296,7 @@ src/
 │   ├── transfer.rs             TransferSource, TransferSnapshot, TransferTarget: a store's rows for a copy
 │   ├── futures.rs              futures ports by capability, a USD index among the prices, the orders a venue placed itself, FuturesCapabilities, FuturesConnectors
 │   └── futures/                the one of them that can only reduce
-│       └── protection.rs       ProtectionConnector: a close held to what is still held, an order's cancel, and the position's stop, placed, read back, replaced without leaving the position bare, and cancelled only where that takes no protection; StopReplaceError
+│       └── protection.rs       ProtectionConnector: a close held to what is still held, an order's cancel, and the position's stop, placed, read back, replaced with a stop in place throughout, each covering what the position was read to hold, and cancelled only where that takes no protection; StopReplaceError
 ├── exchange/                   the connector registry, one adapter per exchange, and the conformance suite
 │   ├── mod.rs                  the registry API: lookup, lookup_line, name, connect, ExchangeConnectors; the gateway to futures
 │   ├── cache.rs                RulesCache: each symbol's rules kept for RULES_TTL, read again on a refresh

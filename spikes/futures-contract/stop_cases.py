@@ -906,8 +906,10 @@ def replace_stop(venue, lane, current, replacement, bridge):
     if found["position_side"] != replacement["position_side"]:
         raise Ended("invalid_request", [current])
     if found["status"] != "Active":
-        # A stop that has ended is not in place, and is not replaced.
-        raise Ended("unknown_order", [])
+        # A stop that no longer waits is not replaced. One that has ended is
+        # not in place; one that has triggered still works, through the order
+        # it became, and stays listed.
+        raise Ended("unknown_order", [current] if found["status"] == "Triggered" else [])
     bridged = step([current], lambda: placed_or_ended(venue, lane, bridge))
     step([current, bridged], lambda: verified(venue, bridge, bridged))
     try:
@@ -1659,10 +1661,14 @@ def REPLACEMENTS():
     unread_old("replacement-of-a-stop-binance-does-not-know", "A stop Binance does not know is not replaced: no "
                "bridge is placed for it, and it is listed still, since Binance may yet come to know it",
                NO_SUCH_ORDER, 400)
-    for word in ("triggered", "finished", "canceled", "expired", "rejected"):
-        unread_old(f"replacement-of-a-stop-that-is-{word}", "A stop that no longer waits is not in place, and is "
-                   "not replaced: nothing is placed, and nothing is listed as left",
+    for word in ("finished", "canceled", "expired", "rejected"):
+        unread_old(f"replacement-of-a-stop-that-is-{word}", "A stop that has ended is not in place, and is not "
+                   "replaced: nothing is placed, and nothing is listed as left",
                    dict(old_row, algoStatus=word.upper()))
+    for word in ("triggering", "triggered"):
+        unread_old(f"replacement-of-a-stop-that-is-{word}", "A stop that has triggered is not replaced either, "
+                   "and nothing is placed. It still works, through the order it became, so it stays listed",
+                   dict(old_row, algoStatus=word.upper(), actualOrderId="8389765620"))
     unread_old("replacement-of-a-stop-of-another-instrument", "A cancel names its stop by a client ID alone, and "
                "its answer names no symbol, so the stop is read first: one Binance holds on another instrument is "
                "not this position's, and nothing is placed or cancelled for it",
@@ -1876,8 +1882,9 @@ def run(case, errors):
 # The scenarios: one position's life with its stop, on a small exchange.
 
 
-def traded(line, instrument, trade_id, order_id, side_word, price_text, amount_text, fee, realized, made):
-    """A row of the account's trades."""
+def traded(line, instrument, face, trade_id, order_id, side_word, price_text, amount_text, fee, realized, made):
+    """A row of the account's trades. `face` is what one contract of an
+    inverse instrument is worth in USD, and None on the linear line."""
     settle = instrument["settle"]
     row = {"symbol": instrument["symbol"], "id": trade_id, "orderId": order_id,
            "pair": pair_of(instrument["symbol"]), "side": side_word, "price": price_text, "qty": amount_text,
@@ -1886,7 +1893,7 @@ def traded(line, instrument, trade_id, order_id, side_word, price_text, amount_t
     if line == "linear":
         row.update({"quoteQty": places(D(price_text) * D(amount_text), 5), "baseQty": "0"})
     else:
-        row.update({"quoteQty": "0", "baseQty": places(D(amount_text) * 100 / D(price_text))})
+        row.update({"quoteQty": "0", "baseQty": places(D(amount_text) * face / D(price_text))})
     return row
 
 
@@ -1953,8 +1960,8 @@ class Exchange:
         worth = size * D(price) if self.line == "linear" else size * self.face / D(price)
         self.order_id += 1
         self.trade_id += 1
-        self.trades.append(traded(self.line, self.instrument, self.trade_id, self.order_id, side_word, price,
-                                  self.size(size), places(worth * D("0.0005")),
+        self.trades.append(traded(self.line, self.instrument, self.face, self.trade_id, self.order_id, side_word,
+                                  price, self.size(size), places(worth * D("0.0005")),
                                   places(realized) if closing else "0", at_ms))
         if self.held == 0:
             # Binance's system ends a close-all as its position closes.

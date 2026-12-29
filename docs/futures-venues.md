@@ -637,8 +637,9 @@ be placed would otherwise be found out only once the old one was cancelled.
 1. the stop to be replaced is read. A cancel names its stop by a client ID
    alone, and its answer names no symbol, so only the stop read back says
    whose it is: it has to be one of the replacement's own instrument and
-   side, and still wait. One that has ended is not replaced, and nothing is
-   placed for it;
+   side, and still wait. One that no longer waits is not replaced, and
+   nothing is placed for it: one that has ended is not listed as left, and
+   one that has triggered is, since the order it became still works;
 2. the bridge is placed, for the quantity its caller read the position to
    hold;
 3. the bridge is read back, and so is the position. The bridge has to be
@@ -648,6 +649,12 @@ be placed would otherwise be found out only once the old one was cancelled.
 5. the new stop is placed;
 6. the new stop is read back with the position, as the bridge was;
 7. the bridge is cancelled, only now.
+
+A stop stands at every moment of the sequence, which is what "never bare"
+means here. It is not one step at Binance, and each reading is of its own
+moment: a position that grows after the bridge was read back is covered for
+the bridge's quantity alone until the new stop, which closes all of it, is
+in place.
 
 A step that fails ends the sequence. Nothing more is sent, a cancel least
 of all, and the failure lists the stops known to be in place. A reading

@@ -9990,95 +9990,8 @@
    }
   },
   {
-   "name": "replacement-of-a-stop-that-is-triggered",
-   "what": "A stop that no longer waits is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
-   "line": "linear",
-   "environment": "demo",
-   "call": "replace_stop",
-   "lane": "protective",
-   "account": "9001234",
-   "current": {
-    "Algo": {
-     "algo_id": "2146760",
-     "client_id": "qf1-k3x9p2-1-k-s1"
-    }
-   },
-   "replacement": {
-    "instrument": {
-     "exchange": "BinanceLinear",
-     "symbol": "SOLUSDT",
-     "settle": "USDT"
-    },
-    "position_side": "Long",
-    "trigger_price": "215.50",
-    "basis": "Mark",
-    "price_protection": "Disabled",
-    "scope": "WholePosition",
-    "client_order_id": "qf1-k3x9p2-1-u-s1"
-   },
-   "bridge": {
-    "instrument": {
-     "exchange": "BinanceLinear",
-     "symbol": "SOLUSDT",
-     "settle": "USDT"
-    },
-    "position_side": "Long",
-    "trigger_price": "215.50",
-    "basis": "Mark",
-    "price_protection": "Disabled",
-    "scope": {
-     "Quantity": {
-      "Base": "4.38"
-     }
-    },
-    "client_order_id": "qf1-k3x9p2-1-u-b1"
-   },
-   "venue": [
-    {
-     "host": "rest",
-     "method": "GET",
-     "path": "/fapi/v1/algoOrder",
-     "query": "clientAlgoId=qf1-k3x9p2-1-k-s1",
-     "signed": true,
-     "status": 200,
-     "answer": {
-      "algoId": 2146760,
-      "clientAlgoId": "qf1-k3x9p2-1-k-s1",
-      "algoType": "CONDITIONAL",
-      "orderType": "STOP_MARKET",
-      "symbol": "SOLUSDT",
-      "side": "SELL",
-      "positionSide": "BOTH",
-      "timeInForce": "GTE_GTC",
-      "quantity": "0",
-      "algoStatus": "TRIGGERED",
-      "actualOrderId": "",
-      "actualPrice": "0.00000",
-      "triggerPrice": "200.00",
-      "price": "0",
-      "icebergQuantity": null,
-      "tpOrderType": "",
-      "selfTradePreventionMode": "EXPIRE_MAKER",
-      "workingType": "MARK_PRICE",
-      "priceMatch": "NONE",
-      "closePosition": true,
-      "priceProtect": false,
-      "reduceOnly": false,
-      "createTime": 1750485492076,
-      "updateTime": 1750485492076,
-      "triggerTime": 0,
-      "goodTillDate": 0
-     }
-    }
-   ],
-   "expected": {
-    "error": "unknown_order",
-    "remaining": []
-   }
-  },
-  {
    "name": "replacement-of-a-stop-that-is-finished",
-   "what": "A stop that no longer waits is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
+   "what": "A stop that has ended is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
    "line": "linear",
    "environment": "demo",
    "call": "replace_stop",
@@ -10165,7 +10078,7 @@
   },
   {
    "name": "replacement-of-a-stop-that-is-canceled",
-   "what": "A stop that no longer waits is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
+   "what": "A stop that has ended is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
    "line": "linear",
    "environment": "demo",
    "call": "replace_stop",
@@ -10252,7 +10165,7 @@
   },
   {
    "name": "replacement-of-a-stop-that-is-expired",
-   "what": "A stop that no longer waits is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
+   "what": "A stop that has ended is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
    "line": "linear",
    "environment": "demo",
    "call": "replace_stop",
@@ -10339,7 +10252,7 @@
   },
   {
    "name": "replacement-of-a-stop-that-is-rejected",
-   "what": "A stop that no longer waits is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
+   "what": "A stop that has ended is not in place, and is not replaced: nothing is placed, and nothing is listed as left",
    "line": "linear",
    "environment": "demo",
    "call": "replace_stop",
@@ -10422,6 +10335,194 @@
    "expected": {
     "error": "unknown_order",
     "remaining": []
+   }
+  },
+  {
+   "name": "replacement-of-a-stop-that-is-triggering",
+   "what": "A stop that has triggered is not replaced either, and nothing is placed. It still works, through the order it became, so it stays listed",
+   "line": "linear",
+   "environment": "demo",
+   "call": "replace_stop",
+   "lane": "protective",
+   "account": "9001234",
+   "current": {
+    "Algo": {
+     "algo_id": "2146760",
+     "client_id": "qf1-k3x9p2-1-k-s1"
+    }
+   },
+   "replacement": {
+    "instrument": {
+     "exchange": "BinanceLinear",
+     "symbol": "SOLUSDT",
+     "settle": "USDT"
+    },
+    "position_side": "Long",
+    "trigger_price": "215.50",
+    "basis": "Mark",
+    "price_protection": "Disabled",
+    "scope": "WholePosition",
+    "client_order_id": "qf1-k3x9p2-1-u-s1"
+   },
+   "bridge": {
+    "instrument": {
+     "exchange": "BinanceLinear",
+     "symbol": "SOLUSDT",
+     "settle": "USDT"
+    },
+    "position_side": "Long",
+    "trigger_price": "215.50",
+    "basis": "Mark",
+    "price_protection": "Disabled",
+    "scope": {
+     "Quantity": {
+      "Base": "4.38"
+     }
+    },
+    "client_order_id": "qf1-k3x9p2-1-u-b1"
+   },
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/algoOrder",
+     "query": "clientAlgoId=qf1-k3x9p2-1-k-s1",
+     "signed": true,
+     "status": 200,
+     "answer": {
+      "algoId": 2146760,
+      "clientAlgoId": "qf1-k3x9p2-1-k-s1",
+      "algoType": "CONDITIONAL",
+      "orderType": "STOP_MARKET",
+      "symbol": "SOLUSDT",
+      "side": "SELL",
+      "positionSide": "BOTH",
+      "timeInForce": "GTE_GTC",
+      "quantity": "0",
+      "algoStatus": "TRIGGERING",
+      "actualOrderId": "8389765620",
+      "actualPrice": "0.00000",
+      "triggerPrice": "200.00",
+      "price": "0",
+      "icebergQuantity": null,
+      "tpOrderType": "",
+      "selfTradePreventionMode": "EXPIRE_MAKER",
+      "workingType": "MARK_PRICE",
+      "priceMatch": "NONE",
+      "closePosition": true,
+      "priceProtect": false,
+      "reduceOnly": false,
+      "createTime": 1750485492076,
+      "updateTime": 1750485492076,
+      "triggerTime": 0,
+      "goodTillDate": 0
+     }
+    }
+   ],
+   "expected": {
+    "error": "unknown_order",
+    "remaining": [
+     {
+      "Algo": {
+       "algo_id": "2146760",
+       "client_id": "qf1-k3x9p2-1-k-s1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "replacement-of-a-stop-that-is-triggered",
+   "what": "A stop that has triggered is not replaced either, and nothing is placed. It still works, through the order it became, so it stays listed",
+   "line": "linear",
+   "environment": "demo",
+   "call": "replace_stop",
+   "lane": "protective",
+   "account": "9001234",
+   "current": {
+    "Algo": {
+     "algo_id": "2146760",
+     "client_id": "qf1-k3x9p2-1-k-s1"
+    }
+   },
+   "replacement": {
+    "instrument": {
+     "exchange": "BinanceLinear",
+     "symbol": "SOLUSDT",
+     "settle": "USDT"
+    },
+    "position_side": "Long",
+    "trigger_price": "215.50",
+    "basis": "Mark",
+    "price_protection": "Disabled",
+    "scope": "WholePosition",
+    "client_order_id": "qf1-k3x9p2-1-u-s1"
+   },
+   "bridge": {
+    "instrument": {
+     "exchange": "BinanceLinear",
+     "symbol": "SOLUSDT",
+     "settle": "USDT"
+    },
+    "position_side": "Long",
+    "trigger_price": "215.50",
+    "basis": "Mark",
+    "price_protection": "Disabled",
+    "scope": {
+     "Quantity": {
+      "Base": "4.38"
+     }
+    },
+    "client_order_id": "qf1-k3x9p2-1-u-b1"
+   },
+   "venue": [
+    {
+     "host": "rest",
+     "method": "GET",
+     "path": "/fapi/v1/algoOrder",
+     "query": "clientAlgoId=qf1-k3x9p2-1-k-s1",
+     "signed": true,
+     "status": 200,
+     "answer": {
+      "algoId": 2146760,
+      "clientAlgoId": "qf1-k3x9p2-1-k-s1",
+      "algoType": "CONDITIONAL",
+      "orderType": "STOP_MARKET",
+      "symbol": "SOLUSDT",
+      "side": "SELL",
+      "positionSide": "BOTH",
+      "timeInForce": "GTE_GTC",
+      "quantity": "0",
+      "algoStatus": "TRIGGERED",
+      "actualOrderId": "8389765620",
+      "actualPrice": "0.00000",
+      "triggerPrice": "200.00",
+      "price": "0",
+      "icebergQuantity": null,
+      "tpOrderType": "",
+      "selfTradePreventionMode": "EXPIRE_MAKER",
+      "workingType": "MARK_PRICE",
+      "priceMatch": "NONE",
+      "closePosition": true,
+      "priceProtect": false,
+      "reduceOnly": false,
+      "createTime": 1750485492076,
+      "updateTime": 1750485492076,
+      "triggerTime": 0,
+      "goodTillDate": 0
+     }
+    }
+   ],
+   "expected": {
+    "error": "unknown_order",
+    "remaining": [
+     {
+      "Algo": {
+       "algo_id": "2146760",
+       "client_id": "qf1-k3x9p2-1-k-s1"
+      }
+     }
+    ]
    }
   },
   {
@@ -31370,7 +31471,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -31389,7 +31490,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.21947136"
+         "baseQty": "0.32194714"
         }
        ]
       },
@@ -31789,7 +31890,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -31808,7 +31909,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.21947136"
+         "baseQty": "0.32194714"
         }
        ]
       },
@@ -32986,7 +33087,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -33005,7 +33106,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.13425585"
+         "baseQty": "0.31342558"
         }
        ]
       },
@@ -35862,7 +35963,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -35881,7 +35982,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "1.33417831"
+         "baseQty": "0.13341783"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -35900,7 +36001,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "2.00126747"
+         "baseQty": "0.20012675"
         }
        ]
       },
@@ -36497,7 +36598,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -36516,7 +36617,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.21947136"
+         "baseQty": "0.32194714"
         }
        ]
       },
@@ -36930,7 +37031,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -36949,7 +37050,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.33544578"
+         "baseQty": "0.33354458"
         }
        ]
       },
@@ -37774,7 +37875,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -37793,7 +37894,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "1.33417831"
+         "baseQty": "0.13341783"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -37812,7 +37913,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "4.66962410"
+         "baseQty": "0.46696241"
         }
        ]
       },
@@ -38305,7 +38406,7 @@
          "buyer": false,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.31972247"
+         "baseQty": "0.33197225"
         },
         {
          "symbol": "ETHUSD_PERP",
@@ -38324,7 +38425,7 @@
          "buyer": true,
          "maker": false,
          "quoteQty": "0",
-         "baseQty": "3.33544578"
+         "baseQty": "0.33354458"
         }
        ]
       },

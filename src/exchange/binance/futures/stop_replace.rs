@@ -1,13 +1,22 @@
 //! Replacing a position's stop (ADR 0002 §7). An algo order that has not
 //! triggered cannot be changed, and no page says whether Binance takes a
 //! second close-all stop beside the first, so a replacement bridges, and
-//! never leaves the position bare:
+//! never leaves the position bare: a stop stands at every moment of it.
+//!
+//! That is not the same as covering all of the position at every moment.
+//! Each reading is of its own moment, and the steps are separate requests,
+//! which Binance does not make one. A position that grows after the bridge
+//! was read back, and before the new stop is, is covered for the quantity
+//! the bridge was placed for alone until the new stop, which closes all of
+//! it, is in place.
 //!
 //! 1. **The stop to be replaced is read.** Its cancel names it by a client
 //!    ID alone, and the answer to a cancel names no symbol, so only the stop
 //!    read back says whose it is: it must be one of the replacement's own
-//!    instrument and side, and still wait. One that has ended is not
-//!    replaced, and nothing is placed for it.
+//!    instrument and side, and still wait. One that no longer waits is not
+//!    replaced, and nothing is placed for it: one that has ended is not in
+//!    place, and one that has triggered stays listed, since the order it
+//!    became still works.
 //! 2. **The bridge is placed:** a reduce-only stop for the quantity its
 //!    caller read the position to hold.
 //! 3. **The bridge is read back**, and so is the position: the bridge must
@@ -165,14 +174,20 @@ impl BinanceFuturesClient {
             return Err(left(stays(), refused(message)));
         }
         if found.status != StopStatus::Active {
-            // A stop that has ended is not in place, and is not replaced.
+            // A stop that no longer waits is not replaced. One that has
+            // ended is not in place; one that has triggered still works,
+            // through the order it became, and stays listed.
+            let remaining = match found.status {
+                StopStatus::Triggered => stays(),
+                _ => Vec::new(),
+            };
             let message = format!(
-                "binance holds no open stop under {id}: it has ended as {:?}, so it was not \
+                "binance holds no waiting stop under {id}, which it has as {:?}: it was not \
                  replaced, and nothing was sent",
                 found.status
             );
             let source = ExchangeError::api(ExchangeErrorKind::UnknownOrder, None, message);
-            return Err(left(Vec::new(), source));
+            return Err(left(remaining, source));
         }
         Ok(())
     }

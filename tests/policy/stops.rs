@@ -142,6 +142,34 @@ fn ours(route: &FuturesRoute, stop: &StopRef) -> bool {
     id.is_some_and(|id| id.owner() == route.profile().owner_tag())
 }
 
+/// A stop the run named before its request, and whether Binance may hold
+/// it though nothing says so. Until `known_by`, a lookup that does not find
+/// it proves nothing, and after it nothing certain: the stop is unresolved.
+/// `None` says that no request for it can have left a stop: Binance refused
+/// it, or it was never sent.
+struct Named {
+    id: ClientOrderId,
+    known_by: Option<Instant>,
+}
+
+impl Named {
+    /// A stop whose request is about to go.
+    fn sent(id: &ClientOrderId) -> Self {
+        let delay = Duration::from_millis(PROPAGATION_DELAY_MS.unsigned_abs());
+        Self {
+            id: id.clone(),
+            known_by: Some(Instant::now() + delay),
+        }
+    }
+}
+
+/// Marks the stop `id` as one that nothing was placed for.
+fn never_stood(placed: &mut [Named], id: &ClientOrderId) {
+    for named in placed.iter_mut().filter(|named| named.id == *id) {
+        named.known_by = None;
+    }
+}
+
 /// One side of the demo test on one contract. Every stop it sends is named
 /// in `placed` before its request, whatever the run comes to, and
 /// `unsettled` holds the entry while it may still fill.
@@ -151,7 +179,7 @@ async fn lifecycle(
     side: PositionSide,
     ids: &mut Ids<'_>,
     unsettled: &mut Option<Unsettled>,
-    placed: &mut Vec<ClientOrderId>,
+    placed: &mut Vec<Named>,
 ) -> Result<String, String> {
     let name = instrument.id().symbol.clone();
     let failed =
@@ -194,14 +222,21 @@ async fn lifecycle(
         StopScope::WholePosition,
         stop_id.clone(),
     );
-    placed.push(stop_id.clone());
+    placed.push(Named::sent(&stop_id));
     let sent = Instant::now();
     let held_as = match protection.place_stop(&stop).await {
         Ok(StopPlacement::Placed(held_as)) => held_as,
         Ok(StopPlacement::PriceCrossed) => {
+            never_stood(placed, &stop_id);
             return Err(failed("the stop", &"binance says the price has crossed it"));
         }
-        Err(error) => return Err(failed("the stop", &error)),
+        Err(error) => {
+            // A refusal placed nothing. Any other failure may have.
+            if error.rejection(&stop_id).is_some() {
+                never_stood(placed, &stop_id);
+            }
+            return Err(failed("the stop", &error));
+        }
     };
     let (read_back, found_after) = found(route, instrument, &stop_id, sent).await?;
     if read_back.stop != held_as {
@@ -264,18 +299,30 @@ async fn lifecycle(
         StopScope::Quantity(held),
         bridge_id.clone(),
     );
-    placed.extend([new_id.clone(), bridge_id.clone()]);
+    placed.extend([Named::sent(&new_id), Named::sent(&bridge_id)]);
     let (replaced_at, replaced_at_ms) = (Instant::now(), quantforge::now_utc_ms());
     let replaced = protection
         .replace_stop(&held_as, &replacement, &bridge)
         .await;
-    let replaced = replaced.map_err(|left| {
-        let remaining = left.remaining.len();
-        failed(
-            "the replacement",
-            &format!("{} ({remaining} stops left)", left.source),
-        )
-    })?;
+    let replaced = match replaced {
+        Ok(replaced) => replaced,
+        Err(left) => {
+            // Where the failure is a refusal, every stop of the replacement
+            // that may be open is listed: nothing stands of one that is not.
+            if left.source.rejection(&new_id).is_some() {
+                for id in [&new_id, &bridge_id] {
+                    let named = Some(id.to_string());
+                    let listed = |stop: &StopRef| matches!(stop, StopRef::Algo { client_id, .. } if *client_id == named);
+                    if !left.remaining.iter().any(listed) {
+                        never_stood(placed, id);
+                    }
+                }
+            }
+            let remaining = left.remaining.len();
+            let said = format!("{} ({remaining} stops left)", left.source);
+            return Err(failed("the replacement", &said));
+        }
+    };
     for (id, what) in [(&stop_id, "the old stop"), (&bridge_id, "the bridge")] {
         let ended = ended(route, instrument, id, replaced_at).await?;
         if !matches!(ended.status, StopStatus::Canceled(_)) {
@@ -347,25 +394,48 @@ async fn lifecycle(
 
 /// Leaves the account without a stop of this run, once it is flat: each
 /// stop the run named is read back, and one that still waits is cancelled,
-/// which the adapter does only where nothing is held. It is `Ok` only where
-/// no stop of the route's own profile is left open; otherwise the error
-/// says which, and how each stands.
+/// which the adapter does only where nothing is held. A stop that may stand
+/// and is not found is asked for again until the propagation delay has
+/// passed for it, and is unresolved then: "not found" does not prove that
+/// it was never placed. It is `Ok` only where no stop of the route's own
+/// profile is left open or unresolved; otherwise the error says which, and
+/// how each stands.
 async fn left_without_a_stop(
     route: &FuturesRoute,
     instrument: &FuturesInstrument,
-    placed: &[ClientOrderId],
+    placed: &[Named],
 ) -> Result<(), String> {
     let protection = route.protection();
     let mut left = Vec::new();
-    for id in placed {
-        let looked = protection.stop_sent_as(instrument.id(), id).await;
-        let waiting = match looked {
-            Ok(StopLookup::Found(stop)) if stop.status == StopStatus::Active => stop.stop.clone(),
-            Ok(_) => continue,
-            Err(error) => {
-                left.push(format!("the stop {id} could not be read: {error}"));
-                continue;
+    for Named { id, known_by } in placed {
+        let waiting = loop {
+            match protection.stop_sent_as(instrument.id(), id).await {
+                Ok(StopLookup::Found(stop)) if stop.status == StopStatus::Active => {
+                    break Some(stop.stop.clone());
+                }
+                Ok(StopLookup::Found(_)) => break None,
+                Ok(StopLookup::NotFound { .. }) => match known_by {
+                    // Nothing was placed for it.
+                    None => break None,
+                    Some(known_by) if Instant::now() < *known_by => {}
+                    Some(_) => {
+                        left.push(format!(
+                            "the stop {id} may stand: binance did not know it once the \
+                             propagation delay had passed, which does not prove that it was \
+                             never placed: look at the account"
+                        ));
+                        break None;
+                    }
+                },
+                Err(error) => {
+                    left.push(format!("the stop {id} could not be read: {error}"));
+                    break None;
+                }
             }
+            tokio::time::sleep(ASKS_AGAIN_AFTER).await;
+        };
+        let Some(waiting) = waiting else {
+            continue;
         };
         if let Err(error) = protection.cancel_stop(instrument.id(), &waiting).await {
             left.push(format!(
@@ -399,6 +469,53 @@ async fn left_without_a_stop(
     } else {
         Err(left.join("; "))
     }
+}
+
+/// Whether the account stands as the run found it: nothing held of
+/// `instrument`, no order of it open, and no stop of the run's own profile
+/// waiting. `Err` says what is otherwise.
+async fn as_found(route: &FuturesRoute, instrument: &FuturesInstrument) -> Result<(), String> {
+    let mut left = Vec::new();
+    match route
+        .account(Lane::Protective)
+        .position(instrument.id())
+        .await
+    {
+        Ok(position) if position.is_flat() => {}
+        Ok(position) => left.push(format!("{:?} is still held", position.exposure)),
+        Err(error) => left.push(format!("the position could not be read: {error}")),
+    }
+    match route
+        .orders(Lane::Protective)
+        .open_orders(instrument.id())
+        .await
+    {
+        Ok(open) if open.is_empty() => {}
+        Ok(open) => left.push(format!("{} orders are still open", open.len())),
+        Err(error) => left.push(format!("the open orders could not be read: {error}")),
+    }
+    match route.protection().stops(instrument.id()).await {
+        Ok(open) => {
+            let own = open.iter().filter(|stop| ours(route, &stop.stop)).count();
+            if own > 0 {
+                left.push(format!("{own} stops of this run still wait"));
+            }
+        }
+        Err(error) => left.push(format!("the open stops could not be read: {error}")),
+    }
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(left.join("; "))
+    }
+}
+
+/// Whether a side that ended early leaves the next one free to run. Its
+/// entry was seen to end, no stop of it is left open or unresolved, and the
+/// account reads as the run found it. What the cleanup had to close is not
+/// asked: closing it is the recovery, and its report a diagnostic.
+fn goes_on(entry_ended: bool, bare: &Result<(), String>, found: &Result<(), String>) -> bool {
+    entry_ended && bare.is_ok() && found.is_ok()
 }
 
 // A stop on Binance's futures demo, on a run told to twice. On each line's
@@ -466,15 +583,27 @@ async fn on_the_futures_demo_a_stop_is_created_read_back_replaced_and_triggered(
                 &mut placed,
             )
             .await;
+            // An entry nobody saw end may still fill, whatever is read now.
+            let entry_ended = unsettled.is_none();
             // The position first: a stop is cancelled only once it is gone.
             let flat = left_flat(&route, &instrument, unsettled, &mut ids).await;
             let bare = left_without_a_stop(&route, &instrument, &placed).await;
             match (lived, flat, bare) {
                 (Ok(told), Ok(()), Ok(())) => eprintln!("the futures demo, {told}"),
-                // The account is as it was found: the next side may run.
-                (Err(ended), Ok(()), Ok(())) => {
-                    eprintln!("the futures demo, ended early: {ended}");
-                    ended_early.push(ended);
+                (Err(ended), flat, bare) => {
+                    // What the cleanup closed is said, and is no reason to
+                    // stop: the account as it reads now is.
+                    let found = as_found(&route, &instrument).await;
+                    let said = format!(
+                        "{ended}; what the cleanup closed: {flat:?}; its stops: {bare:?}; the \
+                         account: {found:?}"
+                    );
+                    assert!(
+                        goes_on(entry_ended, &bare, &found),
+                        "{traded} {side}: the account was not left as it was found: {said}"
+                    );
+                    eprintln!("the futures demo, ended early: {said}");
+                    ended_early.push(said);
                 }
                 (lived, flat, bare) => {
                     panic!("{traded} {side}: {lived:?}; left flat: {flat:?}; its stops: {bare:?}")
@@ -491,11 +620,13 @@ async fn on_the_futures_demo_a_stop_is_created_read_back_replaced_and_triggered(
 }
 
 /// What the venue played below holds of SOLUSDT's conditional orders: each
-/// by its client ID, with whether it still waits, and whether it takes a
-/// cancel.
+/// by its client ID, with whether it still waits, whether it takes a
+/// cancel, and a stop it comes to know, as one that waits, only once it has
+/// been asked for that many times more.
 struct Played {
     waiting: Vec<(String, bool)>,
     cancels: bool,
+    late: Option<(String, u32)>,
 }
 
 /// Binance's USDⓈ-M played on this machine for an account, `SgsR`, that
@@ -523,8 +654,24 @@ async fn played(book: std::sync::Arc<std::sync::Mutex<Played>>) -> StandIn {
         };
         let refused =
             |code: i64, said: &str| (400, Vec::new(), json!({ "code": code, "msg": said }));
+        // A stop Binance took and does not show yet: it shows once it has
+        // been asked for often enough.
+        if taken.path == "/fapi/v1/algoOrder" && taken.method == "GET" {
+            let shows = match &mut book.late {
+                Some((id, asks)) if *id == named => {
+                    *asks = asks.saturating_sub(1);
+                    *asks == 0
+                }
+                _ => false,
+            };
+            if shows {
+                book.late = None;
+                book.waiting.push((named.clone(), true));
+            }
+        }
         let body = match (taken.method.as_str(), taken.path.as_str()) {
             ("GET", "/fapi/v1/time") => json!({ "serverTime": T }),
+            ("GET", "/fapi/v1/openOrders") => json!([]),
             ("GET", "/fapi/v1/exchangeInfo") => linear.clone(),
             ("GET", "/fapi/v3/balance") => json!([{
                 "accountAlias": "SgsR", "asset": "USDT", "balance": "15000.00000000",
@@ -569,6 +716,7 @@ async fn the_demo_tests_cleanup_cancels_its_own_waiting_stops_and_says_what_is_l
     let book = std::sync::Arc::new(std::sync::Mutex::new(Played {
         waiting: Vec::new(),
         cancels: true,
+        late: None,
     }));
     let venue = played(book.clone()).await;
     let route = route_through(&gateway(&venue), &credentials(API_KEY), Category::Linear).await;
@@ -582,7 +730,9 @@ async fn the_demo_tests_cleanup_cancels_its_own_waiting_stops_and_says_what_is_l
         ids.next(OrderLeg::Bridge),
         ids.next(OrderLeg::Stop),
     );
-    let placed = [old.clone(), bridge.clone(), never];
+    // The last was refused, or never sent: nothing stands of it.
+    let mut placed = vec![Named::sent(&old), Named::sent(&bridge), Named::sent(&never)];
+    never_stood(&mut placed, &never);
     book.lock().expect("the book").waiting = vec![
         (old.to_string(), false),
         (bridge.to_string(), true),
@@ -597,10 +747,16 @@ async fn the_demo_tests_cleanup_cancels_its_own_waiting_stops_and_says_what_is_l
     };
 
     // The bridge still waits, and nothing is held: it is cancelled, and the
-    // operator's stop stays where it is.
-    let asked = venue.taken().len();
+    // operator's stop stays where it is. The stop nothing was placed for is
+    // asked for once, and not waited for.
+    let (asked, began) = (venue.taken().len(), Instant::now());
     let left = left_without_a_stop(&route, &instrument, &placed).await;
     assert_eq!(left, Ok(()));
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
     let sent = wrote(&venue, asked);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(
@@ -615,6 +771,8 @@ async fn the_demo_tests_cleanup_cancels_its_own_waiting_stops_and_says_what_is_l
             ("web_Zr8pQ1x7".to_string(), true)
         ]
     );
+    // The account reads as the run found it, an operator's stop and all.
+    assert_eq!(as_found(&route, &instrument).await, Ok(()));
 
     // A stop Binance does not cancel is still open, and the cleanup says so.
     {
@@ -631,4 +789,104 @@ async fn the_demo_tests_cleanup_cancels_its_own_waiting_stops_and_says_what_is_l
             && !left.contains("web_Zr8pQ1x7"),
         "{left}"
     );
+    let found = as_found(&route, &instrument).await;
+    let found = found.expect_err("a stop of the run that still waits");
+    assert_eq!(found, "1 stops of this run still wait");
+}
+
+// A stop whose request may have left one is not gone because Binance does
+// not find it: its answer was lost, or Binance does not show it yet. The
+// cleanup asks again until the propagation delay has passed for it. One
+// that shows by then is cancelled; one that does not is unresolved, and
+// said to be, where an empty open list would have passed for a clean
+// account.
+#[tokio::test]
+async fn the_demo_tests_cleanup_takes_no_stop_that_may_stand_for_gone_because_it_is_not_found() {
+    let book = std::sync::Arc::new(std::sync::Mutex::new(Played {
+        waiting: Vec::new(),
+        cancels: true,
+        late: None,
+    }));
+    let venue = played(book.clone()).await;
+    let route = route_through(&gateway(&venue), &credentials(API_KEY), Category::Linear).await;
+    let instrument = listed(&route, "SOLUSDT").await;
+    let mut ids = Ids {
+        route: &route,
+        next: 0,
+    };
+    let within = |millis: u64| Some(Instant::now() + Duration::from_millis(millis));
+    let cancels = |venue: &StandIn, from: usize| -> usize {
+        let taken = &venue.taken()[from..];
+        taken
+            .iter()
+            .filter(|taken| taken.method == "DELETE")
+            .count()
+    };
+
+    // Binance comes to show the stop on the third lookup: it is found
+    // waiting, and cancelled.
+    let late = ids.next(OrderLeg::Stop);
+    book.lock().expect("the book").late = Some((late.to_string(), 3));
+    let placed = [Named {
+        id: late.clone(),
+        known_by: within(30_000),
+    }];
+    let asked = venue.taken().len();
+    let left = left_without_a_stop(&route, &instrument, &placed).await;
+    assert_eq!(left, Ok(()));
+    assert_eq!(cancels(&venue, asked), 1);
+    let held = book.lock().expect("the book").waiting.clone();
+    assert_eq!(held, [(late.to_string(), false)]);
+
+    // Binance never comes to show the stop: once the delay has passed for
+    // it, it is unresolved, though no stop is open and none was cancelled.
+    let lost = ids.next(OrderLeg::Bridge);
+    let placed = [Named {
+        id: lost.clone(),
+        known_by: within(600),
+    }];
+    let (asked, began) = (venue.taken().len(), Instant::now());
+    let left = left_without_a_stop(&route, &instrument, &placed).await;
+    let left = left.expect_err("a stop that may stand");
+    assert!(
+        began.elapsed() >= Duration::from_millis(600),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(
+        left.contains(&format!("the stop {lost} may stand"))
+            && left.contains("does not prove that it was never placed"),
+        "{left}"
+    );
+    assert_eq!(cancels(&venue, asked), 0);
+    let lookups = venue.taken()[asked..]
+        .iter()
+        .filter(|taken| taken.path == "/fapi/v1/algoOrder")
+        .count();
+    assert!(lookups >= 2, "{lookups} lookups of a stop that may stand");
+
+    // The same stop, where nothing was placed for it: not found is final.
+    let mut placed = [Named::sent(&lost)];
+    never_stood(&mut placed, &lost);
+    assert_eq!(
+        left_without_a_stop(&route, &instrument, &placed).await,
+        Ok(())
+    );
+}
+
+// A side that ended early, as where the mark price never reached its stop,
+// leaves the next one free to run once its entry was seen to end, no stop
+// of it is open or unresolved, and the account reads as it was found. That
+// the cleanup had a position to close is the recovery itself, and stops
+// nothing.
+#[test]
+fn a_side_that_ended_early_lets_the_next_run_only_once_the_account_is_as_it_was_found() {
+    let (clean, left): (Result<(), String>, Result<(), String>) =
+        (Ok(()), Err("0.002 Long was left held".to_string()));
+    assert!(goes_on(true, &clean, &clean));
+    // An entry that may still fill, a stop left open or unresolved, and an
+    // account that does not read as it was found each stop the run.
+    assert!(!goes_on(false, &clean, &clean));
+    assert!(!goes_on(true, &left, &clean));
+    assert!(!goes_on(true, &clean, &left));
 }

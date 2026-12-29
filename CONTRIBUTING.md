@@ -230,10 +230,12 @@ its entry, closes what the account holds, reduce-only, cancels each stop it
 placed that still waits, and says what is left. Where that leaves the
 account as it was found, the other sides still have their turn, and the run
 fails once they have: run it again for the trigger a quiet market did not
-bring. A stop of the test's own profile that is still open ends the run at
-once: look at the account, since a stop left waiting can close a later
-position on that contract. Nobody may trade those two contracts on the
-account while it runs.
+bring. What ends the run at once is an account that is not left so: an
+entry nobody saw end, a stop of the test's own profile that is still open,
+or one whose request may have left a stop that Binance still does not show
+once the propagation delay has passed. Look at the account then, since a
+stop left waiting can close a later position on that contract. Nobody may
+trade those two contracts on the account while it runs.
 
 ```bash
 QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \

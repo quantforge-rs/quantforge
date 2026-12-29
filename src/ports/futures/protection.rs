@@ -3,6 +3,10 @@
 //! of an order, and holds the position's stop: placed, read back, replaced
 //! without ever leaving the position bare, and cancelled only where that
 //! takes no protection from what the account still holds.
+//!
+//! What it checks of a position, it checks as the position was read: no
+//! venue makes a reading and the request after it one step. A replacement
+//! and a cancel each say below what that leaves open.
 
 use super::{ExchangeError, FuturesConnector};
 #[allow(unused_imports, reason = "the documentation below names them")]
@@ -112,14 +116,22 @@ pub trait ProtectionConnector: FuturesConnector {
     /// more is sent, a cancel least of all. A stop the price has already
     /// crossed ends it as any refusal does.
     ///
+    /// A stop stands at every moment of the sequence. Whether it covers all
+    /// of the position is known as each reading found it, and the sequence
+    /// is not one step at the venue: a position that grows after the bridge
+    /// was read back is covered for the bridge's quantity alone until
+    /// `replacement`, which closes all of it, is in place.
+    ///
     /// On failure the error lists every stop known to be in place, and
-    /// protection failure handling takes over. It lists none where
-    /// `current` had ended before anything was placed for it. Where the
-    /// error is no rejection ([`ExchangeError::rejection`]), the request the
-    /// sequence ended on may have been carried out all the same. A cancel's
-    /// stop is then listed, since it may stand. A placement's stop is not,
-    /// since no reference names it yet: it is looked up by the client ID of
-    /// its request ([`Self::stop_sent_as`]).
+    /// protection failure handling takes over. Where `current` no longer
+    /// waited, nothing was placed for it: it is not listed where it had
+    /// ended, and is where it had triggered, since the order it became
+    /// still works. Where the error is no rejection
+    /// ([`ExchangeError::rejection`]), the request the sequence ended on
+    /// may have been carried out all the same. A cancel's stop is then
+    /// listed, since it may stand. A placement's stop is not, since no
+    /// reference names it yet: it is looked up by the client ID of its
+    /// request ([`Self::stop_sent_as`]).
     async fn replace_stop(
         &self,
         current: &StopRef,
