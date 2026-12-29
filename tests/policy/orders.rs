@@ -30,7 +30,7 @@ use quantforge::ports::Clock;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 
-use crate::account::{demo_route, turn};
+use crate::account::{demo_route, route_through, turn};
 use crate::routes::{API_KEY, credentials, demo_credentials, gateway, id};
 use crate::stand_in::{StandIn, Taken};
 use crate::support::{Backend, T, Ticking, on_each_backend};
@@ -418,7 +418,9 @@ impl Ids<'_> {
 }
 
 /// Looks the order `id` up until Binance knows it and it has ended, and
-/// answers it with its trades and how long after `sent` it was first found.
+/// answers it with its trades and how long after `sent` it was first found:
+/// counted to the answer that found it, since the order had until then to
+/// show, the lookup's own way there and back included.
 async fn settled(
     route: &FuturesRoute,
     instrument: &InstrumentId,
@@ -432,7 +434,7 @@ async fn settled(
         let waited = sent.elapsed();
         match orders.order(instrument, id).await {
             Ok(OrderLookup::Found(order)) => {
-                let found_after = *found_after.get_or_insert(waited);
+                let found_after = *found_after.get_or_insert_with(|| sent.elapsed());
                 if order.status.is_final() {
                     let now_ms = quantforge::now_utc_ms();
                     // A minute on each side: the test's clock and Binance's
@@ -481,13 +483,26 @@ fn smallest(instrument: &FuturesInstrument, price: Price) -> Quantity {
     Quantity::for_category(instrument.category(), steps * step).expect("a quantity")
 }
 
+/// An entry from the moment it is sent until it is read back as ended: its
+/// client ID, and the moment the propagation delay has passed for it. A
+/// position read as flat says nothing of an order that may still fill, so
+/// what cleans up after a round trip ends such an entry before it reads the
+/// position.
+struct Unsettled {
+    id: ClientOrderId,
+    known_by: Instant,
+}
+
 /// One side of the demo test on one contract: an entry, found and read
-/// back with its trades, the position it opened, and its close.
+/// back with its trades, the position it opened, and its close. `unsettled`
+/// holds the entry while it may still fill, whatever the round trip comes
+/// to.
 async fn round_trip(
     route: &FuturesRoute,
     instrument: &FuturesInstrument,
     side: PositionSide,
     ids: &mut Ids<'_>,
+    unsettled: &mut Option<Unsettled>,
 ) -> Result<String, String> {
     let name = instrument.id().symbol.clone();
     let failed =
@@ -503,9 +518,18 @@ async fn round_trip(
         .map_err(|error| failed("the entry order", &error))?;
     let (sent, sent_at_ms) = (Instant::now(), quantforge::now_utc_ms());
     let ack = route.entry().submit_entry(&entry).await;
+    // Unless Binance refused it, the entry may fill until it is read back
+    // as ended: an answer that is lost leaves it as open as an ack does.
+    if !matches!(&ack, Err(error) if error.rejection(&entry_id).is_some()) {
+        *unsettled = Some(Unsettled {
+            id: entry_id.clone(),
+            known_by: sent + Duration::from_millis(PROPAGATION_DELAY_MS.unsigned_abs()),
+        });
+    }
     let ack = ack.map_err(|error| failed("the entry", &error))?;
     let (order, fills, found_after) =
         settled(route, instrument.id(), &entry_id, sent, sent_at_ms).await?;
+    *unsettled = None;
     if ack.venue_order_id.as_ref() != Some(&order.venue_order_id) {
         return Err(failed("the order found", &"another than was acknowledged"));
     }
@@ -590,9 +614,67 @@ async fn round_trip(
     ))
 }
 
-/// Closes, reduce-only, whatever the account still holds of `instrument`:
-/// what a round trip that failed part-way may have left.
-async fn left_flat(
+/// How often the cleanup asks again for an entry it is ending.
+const ASKS_AGAIN_AFTER: Duration = Duration::from_millis(250);
+
+/// Ends an entry that nobody saw end: it is looked up until it has ended,
+/// and cancelled where it is still open. One that Binance still does not
+/// know once the propagation delay has passed is an error, and so is one
+/// that cannot be looked up: neither proves that it was never placed
+/// (item 15 of docs/futures-venues.md).
+async fn ended(
+    route: &FuturesRoute,
+    instrument: &InstrumentId,
+    entry: &Unsettled,
+) -> Result<(), String> {
+    let Unsettled { id, known_by } = entry;
+    let orders = route.orders(Lane::Protective);
+    let patience = Duration::from_millis(PROPAGATION_DELAY_MS.unsigned_abs()) + SETTLES_WITHIN;
+    let began = Instant::now();
+    let mut cancelled = false;
+    loop {
+        match orders.order(instrument, id).await {
+            Ok(OrderLookup::Found(order)) if order.status.is_final() => return Ok(()),
+            Ok(OrderLookup::Found(_)) if cancelled => {}
+            Ok(OrderLookup::Found(_)) => {
+                match route.protection().cancel_order(instrument, id).await {
+                    Ok(()) => {}
+                    // It ended between the lookup and the cancel.
+                    Err(error) if error.kind() == ExchangeErrorKind::UnknownOrder => {}
+                    Err(error) => {
+                        return Err(format!(
+                            "the entry {id} is still open, and its cancel failed: {error}"
+                        ));
+                    }
+                }
+                cancelled = true;
+            }
+            Ok(OrderLookup::NotFound { .. }) if Instant::now() >= *known_by => {
+                return Err(format!(
+                    "the entry {id} may stand: binance did not know it {PROPAGATION_DELAY_MS} ms \
+                     after it was sent, which does not prove that it was never placed"
+                ));
+            }
+            Ok(OrderLookup::NotFound { .. }) => {}
+            Err(error) => {
+                return Err(format!(
+                    "the entry {id} may stand: it could not be looked up: {error}"
+                ));
+            }
+        }
+        if began.elapsed() > patience {
+            return Err(format!(
+                "the entry {id} may stand: it was not seen to end within {patience:?}"
+            ));
+        }
+        tokio::time::sleep(ASKS_AGAIN_AFTER).await;
+    }
+}
+
+/// Closes, reduce-only, whatever the account holds of `instrument`, waits
+/// for that close to end, and reads the position again. Where something was
+/// held, the error says what, how its close ended, and what is held now.
+async fn closed_out(
     route: &FuturesRoute,
     instrument: &FuturesInstrument,
     ids: &mut Ids<'_>,
@@ -603,16 +685,330 @@ async fn left_flat(
     let Some(exposure) = held.exposure.filter(|held| !held.size.is_zero()) else {
         return Ok(());
     };
+    let left = format!("{} {} was left held", exposure.size, exposure.side);
     let id = ids.next(OrderLeg::Close);
-    let close = CloseOrder::new(instrument.id().clone(), exposure.side, exposure.size, id)
-        .map_err(|error| error.to_string())?;
-    let closed = route.protection().submit_close(&close).await;
-    closed
-        .map_err(|error| format!("{} {} is still held: {error}", exposure.size, exposure.side))?;
-    Err(format!(
-        "{} {} was left held, and a close for it was sent: look at the account",
-        exposure.size, exposure.side
-    ))
+    let close = CloseOrder::new(
+        instrument.id().clone(),
+        exposure.side,
+        exposure.size,
+        id.clone(),
+    )
+    .map_err(|error| format!("{left}: {error}"))?;
+    let (sent, sent_at_ms) = (Instant::now(), quantforge::now_utc_ms());
+    let close = match route.protection().submit_close(&close).await {
+        Err(error) if error.rejection(&id).is_some() => format!("was refused: {error}"),
+        // Acknowledged, or its answer lost: it is looked up either way.
+        _ => match settled(route, instrument.id(), &id, sent, sent_at_ms).await {
+            Ok((order, ..)) => format!("filled {}", order.filled),
+            Err(error) => format!("was not seen to end: {error}"),
+        },
+    };
+    let now = match account.position(instrument.id()).await {
+        Ok(now) => match now.exposure.filter(|held| !held.size.is_zero()) {
+            None => "the account is flat now".to_string(),
+            Some(still) => format!(
+                "{} {} is still held: look at the account",
+                still.size, still.side
+            ),
+        },
+        Err(error) => {
+            format!("the position could not be read again: look at the account: {error}")
+        }
+    };
+    Err(format!("{left}: its close {id} {close}; {now}"))
+}
+
+/// Leaves the account flat of `instrument` after a round trip, whatever the
+/// round trip came to: the entry it did not see end is ended first, and
+/// what the account then holds is closed, reduce-only, and read to be gone.
+/// It is `Ok` only where nothing was left; otherwise the error says what
+/// was, and how the account stands now.
+async fn left_flat(
+    route: &FuturesRoute,
+    instrument: &FuturesInstrument,
+    unsettled: Option<Unsettled>,
+    ids: &mut Ids<'_>,
+) -> Result<(), String> {
+    let entry = match &unsettled {
+        Some(entry) => ended(route, instrument.id(), entry).await,
+        None => Ok(()),
+    };
+    let position = closed_out(route, instrument, ids).await;
+    let left: Vec<String> = [entry, position]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(left.join("; "))
+    }
+}
+
+/// What the venue played below holds of SOLUSDT: the position, each order
+/// it knows by its client ID, as `GET /fapi/v1/order` gives it, whether a
+/// reduce-only order takes away what is held, as Binance's does, and how
+/// long its next answer to a lookup takes.
+struct Played {
+    held: &'static str,
+    orders: HashMap<String, Value>,
+    closes: bool,
+    slow: Duration,
+}
+
+/// One market order of SOLUSDT as Binance reads it back.
+fn order_row(id: &str, number: u64, side: &str, asked: &str, filled: &str, status: &str) -> Value {
+    let price = if filled == "0" { "0.00000" } else { "234.2300" };
+    json!({
+        "avgPrice": price, "clientOrderId": id, "executedQty": filled, "orderId": number,
+        "origQty": asked, "origType": "MARKET", "price": "0", "reduceOnly": side == "SELL",
+        "side": side, "positionSide": "BOTH", "status": status, "stopPrice": "0",
+        "closePosition": false, "symbol": "SOLUSDT", "time": T, "timeInForce": "GTC",
+        "type": "MARKET", "updateTime": T, "workingType": "CONTRACT_PRICE",
+        "priceProtect": false, "priceMatch": "NONE",
+        "selfTradePreventionMode": "EXPIRE_MAKER", "cumQuote": "0", "goodTillDate": 0,
+    })
+}
+
+/// Binance's USDⓈ-M played on this machine for one LONG of SOLUSDT, with
+/// mainnet's listing as it was recorded: the account `SgsR`, one-way, what
+/// `book` holds, its orders looked up and cancelled by client ID, a
+/// reduce-only order taken, and one trade for each order that filled.
+async fn played(book: Arc<Mutex<Played>>) -> StandIn {
+    let linear = listing("linear");
+    StandIn::answering(move |taken| {
+        let mut book = book.lock().expect("the book");
+        let named = param(taken, "origClientOrderId").to_string();
+        let refused =
+            |code: i64, said: &str| (400, Vec::new(), json!({ "code": code, "msg": said }));
+        let body = match (taken.method.as_str(), taken.path.as_str()) {
+            ("GET", "/fapi/v1/time") => json!({ "serverTime": T }),
+            ("GET", "/fapi/v1/exchangeInfo") => linear.clone(),
+            ("GET", "/fapi/v3/balance") => json!([{
+                "accountAlias": "SgsR", "asset": "USDT", "balance": "15000.00000000",
+                "availableBalance": "15000.00000000",
+            }]),
+            ("GET", "/fapi/v1/symbolConfig") => json!([{
+                "symbol": "SOLUSDT", "marginType": "CROSSED", "isAutoAddMargin": false,
+                "leverage": 5, "maxNotionalValue": "1000000",
+            }]),
+            ("GET", "/fapi/v3/positionRisk") if book.held == "0" => json!([]),
+            ("GET", "/fapi/v3/positionRisk") => json!([{
+                "symbol": "SOLUSDT", "positionSide": "BOTH", "positionAmt": book.held,
+                "entryPrice": "234.2300", "breakEvenPrice": "234.2300",
+                "markPrice": "236.10000000", "unRealizedProfit": "8.19060000",
+                "liquidationPrice": "0", "isolatedMargin": "0", "notional": "1034.11800000",
+                "marginAsset": "USDT", "isolatedWallet": "0", "initialMargin": "206.82360000",
+                "maintMargin": "4.13647200", "positionInitialMargin": "206.82360000",
+                "openOrderInitialMargin": "0", "adl": 2, "bidNotional": "0",
+                "askNotional": "0", "updateTime": T,
+            }]),
+            ("GET", "/fapi/v1/order") => {
+                std::thread::sleep(std::mem::take(&mut book.slow));
+                match book.orders.get(&named) {
+                    Some(row) => row.clone(),
+                    None => return refused(-2013, "Order does not exist."),
+                }
+            }
+            ("DELETE", "/fapi/v1/order") => match book.orders.get_mut(&named) {
+                Some(row) if row["status"] == "PARTIALLY_FILLED" => {
+                    row["status"] = json!("CANCELED");
+                    row.clone()
+                }
+                _ => return refused(-2011, "Unknown order sent."),
+            },
+            ("POST", "/fapi/v1/order") => {
+                let (id, asked) = (param(taken, "newClientOrderId"), param(taken, "quantity"));
+                let (filled, status) = if book.closes {
+                    book.held = "0";
+                    (asked, "FILLED")
+                } else {
+                    ("0", "EXPIRED")
+                };
+                let row = order_row(id, 8_389_765_600, "SELL", asked, filled, status);
+                book.orders.insert(id.to_string(), row.clone());
+                row
+            }
+            ("GET", "/fapi/v1/userTrades") => {
+                let from: i64 = param(taken, "startTime").parse().expect("a start");
+                let filled = book.orders.values().filter(|row| row["executedQty"] != "0");
+                let trades = filled.map(|row| {
+                    json!({
+                        "symbol": "SOLUSDT", "id": row["orderId"], "orderId": row["orderId"],
+                        "pair": "SOLUSDT", "side": row["side"], "price": "234.2300",
+                        "qty": row["executedQty"], "realizedPnl": "0", "marginAsset": "USDT",
+                        "commission": "0.23423000", "commissionAsset": "USDT",
+                        "time": from + 60_000, "positionSide": "BOTH",
+                        "buyer": row["side"] == "BUY", "maker": false, "quoteQty": "468.46000",
+                        "baseQty": "0",
+                    })
+                });
+                Value::Array(trades.collect())
+            }
+            _ => {
+                return (
+                    404,
+                    Vec::new(),
+                    json!({ "code": -5000, "msg": "no such path" }),
+                );
+            }
+        };
+        (200, Vec::new(), body)
+    })
+    .await
+}
+
+/// The venue played above holding `held` of SOLUSDT, and a route to it.
+async fn played_route(held: &'static str) -> (Arc<Mutex<Played>>, StandIn, FuturesRoute) {
+    let book = Arc::new(Mutex::new(Played {
+        held,
+        orders: HashMap::new(),
+        closes: true,
+        slow: Duration::ZERO,
+    }));
+    let venue = played(book.clone()).await;
+    let route = route_through(&gateway(&venue), &credentials(API_KEY), Category::Linear).await;
+    (book, venue, route)
+}
+
+/// What `venue` took since its first `skipped` requests that was no read,
+/// each with its client ID, and where the first of them stands among the
+/// requests.
+fn written(venue: &StandIn, skipped: usize) -> (Vec<String>, Option<usize>) {
+    let taken = &venue.taken()[skipped..];
+    let wrote = |taken: &&Taken| taken.method != "GET";
+    let said = taken.iter().filter(wrote).map(|taken| {
+        let id = ["origClientOrderId", "newClientOrderId"].map(|name| param(taken, name));
+        format!("{} {}", taken.method, id.concat())
+    });
+    (said.collect(), taken.iter().position(|taken| wrote(&taken)))
+}
+
+// The demo's own failures cannot be asked for, so its cleanup is run here,
+// on a venue played on this machine. A position read as flat says nothing
+// of an entry that may still fill, and a close that was sent says nothing of
+// what it left: the cleanup says flat only once it has seen both end.
+#[tokio::test]
+async fn the_demo_tests_cleanup_ends_an_entry_nobody_saw_end_and_reads_what_its_close_left() {
+    let (book, venue, route) = played_route("0").await;
+    let instrument = listed(&route, "SOLUSDT").await;
+    let mut ids = Ids {
+        route: &route,
+        next: 0,
+    };
+
+    // Nothing left: reads alone, and nothing to say.
+    let mut asked = venue.taken().len();
+    let nothing = left_flat(&route, &instrument, None, &mut ids).await;
+    assert_eq!(nothing, Ok(()));
+    assert_eq!(written(&venue, asked), (Vec::new(), None));
+
+    // An entry Binance does not know once the propagation delay has passed
+    // may stand all the same: the account reads flat, and is not said to be.
+    let entry = ids.next(OrderLeg::Entry);
+    let unknown = Unsettled {
+        id: entry.clone(),
+        known_by: Instant::now(),
+    };
+    asked = venue.taken().len();
+    let left = left_flat(&route, &instrument, Some(unknown), &mut ids).await;
+    let left = left.expect_err("an entry that may stand");
+    assert!(
+        left.contains(&format!("the entry {entry} may stand"))
+            && left.contains("does not prove that it was never placed"),
+        "{left}"
+    );
+    assert_eq!(written(&venue, asked), (Vec::new(), None));
+
+    // An entry found open, with part of it filled: it is cancelled and seen
+    // to end before the position is read, and what it left is closed,
+    // reduce-only, the close seen to end and the position read again.
+    {
+        let (name, mut book) = (entry.to_string(), book.lock().expect("the book"));
+        let open = order_row(
+            &name,
+            8_389_765_519,
+            "BUY",
+            "4.38",
+            "2.00",
+            "PARTIALLY_FILLED",
+        );
+        book.orders.insert(name, open);
+        book.held = "2.00";
+    }
+    let unsettled = Unsettled {
+        id: entry.clone(),
+        known_by: Instant::now(),
+    };
+    // The ID the cleanup's close will carry: the next one.
+    let close = Ids {
+        route: &route,
+        next: ids.next,
+    }
+    .next(OrderLeg::Close);
+    asked = venue.taken().len();
+    let left = left_flat(&route, &instrument, Some(unsettled), &mut ids).await;
+    let left = left.expect_err("a position that was left");
+    assert_eq!(
+        left,
+        format!("2.00 long was left held: its close {close} filled 2.00; the account is flat now")
+    );
+    let (wrote, first) = written(&venue, asked);
+    assert_eq!(wrote, [format!("DELETE {entry}"), format!("POST {close}")]);
+    let paths = venue.paths()[asked..].to_vec();
+    let read = "GET /fapi/v3/positionRisk";
+    assert!(
+        first < paths.iter().position(|path| path == read),
+        "the entry is ended before the position is read: {paths:?}"
+    );
+    let closed = paths.iter().rposition(|path| path == "POST /fapi/v1/order");
+    let looked = paths.iter().rposition(|path| path == "GET /fapi/v1/order");
+    assert!(
+        closed < looked && looked < paths.iter().rposition(|path| path == read),
+        "the close is seen to end, and then the position is read: {paths:?}"
+    );
+
+    // A close that fills nothing leaves the position, and the cleanup says
+    // what is still held instead of taking the close for its effect.
+    {
+        let mut book = book.lock().expect("the book");
+        book.held = "4.38";
+        book.closes = false;
+    }
+    let left = left_flat(&route, &instrument, None, &mut ids).await;
+    let left = left.expect_err("a position that is still held");
+    assert!(
+        left.starts_with("4.38 long was left held: its close ")
+            && left.ends_with(" filled 0; 4.38 long is still held: look at the account"),
+        "{left}"
+    );
+}
+
+// How long an order took to show is counted to the answer that first found
+// it: a lookup that is on its way while the order appears has not found it
+// any sooner than it answers.
+#[tokio::test]
+async fn an_order_is_first_found_when_the_lookup_that_finds_it_answers() {
+    let (book, _venue, route) = played_route("0").await;
+    let instrument = listed(&route, "SOLUSDT").await;
+    let id = Ids {
+        route: &route,
+        next: 0,
+    }
+    .next(OrderLeg::Entry);
+    let slow = Duration::from_millis(200);
+    {
+        let (name, mut book) = (id.to_string(), book.lock().expect("the book"));
+        let filled = order_row(&name, 8_389_765_519, "BUY", "4.38", "4.38", "FILLED");
+        book.orders.insert(name, filled);
+        book.slow = slow;
+    }
+    let (sent, sent_at_ms) = (Instant::now(), quantforge::now_utc_ms());
+    let found = settled(&route, instrument.id(), &id, sent, sent_at_ms).await;
+    let (order, fills, found_after) = found.expect("an order that has ended");
+    assert_eq!(order.client_id, Some(id.to_string()));
+    assert_eq!(fills.len(), 1);
+    assert!(found_after >= slow, "found after {found_after:?}");
 }
 
 // Orders on Binance's futures demo, on a run told to twice: the smallest
@@ -623,7 +1019,8 @@ async fn left_flat(
 // docs/futures-venues.md for the demo: how long after it was sent an order
 // was first found, which the test prints. Each contract has to be flat with
 // no order open before it runs, and is left flat: a run that fails
-// part-way closes what it holds, and says so.
+// part-way ends the entry it did not see end, closes what it holds, reads
+// that the close left nothing, and says so.
 #[tokio::test]
 async fn on_the_futures_demo_an_entry_is_found_read_back_and_closed_reduce_only() {
     let _turn = turn().await;
@@ -677,8 +1074,10 @@ async fn on_the_futures_demo_an_entry_is_found_read_back_and_closed_reduce_only(
             next: 0,
         };
         for side in PositionSide::ALL {
-            let traded_round = round_trip(&route, &instrument, side, &mut ids).await;
-            let left = left_flat(&route, &instrument, &mut ids).await;
+            let mut unsettled = None;
+            let traded_round =
+                round_trip(&route, &instrument, side, &mut ids, &mut unsettled).await;
+            let left = left_flat(&route, &instrument, unsettled, &mut ids).await;
             match (traded_round, left) {
                 (Ok(told), Ok(())) => eprintln!("the futures demo, {told}"),
                 (round, left) => panic!("{traded} {side}: {round:?}; left flat: {left:?}"),

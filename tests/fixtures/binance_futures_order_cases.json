@@ -2833,7 +2833,7 @@
   },
   {
    "name": "cancel-binance-says-it-did-not-take",
-   "what": "A cancel Binance answers as not taken goes again",
+   "what": "A cancel Binance answers as not taken is not sent again: by then its client ID could name a later order, so whoever still wants the cancel asks anew",
    "line": "linear",
    "environment": "demo",
    "call": "cancel_order",
@@ -2857,42 +2857,10 @@
       "code": 0,
       "msg": "Service Unavailable."
      }
-    },
-    {
-     "host": "rest",
-     "method": "DELETE",
-     "path": "/fapi/v1/order",
-     "query": "symbol=SOLUSDT&origClientOrderId=qf1-k3x9p2-1-7-e1",
-     "signed": true,
-     "status": 200,
-     "answer": {
-      "clientOrderId": "qf1-k3x9p2-1-7-e1",
-      "cumQty": "0",
-      "executedQty": "0",
-      "orderId": 8389765519,
-      "origQty": "4.38",
-      "price": "0",
-      "reduceOnly": false,
-      "side": "BUY",
-      "positionSide": "BOTH",
-      "status": "CANCELED",
-      "stopPrice": "0",
-      "closePosition": false,
-      "symbol": "SOLUSDT",
-      "timeInForce": "GTC",
-      "type": "MARKET",
-      "origType": "MARKET",
-      "updateTime": 1566818724722,
-      "workingType": "CONTRACT_PRICE",
-      "priceProtect": false,
-      "priceMatch": "NONE",
-      "selfTradePreventionMode": "EXPIRE_MAKER",
-      "goodTillDate": 0
-     }
     }
    ],
    "expected": {
-    "ok": "cancelled"
+    "error": "unavailable"
    }
   },
   {

@@ -397,13 +397,16 @@ class Venue:
 
     def ask(self, role, params, effect="read", lane="ordinary"):
         """The request, sent again where Binance says it did nothing and what
-        it does may go again: a read, a cancel, and an order of the
-        protective lane, which opens nothing."""
+        it does may go again: a read, and an order of the protective lane,
+        which opens nothing. A cancel never does: it names its order by the
+        client ID alone, which Binance holds unique among open orders only,
+        so by the time it went again that ID could name a later order."""
         for sends in range(1, MAX_SENDS + 1):
             try:
                 return self.send(role, params)
             except Refusal as refusal:
-                again = refusal.kind == "unavailable" and not (effect == "order" and lane != "protective")
+                again = refusal.kind == "unavailable" and effect != "cancel" \
+                    and not (effect == "order" and lane != "protective")
                 again = again or (effect == "read" and refusal.kind == "outcome_unknown")
                 if not again or sends == MAX_SENDS:
                     raise
@@ -975,12 +978,9 @@ def CASES():
          [given("linear", "cancel", acknowledged("linear", SOL, 8389765519, client_order_id(6, "e"), "BUY", "4.38",
                                                  status="CANCELED"), by_id(SOL, mine))],
          SOL, client_order_id=mine)
-    case("cancel-binance-says-it-did-not-take", "A cancel Binance answers as not taken goes again", "linear",
-         "cancel_order",
-         [given("linear", "cancel", NOT_DONE, by_id(SOL, mine), 503),
-          given("linear", "cancel", acknowledged("linear", SOL, 8389765519, mine, "BUY", "4.38",
-                                                 status="CANCELED"), by_id(SOL, mine))],
-         SOL, client_order_id=mine)
+    case("cancel-binance-says-it-did-not-take", "A cancel Binance answers as not taken is not sent again: by "
+         "then its client ID could name a later order, so whoever still wants the cancel asks anew", "linear",
+         "cancel_order", [given("linear", "cancel", NOT_DONE, by_id(SOL, mine), 503)], SOL, client_order_id=mine)
 
     # An order read back by its client ID.
     def looked_up(name, what, line, held, row, client_id, status=200):
@@ -1595,6 +1595,8 @@ def check_cases(cases):
             assert not posts, f"{name}: a read or a cancel that places an order"
         if case["call"] != "cancel_order":
             assert not deletes, f"{name}: a cancel nobody asked for"
+        else:
+            assert len(deletes) <= 1 and len(case["venue"]) == len(deletes), f"{name}: a cancel is one request"
         for asked in posts:
             assert "positionSide=BOTH" in asked["query"] and "newOrderRespType=ACK" in asked["query"], name
         if "ok" in expected and case["call"] in ("submit_entry", "submit_close"):

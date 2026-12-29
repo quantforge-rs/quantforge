@@ -297,13 +297,13 @@ otherwise: a client ID that an open order already carries is no refusal of
 the order sent, which is looked up.
 
 The script checks itself: an entry is one request and never reduce-only, a
-close is read before it is sent and is always reduce-only, no more is sent
-than was asked, nothing but a placement places and nothing but a cancel
-cancels, no amount is a float, every status both pages list is read, the
-cases cover both lines and both sides, no scenario's position is ever
-reversed and no entry is sent twice, and a window of more trades than an
-answer holds is read whole whichever end of it a full answer gives. It
-exits non-zero otherwise.
+cancel is one request, a close is read before it is sent and is always
+reduce-only, no more is sent than was asked, nothing but a placement places
+and nothing but a cancel cancels, no amount is a float, every status both
+pages list is read, the cases cover both lines and both sides, no
+scenario's position is ever reversed and no entry is sent twice, and a
+window of more trades than an answer holds is read whole whichever end of
+it a full answer gives. It exits non-zero otherwise.
 
 Change a case or a scenario here, never in the fixture, and write the
 fixture again. When Binance changes a page, read it again: correct the

@@ -105,9 +105,8 @@ fn placement_error(id: &ClientOrderId, err: ExchangeError) -> ExchangeError {
     err
 }
 
-/// What a cancel fails with where Binance took its request and answered
-/// with what cannot be read: an unknown outcome, since the order may have
-/// been cancelled.
+/// What a cancel that Binance answered with what cannot be read fails
+/// with: an unknown outcome, since the order may have been cancelled.
 fn uncancelled(id: &ClientOrderId, why: &str) -> ExchangeError {
     unknown(format!(
         "binance answered the cancel of {id} with what cannot be read, so whether the order was \
@@ -291,7 +290,11 @@ impl ProtectionConnector for BinanceFuturesClient {
             ("symbol", symbol.to_string()),
             ("origClientOrderId", client_order_id.to_string()),
         ];
-        let request = Request::signed(Effect::Cancel, self.line.paths.order, params).on(self.lane);
+        // The client ID alone names the order, and Binance lets it name a
+        // later one once this one has ended: the cancel is sent once.
+        let request = Request::signed(Effect::Cancel, self.line.paths.order, params)
+            .on(self.lane)
+            .once();
         match self.transport.send(request).await {
             Ok(answer) => order_wire::acknowledged(answer, symbol, client_order_id, self.now_ms())
                 .map(|_| ())

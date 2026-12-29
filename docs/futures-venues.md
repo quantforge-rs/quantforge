@@ -414,10 +414,15 @@ that nothing executed, whatever kind the reading failed with. A close
 Binance answers as not taken goes again, as any order of the protective
 lane does: it can only reduce, whenever it arrives.
 
-**A cancel** names the order by the client ID it was sent under. Its
-answer is an acknowledgement too: how the order ended, and what it had
-filled, is read back. An order that is no longer open is no order to
-cancel (−2011, "Unknown order sent."): it ended, or was never placed.
+**A cancel** names the order by the client ID it was sent under, and is
+sent once. Binance holds a client ID unique among open orders alone
+([Order identity and retention](#order-identity-and-retention)), so by the
+time a cancel went again that ID could name a later order: one Binance
+answers as not taken, or refuses for its timestamp, fails with that
+refusal, and whoever still wants the cancel asks anew. Its answer is an
+acknowledgement too: how the order ended, and what it had filled, is read
+back. An order that is no longer open is no order to cancel (−2011,
+"Unknown order sent."): it ended, or was never placed.
 
 **An outcome that is not known is told as that.** Three answers leave open
 whether an order stands, and none of them is told as a refusal, which
@@ -432,8 +437,9 @@ would end the order's intent as rejected while the order may live:
 
 Each fails as an unknown outcome, and the order is looked up by its client
 ID before anything else is sent ([Unknown outcomes](#unknown-outcomes)).
-A client ID names one attempt for good, so a lookup or a cancel can only
-meet the order it was written for.
+QuantForge writes a client ID for one attempt and sends no other order
+under it, so a lookup or a cancel meets the order it was written for. A
+cancel does not rest on that alone, which is why it goes once.
 
 **An order read back** states what was asked and what was filled, in the
 line's unit, and Binance's own average price where something filled:

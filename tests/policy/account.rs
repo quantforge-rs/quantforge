@@ -276,14 +276,13 @@ pub(crate) async fn turn() -> tokio::sync::MutexGuard<'static, ()> {
     TURN.lock().await
 }
 
-/// The demo's gateway, and the route of an account's profile on `category`,
-/// made from what the venue itself says of the credentials.
-pub(crate) async fn demo_route(
+/// The route of an account's profile on `category` through `gateway`, made
+/// from what the venue itself says of the credentials.
+pub(crate) async fn route_through(
+    gateway: &FuturesGateway,
     credentials: &quantforge::exchange::ApiCredentials,
     category: Category,
-) -> (FuturesGateway, FuturesRoute) {
-    let gateway =
-        FuturesGateway::new(VenueName::Binance, Environment::Demo).expect("the demo's gateway");
+) -> FuturesRoute {
     let venue = gateway
         .connect(category, credentials.clone())
         .expect("a connector");
@@ -295,10 +294,18 @@ pub(crate) async fn demo_route(
         quantforge::model::futures::OwnerTag::generate(),
     )
     .expect("a profile");
-    let route = gateway
-        .open(&profile, credentials.clone())
-        .await
-        .expect("a route");
+    let route = gateway.open(&profile, credentials.clone()).await;
+    route.expect("a route")
+}
+
+/// The demo's gateway, and the route of an account's profile on `category`.
+pub(crate) async fn demo_route(
+    credentials: &quantforge::exchange::ApiCredentials,
+    category: Category,
+) -> (FuturesGateway, FuturesRoute) {
+    let gateway =
+        FuturesGateway::new(VenueName::Binance, Environment::Demo).expect("the demo's gateway");
+    let route = route_through(&gateway, credentials, category).await;
     (gateway, route)
 }
 

@@ -240,7 +240,10 @@ pub trait ProtectionConnector: FuturesConnector {
     /// `client_order_id`; never an order anyone else placed. A cancel can
     /// only take away what might still fill. Its answer is an
     /// acknowledgement too: how the order ended, and what it had filled,
-    /// is read back with [`OrderQueryConnector::order`].
+    /// is read back with [`OrderQueryConnector::order`]. The request goes
+    /// once, whatever the venue proves of one that failed, since a venue
+    /// may let the ID name a later order once this one has ended: a caller
+    /// that still wants the cancel asks again.
     ///
     /// An error of kind [`ExchangeErrorKind::UnknownOrder`] says the venue
     /// holds no open order under the ID: it has ended already, or was never

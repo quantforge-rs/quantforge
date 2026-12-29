@@ -192,12 +192,16 @@ the smallest market entry the contract takes, long and then short, finds
 each order by its client order ID, reads it back with its trades, closes it
 reduce-only, sends a second close, which finds nothing held and is not
 sent, and cancels an order that has ended. It prints how long after it was
-sent each order was first found, which is what
-[docs/futures-venues.md](docs/futures-venues.md#unverified-items) still
-lacks of the demo (item 15). Each contract has to be flat with no order
-open before it runs, and is left flat: a run that fails part-way closes
-what it still holds, reduce-only, and says so. Nobody may trade those two
-contracts on the account while it runs.
+sent each order was first found, counted to the answer that found it, which
+is what [docs/futures-venues.md](docs/futures-venues.md#unverified-items)
+still lacks of the demo (item 15). Each contract has to be flat with no
+order open before it runs, and is left flat: a run that fails part-way ends
+the entry it did not see end, cancelling what is still open of it, closes
+what the account still holds, reduce-only, reads the position again once
+that close has ended, and says how the account stands then. An entry that
+Binance still does not know by then may stand, and the run says so: look
+at the account. Nobody may trade those two contracts on the account while
+it runs.
 
 ```bash
 QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
