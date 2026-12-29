@@ -92,23 +92,38 @@ fn list_files(dir: &Path, prefix: &str, nested: bool, files: &mut BTreeSet<Strin
     }
 }
 
-/// The text of every `#` heading of a Markdown page. A `#` line in a fenced
-/// block is a comment of its code.
+/// The text of every `#` heading of a Markdown page, by CommonMark's rules. A
+/// `#` line in a fenced block is a comment of its code, and one indented by
+/// four spaces is code itself.
 fn headings(page: &str) -> Vec<String> {
     let mut found = Vec::new();
+    // the open fence's character, and how many of it a line needs to close it
     let mut fence = None;
     for line in page.lines() {
-        let mark = ["```", "~~~"]
-            .into_iter()
-            .find(|mark| line.trim_start().starts_with(mark));
-        match (fence, mark) {
-            (None, Some(_)) => fence = mark,
-            (Some(_), _) if fence == mark => fence = None,
-            (Some(_), _) => {}
-            (None, None) => {
-                let text = line.trim_start_matches('#');
-                if (1..=6).contains(&(line.len() - text.len())) && text.starts_with(' ') {
-                    found.push(text.trim().to_string());
+        let text = line.trim_start_matches(' ');
+        let Some(mark) = text.chars().next().filter(|mark| "`~#".contains(*mark)) else {
+            continue;
+        };
+        if line.len() - text.len() > 3 {
+            continue;
+        }
+        let rest = text.trim_start_matches(mark);
+        let run = text.len() - rest.len();
+        match fence {
+            Some((opened, least)) => {
+                if mark == opened && run >= least && rest.trim().is_empty() {
+                    fence = None;
+                }
+            }
+            None if mark == '#' => {
+                if run <= 6 && rest.starts_with(' ') {
+                    found.push(rest.trim().to_string());
+                }
+            }
+            // backticks with another after them are code within a line
+            None => {
+                if run >= 3 && !(mark == '`' && rest.contains('`')) {
+                    fence = Some((mark, run));
                 }
             }
         }
@@ -446,4 +461,24 @@ fn a_heading_is_read_outside_of_code_alone() {
     let page = "# One\n\n## 🛰️ Two words \n\n```bash\n# a comment\n~~~\n## another\n```\n\n\
                 ~~~text\n# more\n```\n~~~\n\n#[attribute]\n#hashtag\n### Three\n";
     assert_eq!(headings(page), ["One", "🛰️ Two words", "Three"]);
+}
+
+#[test]
+fn a_fence_ends_at_a_bare_line_of_its_own_character_at_least_as_long() {
+    for page in [
+        "````markdown\n```\n# Example\n````\n# Actual\n",
+        "```text\n# Example\n```rust\n# Example\n`````\n# Actual\n",
+        "~~~\n# Example\n```\n# Example\n    ~~~\n# Example\n   ~~~ \n# Actual\n",
+        "```code``` in a line\n# Actual\n",
+    ] {
+        assert_eq!(headings(page), ["Actual"], "{page}");
+    }
+}
+
+#[test]
+fn a_heading_is_indented_by_three_spaces_at_most() {
+    assert_eq!(
+        headings(" # One\n   ## Three\n    # Four\n\t# A tab\n"),
+        ["One", "Three"]
+    );
 }
