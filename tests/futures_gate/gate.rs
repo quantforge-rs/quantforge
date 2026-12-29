@@ -33,11 +33,21 @@ fn needs_postgres(cell: &Held) -> bool {
 
 // The gate. Every case the plan names runs once, a position's life once on
 // each store that is there, and no cell fails. A cell that did not run did
-// not for want of a PostgreSQL server alone, which is no pass: it is
-// printed as not run, no record is written for it, and where PostgreSQL
-// must be tested, or the run is strict, it fails the run.
+// not for want of PostgreSQL alone, which is no pass: it is printed as not
+// run and no record is written for it. A strict run fails on it, in any
+// build. So does a build with PostgreSQL that must test it
+// (`QUANTFORGE_TEST_POSTGRES_REQUIRED=1`) and is named no server; in the
+// SQLite-only build that variable says nothing, as to every other test
+// there, since `scripts/release-check.sh` runs both builds under one set of
+// variables.
 #[test]
 fn every_cell_of_the_plan_passes_on_each_store_that_is_there() {
+    // A record names the commit that was tested: the tree is that commit
+    // before anything of it is read, and is still once everything has run.
+    let ledger = std::env::var(RECORD).ok().filter(|path| !path.is_empty());
+    let before = ledger
+        .as_ref()
+        .map(|_| evidence::tested().unwrap_or_else(|why| panic!("{RECORD}: {why}")));
     let plan = plan::load();
     let cases = Cases::load(&plan);
     let runs = Runs::of(&plan.held, &cases);
@@ -96,8 +106,9 @@ fn every_cell_of_the_plan_passes_on_each_store_that_is_there() {
             not_run[0].2
         );
     }
-    if let Some(path) = std::env::var(RECORD).ok().filter(|path| !path.is_empty()) {
+    if let (Some(path), Some(before)) = (ledger, before) {
         let tested = evidence::tested().unwrap_or_else(|why| panic!("{RECORD}: {why}"));
+        evidence::unmoved(&before, &tested).unwrap_or_else(|why| panic!("{RECORD}: {why}"));
         let lines = evidence::records(&plan, &runs, &tested);
         let added = evidence::append(Path::new(&path), &lines).expect("the records appended");
         println!(
@@ -817,8 +828,25 @@ fn records_are_appended_once_each_and_name_a_tree_that_is_a_commit() {
     assert_eq!(evidence::append(&ledger, &lines[..1]).expect("appended"), 1);
     assert_eq!(evidence::append(&ledger, &lines).expect("appended"), 1);
     assert_eq!(evidence::append(&ledger, &lines).expect("appended"), 0);
+    let twice = [
+        lines[1].clone(),
+        r#"{"cell":"c"}"#.to_string(),
+        r#"{"cell":"c"}"#.to_string(),
+    ];
+    assert_eq!(evidence::append(&ledger, &twice).expect("appended"), 1);
     let written = std::fs::read_to_string(&ledger).expect("the ledger");
-    assert_eq!(written, "{\"cell\":\"a\"}\n{\"cell\":\"b\"}\n");
+    assert_eq!(
+        written,
+        "{\"cell\":\"a\"}\n{\"cell\":\"b\"}\n{\"cell\":\"c\"}\n"
+    );
+
+    // What a file holds is never written again: a last line without its
+    // end is given one, and the new lines follow it.
+    let open = dir.path().join("open.jsonl");
+    std::fs::write(&open, "{\"cell\":\"z\"}").expect("a file");
+    assert_eq!(evidence::append(&open, &lines[..1]).expect("appended"), 1);
+    let written = std::fs::read_to_string(&open).expect("the file");
+    assert_eq!(written, "{\"cell\":\"z\"}\n{\"cell\":\"a\"}\n");
 
     // A tree with a change of its own is no commit, and nothing is recorded
     // of it.
@@ -835,10 +863,50 @@ fn records_are_appended_once_each_and_name_a_tree_that_is_a_commit() {
             "{refused}"
         );
     }
+    // Nor of a tree that was at another commit before the run read its
+    // inputs than once it had ended.
+    let at = |commit: &str| Tested {
+        commit: commit.repeat(40),
+        date: "2026-12-29".to_string(),
+    };
+    assert_eq!(evidence::unmoved(&at("a"), &at("a")), Ok(()));
+    let moved = evidence::unmoved(&at("a"), &at("b")).expect_err("a tree that moved");
+    assert!(
+        moved.contains(&"a".repeat(40)) && moved.contains(&"b".repeat(40)),
+        "{moved}"
+    );
     // Where this tree is one, the commit it names is a whole SHA.
     if let Ok(tested) = evidence::tested() {
         assert_eq!(tested.commit.len(), 40, "{}", tested.commit);
         assert!(tested.commit.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(tested.date.len(), 10, "{}", tested.date);
     }
+}
+
+// The gate's run and the live test may end together, and each appends its
+// records to the one file: writers that take turns in a process, and write
+// nothing but their own new lines, lose none.
+#[test]
+fn writers_that_append_at_once_lose_none_of_each_others_records() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let ledger = dir.path().join("evidence.jsonl");
+    let (writers, each) = (8_usize, 25_usize);
+    std::thread::scope(|scope| {
+        for writer in 0..writers {
+            let ledger = &ledger;
+            scope.spawn(move || {
+                for record in 0..each {
+                    let line = format!(r#"{{"cell":"{writer}/{record}"}}"#);
+                    // Each line once, and once more with the one before it.
+                    let before = format!(r#"{{"cell":"{writer}/{}"}}"#, record.saturating_sub(1));
+                    let added = evidence::append(ledger, &[before, line]).expect("appended");
+                    assert_eq!(added, 1, "writer {writer}, record {record}");
+                }
+            });
+        }
+    });
+    let written = std::fs::read_to_string(&ledger).expect("the ledger");
+    let lines: BTreeSet<&str> = written.lines().collect();
+    assert_eq!(written.lines().count(), writers * each, "no line twice");
+    assert_eq!(lines.len(), writers * each, "and none lost");
 }

@@ -1874,8 +1874,9 @@ order: only where `QUANTFORGE_TEST_FUTURES_GATE_LIVE=1` is set, and the
 second where `QUANTFORGE_TEST_FUTURES_DEMO=1` and an account's keys are
 too, which no job sets either. The gate itself runs in every job with the
 other tests: its PostgreSQL cells are not run, and not passed, where a job
-has no server, and must run where `QUANTFORGE_TEST_POSTGRES_REQUIRED=1`
-is set ([futures-conformance.md](futures-conformance.md#what-a-pass-is)). Every
+has no server or builds without PostgreSQL, and must run where a build
+with it has `QUANTFORGE_TEST_POSTGRES_REQUIRED=1` set
+([futures-conformance.md](futures-conformance.md#what-a-pass-is)). Every
 other live test trades at an exchange of the test's own. Only the conformance
 suite's `testnet` job trades: on its schedule or a maintainer's dispatch,
 its step that runs the suite is handed its environment's testnet keys, and

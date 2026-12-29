@@ -12,15 +12,15 @@
 //!   position, brackets and fee rates.
 //!
 //! No job sets either variable (`docs/ci.md`). What a run found is printed,
-//! and written as a dated file to the directory
-//! `QUANTFORGE_TEST_FUTURES_GATE_EVIDENCE` names: the metadata of the
-//! endpoints and the environment, the account's modes, and each call that
-//! was made with what it came to and how long it took. An account's ID and
-//! every amount it holds are left out of it. The first test's passing run
-//! is live evidence for the cells of public data, which it adds to the file
-//! `QUANTFORGE_TEST_FUTURES_GATE_RECORD` names. Orders, stops and the
-//! account's stream are asked of the demo by the tests of `tests/policy/`,
-//! which place them.
+//! and written to the directory `QUANTFORGE_TEST_FUTURES_GATE_EVIDENCE`
+//! names, as a file of its day and of the commit that was tested: the
+//! metadata of the endpoints and the environment, the account's modes, and
+//! each call that was made with what it came to and how long it took. An
+//! account's ID and every amount it holds are left out of it. The first
+//! test's passing run is live evidence for the cells of public data, which
+//! it adds to the file `QUANTFORGE_TEST_FUTURES_GATE_RECORD` names. Orders,
+//! stops and the account's stream are asked of the demo by the tests of
+//! `tests/policy/`, which place them.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -125,18 +125,56 @@ fn today() -> String {
 }
 
 /// Writes what a run found of a family to the evidence directory, where
-/// one is named, and answers where.
-fn written(family: &str, what: &str, found: &Value) -> Option<PathBuf> {
+/// one is named, and answers where. A run of a tree that is a commit names
+/// its file by the day and by that commit, so that a record's link goes on
+/// leading to what its own commit found: a later run of another commit
+/// writes a file of its own. A tree with changes of its own has no record,
+/// and its file is named by the day alone.
+fn written(family: &str, what: &str, commit: Option<&str>, found: &Value) -> Option<PathBuf> {
     let text = serde_json::to_string_pretty(found).expect("the evidence as text");
     println!("{text}");
     let directory = std::env::var(EVIDENCE)
         .ok()
         .filter(|path| !path.is_empty())?;
     std::fs::create_dir_all(&directory).expect("the evidence directory");
-    let name = format!("binance-{family}-demo-{what}{}.json", today());
-    let path = Path::new(&directory).join(name);
+    let path = Path::new(&directory).join(evidence_file(family, what, &today(), commit));
     std::fs::write(&path, format!("{text}\n")).expect("the evidence written");
     Some(path)
+}
+
+/// The name of the file a run of `day` writes for a family: of the commit
+/// that was tested where the tree is one, by its first twelve digits.
+fn evidence_file(family: &str, what: &str, day: &str, commit: Option<&str>) -> String {
+    let of = commit.map_or_else(String::new, |commit| {
+        format!("-{}", commit.get(..12).unwrap_or(commit))
+    });
+    format!("binance-{family}-demo-{what}{day}{of}.json")
+}
+
+#[test]
+fn a_run_of_a_commit_writes_a_file_no_other_commits_run_replaces() {
+    let (first, second) = (
+        "0123456789abcdef0123456789abcdef01234567",
+        "89abcdef0123456789abcdef0123456789abcdef",
+    );
+    let day = "2026-12-29";
+    assert_eq!(
+        evidence_file("inverse", "", day, Some(first)),
+        "binance-inverse-demo-2026-12-29-0123456789ab.json"
+    );
+    assert_ne!(
+        evidence_file("inverse", "", day, Some(first)),
+        evidence_file("inverse", "", day, Some(second))
+    );
+    assert_eq!(
+        evidence_file("linear", "account-", day, Some(second)),
+        "binance-linear-demo-account-2026-12-29-89abcdef0123.json"
+    );
+    // A tree that is no commit has no record to link to its file.
+    assert_eq!(
+        evidence_file("linear", "", day, None),
+        "binance-linear-demo-2026-12-29.json"
+    );
 }
 
 /// Where each kind of the line's traffic goes, as the gateway binds it.
@@ -304,7 +342,8 @@ async fn on_the_futures_demo_each_line_lists_and_prices_its_contracts_without_a_
             },
             "calls": calls.0,
         });
-        let link = written(family, "", &found);
+        let commit = tested.as_ref().map(|tested| tested.commit.as_str()).ok();
+        let link = written(family, "", commit, &found);
         if let Ok(tested) = &tested {
             records.extend(live_records(&plan, family, tested, link.as_deref()));
         }
@@ -343,6 +382,8 @@ async fn on_the_futures_demo_each_line_says_its_accounts_kind_and_modes() {
     let Some(credentials) = demo_credentials() else {
         return;
     };
+    // Before anything is written: the commit a file is named by.
+    let tested = evidence::tested().ok().map(|tested| tested.commit);
     let gateway =
         FuturesGateway::new(Venue::Binance, Environment::Demo).expect("the demo's gateway");
     for (category, family, contracts, _) in LINES {
@@ -459,6 +500,6 @@ async fn on_the_futures_demo_each_line_says_its_accounts_kind_and_modes() {
             "contracts": by_contract,
             "calls": calls.0,
         });
-        written(family, "account-", &found);
+        written(family, "account-", tested.as_deref(), &found);
     }
 }

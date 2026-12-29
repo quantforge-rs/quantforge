@@ -1075,10 +1075,23 @@ def checks_of(cell, cases, lives):
                                                   lambda told: reached(told, "entry", "filled"))),
                 check("entry", "matched_lives", (matched_of(lives["lives"]), []))]
     if capability == "futures.exit":
-        return [check("close", "orders", Cases.of(cases.orders, family, side,
-                                                  lambda told: reached(told, "exit", "filled"))),
-                check("close", "stops", (Cases.of(cases.stops, family, side, lambda told: does(told, "close"))[0], [])),
-                check("close", "matched_lives", (matched_of(lives["lives"]), []))]
+        def closed(told):
+            return any(step["do"] == "close" and came_to(step) for step in told["steps"])
+        # Of the stops' lives, a close that Binance took shows a close done.
+        # One that was refused, as an exit is once the stop has closed the
+        # position, is run beside them and shows none: where a side has no
+        # other, the stops' lives are no evidence of its close at all, and
+        # its refused one runs with the stop's own cells.
+        with_a_close = Cases.of(cases.stops, family, side, lambda told: does(told, "close"))[0]
+        by_name = {told["name"]: told for told in cases.stops}
+        taken = [name for name in with_a_close if closed(by_name[name])]
+        refused = [name for name in with_a_close if name not in taken]
+        checks = [check("close", "orders", Cases.of(cases.orders, family, side,
+                                                    lambda told: reached(told, "exit", "filled")))]
+        if taken:
+            checks.append(check("close", "stops", (taken, refused)))
+        checks.append(check("close", "matched_lives", (matched_of(lives["lives"]), [])))
+        return checks
     if capability == "futures.native_stop":
         def inspected(told):
             return any(step["do"] == "check" and step.get("coverage") == "ours" and step["protection"] == "protected"
@@ -1161,6 +1174,15 @@ def check_plan(held, not_run, cells):
         for check in row["checks"]:
             seen[check["operation"]].add((row["family"], row["side"], row["backend"]))
             assert not set(check["positive"]) & set(check["edges"]), row["cell"]
+    # No close that Binance refused, or that was never sent, is the evidence
+    # of a close.
+    stops = {told["name"]: told for told in load(SOURCES["stops"])["scenarios"]}
+    for row in held:
+        for check in row["checks"]:
+            if (check["operation"], check["suite"]) == ("close", "stops"):
+                for name in check["positive"]:
+                    assert any(step["do"] == "close" and came_to(step) for step in stops[name]["steps"]), \
+                        f"{row['cell']}: {name} has no close that was taken"
     for operation, capability, per, _ in OPERATIONS:
         sides = SIDES if per in ("side", "backend") else (None,)
         backends = BACKENDS if per == "backend" else (None,)

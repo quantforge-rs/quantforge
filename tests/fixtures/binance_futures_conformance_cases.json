@@ -1374,14 +1374,6 @@
     },
     {
      "operation": "close",
-     "suite": "stops",
-     "positive": [
-      "inverse-long-exit-after-the-stop-closed-the-position"
-     ],
-     "edges": []
-    },
-    {
-     "operation": "close",
      "suite": "matched_lives",
      "positive": [
       "matched-inverse-BTCUSD_PERP-long",
@@ -1430,11 +1422,12 @@
      "suite": "stops",
      "positive": [
       "inverse-short-bridge-left-after-the-position-closed",
-      "inverse-short-exit-after-the-stop-closed-the-position",
       "inverse-short-exit-closes-the-position",
       "inverse-short-stop-the-price-has-crossed"
      ],
-     "edges": []
+     "edges": [
+      "inverse-short-exit-after-the-stop-closed-the-position"
+     ]
     },
     {
      "operation": "close",
@@ -1486,11 +1479,12 @@
      "suite": "stops",
      "positive": [
       "linear-long-bridge-left-after-the-position-closed",
-      "linear-long-exit-after-the-stop-closed-the-position",
       "linear-long-exit-closes-the-position",
       "linear-long-stop-the-price-has-crossed"
      ],
-     "edges": []
+     "edges": [
+      "linear-long-exit-after-the-stop-closed-the-position"
+     ]
     },
     {
      "operation": "close",
@@ -1536,14 +1530,6 @@
     },
     {
      "operation": "close",
-     "suite": "stops",
-     "positive": [
-      "linear-short-exit-after-the-stop-closed-the-position"
-     ],
-     "edges": []
-    },
-    {
-     "operation": "close",
      "suite": "matched_lives",
      "positive": [
       "matched-linear-BTCUSDT-short",
@@ -1583,14 +1569,6 @@
       "inverse-long-entry-accepted-and-its-answer-lost",
       "inverse-long-entry-partly-filled-then-cancelled"
      ]
-    },
-    {
-     "operation": "close",
-     "suite": "stops",
-     "positive": [
-      "inverse-long-exit-after-the-stop-closed-the-position"
-     ],
-     "edges": []
     },
     {
      "operation": "close",
@@ -1642,11 +1620,12 @@
      "suite": "stops",
      "positive": [
       "inverse-short-bridge-left-after-the-position-closed",
-      "inverse-short-exit-after-the-stop-closed-the-position",
       "inverse-short-exit-closes-the-position",
       "inverse-short-stop-the-price-has-crossed"
      ],
-     "edges": []
+     "edges": [
+      "inverse-short-exit-after-the-stop-closed-the-position"
+     ]
     },
     {
      "operation": "close",
@@ -1698,11 +1677,12 @@
      "suite": "stops",
      "positive": [
       "linear-long-bridge-left-after-the-position-closed",
-      "linear-long-exit-after-the-stop-closed-the-position",
       "linear-long-exit-closes-the-position",
       "linear-long-stop-the-price-has-crossed"
      ],
-     "edges": []
+     "edges": [
+      "linear-long-exit-after-the-stop-closed-the-position"
+     ]
     },
     {
      "operation": "close",
@@ -1745,14 +1725,6 @@
       "linear-short-entry-accepted-and-its-answer-lost",
       "linear-short-entry-partly-filled-then-cancelled"
      ]
-    },
-    {
-     "operation": "close",
-     "suite": "stops",
-     "positive": [
-      "linear-short-exit-after-the-stop-closed-the-position"
-     ],
-     "edges": []
     },
     {
      "operation": "close",

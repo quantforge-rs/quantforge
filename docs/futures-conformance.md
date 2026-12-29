@@ -32,13 +32,22 @@ passed.
 - **A case that did not run is never a pass,** whatever kept it from
   running. Without a PostgreSQL server, or in the SQLite-only build, the
   PostgreSQL cells are printed as not run, and nothing is recorded for
-  them. Where PostgreSQL must be tested (`QUANTFORGE_TEST_POSTGRES_REQUIRED=1`,
-  as in CI's PostgreSQL legs), or the run is strict
-  (`QUANTFORGE_TEST_FUTURES_GATE_STRICT=1`), they fail the run.
+  them. Two switches make them fail the run:
+  - a strict run (`QUANTFORGE_TEST_FUTURES_GATE_STRICT=1`) fails on any
+    verdict that did not run, in either build;
+  - a build with PostgreSQL that must test it
+    (`QUANTFORGE_TEST_POSTGRES_REQUIRED=1`, as in CI's PostgreSQL legs)
+    fails where it is named no server. In the SQLite-only build that
+    variable says nothing, as to every other test there:
+    `scripts/release-check.sh` runs both builds under one set of
+    variables.
 - **A refusal is not the evidence of an operation.** A fault, a refusal and
   an unknown outcome are run beside the cases that show an operation done,
   and must come to what their fixtures say. A check that names only such
-  cases fails, and so does one that names a case no fixture has.
+  cases fails, and so does one that names a case no fixture has. So an
+  exit that finds its position closed by the stop, and sends nothing, shows
+  no close done: on the two sides where the stops' lives have no other
+  close, they are no evidence of one.
 - **No capability flag is read.** A verdict comes from what ran. Nothing an
   adapter says of itself, `FuturesCapabilities` included, passes a cell or
   waives one.
@@ -74,8 +83,9 @@ came to. For the PostgreSQL cells, export what
 ([ci.md](ci.md)). One run takes about a minute and a half with a server.
 
 **Recording evidence.** A record names the commit that was tested, so the
-run refuses a tree with changes that no commit holds, and its records land
-in a later change of evidence alone
+run refuses a tree with changes that no commit holds, before it reads its
+inputs and again once it has ended, and its records land in a later change
+of evidence alone
 ([parity/README.md](parity/README.md#evidence)). Run it once on each
 PostgreSQL major the matrix's policy names:
 
@@ -85,7 +95,8 @@ QUANTFORGE_TEST_FUTURES_GATE_STRICT=1 \
   cargo test --test futures_gate every_cell -- --nocapture
 ```
 
-A record the file already holds is not written twice.
+A record the file already holds is not written twice, and nothing the file
+holds is written again: new records are added to its end.
 `cargo test --test parity` then holds every record to the matrix's rules.
 
 **Asking the demo.** Two tests ask Binance's futures demo, and send no
@@ -99,8 +110,10 @@ QUANTFORGE_TEST_FUTURES_GATE_LIVE=1 \
   cargo test --test futures_gate live:: -- --nocapture
 ```
 
-Each writes what it found of a family as a dated file to the directory
-named: where the line is served, what its listing holds and what rule 1
+Each writes what it found of a family to the directory named, as a file of
+its day and of the commit that was tested, so that no later run replaces
+the file a record links to: where the line is served, what its listing
+holds and what rule 1
 makes of it, the reference contracts in their own units, their prices, and
 every call that was made with what it came to and how long it took. With
 keys it adds the account's kind and modes, and leaves out the account's ID
@@ -146,7 +159,7 @@ live evidence comes from, and whether a passing run is recorded:
 | `futures.accounting` | 8 | `accounting`: 33 that show it done and 18 beside them, of `accounting`, `matched_accounting`, `recovery` | replay, live, real_store | `tests/policy/stream.rs`, with an account's keys | no: ALG-747's exits are not written: a cycle's accounting is derived here from fills and income that these lives read themselves |
 | `futures.backend_identity` | 4 | `identity`: 115 that show it done, of `identity` | real_store | none is required | yes: real_store 0 of 4 |
 | `futures.entry` | 8 | `entry`: 32 that show it done and 2 beside them, of `matched_lives`, `orders` | replay, live, real_store | `tests/policy/orders.rs`, with an account's keys | no: ALG-745's executor is not written: what plays it in these lives does the least an executor does |
-| `futures.exit` | 8 | `close`: 26 that show it done and 18 beside them, of `matched_lives`, `orders`, `stops` | replay, live, real_store | `tests/policy/orders.rs`, with an account's keys | no: ALG-747's exits are not written: what plays the executor in these lives does the least one does |
+| `futures.exit` | 8 | `close`: 22 that show it done and 20 beside them, of `matched_lives`, `orders`, `stops` | replay, live, real_store | `tests/policy/orders.rs`, with an account's keys | no: ALG-747's exits are not written: what plays the executor in these lives does the least one does |
 | `futures.leverage` | 2 | `leverage`: 8 that show it done and 16 beside them, of `reads` | replay, live | `tests/policy/account.rs`, with an account's keys | yes: replay 0 of 2, live 0 of 2 |
 | `futures.monitoring` | 8 | `private_recovery`: 14 that show it done and 25 beside them, of `recovery` | replay, live, real_store | `tests/policy/stream.rs`, with an account's keys | no: ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time |
 | `futures.native_stop` | 8 | `stop_inspect`: 16 that show it done and 26 beside them, of `stops`; `stop_replace`: 4 that show it done, of `stops`; `stop_recover`: 4 that show it done, of `stops` | replay, live, real_store | `tests/policy/stops.rs`, with an account's keys | no: ALG-746's protector is not written: what plays it in these lives does the least one does |
@@ -263,7 +276,7 @@ quantity formula cannot pass. The gate then holds five things of each life:
 
 <!-- begin: evidence revision -->
 - The matrix: revision 2, of `docs/parity/matrix.toml`.
-- The plan: `tests/fixtures/binance_futures_conformance_cases.json`, `sha256:740724ba806c5636ed94752a04e6429b47bb0d376333cc98a974f99aaf405434`.
+- The plan: `tests/fixtures/binance_futures_conformance_cases.json`, `sha256:50e83cd5d8110863cc3d6a1941c1f49258063d55838e5ff9886c6bb382b4afdd`.
 - The cases of `reads`: `tests/fixtures/binance_futures_account_cases.json`, `sha256:acc9c2ad7af6dcd06ebce986841a58cbb975e8266d850301c34dd613512acc84`.
 - The cases of `orders`: `tests/fixtures/binance_futures_order_cases.json`, `sha256:aa48142392277004b422bbc0296d98ffbf01a8b1efa7fa98d55a98fc1934e541`.
 - The cases of `stops`: `tests/fixtures/binance_futures_stop_cases.json`, `sha256:44fcec15dd881cee1d98a532f2f3e0590d78d43523037815fd00809e7f402381`.
@@ -275,8 +288,10 @@ quantity formula cannot pass. The gate then holds five things of each life:
 <!-- end: evidence revision -->
 
 **What the demo said without a key** is in
-[`parity/evidence/`](parity/evidence/), one file for each family and day.
-On 2026-12-29 both lines were served where
+[`parity/evidence/`](parity/evidence/), one file for each family, day and
+commit. The two of 2026-12-29 are of a tree before its first commit, so
+they name none and no record links to them. That day both lines were
+served where
 [futures-venues.md](futures-venues.md#routes) says, rule 1 kept 528 of the
 745 instruments USDⓈ-M listed and 20 of COIN-M's 56, and the demo listed
 `BTCUSD_PERP` at 100 USD a contract and `ETHUSD_PERP` at 10.

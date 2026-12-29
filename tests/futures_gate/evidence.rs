@@ -3,10 +3,14 @@
 //! cell and kind of evidence that passed whole, of the cells whose
 //! capability the gate's cases are the whole of. A record names the commit
 //! that was tested, so none is written from a tree with changes of its own,
-//! and none can be committed with the code it names.
+//! before the run reads its inputs or after it, and none can be committed
+//! with the code it names.
 
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
@@ -69,6 +73,19 @@ pub(crate) fn tested() -> Result<Tested, String> {
     })
 }
 
+/// Refuses a run whose tree was at one commit before its inputs were read
+/// and is at another once it has ended: its records could name either.
+pub(crate) fn unmoved(before: &Tested, after: &Tested) -> Result<(), String> {
+    if before.commit == after.commit {
+        return Ok(());
+    }
+    Err(format!(
+        "the tree was at {} before the run read its inputs and is at {} now, and a record names \
+         the one commit that was tested: run it again",
+        before.commit, after.commit
+    ))
+}
+
 /// The version of the store a cell's real-store evidence is of: the
 /// PostgreSQL server's where the cell compares the two stores, and the
 /// cell's own store's otherwise.
@@ -115,27 +132,41 @@ pub(crate) fn records(plan: &Plan, runs: &Runs, tested: &Tested) -> Vec<String> 
 }
 
 /// Appends `lines` to the file at `path`, each once: a line the file
-/// already holds is not written again.
+/// already holds is not written again. Nothing the file holds is written
+/// again either: the new lines are added to its end in one write, so two
+/// writers, the gate and the live test or two processes of them, lose none
+/// of each other's lines, and a call with nothing new leaves the file as it
+/// is.
 pub(crate) fn append(path: &Path, lines: &[String]) -> std::io::Result<usize> {
+    // One writer of this process at a time, from its reading to its write.
+    static TURN: Mutex<()> = Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let held = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
-    let mut text = held.clone();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    let mut added = 0;
+    let mut new: Vec<&str> = Vec::new();
     for line in lines {
-        if !held.lines().any(|written| written == line) {
-            text.push_str(line);
-            text.push('\n');
-            added += 1;
+        let written = held.lines().chain(new.iter().copied());
+        if !written.into_iter().any(|written| written == line) {
+            new.push(line);
         }
     }
-    std::fs::write(path, text)?;
-    Ok(added)
+    if new.is_empty() {
+        return Ok(0);
+    }
+    let mut text = String::new();
+    if !held.is_empty() && !held.ends_with('\n') {
+        text.push('\n');
+    }
+    for line in &new {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    file.write_all(text.as_bytes())?;
+    Ok(new.len())
 }
 
 /// The passing records the ledger holds of the gate's story, as
