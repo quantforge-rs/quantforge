@@ -4,6 +4,9 @@ reviews:
   # resolved instead.
   auto_approvals:
     enabled: false
+    # Refuse the author's `@coderabbitai approve` and `resolve`: even with
+    # approvals off, they close every thread without a fix.
+    allow_author_approval: false
   # A review that ends in an error fails the required `CodeRabbit` check.
   fail_commit_status: true
   auto_review:
