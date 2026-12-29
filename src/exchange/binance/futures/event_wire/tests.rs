@@ -44,6 +44,24 @@ fn events(frame: &Value) -> Vec<PrivateEventKind> {
     }
 }
 
+/// Which events a frame was read as, by their kinds alone: what a test says
+/// where it found others than it looked for. What an event holds is an
+/// account's own, and no message prints it, a failed test's among them.
+fn kinds(events: &[PrivateEventKind]) -> Vec<&'static str> {
+    let kind = |event: &PrivateEventKind| match event {
+        PrivateEventKind::Order(_) => "order",
+        PrivateEventKind::Fill(_) => "fill",
+        PrivateEventKind::Position(_) => "position",
+        PrivateEventKind::Stop(_) => "stop",
+        PrivateEventKind::Wallet(_) => "wallet",
+        PrivateEventKind::Config(_) => "settings",
+        PrivateEventKind::TriggerRejected(_) => "trigger rejected",
+        PrivateEventKind::MarginCall(_) => "margin call",
+        PrivateEventKind::Connection(_) => "connection",
+    };
+    events.iter().map(kind).collect()
+}
+
 /// An order's event as Binance's schema gives one, in one-way mode: the
 /// order `i` of SOLUSDT as it was taken.
 fn order_event() -> Value {
@@ -85,7 +103,7 @@ fn trade_event() -> Value {
 fn an_order_taken_is_an_order_and_no_fill() {
     let events = events(&order_event());
     let [PrivateEventKind::Order(order)] = events.as_slice() else {
-        panic!("one order: {events:?}");
+        panic!("one order: {:?}", kinds(&events));
     };
     assert_eq!(order.venue_order_id.to_string(), "8886774");
     assert_eq!(order.client_id.as_deref(), Some("qf1-k3x9p2-1-7-e1"));
@@ -108,7 +126,7 @@ fn an_order_taken_is_an_order_and_no_fill() {
 fn a_trade_is_a_fill_with_its_fee_and_its_orders_client_id_and_comes_before_its_order() {
     let events = events(&trade_event());
     let [PrivateEventKind::Fill(fill), PrivateEventKind::Order(order)] = events.as_slice() else {
-        panic!("a fill, then its order: {events:?}");
+        panic!("a fill, then its order: {:?}", kinds(&events));
     };
     assert_eq!(fill.trade_id.to_string(), "109100866");
     assert_eq!(fill.venue_order_id, order.venue_order_id);
@@ -141,7 +159,8 @@ fn a_trade_that_leaves_out_its_fee_or_what_it_realized_is_no_fill_here() {
         let events = events(&event);
         assert!(
             matches!(events.as_slice(), [PrivateEventKind::Order(_)]),
-            "without {missing}: {events:?}"
+            "without {missing}: {:?}",
+            kinds(&events)
         );
     }
     // An execution that says it is a trade and states none cannot be read.
@@ -166,7 +185,7 @@ fn an_order_binance_placed_itself_says_so_of_its_fills() {
         let events = events(&event);
         let [PrivateEventKind::Fill(fill), PrivateEventKind::Order(order)] = events.as_slice()
         else {
-            panic!("a fill, then its order: {events:?}");
+            panic!("a fill, then its order: {:?}", kinds(&events));
         };
         assert_eq!((fill.origin, order.origin), (origin, origin), "{client_id}");
         assert_eq!(fill.client_id.as_deref(), Some(client_id));
@@ -198,7 +217,7 @@ fn an_inverse_trade_counts_contracts_and_is_held_to_its_margin_asset_and_its_acc
         panic!("events");
     };
     let PrivateEventKind::Fill(fill) = &events[0] else {
-        panic!("a fill first: {events:?}");
+        panic!("a fill first: {:?}", kinds(&events));
     };
     assert_eq!(fill.quantity.to_string(), "135 contracts");
     assert_eq!(fill.fee.to_string(), "0.00008024 BTC");
@@ -241,7 +260,7 @@ fn a_margin_call_names_each_position_once_and_the_keys_end_is_no_event() {
     });
     let events = events(&call);
     let [PrivateEventKind::MarginCall(call)] = events.as_slice() else {
-        panic!("a margin call: {events:?}");
+        panic!("a margin call: {:?}", kinds(&events));
     };
     assert_eq!(call.instruments.len(), 1);
 

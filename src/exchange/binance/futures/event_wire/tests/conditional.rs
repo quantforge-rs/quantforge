@@ -31,7 +31,7 @@ fn an_algo_orders_event_is_the_stop_it_is_in_each_of_its_states() {
     ] {
         let events = events(&stop_event(word));
         let [PrivateEventKind::Stop(stop)] = events.as_slice() else {
-            panic!("a stop: {events:?}");
+            panic!("a stop: {:?}", kinds(&events));
         };
         assert_eq!(stop.status, status, "{word}");
         assert_eq!(stop.position_side, PositionSide::Long);
@@ -60,7 +60,7 @@ fn a_triggered_stop_names_its_order_and_is_no_fill() {
     event["o"]["aq"] = json!("4.38");
     let events = events(&event);
     let [PrivateEventKind::Stop(stop)] = events.as_slice() else {
-        panic!("a stop, and nothing else: {events:?}");
+        panic!("a stop, and nothing else: {:?}", kinds(&events));
     };
     assert_eq!(stop.status, StopStatus::Finished);
     assert_eq!(
@@ -84,7 +84,7 @@ fn a_conditional_order_that_is_no_stop_is_passed_over_and_a_trigger_reject_is_ha
     opens["o"]["R"] = json!(true);
     let bridge = events(&opens);
     let [PrivateEventKind::Stop(stop)] = bridge.as_slice() else {
-        panic!("a bridge: {bridge:?}");
+        panic!("a bridge: {:?}", kinds(&bridge));
     };
     assert!(matches!(stop.scope, StopScope::Quantity(quantity) if quantity.to_string() == "4.38"));
 
@@ -95,7 +95,7 @@ fn a_conditional_order_that_is_no_stop_is_passed_over_and_a_trigger_reject_is_ha
     });
     let events = events(&reject);
     let [PrivateEventKind::TriggerRejected(rejected)] = events.as_slice() else {
-        panic!("a rejection: {events:?}");
+        panic!("a rejection: {:?}", kinds(&events));
     };
     assert_eq!(rejected.venue_id, "155618472834");
     assert_eq!(rejected.instrument.symbol.as_str(), "SOLUSDT");

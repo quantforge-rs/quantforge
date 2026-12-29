@@ -25,7 +25,7 @@ fn a_wallet_and_a_position_are_updates_and_a_position_of_nothing_is_one_too() {
         PrivateEventKind::Position(flat),
     ] = events.as_slice()
     else {
-        panic!("a wallet and two positions: {events:?}");
+        panic!("a wallet and two positions: {:?}", kinds(&events));
     };
     assert_eq!(wallet.balance.to_string(), "14999.48703630 USDT");
     assert_eq!(wallet.available, None, "the event does not say");
@@ -63,7 +63,7 @@ fn funding_names_its_instrument_and_any_other_reason_keeps_binances_word() {
     // Crossed: the wallet alone, and since 2026-08-07 the symbol.
     let events = events(&funding(json!({ "S": "SOLUSDT" })));
     let [PrivateEventKind::Wallet(wallet)] = events.as_slice() else {
-        panic!("a wallet: {events:?}");
+        panic!("a wallet: {:?}", kinds(&events));
     };
     let sol = instrument(ExchangeId::BinanceLinear, "SOLUSDT", "USDT");
     assert_eq!(wallet.cause, WalletCause::Funding(Some(sol)));
@@ -106,7 +106,7 @@ fn a_changed_margin_type_a_leverage_and_the_multi_assets_mode_are_settings() {
         PrivateEventKind::Position(_),
     ] = events.as_slice()
     else {
-        panic!("a setting, then the position: {events:?}");
+        panic!("a setting, then the position: {:?}", kinds(&events));
     };
     assert_eq!(setting.margin_mode, Some(MarginMode::Cross));
     assert_eq!(setting.leverage, None);
@@ -117,7 +117,7 @@ fn a_changed_margin_type_a_leverage_and_the_multi_assets_mode_are_settings() {
     });
     let events = self::events(&leverage);
     let [PrivateEventKind::Config(setting)] = events.as_slice() else {
-        panic!("a setting: {events:?}");
+        panic!("a setting: {:?}", kinds(&events));
     };
     let named = setting.instrument.as_ref().expect("its instrument");
     assert_eq!(named.symbol.as_str(), "BTCUSDT");
@@ -127,7 +127,7 @@ fn a_changed_margin_type_a_leverage_and_the_multi_assets_mode_are_settings() {
     let mode = json!({ "e": "ACCOUNT_CONFIG_UPDATE", "E": 6, "T": 5, "ai": { "j": true } });
     let events = self::events(&mode);
     let [PrivateEventKind::Config(setting)] = events.as_slice() else {
-        panic!("a setting: {events:?}");
+        panic!("a setting: {:?}", kinds(&events));
     };
     assert_eq!(setting.instrument, None, "the account's, of no instrument");
     assert_eq!(setting.multi_asset_margin, Some(true));
