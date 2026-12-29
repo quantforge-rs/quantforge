@@ -501,6 +501,9 @@ impl State {
     }
 
     fn fill(&mut self, id: &VenueOrderId, qty: Decimal, price: Decimal) {
+        // One time for the order and its trade: a clock read for each would
+        // date them apart where a millisecond ends in between.
+        let at_ms = now_utc_ms();
         let trade_id = VenueTradeId::new((1 + self.trades.len()).to_string()).expect("a trade id");
         let order = self
             .orders
@@ -511,7 +514,7 @@ impl State {
         let executed = order.executed_qty.unwrap_or_default() + qty;
         order.executed_qty = Some(executed);
         order.cumulative_quote_qty = Some(order.cumulative_quote_qty.unwrap_or_default() + quote);
-        order.transact_time_ms = Some(now_utc_ms());
+        order.transact_time_ms = Some(at_ms);
         // A market buy by a quote amount fills 0.01 BTC.
         let whole = order.requested_qty.unwrap_or(decimal("0.010"));
         order.status = if executed >= whole {
@@ -547,7 +550,7 @@ impl State {
             quote_qty: quote,
             commission: fee,
             commission_asset: Some(asset.to_string()),
-            time_ms: now_utc_ms(),
+            time_ms: at_ms,
         };
         self.trades.push(trade.clone());
         self.traded.push(Instant::now());
@@ -557,7 +560,7 @@ impl State {
         let balances = self.balances();
         self.push(UserDataEvent::Balances {
             balances,
-            time_ms: now_utc_ms(),
+            time_ms: at_ms,
         });
     }
 
