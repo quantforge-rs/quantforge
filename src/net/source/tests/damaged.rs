@@ -190,6 +190,48 @@ async fn a_tips_bar_outside_the_range_or_out_of_order_is_refused() {
 }
 
 #[tokio::test]
+async fn a_ranges_bar_that_is_none_of_its_markets_interval_is_refused() {
+    let named = named(&market());
+    let mut long = bar(3);
+    long.close_time_ms += 1;
+    let (lasting, _) = answering(Vec::new(), vec![bar(2), long], None);
+    assert_eq!(
+        refused(lasting, 0, 10).await,
+        format!(
+            "listed the bar of {named} that opens at {} with {} as its last millisecond, which \
+             is not its open time plus its interval, less one",
+            T + 3 * MINUTE,
+            T + 4 * MINUTE
+        )
+    );
+
+    let mut late = bar(3);
+    late.open_time_ms += 1;
+    late.close_time_ms += 1;
+    let (off_grid, _) = answering(Vec::new(), vec![bar(2), late], None);
+    assert_eq!(
+        refused(off_grid, 0, 10).await,
+        format!(
+            "listed the bar of {named} that opens at {}, off the grid of the one that opens \
+             at {}",
+            T + 3 * MINUTE + 1,
+            T + 2 * MINUTE
+        )
+    );
+
+    // A segment's bars are held to it as a tip's are.
+    let mut packed = bars(0..=5);
+    packed[4].close_time_ms -= 1;
+    let (entry, bytes) = segment(&market(), &packed);
+    let (in_a_segment, _) = answering(vec![entry], Vec::new(), Some(bytes));
+    assert!(
+        refused(in_a_segment, 0, 10)
+            .await
+            .ends_with("which is not its open time plus its interval, less one")
+    );
+}
+
+#[tokio::test]
 async fn a_segment_of_another_market_or_another_format_is_refused_before_it_is_downloaded() {
     let market = market();
     let (mut foreign, bytes) = segment(&market, &bars(0..=5));

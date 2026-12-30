@@ -663,7 +663,9 @@ src/
 │   │   │   └── tests.rs        the query a range is asked with, an answer for another market or range refused, a segment of another size refused
 │   │   ├── bars.rs             BarSession: a session of /stream opened by this build's hello, the server's pings answered, each bar, notice, refusal and close read in turn
 │   │   ├── bars/               its unit tests, beside it
-│   │   │   └── tests.rs        the hello and the welcome, a session refused, a ping answered between bars, a server that falls silent or breaks off
+│   │   │   ├── tests.rs        a ping answered between bars, notices and refusals, a close, what a dropped read leaves for the next, a server that falls silent or breaks off
+│   │   │   └── tests/          the tests of how a session opens
+│   │   │       └── hello.rs    the hello and the welcome, a session refused or welcomed at a version never offered, a path that opens no WebSocket
 │   │   └── tests.rs            the client against servers of its own: what it sends, passes on, asks again and refuses; the servers its other tests are held to
 │   └── source/                 RemoteMarketDataSource: a server's bars behind the port the engines read market data through
 │       ├── mod.rs              the connector: bars from the server, the rules and the clock from the exchange it is paired with, a client's failures in the kinds the engines wait out or end on

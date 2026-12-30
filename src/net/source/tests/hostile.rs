@@ -189,6 +189,93 @@ async fn a_notice_of_bars_the_history_holds_none_of_is_passed_and_the_bars_after
 }
 
 #[tokio::test]
+async fn a_notice_that_starts_after_the_next_bar_leaves_none_of_the_bars_before_it_out() {
+    let market = market();
+    // The session sends neither the bars of minutes 2 and 3 nor a word of
+    // them: its notice starts at minute 4.
+    let frames = vec![
+        bar_frame(&market, 1),
+        gap_frame(&market, 4, 5, GapReason::NoData),
+        bar_frame(&market, 6),
+    ];
+    let router = streaming(history_of(bars(0..=6), None), playing(frames));
+    let (mut stream, _) = followed(router).await;
+    for minute in 1..=6 {
+        assert_eq!(next(stream.as_mut()).await.expect("a bar"), Some(minute));
+    }
+}
+
+/// The frame of the bar of `minute`, opened `late_ms` after its minute and
+/// closed `long_ms` after its last millisecond.
+fn bent_frame(market: &MarketId, minute: i64, late_ms: i64, long_ms: i64) -> String {
+    let mut frame: serde_json::Value =
+        serde_json::from_str(&bar_frame(market, minute)).expect("a frame");
+    let bent = bar(minute);
+    frame["bar"]["open_time_ms"] = (bent.open_time_ms + late_ms).into();
+    frame["bar"]["close_time_ms"] = (bent.close_time_ms + late_ms + long_ms).into();
+    frame.to_string()
+}
+
+#[tokio::test]
+async fn a_bar_that_is_none_of_its_markets_interval_fails_the_stream() {
+    let market = market();
+    let named = named(&market);
+    let (late, on_time) = (T + 6 * MINUTE + 1, T + 5 * MINUTE);
+    for (frame, why) in [
+        // A bar that lasts a millisecond longer than its interval.
+        (
+            bent_frame(&market, 6, 0, 1),
+            format!(
+                "sent the bar of {named} that opens at {} with {} as its last millisecond, \
+                 which is not its open time plus its interval, less one",
+                T + 6 * MINUTE,
+                T + 7 * MINUTE
+            ),
+        ),
+        // A whole bar, a millisecond off the grid of the one before it.
+        (
+            bent_frame(&market, 6, 1, 0),
+            format!(
+                "sent the bar of {named} that opens at {late}, off the grid of the one that \
+                 opens at {on_time}"
+            ),
+        ),
+    ] {
+        let frames = vec![bar_frame(&market, 5), frame];
+        let (mut stream, url) = followed(streaming(Router::new(), playing(frames))).await;
+        assert_eq!(next(stream.as_mut()).await.expect("a bar"), Some(5));
+        let bent = next(stream.as_mut())
+            .await
+            .expect_err("no bar of the interval");
+        assert_eq!(bent.kind(), ExchangeErrorKind::InvalidResponse);
+        assert_eq!(
+            bent.to_string(),
+            format!("invalid response: the server at {url} {why}")
+        );
+    }
+
+    // The first bar of a stream is held to the grid of the newest bar the
+    // pages handed on.
+    let frames = vec![bent_frame(&market, 6, 1, 0)];
+    let router = streaming(history_of(bars(0..=5), None), playing(frames));
+    let (source, _) = source_at(router).await;
+    assert_eq!(
+        minutes(&fetch(&source, 0, 5, None).await),
+        (0..=5).collect::<Vec<_>>()
+    );
+    let mut stream = source
+        .stream_klines(&market.symbol, market.interval)
+        .await
+        .expect("a stream");
+    let bent = next(stream.as_mut()).await.expect_err("off the grid");
+    assert!(
+        bent.to_string()
+            .ends_with(&format!("off the grid of the one that opens at {on_time}")),
+        "{bent}"
+    );
+}
+
+#[tokio::test]
 async fn the_servers_ping_is_answered_while_the_history_is_read() {
     let market = market();
     let released = Arc::new(Notify::new());

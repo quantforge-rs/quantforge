@@ -14,17 +14,17 @@
 //! exchange's candles relies on.
 //!
 //! What a server answers is held to what it was asked: a segment or a bar
-//! of another market, a bar outside the range, and bars that do not rise by
-//! open time are each refused, never stored.
+//! of another market, a bar outside the range, bars that do not rise by
+//! open time, and one that is no bar of the interval are each refused,
+//! never stored.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, PoisonError};
 
-use super::{Inner, exchange_error, named, unreadable};
+use super::{Inner, candle, exchange_error, misshapen, named, unreadable};
 use crate::model::{Candle, MarketId, SegmentHash, TimestampMs};
 use crate::ports::{ExchangeError, ExchangeErrorKind};
 use crate::protocol::segments::{CandleRange, CandleRangeQuery, SEGMENT_FORMAT, SegmentEntry};
-use crate::protocol::stream::Bar;
 use crate::protocol::{ContentHash, ErrorCode};
 use crate::storage::segments;
 
@@ -65,21 +65,6 @@ impl Segments {
             self.kept.pop_front();
         }
         self.kept.push_back((hash, candles));
-    }
-}
-
-/// A frame's or a tip's bar as the candle a store holds of it, every
-/// decimal with the scale it was sent with.
-pub(super) fn candle(bar: &Bar) -> Candle {
-    Candle {
-        open_time_ms: bar.open_time_ms,
-        close_time_ms: bar.close_time_ms,
-        open: bar.open.get(),
-        high: bar.high.get(),
-        low: bar.low.get(),
-        close: bar.close.get(),
-        volume: bar.volume.get(),
-        trades: bar.trades,
     }
 }
 
@@ -145,8 +130,10 @@ impl Inner {
         }
     }
 
-    /// The bars of the newest `limit` intervals of `market` the server
-    /// stores that open by `end_ms`, oldest first.
+    /// The bars of `market` the server stores that open in the newest
+    /// `limit` intervals up to `end_ms`, or up to its newest bar where that
+    /// opens earlier, oldest first: fewer than `limit`, or none, where it
+    /// holds none of some of those intervals.
     pub(super) async fn newest_bars(
         &self,
         market: &MarketId,
@@ -157,16 +144,18 @@ impl Inner {
             return Ok(Vec::new());
         };
         let to_ms = end_ms.min(last_ms).clamp(-MOST_MS, MOST_MS);
+        // Whole intervals, the last of which ends with `to_ms`: an end
+        // between two open times reads the bar that opens before it.
         let back = i64::try_from(limit)
             .unwrap_or(i64::MAX)
-            .saturating_sub(1)
-            .saturating_mul(market.interval.step_ms());
+            .saturating_mul(market.interval.step_ms())
+            .saturating_sub(1);
         let from_ms = to_ms.saturating_sub(back).max(-MOST_MS);
         if limit == 0 || from_ms > to_ms {
             return Ok(Vec::new());
         }
         let range = self.range(market, from_ms, to_ms).await?;
-        // A window of `limit` intervals holds no more bars than that.
+        // `limit` intervals hold no more bars than that.
         self.bars_of(market, &range, limit).await
     }
 
@@ -260,25 +249,30 @@ impl Inner {
     }
 
     /// Refuses `next`, a bar of an answer, where it does not open after
-    /// `last`, the bar before it.
+    /// `last`, the bar before it, or is no bar of the market's interval.
     fn rises(
         &self,
         market: &MarketId,
         last: Option<&Candle>,
         next: &Candle,
     ) -> Result<(), ExchangeError> {
-        match last {
-            Some(last) if next.open_time_ms <= last.open_time_ms => Err(unreadable(
+        let last_ms = last.map(|last| last.open_time_ms);
+        if let Some(last_ms) = last_ms
+            && next.open_time_ms <= last_ms
+        {
+            return Err(unreadable(
                 &self.client,
                 format_args!(
-                    "listed the bar of {} that opens at {} after the one that opens at {}: a \
-                     range's bars come in the order they opened, each once",
+                    "listed the bar of {} that opens at {} after the one that opens at \
+                     {last_ms}: a range's bars come in the order they opened, each once",
                     named(market),
-                    next.open_time_ms,
-                    last.open_time_ms
+                    next.open_time_ms
                 ),
-            )),
-            _ => Ok(()),
+            ));
+        }
+        match misshapen(market, next, last_ms) {
+            Some(why) => Err(unreadable(&self.client, format_args!("listed {why}"))),
+            None => Ok(()),
         }
     }
 

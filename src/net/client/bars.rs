@@ -79,6 +79,8 @@ pub struct BarSession {
     heard_at: Instant,
     /// The nonce of a ping of the server's whose pong has yet to go out.
     owed: Option<u32>,
+    /// The server's close, read and yet to be handed on.
+    closing: Option<BarEvent>,
     ended: bool,
 }
 
@@ -230,6 +232,7 @@ impl RemoteClient {
             silence: ping.saturating_add(SILENCE_GRACE),
             heard_at: Instant::now(),
             owed: None,
+            closing: None,
             ended: false,
         })
     }
@@ -295,13 +298,18 @@ impl BarSession {
     /// What the session says next, the server's pings answered on the way,
     /// or the failure of a connection that broke off or fell silent. After
     /// a close or a failure the session is over. Dropped before it answers,
-    /// it loses no frame, and a pong it had yet to send goes out with the
-    /// next call.
+    /// it loses nothing: a pong it had yet to send goes out with the next
+    /// call, and a close it had read is what the next call answers.
     pub async fn next(&mut self) -> Result<BarEvent, ClientError> {
-        if self.ended {
-            return Err(self.wire.lost("its stream's session has ended"));
-        }
         loop {
+            // Kept until a call hands it on: one dropped while the answer
+            // to the close went out would have lost it.
+            if let Some(closed) = self.closing.take() {
+                return Ok(closed);
+            }
+            if self.ended {
+                return Err(self.wire.lost("its stream's session has ended"));
+            }
             if let Some(nonce) = self.owed {
                 self.wire
                     .say(&ClientFrame::Pong(Pong { nonce }))
@@ -320,7 +328,6 @@ impl BarSession {
                 Message::Text(text) => text,
                 Message::Close(frame) => {
                     self.ended = true;
-                    self.wire.close().await;
                     let (code, reason) = frame.map_or_else(
                         || (CloseCode::Unrecognized, String::new()),
                         |frame| {
@@ -330,7 +337,9 @@ impl BarSession {
                             )
                         },
                     );
-                    return Ok(BarEvent::Closed { code, reason });
+                    self.closing = Some(BarEvent::Closed { code, reason });
+                    self.wire.close().await;
+                    continue;
                 }
                 // WebSocket's own ping is answered as the next frame is read.
                 _ => continue,

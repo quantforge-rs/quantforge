@@ -192,6 +192,18 @@ async fn a_request_without_a_start_reads_the_bars_of_the_newest_intervals() {
     let read = source.fetch_klines(&up_to).await.expect("bars");
     assert_eq!(minutes(&read), [9, 10]);
 
+    // An end between two open times reads the bar that opens before it.
+    for (end_ms, limit, newest) in [
+        (T + 2 * MINUTE - 1, 1, vec![1]),
+        (T + 10 * MINUTE + 1, 1, vec![10]),
+        (T + 2 * MINUTE - 1, 3, vec![0, 1]),
+        (T + 30 * MINUTE + 7, 2, vec![19, 20]),
+    ] {
+        let between = request(&market(), None, Some(end_ms), Some(limit));
+        let read = source.fetch_klines(&between).await.expect("bars");
+        assert_eq!(minutes(&read), newest, "{end_ms} {limit}");
+    }
+
     let before = request(&market(), None, Some(T - MINUTE), Some(2));
     assert!(source.fetch_klines(&before).await.expect("bars").is_empty());
 }

@@ -10,17 +10,21 @@
 //!   ([`GapNotice`]), because a resume does not reach back to them, because
 //!   the session fell behind, or because it holds none there, the range is
 //!   read from the history routes and handed on before the bars that
-//!   follow. The server sends a bar only once its store holds it, so the
-//!   history has every bar a session was not sent.
+//!   follow, from the last bar handed on: a notice that starts later than
+//!   the next bar leaves none out. The server sends a bar only once its
+//!   store holds it, so the history has every bar a session was not sent.
 //! - **A shortfall is filled.** A bar that opens more than an interval
 //!   after the last one handed on, with no notice of what lies between, has
 //!   the range between them read the same way first.
 //! - **An overlap is passed over.** A bar the session sends that the
 //!   history has already brought is not handed on again.
-//! - **The order is held.** A bar the session sends that does not open
-//!   after the one it sent before breaks the server's word, and a bar or a
-//!   notice of another market is none of the session's: either fails the
-//!   stream as an answer that cannot be read, which no caller waits out.
+//! - **The order is held, and a bar's shape.** A bar the session sends
+//!   that does not open after the one it sent before breaks the server's
+//!   word; so does one whose last millisecond is not its open time plus the
+//!   interval, less one, or that opens off the grid of the newest bar the
+//!   source knows of; and a bar or a notice of another market is none of
+//!   the session's. Each fails the stream as an answer that cannot be
+//!   read, which no caller waits out.
 //!
 //! The session is listened to while the history is read, so that the
 //! server's pings are answered and it is not taken for gone: what it says
@@ -38,8 +42,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tracing::{debug, info};
 
-use super::history::{MOST_BARS, candle, names};
-use super::{Inner, exchange_error, named, refused, unreadable};
+use super::history::{MOST_BARS, names};
+use super::{Inner, candle, exchange_error, misshapen, named, refused, unreadable};
 use crate::model::{Candle, MarketId, TimestampMs};
 use crate::net::client::{BarEvent, BarSession, ClientError};
 use crate::ports::{ExchangeError, ExchangeErrorKind, KlineStream};
@@ -178,7 +182,7 @@ impl RemoteBars {
     /// Takes a bar the session sent: the candle to hand on now, or `None`
     /// where it was handed on before, or waits for the range before it to
     /// be filled. One that does not open after the bar the session sent
-    /// before it is refused.
+    /// before it is refused, and so is one that is no bar of the interval.
     fn sent(&mut self, closed: &BarClosed) -> Result<Option<Candle>, ExchangeError> {
         let of = [
             &closed.exchange,
@@ -200,8 +204,13 @@ impl RemoteBars {
                 ),
             ));
         }
-        self.sent_ms = Some(open_ms);
         let candle = candle(&closed.bar);
+        // Held to the grid of the newest bar the source knows of.
+        let known_ms = self.sent_ms.or_else(|| self.inner.newest(&self.market));
+        if let Some(why) = misshapen(&self.market, &candle, known_ms) {
+            return Err(unreadable(&self.inner.client, format_args!("sent {why}")));
+        }
+        self.sent_ms = Some(open_ms);
         let Some(through_ms) = self.through_ms else {
             return Ok(Some(candle));
         };
@@ -228,7 +237,8 @@ impl RemoteBars {
     }
 
     /// Takes a notice of bars the session is not sent: they are read from
-    /// the server's history, from the first that is not behind the stream.
+    /// the server's history, with whatever opens between the last bar
+    /// behind the stream and the first the notice names.
     fn noticed(&mut self, notice: &GapNotice) -> Result<(), ExchangeError> {
         let of = [
             &notice.exchange,
@@ -237,9 +247,12 @@ impl RemoteBars {
             &notice.interval,
         ];
         self.of_market("gap notice", of)?;
-        let from_ms = self.through_ms.map_or(notice.first_open_ms, |through_ms| {
-            notice.first_open_ms.max(through_ms.saturating_add(1))
-        });
+        // From the stream's own place, where it has one: a notice that
+        // starts later leaves the bars before it unnamed, and they are
+        // read all the same.
+        let from_ms = self
+            .through_ms
+            .map_or(notice.first_open_ms, |ms| ms.saturating_add(1));
         info!(
             market = %named(&self.market),
             first_open_ms = notice.first_open_ms,

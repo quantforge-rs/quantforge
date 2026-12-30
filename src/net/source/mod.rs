@@ -18,7 +18,8 @@
 //!   without a word, are read from the history routes and handed on in
 //!   their place, so the stream is a market's bars in the order they
 //!   opened, each once, with none left out that the server holds. A server
-//!   that breaks that order fails the stream.
+//!   that breaks that order, or sends what is no bar of the market's
+//!   interval, fails the stream.
 //!
 //! So a sync that follows a market by its stream
 //! ([`SyncTransport::Stream`](crate::SyncTransport::Stream)) catches up over
@@ -63,6 +64,7 @@ use crate::ports::{
     MarketDataCapabilities, MarketDataConnector, StreamCapabilities,
 };
 use crate::protocol::ErrorCode;
+use crate::protocol::stream::Bar;
 
 /// One product line's markets as a QuantForge server stores them and sends
 /// them, for an engine to read in an exchange connector's place. Cloned, it
@@ -218,8 +220,11 @@ impl MarketDataConnector for RemoteMarketDataSource {
     /// The first bars the server stores that open in the request's window,
     /// oldest first: `limit` at most, 10,000 at most, and as many where the
     /// request names no limit. An empty answer says that the server stores
-    /// none in the window; a request without a start is answered with the
-    /// bars of the newest `limit` intervals up to its end.
+    /// none in the window. A request without a start is answered with the
+    /// bars that open in the newest `limit` intervals up to its end, or up
+    /// to the server's newest bar where that opens earlier: none of them is
+    /// read for further back, so it holds fewer bars, or none, where the
+    /// server holds none of some of those intervals.
     async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
         let inner = &self.inner;
         let market = inner.market(&request.symbol, request.interval);
@@ -333,6 +338,50 @@ fn refused(code: ErrorCode, message: String) -> ExchangeError {
         ErrorCode::Unrecognized => ExchangeErrorKind::Other,
     };
     ExchangeError::api(kind, None, message)
+}
+
+/// A frame's or a tip's bar as the candle a store holds of it, every
+/// decimal with the scale it was sent with.
+fn candle(bar: &Bar) -> Candle {
+    Candle {
+        open_time_ms: bar.open_time_ms,
+        close_time_ms: bar.close_time_ms,
+        open: bar.open.get(),
+        high: bar.high.get(),
+        low: bar.low.get(),
+        close: bar.close.get(),
+        volume: bar.volume.get(),
+        trades: bar.trades,
+    }
+}
+
+/// Why `candle` is no bar of `market`'s interval, where it is none: its
+/// last millisecond is not its open time plus the interval, less one, or
+/// it opens off the grid of `known_ms`, the open time of another bar of the
+/// market. An interval's grid is known only by a bar on it: a week's bars
+/// open on Mondays, not on multiples of a week.
+fn misshapen(market: &MarketId, candle: &Candle, known_ms: Option<TimestampMs>) -> Option<String> {
+    let step_ms = market.interval.step_ms();
+    let open_ms = candle.open_time_ms;
+    if open_ms.checked_add(step_ms - 1) != Some(candle.close_time_ms) {
+        return Some(format!(
+            "the bar of {} that opens at {open_ms} with {} as its last millisecond, which is not \
+             its open time plus its interval, less one",
+            named(market),
+            candle.close_time_ms
+        ));
+    }
+    let known_ms = known_ms?;
+    let on_its_grid = open_ms
+        .checked_sub(known_ms)
+        .is_some_and(|apart_ms| apart_ms.rem_euclid(step_ms) == 0);
+    (!on_its_grid).then(|| {
+        format!(
+            "the bar of {} that opens at {open_ms}, off the grid of the one that opens at \
+             {known_ms}",
+            named(market)
+        )
+    })
 }
 
 /// An answer of the server at `client` that no QuantForge server gives.
