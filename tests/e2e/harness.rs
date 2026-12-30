@@ -299,7 +299,7 @@ pub fn offline_std_cmd(
 
 /// A [`std::process::Command`] on the bed's store and the exchange at
 /// `base_url`, whose output the test can read as it runs.
-fn std_cmd(bed: &TestBed, log_level: &str, base_url: &str) -> std::process::Command {
+pub fn std_cmd(bed: &TestBed, log_level: &str, base_url: &str) -> std::process::Command {
     let mut cmd = isolated_std_cmd();
     cmd.current_dir(bed.dir());
     match bed.postgres_url() {

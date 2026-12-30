@@ -39,6 +39,11 @@
 //! What stops a run is the caller's to say too: the run checks the
 //! [`Interrupts`] it was handed ([`LiveTradeEngine::with_interrupts`]), as
 //! `trade run` hands it the Ctrl-C and SIGTERM it hears.
+//!
+//! So is whether a poll for bars that fails ends the run. It does, unless
+//! the caller says the bars are waited for
+//! ([`LiveTradeEngine::waiting_out_bars`]), as `trade run` says of the bars
+//! of another instance's server, which may be started again under the run.
 
 mod account;
 mod book;
@@ -101,6 +106,9 @@ pub struct LiveTradeEngine<'a> {
     journal_store: &'a dyn RunJournalStore,
     signed: Option<SignedConnectors<'a>>,
     interrupts: Interrupts,
+    /// Whether a poll for bars that fails in a way that passes is waited
+    /// out, where it otherwise fails the run.
+    waits_out_bars: bool,
 }
 
 impl<'a> std::fmt::Debug for LiveTradeEngine<'a> {
@@ -122,7 +130,34 @@ impl<'a> LiveTradeEngine<'a> {
             journal_store,
             signed,
             interrupts: Interrupts::new(),
+            waits_out_bars: false,
         }
+    }
+
+    /// Keeps a run going through a poll for its bars that fails in a way
+    /// that passes by itself: a source that could not be reached, was busy,
+    /// answered nothing it vouches for, or asked for a pause, as another
+    /// instance's server is while it is started again. Such a poll is
+    /// logged and counts as one, and the run waits before its next: a
+    /// second after the first failure in a row, twice as long after each
+    /// one more, up to a minute, each wait cut at random to between half of
+    /// that and all of it, and never less than `poll_interval`. The next
+    /// poll asks for the bars from the one after the last the run decided
+    /// on, so every bar that closed meanwhile is handed to the strategy
+    /// once it is read, each once and in the order they opened, and what
+    /// the strategy answers on each is carried out then, as a resumed run
+    /// carries out what it decides on the bars that closed while it was
+    /// stopped.
+    ///
+    /// Nothing else is waited out. A poll that fails in any other way, as
+    /// on an answer that cannot be read or a symbol the source does not
+    /// know, fails the run; so does the read of the bars a run starts on,
+    /// before its strategy is started, whatever it fails with; and so does
+    /// anything the exchange is asked beside the bars. Without this a poll
+    /// that fails fails its run, however it failed.
+    pub fn waiting_out_bars(mut self) -> Self {
+        self.waits_out_bars = true;
+        self
     }
 
     /// Stops a run once `interrupts` are asked, at its next check: before

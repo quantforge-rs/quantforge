@@ -38,6 +38,7 @@ fn quantforge() -> Command {
         "QF_POSTGRES_CONNECT_TIMEOUT_SECS",
         "QF_REMOTE_TOKEN",
         "QF_TRANSPORT",
+        "QF_DATA_SOURCE",
     ] {
         cmd.env_remove(variable);
     }
@@ -210,6 +211,41 @@ fn trade_run_rejects_zero_quote_order_qty_before_any_network() {
     cmd.assert().failure().stderr(predicate::str::contains(
         "--quote-order-qty must be greater than 0, got 0",
     ));
+}
+
+#[test]
+fn a_data_source_that_is_no_servers_url_is_refused_before_any_database_or_network() {
+    for command in [
+        vec!["data", "sync", "--symbol", "BTCUSDT"],
+        vec!["trade", "run", "--symbol", "BTCUSDT"],
+        vec!["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"],
+    ] {
+        let tempdir = tempdir().expect("tempdir");
+        let db_path = tempdir.path().join("market.sqlite");
+
+        let mut cmd = quantforge();
+        // Unroutable base URL: if the check ever regresses, this test fails
+        // on a refused connection instead of touching the real API.
+        cmd.arg("--db")
+            .arg(&db_path)
+            .args(["--log-level", "error", "--base-url", "http://127.0.0.1:9/"])
+            .args(&command)
+            .args(["--data-source", "ftp://reader:hunter@qf.example/lab"]);
+        if command[0] == "trade" {
+            cmd.args(stand_in::strategy(&[3], &[4]));
+        }
+        // Refused as a flag is, with nothing printed of a live run, and with
+        // no word of the value, which can hold a password.
+        cmd.assert()
+            .code(1)
+            .stdout("")
+            .stderr(predicate::str::contains(
+                "--data-source: invalid server URL: a server's URL starts with http:// or https://",
+            ))
+            .stderr(predicate::str::contains("hunter").not())
+            .stderr(predicate::str::contains("qf.example").not());
+        assert!(!db_path.exists(), "{command:?} created a database");
+    }
 }
 
 #[test]

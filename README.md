@@ -826,13 +826,13 @@ listening: http://127.0.0.1:9600
   ([configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#what-a-server-takes-in)).
   Without `--ingest` a server takes nothing in, and a session is sent what
   it resumes from and nothing after.
-- Another instance reads those bars through the library's
+- Another instance reads those bars with `--data-source`
+  ([below](#-bars-from-another-instance)), through the library's
   [`net::source`](https://github.com/quantforge-rs/quantforge/blob/main/src/net/source/mod.rs),
   a server's bars behind the port the engines read market data through: a
   sync on it catches up over `/v1/candles`, follows a session of `/stream`,
   reads from the history whatever the session did not send, and takes the
-  market up again after a server that went away. No command builds one
-  yet.
+  market up again after a server that went away.
 - On Ctrl-C or SIGTERM the server finishes the requests in progress, tells
   the sessions of `/stream` that it is going away, stops taking its
   markets in, and fails the jobs that run, so that their clients submit
@@ -849,6 +849,52 @@ the
 and
 [result](https://github.com/quantforge-rs/quantforge/blob/main/docs/result-spec.md)
 specs cover what a job takes and gives back.
+
+### 📡 Bars from another instance
+
+`--data-source` has `trade run` and `data sync` read a market's bars from
+another instance's server, in the exchange's place:
+
+```bash
+# the instance that takes the market in
+cargo run -- serve run --ingest BTCUSDT:1m
+
+# another one trades on its bars, in dry-run, with a store of its own
+cargo run -- --db data/bot.sqlite trade run --symbol BTCUSDT --interval 1m \
+  --data-source http://127.0.0.1:9600 \
+  --strategy examples/crossover.py --entry crossover.py:Crossover \
+  --params fast=20,slow=50
+
+# or mirrors them into its store, following the stream of the server
+cargo run -- --db data/mirror.sqlite data sync --symbol BTCUSDT --interval 1m \
+  --data-source http://127.0.0.1:9600 --transport ws
+
+# or names the server once per shell
+export QF_DATA_SOURCE=http://127.0.0.1:9600
+```
+
+```text
+data_source: http://127.0.0.1:9600/ (QuantForge 0.2.0, protocol v1)
+```
+
+- The server is asked for bars and sent nothing else: no order, no
+  credential, nothing of the run. The store and the journal stay the
+  command's own, on SQLite or PostgreSQL whichever the server is on.
+- A run still reads its market's rules from the exchange, and **a live run
+  still trades there**, with its own credentials and behind the same gates;
+  its preview names the server its bars come from.
+- **A server that goes away under a run is waited for.** The run warns,
+  asks again after a wait that grows from a second to a minute, and then
+  decides on every bar that closed meanwhile, each once. A run on the
+  exchange's own bars still fails on a poll that fails.
+- A dry run on a server's bars leaves the journal the same run leaves on
+  the exchange's own, digit for digit.
+- **Nothing checks which of an exchange's systems a server's bars came
+  from**: that a server takes in mainnet's bars for a mainnet store is
+  yours to see to, and a bound store says so in a warning.
+
+[configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#bars-from-another-instance)
+has the details.
 
 ### 🛰️ Remote backtests
 
@@ -915,8 +961,9 @@ has the details.
 ### 🔧 Configuration
 
 Every setting is a flag. The global ones, those of `serve run`,
-`--remote-token` and `--python` also read a `QF_*` variable; a flag wins
-over its variable, which wins over the default.
+`--remote-token`, `--python`, `--transport` and `--data-source` also read a
+`QF_*` variable; a flag wins over its variable, which wins over the
+default.
 
 | Flag | Variable | Default |
 | --- | --- | --- |

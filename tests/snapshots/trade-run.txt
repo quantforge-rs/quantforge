@@ -31,6 +31,8 @@ Options:
           
       --max-loops <MAX_LOOPS>
           
+      --data-source <URL>
+          QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange [env: QF_DATA_SOURCE]
   -h, --help
           Print help
 

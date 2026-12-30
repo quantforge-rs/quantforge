@@ -156,6 +156,9 @@ fn market() -> MarketId {
 fn a_live_run_without_yes_is_previewed_by_its_strategys_entry_and_starts_nothing() {
     const PRODUCTION: &str = "https://api.binance.com/";
     const NOTE: &str = "note: --bootstrap-enter may place an order on the first loop";
+    const SERVER: &str = "http://reader:hunter@127.0.0.1:9/lab";
+    const BARS: &str = "on bars from the QuantForge server at http://127.0.0.1:9/lab/, which \
+         nothing checks against the exchange's";
     let bed = TestBed::new();
     let scratch = tempfile::tempdir().expect("a directory");
     // A directory with a manifest of its own names its strategy there.
@@ -209,6 +212,29 @@ fn a_live_run_without_yes_is_previewed_by_its_strategys_entry_and_starts_nothing
         run(PRODUCTION, &of_a_file, &[], false),
         preview(ENTRY, &format!("{PRODUCTION} (PRODUCTION)"), &[])
     );
+    // A run on another instance's bars says whose they are, right after
+    // where its orders go and without the password a URL can carry: by the
+    // flag, or by the variable where the flag is left out. The server is
+    // not asked anything either.
+    assert_eq!(
+        run(
+            NOWHERE,
+            &of_a_file,
+            &["--data-source", SERVER, "--bootstrap-enter"],
+            false
+        ),
+        preview(ENTRY, NOWHERE, &[BARS, NOTE])
+    );
+    let exported = cli_cmd(&bed, "error")
+        .env("QF_DATA_SOURCE", SERVER)
+        .args(["--base-url", NOWHERE, "trade", "run", "--symbol", "BTCUSDT"])
+        .args(["--max-loops", "1", "--mode", "live"])
+        .args(&of_a_file)
+        .args(["--python", no_python()])
+        .output()
+        .expect("a run");
+    assert_eq!(exported.status.code(), Some(0), "{exported:?}");
+    assert_eq!(stdout_lines(&exported), preview(ENTRY, NOWHERE, &[BARS]));
 
     // Nothing was started and nothing recorded.
     assert_eq!(held(scratch.path()), 0, "a worker's scratch directory");
@@ -488,6 +514,17 @@ fn every_flag_of_a_run_is_checked_before_the_exchange_is_asked_or_a_worker_start
         (
             vec!["--strategy", strategy, "--entry", ENTRY, "--interval", "7m"],
             "invalid interval",
+        ),
+        (
+            vec![
+                "--strategy",
+                strategy,
+                "--entry",
+                ENTRY,
+                "--data-source",
+                "qf.example:9600",
+            ],
+            "--data-source: invalid server URL: a server's URL starts with http:// or https://",
         ),
     ] {
         for mode in MODES {

@@ -57,6 +57,7 @@ src/
 │   ├── answer.rs               the order journal's row of what the exchange answered a command that acted: a warning, never a failure, where the store does not take it, and the monitor commands' 30 s wait for it, each store call bounded by what is left
 │   ├── common.rs               shared flattened args, execution-mode enum, parse and print helpers
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
+│   ├── data_source.rs          --data-source read once and never shown with a password, for data sync and trade run alike: another instance's server connected to in the exchange's place for a command's bars, named in a live run's preview, and warned of where nothing checks whose bars it holds
 │   ├── signals.rs              Ctrl-C and SIGTERM, counted from before a command's first request into the Interrupts its engine checks
 │   ├── storage_args.rs         the global storage flags, where each value came from, their redaction, and tests
 │   ├── strategy.rs             --strategy, --entry and --params read once and made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
@@ -68,7 +69,7 @@ src/
 │   │   └── snapshot.rs         docs/cli.json, the command line as data, made from the parser and held to it
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch
-│   │   ├── sync.rs             quantforge data sync: pull klines from the exchange into the store, of the product line --category names
+│   │   ├── sync.rs             quantforge data sync: pull klines from the exchange, or from the server --data-source names, into the store, of the product line --category names
 │   │   ├── validate.rs         quantforge data validate: check stored candles, of the product line --category names
 │   │   ├── line.rs             a futures line's candles from the hosts of the store's environment, and what a contract's candles are measured in, printed
 │   │   └── migrate.rs          quantforge data migrate: copy a SQLite store into PostgreSQL, and verify it
@@ -82,7 +83,7 @@ src/
 │   │       └── status.rs       quantforge backtest jobs status: where a job stands, its log followed, its report
 │   ├── trade/                  strategy-bot commands
 │   │   ├── mod.rs              quantforge trade: subcommand enum and dispatch
-│   │   ├── run.rs              quantforge trade run: the polling bot of a Python strategy, dry-run by default and live behind its gates
+│   │   ├── run.rs              quantforge trade run: the polling bot of a Python strategy, dry-run by default and live behind its gates, on the exchange's bars or on those of the server --data-source names
 │   │   ├── session.rs          a Python strategy's run, in dry-run or live: the strategy in a worker that is the interpreter --python names, asked one callback at a time by the engine here, which alone holds a live run's venue, its lines printed, its run recorded under its bundle
 │   │   └── close.rs            quantforge trade close: market-sell the bot's position
 │   ├── monitor/                account commands; every one needs credentials
@@ -604,7 +605,7 @@ src/
 │   │       └── verify.rs       what a verification reads and reports
 │   └── live/                   LiveTradeEngine: the polling live and dry-run trader
 │       ├── mod.rs              public surface and the run lifecycle, for whatever strategy its caller hands it
-│       ├── runner.rs           the poll loop: the warm-up on the stored bars up to the last one the run decided on, each later bar handed over once, closed-bar detection
+│       ├── runner.rs           the poll loop: the warm-up on the stored bars up to the last one the run decided on, each later bar handed over once, closed-bar detection, and a poll that fails waited out where the run waits its bars out
 │       ├── execution.rs        order placement, exchange rules, dry-run vs live
 │       ├── execution/          its unit tests, beside it for the line budget
 │       │   └── tests.rs        dry-run fills on an awkward step, and the entry size and the exit quantity held to the rules
@@ -924,6 +925,12 @@ segment with `storage::segments`, the code that packed it, and hands on the
 model's candles. A sync that follows a market by its stream catches up over
 the server's history routes and then tails a session of `/stream`, and the
 source reads from the history whatever a session says it does not send.
+`data sync --data-source` and `trade run --data-source` build one
+(`src/cli/data_source.rs`): a sync's is the source alone, and a run's is
+paired with the exchange's own market data, which is asked for the market's
+rules. A run polls the server's history, and its engine is told to wait its
+bars out (`LiveTradeEngine::waiting_out_bars`), so that a server started
+again under it costs the run nothing but the wait.
 `backtest --remote` builds its bundle with `protocol::bundle`, the code a
 server checks an upload with, and prints the report a local run prints; a
 Python strategy run on this machine is the same bundle, built by the same
@@ -946,6 +953,11 @@ code.
   backend, a session held to the store as each bar reaches it: a server
   killed between the exchange's answer and its store's commit, the one
   started after it, and a store that takes no write for a while,
+  `data_source.rs` for `trade run --data-source` and `data sync
+  --data-source` against such a server, in every pairing of the two
+  backends: a dry run held to the journal of the same run on the exchange's
+  own bars, a bot that goes on through its server's restart and its own,
+  and a live run whose orders stay with the exchange,
   `remote.rs` for `backtest --remote` against a server hosted in
   the test, its report held to the local one and to the goldens, `local.rs`
   for a Python strategy's run on this machine up to its worker's start,

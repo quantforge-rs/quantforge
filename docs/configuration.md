@@ -3,8 +3,9 @@
 Every QuantForge setting is a command-line flag. The ten global settings, the
 eleven settings of `serve run`, two of `backtest`, the token of a `--remote`
 run and the Python interpreter of a local one, which `trade run` reads too,
-and the transport of `data sync` also read a `QF_*` environment variable as
-a fallback; every other per-command option is a flag only. A job's ID, the
+the transport of `data sync`, and the data source of `data sync` and `trade
+run` also read a `QF_*` environment variable as a fallback; every other
+per-command option is a flag only. A job's ID, the
 one argument that is no flag, is not a setting and is not listed below.
 QuantForge reads no other environment variable itself — the few its
 dependencies honor are listed at the end.
@@ -23,8 +24,8 @@ An exported variable is checked even when its flag is given: a value the
 setting rejects, such as `QF_EXCHANGE=nosuch`, fails the command until it is
 fixed or unset, whatever the flag says.
 
-`serve run`'s settings, `--remote-token`, `--python` and `--transport`
-follow the same order, with two differences: their flags go after their
+`serve run`'s settings, `--remote-token`, `--python`, `--transport` and
+`--data-source` follow the same order, with two differences: their flags go after their
 command, and their variables are read, and checked, only when the flag is
 absent, so `QF_LISTEN=nonsense` is ignored beside `--listen 127.0.0.1:9600`.
 
@@ -58,7 +59,11 @@ the default:
   `backtest jobs` among them, and for every `trade run`: an empty path
   names no interpreter;
 - without its flag, `QF_TRANSPORT=` is a usage error (exit status 2,
-  reported against `--transport`) for every `data sync`.
+  reported against `--transport`) for every `data sync`;
+- without its flag, `QF_DATA_SOURCE=` fails with `--data-source: invalid
+  server URL` before the database is created, for every `data sync` and
+  every `trade run`, so an empty one never quietly leaves the exchange's
+  own bars in charge.
 
 ## Matrix
 
@@ -95,9 +100,10 @@ Explanations belong in the Setting cell.
 | RFC3339 end of the window over stored candles; omitted, through the last one | `--end <rfc3339>` | — | none | `data validate`, `backtest` |
 | Candles requested per klines call, capped at the exchange's page size | `--limit <count>` | — | `1000` | `data sync`, `trade run` |
 | With `--end`, keep polling until the end time is reached instead of stopping after one pass | `--follow` | — | `false` | `data sync` |
-| How a sync that follows learns of new candles: `rest` reads the exchange's pages again every `--poll-secs`; `ws` takes each candle from the exchange's stream as it closes, and reads from the pages what the stream did not bring; `ws` needs an exchange that pushes its candles; see [Following a market by its stream](#following-a-market-by-its-stream) | `--transport <transport>` | `QF_TRANSPORT` | `rest` | `data sync` |
-| Seconds to wait between polls; at least 1; `data sync --transport ws` does not poll, and leaves it unread | `--poll-secs <seconds>` | — | `5` | `data sync`, `trade run`, `monitor watch` |
+| How a sync that follows learns of new candles: `rest` reads the exchange's pages again every `--poll-secs`; `ws` takes each candle from the exchange's stream as it closes, and reads from the pages what the stream did not bring; `ws` needs an exchange that pushes its candles, or a `--data-source`, whose stream it then follows; see [Following a market by its stream](#following-a-market-by-its-stream) | `--transport <transport>` | `QF_TRANSPORT` | `rest` | `data sync` |
+| Seconds to wait between polls; at least 1; `data sync --transport ws` does not poll, and leaves it unread; a `trade run --data-source` waits longer after a poll its server did not answer | `--poll-secs <seconds>` | — | `5` | `data sync`, `trade run`, `monitor watch` |
 | Stop after this many loop iterations; omitted, no limit; for `data sync --transport ws`, each pass over the pages and each candle taken from the stream is one | `--max-loops <count>` | — | none | `data sync`, `trade run`, `monitor watch` |
+| QuantForge server to read the market's bars from in the exchange's place: `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path. A sync then asks no exchange anything; a run still reads its market's rules from the exchange `--base-url` names, a live run still trades there, and a server that goes away under a run is waited for. A URL that is no server's is refused before anything is opened, without being repeated. See [Bars from another instance](#bars-from-another-instance) | `--data-source <url>` | `QF_DATA_SOURCE` | none | `data sync`, `trade run` |
 | SQLite database to copy into the selected PostgreSQL store, opened read-only and never changed; it must be at the schema this build writes | `--from <path>` | — | `required` | `data migrate` |
 | After copying, compare every row of the copy with the source; any difference is listed and exits with status 1 | `--verify` | — | `false` | `data migrate` |
 | Rows read and written at a time, at least 1; a batch holds at most 64 segments | `--batch-size <rows>` | — | `5000` | `data migrate` |
@@ -317,6 +323,14 @@ only through a proxy, which the stream does not use. That is the same for
 every sync made there, and a sync stores the same rows by either
 transport, so `QF_TRANSPORT` changes nothing that is kept and touches no
 account.
+`--data-source` is the fifth: that an instance takes nothing in from an
+exchange, and reads another instance's bars, is how the machine was set up,
+the same for every sync and every run made there. No order and no
+credential goes to a server, so the variable sends neither anywhere: a
+live run's orders go where `--base-url` and its credentials send them.
+What it does change is the bars a run decides on, so a live run's preview
+and question name the server, whether the flag or the variable named it,
+and an empty variable fails the command.
 
 ## Following a market by its stream
 
@@ -527,6 +541,88 @@ build), 2,000 bars taken one at a time and sent to 16 sessions:
 `cargo test --release --test storage latency -- --ignored --nocapture`
 measures it on another machine, and on PostgreSQL where
 `QUANTFORGE_TEST_POSTGRES_URL` names a server.
+
+## Bars from another instance
+
+`--data-source <url>`, or `QF_DATA_SOURCE` where the flag is left out, has
+`data sync` and `trade run` read a market's bars from another QuantForge
+instance's server, a `serve run`, in the exchange's place. An instance that
+takes nothing in from an exchange then syncs, and trades, on the bars
+another one stores:
+
+```bash
+# the instance that takes the market in
+quantforge serve run --listen 0.0.0.0:9600 --ingest BTCUSDT:1m
+# another one, which trades on its bars, in dry-run
+quantforge trade run --symbol BTCUSDT --data-source http://10.0.0.5:9600 --strategy ./my-strategy --python .venv/bin/python
+```
+
+The store stays the command's own, on SQLite or PostgreSQL whichever the
+server is on: the bars are stored in it as an exchange's are, digit for
+digit, and a run's journal beside them.
+
+- **A server serves bars, and is sent nothing else.** No order and no
+  credential goes to it, and no token: `--remote-token` is no flag of these
+  commands, and `QF_REMOTE_TOKEN` is not read by them. The server is asked
+  for a market's bars in a range, and learns nothing of the run. The client
+  is given the server's URL and nothing of its store: not its backend, and
+  not its PostgreSQL URL.
+- **The command says which server answered,** on its first line, as in
+  `data_source: http://10.0.0.5:9600/ (QuantForge 0.3.0, protocol v1)`,
+  without the user and password a URL can carry. A URL that is no server's,
+  `http://` or `https://` with a host and no query, is refused before
+  anything is opened, with exit status 1 and without being repeated. A
+  server that cannot be reached as the command starts fails it, with exit
+  status 1, naming `--data-source`.
+- **A server that stores no bars of the market yet is said to,** in a
+  warning, before a bar is read: a sync then stores none, and a run waits
+  for bars that come only once the server takes the market in.
+- **A run still reads its market's rules from the exchange,** at
+  `--base-url`, before it reads a bar, and again as its orders need them.
+  The exchange is asked for no bar.
+- **A live run still trades at the exchange,** with the credentials of its
+  own command, behind the same gates. Its preview and its question name
+  the server after where its orders go, by the flag or by the variable, as
+  in `on bars from the QuantForge server at http://10.0.0.5:9600/, which
+  nothing checks against the exchange's`. The server is asked nothing
+  before the gates are passed.
+- **A run polls the server's history,** `/v1/candles`, every `--poll-secs`,
+  as it polls an exchange's pages. It opens no session of `/stream`.
+- **A server that goes away under a run is waited for.** A poll that fails
+  because the server could not be reached, was busy, failed or asked for a
+  pause is logged as a warning, `the run could not read its bars`, and the
+  run asks again after a wait: a second after the first failure in a row,
+  twice as long after each one more, up to a minute, each wait cut at
+  random to between half of that and all of it, and never less than
+  `--poll-secs`. Once the server answers, the run logs `the run reads its
+  bars again` and decides on every bar that closed meanwhile, each once
+  and in the order they opened, as a resumed run decides on the bars that
+  closed while it was stopped: a dry run fills at each bar's close, and a
+  live run sends each order when it decides. A poll that fails counts
+  toward `--max-loops`.
+- **Nothing else is waited for.** An answer no QuantForge server gives,
+  such as a segment that is not the one listed or bars out of their order,
+  fails the run, as does a server that is away as the run starts, before
+  its strategy does. A run on the exchange's own bars is as it was: a poll
+  that fails fails it.
+- **A run that is stopped, or killed, is taken up from its journal** with
+  `--run-id`, as any run is, on the server's bars or on the exchange's.
+- **A sync asks no exchange anything.** `--category` names the line whose
+  bars the server is asked for, and a futures line's listing is not read,
+  so its `instrument:` lines are not printed and the store need not be
+  bound to an environment. `--transport rest` reads the server's history
+  again every `--poll-secs`, and ends on a page that fails, as a sync of an
+  exchange does. `--transport ws` follows a session of the server's
+  `/stream`, reads from its history what the session did not send, and
+  waits a server that went away out, as it waits an exchange's stream out
+  ([Following a market by its stream](#following-a-market-by-its-stream)).
+- **Nothing checks which of an exchange's systems the bars came from.** A
+  server's protocol does not say whether it took its bars in from mainnet
+  or from a testnet. A run's exchange is held to the environment its store
+  is bound to, as ever, and a sync of a server's bars, which asks no
+  exchange, is held to no `--base-url`. On a bound store both log a warning
+  that nothing checks the server's bars are that environment's: that the
+  server takes them in from there is the operator's to see to.
 
 ## Following a live run's account
 
@@ -986,7 +1082,7 @@ with no QuantForge-specific meaning, so they have no flags:
 | --- | --- | --- |
 | `NO_COLOR` | tracing-subscriber, clap | set and non-empty, removes ANSI colors; log lines carry them even when stdout is not a terminal |
 | `CLICOLOR`, `CLICOLOR_FORCE`, `TERM`, `CI` | clap | color choice for help and usage errors |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests and `--remote` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI; the candle stream of `data sync --transport ws` and the account stream of a live `trade run` connect directly, through none of them |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests, `--remote` requests and `--data-source` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI; the candle stream of `data sync --transport ws` and the account stream of a live `trade run` connect directly, through none of them |
 | `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` | Rust standard library, anyhow | add backtraces to panics and error reports |
 | `TOKIO_WORKER_THREADS` | tokio | async runtime worker threads; a value that is not a positive integer makes QuantForge panic at startup |
 | `SQLITE_TMPDIR`, `TMPDIR` | SQLite | directory for SQLite's temporary files |

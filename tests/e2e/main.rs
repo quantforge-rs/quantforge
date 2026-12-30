@@ -78,6 +78,13 @@
 //! under it, stays away for bars on end and is started again, and the
 //! sync's store then holds every bar the server's does, each once.
 //!
+//! [`data_source`] runs `trade run --data-source` and `data sync
+//! --data-source` against such a server, each a process with a store of its
+//! own: a dry run on the server's bars leaves the journal of the same run on
+//! the exchange's own, in every pairing of the two backends, a bot goes on
+//! through its server's restart and its own, and a live run's orders stay
+//! with the exchange.
+//!
 //! `interrupts` stops `trade run`, `data sync`, `monitor watch` and `trade
 //! close` with Ctrl-C or SIGTERM outside a sleep, sent as the mock serves
 //! one of their requests. Unix only, as no signal asks a process to stop on
@@ -111,6 +118,7 @@ use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPositio
 
 mod account_stream;
 mod backends;
+mod data_source;
 #[path = "../../src/sdk/double.rs"]
 mod double;
 #[allow(

@@ -27,7 +27,11 @@
 //! the same way after a server that went away: the connection it lost fails
 //! as one that passes, which the sync waits out, each wait longer than the
 //! last and cut at random, before it reads the pages and opens the next. A
-//! live run polls the pages, as it polls an exchange's.
+//! live run polls the pages, as it polls an exchange's, and one that waits
+//! its bars out
+//! ([`LiveTradeEngine::waiting_out_bars`](crate::LiveTradeEngine::waiting_out_bars))
+//! goes on through a poll the server did not answer: its next poll reads
+//! what closed meanwhile.
 //!
 //! A QuantForge server serves bars and nothing else of an exchange: no
 //! trading rules, no clock of the exchange's and no order book. A source by

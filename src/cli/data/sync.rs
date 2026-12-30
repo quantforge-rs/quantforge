@@ -7,13 +7,19 @@
 //! exchange's product line: Spot, or a futures line, whose contract is
 //! looked up in the line's own listing and whose hosts are those of the
 //! environment the store is bound to.
+//!
+//! With `--data-source` the candles are another instance's server's, of
+//! whichever line, and no exchange is asked anything: the pages are the
+//! server's history, and `--transport ws` follows its stream.
 
 use super::line;
 use crate::cli::common::{CliCategory, MarketArgs, PollArgs, parse_market, product_line};
 use crate::cli::context::AppContext;
+use crate::cli::data_source::{self, DataSourceArgs};
 use crate::cli::signals;
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
+use quantforge::net::source::RemoteMarketDataSource;
 use quantforge::{
     Category, DataSyncConfig, DataSyncEngine, MarketDataConnector, SyncTransport, exchange,
     ms_to_rfc3339, parse_rfc3339_to_ms,
@@ -46,6 +52,8 @@ pub(crate) struct DataSyncArgs {
     transport: CliTransport,
     #[command(flatten)]
     poll: PollArgs,
+    #[command(flatten)]
+    source: DataSourceArgs,
 }
 
 /// `--transport`'s values.
@@ -67,10 +75,16 @@ impl From<CliTransport> for SyncTransport {
 }
 
 impl DataSyncArgs {
-    /// Whether the sync reads the exchange's Spot line, which the base URL
-    /// names.
-    pub(crate) fn is_spot(&self) -> bool {
-        self.category == CliCategory::Spot
+    /// Whether the sync asks the exchange's Spot line, which the base URL
+    /// names: one that reads a server's bars asks no exchange anything.
+    pub(crate) fn asks_spot(&self) -> bool {
+        self.category == CliCategory::Spot && !self.source.is_named()
+    }
+
+    /// Refuses, before anything is opened, a sync whose `--data-source` is
+    /// no server's URL.
+    pub(crate) fn check(&self) -> Result<()> {
+        self.source.url().map(drop)
     }
 }
 
@@ -92,20 +106,32 @@ pub(crate) async fn handle_data_sync(ctx: &AppContext, args: DataSyncArgs) -> Re
         .transpose()
         .context("failed to parse --end")?;
     let transport = SyncTransport::from(args.transport);
-    let futures = match category {
-        Category::Spot => None,
-        Category::Linear | Category::Inverse => Some(line::futures_market_data(ctx, line)?),
+    // `check` refused one that is no server's URL before the store was
+    // opened.
+    let bars_from = args.source.url()?;
+    // A server's bars are read from the server, whichever line they are of:
+    // the exchange's futures hosts are not asked for them.
+    let futures = match (category, &bars_from) {
+        (Category::Linear | Category::Inverse, None) => Some(line::futures_market_data(ctx, line)?),
+        _ => None,
     };
-    let client: &dyn MarketDataConnector = match &futures {
+    let exchange: &dyn MarketDataConnector = match &futures {
         Some(futures) => futures,
         None => ctx.exchange.market_data.as_ref(),
     };
-    if transport == SyncTransport::Stream && !client.capabilities().streams.klines {
+    // A server sends its bars to whoever follows it.
+    if bars_from.is_none()
+        && transport == SyncTransport::Stream
+        && !exchange.capabilities().streams.klines
+    {
         bail!(
             "--transport ws needs an exchange that pushes its candles, and {} does not: \
              use --transport rest",
             exchange::name(market.exchange)
         );
+    }
+    if let Some(server) = &bars_from {
+        data_source::warn_unchecked(ctx, server);
     }
     // Before the first request: from here on Ctrl-C and SIGTERM stop the
     // sync between two pages, with what it stored, never where it stands.
@@ -114,6 +140,17 @@ pub(crate) async fn handle_data_sync(ctx: &AppContext, args: DataSyncArgs) -> Re
         let instrument = futures.instrument(&market.symbol).await;
         line::describe(&instrument.context("failed to read the contract's listing")?);
     }
+    let server = match bars_from {
+        Some(server) => {
+            let client = data_source::connect(server, &market).await?;
+            Some(RemoteMarketDataSource::new(client, line))
+        }
+        None => None,
+    };
+    let client: &dyn MarketDataConnector = match &server {
+        Some(server) => server,
+        None => exchange,
+    };
     let engine = DataSyncEngine::new(client, store)
         .with_segments(store)
         .with_interrupts(&interrupts);

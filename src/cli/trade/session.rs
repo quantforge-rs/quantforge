@@ -8,6 +8,11 @@
 //! handed nothing but each callback's state and bar. The worker sees no
 //! store, no URL and no credential of this process.
 //!
+//! The engine's bars are the exchange's, or, where the command names one,
+//! those of another instance's server ([`Run::bars`]): the engine then
+//! waits out a server that goes away between two polls, and decides on
+//! every bar that closed meanwhile once the server is back.
+//!
 //! The run trades in the mode its command was given, behind the gates the
 //! command passed before it came here (`run`). A dry run's engine is
 //! handed no signed connectors, so that whatever it were asked it could
@@ -43,10 +48,11 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use quantforge::net::source::RemoteMarketDataSource;
 use quantforge::server::{self, Posture, SessionLines, StrategyWorker, WorkerMode, WorkerProgram};
 use quantforge::{
-    EngineError, Interrupts, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary, MarketId,
-    RunStrategy, SignedConnectors,
+    EngineError, Interrupts, LiveTradeConfig, LiveTradeEngine, LiveTradeSummary,
+    MarketDataConnector, MarketId, RunStrategy, SignedConnectors,
 };
 use tracing::warn;
 
@@ -55,35 +61,55 @@ use crate::cli::context::AppContext;
 use crate::cli::strategy::{Draft, not_a_worker};
 use crate::cli::worker_log::{plain, worded};
 
-/// Runs the strategy `draft` describes through an engine of its own, on
-/// the store and the market data `ctx` holds, in a worker that is the
-/// interpreter `python`, under the configuration `config` makes of what
-/// the run records of its strategy, until `interrupts` stop it. `signed`
-/// is the venue a live run trades at, which the command hands over once
-/// its gates are passed, and `None` for a dry run. The worker is gone, and
-/// its scratch directory with it, by the time this returns, however it
-/// returns.
+/// What a run is started with, beside the store and the exchange its
+/// command holds.
+#[derive(Debug)]
+pub(super) struct Run<'a> {
+    pub(super) market: &'a MarketId,
+    /// The strategy, as the command's flags describe it.
+    pub(super) draft: &'a Draft,
+    /// The interpreter the strategy's worker is.
+    pub(super) python: &'a Path,
+    /// Another instance's server to read the market's bars from, paired
+    /// with the exchange's own market data, where the command names one;
+    /// `None` for the exchange's own bars.
+    pub(super) bars: Option<&'a RemoteMarketDataSource>,
+    /// The venue a live run trades at, which the command hands over once
+    /// its gates are passed, and `None` for a dry run.
+    pub(super) signed: Option<SignedConnectors<'a>>,
+    /// What stops the run.
+    pub(super) interrupts: &'a Interrupts,
+}
+
+/// Runs the strategy `run` describes through an engine of its own, on the
+/// store and the market data `ctx` holds, or on the bars `run` names, in a
+/// worker that is its interpreter, under the configuration `config` makes
+/// of what the run records of its strategy, until its interrupts stop it.
+/// The worker is gone, and its scratch directory with it, by the time this
+/// returns, however it returns.
 pub(super) async fn run(
     ctx: &AppContext,
-    market: &MarketId,
-    draft: &Draft,
-    python: &Path,
-    signed: Option<SignedConnectors<'_>>,
-    interrupts: &Interrupts,
+    run: Run<'_>,
     config: impl FnOnce(RunStrategy) -> LiveTradeConfig,
 ) -> Result<LiveTradeSummary> {
     // Dry-run is structural: without `signed` the engine can reach no order
     // endpoint, whatever mode its configuration names. With it, the
     // connectors stay with the engine, in this process: the worker is
     // handed nothing of them.
-    let live = signed.is_some();
-    let engine = LiveTradeEngine::new(
-        ctx.exchange.market_data.as_ref(),
-        &ctx.store,
-        &ctx.store,
-        signed,
-    )
-    .with_interrupts(interrupts);
+    let live = run.signed.is_some();
+    let market_data: &dyn MarketDataConnector = match run.bars {
+        Some(server) => server,
+        None => ctx.exchange.market_data.as_ref(),
+    };
+    let engine = LiveTradeEngine::new(market_data, &ctx.store, &ctx.store, run.signed)
+        .with_interrupts(run.interrupts);
+    // An exchange that cannot be read fails its run, as it always has. A
+    // server may be started again under a run that reads its bars from it.
+    let engine = match run.bars {
+        Some(_) => engine.waiting_out_bars(),
+        None => engine,
+    };
+    let (market, draft, python, interrupts) = (run.market, run.draft, run.python, run.interrupts);
     in_worker(&engine, market, draft, python, config, interrupts, live).await
 }
 

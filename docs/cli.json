@@ -361,6 +361,20 @@
           "help": null
         },
         {
+          "long": "--data-source",
+          "short": null,
+          "value_name": "URL",
+          "env": "QF_DATA_SOURCE",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": null,
+          "help": "QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange"
+        },
+        {
           "long": "--help",
           "short": "-h",
           "value_name": null,
@@ -1046,6 +1060,20 @@
           "global": false,
           "help_heading": null,
           "help": null
+        },
+        {
+          "long": "--data-source",
+          "short": null,
+          "value_name": "URL",
+          "env": "QF_DATA_SOURCE",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": null,
+          "help": "QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange"
         },
         {
           "long": "--strategy",
