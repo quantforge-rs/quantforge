@@ -113,10 +113,10 @@ QUANTFORGE_TEST_FUTURES_GATE_LIVE=1 \
 ```
 
 Each writes what it found of a family to the directory named, as a file of
-its day and of the commit that was tested. That file is written once: a run
-of another commit writes one of its own, and a later run of the same commit
-and day leaves it as it is, so that nothing replaces a file a record links
-to. It holds where the line is served, what its listing holds and what
+its day and of the commit that was tested. That file is written whole, and
+once: a run of another commit writes one of its own, and a later run of the
+same commit and day leaves it as it is, so that nothing replaces a file a
+record links to. It holds where the line is served, what its listing holds and what
 rule 1 makes of it, the reference contracts in their own units, their
 prices, and every call that was made with what it came to and how long it
 took. With keys it adds the account's kind and modes, and leaves out the

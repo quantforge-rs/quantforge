@@ -23,9 +23,7 @@
 //! `tests/policy/`, which place them.
 
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
 use std::future::Future;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -153,28 +151,47 @@ fn written(family: &str, what: &str, commit: Option<&str>, found: &Value) -> Opt
 
 /// Writes `text` to `path`, and answers whether it did. A file of a commit
 /// is one a record may link to: it is made, never replaced, and where it is
-/// there already nothing is written.
+/// there already nothing is written. It has its name only once it is
+/// whole: it is written beside the name first, and given the name only
+/// where no file has it, so a write that fails part-way leaves nothing a
+/// later run would take for evidence, and the next run writes it.
 fn write_evidence(path: &Path, text: &str, of_a_commit: bool) -> std::io::Result<bool> {
     if !of_a_commit {
         std::fs::write(path, text)?;
         return Ok(true);
     }
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => {
-            file.write_all(text.as_bytes())?;
-            Ok(true)
-        }
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(format!(".{}.part", std::process::id()));
+    let beside = PathBuf::from(beside);
+    // A link is refused where the name is taken, and replaces nothing.
+    let made = std::fs::write(&beside, text).and_then(|()| std::fs::hard_link(&beside, path));
+    let _ = std::fs::remove_file(&beside);
+    match made {
+        Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
         Err(error) => Err(error),
     }
 }
 
 #[test]
-fn a_file_of_a_commit_is_written_once_and_one_of_no_commit_is_replaced() {
+fn a_file_of_a_commit_is_written_whole_and_once_and_one_of_no_commit_is_replaced() {
     let dir = tempfile::tempdir().expect("a directory");
-    let linked = dir
-        .path()
-        .join("binance-inverse-demo-2026-12-29-0123456789ab.json");
+    let files = || {
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("the directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let name = "binance-inverse-demo-2026-12-29-0123456789ab.json";
+    let linked = dir.path().join(name);
     assert!(write_evidence(&linked, "the first run\n", true).expect("written"));
     assert!(!write_evidence(&linked, "a later run\n", true).expect("left as it is"));
     let held = std::fs::read_to_string(&linked).expect("the file");
@@ -182,12 +199,32 @@ fn a_file_of_a_commit_is_written_once_and_one_of_no_commit_is_replaced() {
         held, "the first run\n",
         "a later run replaced a file of a commit"
     );
+    // Nothing is left beside it, whichever way a write ended.
+    assert_eq!(files(), [name]);
+
+    // A write that fails gives the name to nothing, so the next one writes
+    // the file: a directory that is not there yet fails the first.
+    let later = dir.path().join("later").join(name);
+    assert!(write_evidence(&later, "the first run\n", true).is_err());
+    assert!(!later.exists(), "a failed write left a file under the name");
+    std::fs::create_dir(dir.path().join("later")).expect("the directory");
+    assert!(write_evidence(&later, "the second run\n", true).expect("written"));
+    let held = std::fs::read_to_string(&later).expect("the file");
+    assert_eq!(held, "the second run\n");
+    std::fs::remove_dir_all(dir.path().join("later")).expect("removed");
 
     let loose = dir.path().join("binance-inverse-demo-2026-12-29.json");
     assert!(write_evidence(&loose, "the first run\n", false).expect("written"));
     assert!(write_evidence(&loose, "a later run\n", false).expect("written"));
     let held = std::fs::read_to_string(&loose).expect("the file");
     assert_eq!(held, "a later run\n");
+    assert_eq!(
+        files(),
+        [
+            "binance-inverse-demo-2026-12-29-0123456789ab.json",
+            "binance-inverse-demo-2026-12-29.json"
+        ]
+    );
 }
 
 /// The name of the file a run of `day` writes for a family: of the commit
