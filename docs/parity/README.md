@@ -20,7 +20,7 @@ check.
 | [matrix.md](matrix.md) | The same, rendered for people. It is generated; never edit it |
 | [cells.txt](cells.txt) | The append-only ledger of every required cell |
 | [evidence.jsonl](evidence.jsonl) | The evidence ledger: one record per line, appended by the stories that produce evidence |
-| [evidence/](evidence/) | What a live run found: one file for each venue, family, environment, day and commit tested, which a live record of that commit links to. A file that names no commit is of a tree with changes of its own, and no record links to it |
+| [evidence/](evidence/) | What a live run found: one file for each venue, family, environment, day and commit tested, written once, which a live record of that commit links to. A file that names no commit is of a tree with changes of its own, and no record links to it |
 | [universe-v1-2026-10-22.json](universe-v1-2026-10-22.json) | What universe rule 1 selected on 2026-10-22, per venue, family and environment |
 
 `cargo test --test parity` checks all of them. After changing `matrix.toml`,

@@ -7,10 +7,9 @@
 //! with the code it names.
 
 use std::fs::OpenOptions;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
@@ -133,19 +132,24 @@ pub(crate) fn records(plan: &Plan, runs: &Runs, tested: &Tested) -> Vec<String> 
 
 /// Appends `lines` to the file at `path`, each once: a line the file
 /// already holds is not written again. Nothing the file holds is written
-/// again either: the new lines are added to its end in one write, so two
-/// writers, the gate and the live test or two processes of them, lose none
-/// of each other's lines, and a call with nothing new leaves the file as it
-/// is.
+/// again either: the new lines are added to its end in one write. A writer
+/// holds the file's own lock from its reading to its write, so two of
+/// them, the gate and the live test of one process or of two, lose none of
+/// each other's lines and write none twice. A call with nothing to add
+/// leaves the file as it is.
 pub(crate) fn append(path: &Path, lines: &[String]) -> std::io::Result<usize> {
-    // One writer of this process at a time, from its reading to its write.
-    static TURN: Mutex<()> = Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let held = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error),
-    };
+    if lines.is_empty() {
+        return Ok(0);
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(path)?;
+    // Given up as the file closes, however this call ends.
+    file.lock()?;
+    let mut held = String::new();
+    file.read_to_string(&mut held)?;
     let mut new: Vec<&str> = Vec::new();
     for line in lines {
         let written = held.lines().chain(new.iter().copied());
@@ -164,7 +168,6 @@ pub(crate) fn append(path: &Path, lines: &[String]) -> std::io::Result<usize> {
         text.push_str(line);
         text.push('\n');
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     file.write_all(text.as_bytes())?;
     Ok(new.len())
 }

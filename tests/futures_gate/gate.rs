@@ -884,8 +884,9 @@ fn records_are_appended_once_each_and_name_a_tree_that_is_a_commit() {
 }
 
 // The gate's run and the live test may end together, and each appends its
-// records to the one file: writers that take turns in a process, and write
-// nothing but their own new lines, lose none.
+// records to the one file: writers that hold the file's lock from their
+// reading to their write, and write nothing but their own new lines, lose
+// none and write none twice.
 #[test]
 fn writers_that_append_at_once_lose_none_of_each_others_records() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -909,4 +910,82 @@ fn writers_that_append_at_once_lose_none_of_each_others_records() {
     let lines: BTreeSet<&str> = written.lines().collect();
     assert_eq!(written.lines().count(), writers * each, "no line twice");
     assert_eq!(lines.len(), writers * each, "and none lost");
+}
+
+/// Names the ledger the child below appends to, and which writer it is.
+const APPENDER: &str = "QUANTFORGE_TEST_FUTURES_GATE_APPENDER";
+
+/// The records every appender of a test writes, one at a time.
+const SHARED_RECORDS: usize = 30;
+
+/// Not a test: the child the test below starts, which returns at once
+/// everywhere else. It appends the records every appender has, one call
+/// each, and a record of its own after each.
+#[test]
+fn appender() {
+    let Ok(told) = std::env::var(APPENDER) else {
+        return;
+    };
+    let (writer, ledger) = told.split_once(' ').expect("a writer and a ledger");
+    for record in 0..SHARED_RECORDS {
+        let shared = format!(r#"{{"cell":"shared/{record}"}}"#);
+        let own = format!(r#"{{"cell":"{writer}/{record}"}}"#);
+        evidence::append(Path::new(ledger), &[shared]).expect("appended");
+        assert_eq!(
+            evidence::append(Path::new(ledger), &[own]).expect("appended"),
+            1
+        );
+    }
+}
+
+// Under cargo-nextest every test is a process of its own, so the gate and
+// the live test are two processes that append to one ledger. Processes that
+// all append the same records at once write each of them once, and lose
+// none of their own.
+#[test]
+fn processes_that_append_at_once_write_each_record_once() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let ledger = dir.path().join("evidence.jsonl");
+    let writers = 6_usize;
+    let mut children: Vec<std::process::Child> = (0..writers)
+        .map(|writer| {
+            std::process::Command::new(std::env::current_exe().expect("this test binary"))
+                .args(["gate::appender", "--exact", "--nocapture"])
+                .env(APPENDER, format!("{writer} {}", ledger.display()))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("an appender")
+        })
+        .collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    for (writer, child) in children.iter_mut().enumerate() {
+        let end = loop {
+            match child.try_wait().expect("the appender's end") {
+                Some(end) => break end,
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    panic!("appender {writer} did not end in time");
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        };
+        assert!(end.success(), "appender {writer}: {end:?}");
+    }
+    let written = std::fs::read_to_string(&ledger).expect("the ledger");
+    let lines: BTreeSet<&str> = written.lines().collect();
+    assert_eq!(
+        written.lines().count(),
+        lines.len(),
+        "a record was written twice"
+    );
+    assert_eq!(
+        lines.len(),
+        SHARED_RECORDS * (writers + 1),
+        "a record was lost"
+    );
+    for record in 0..SHARED_RECORDS {
+        let shared = format!(r#"{{"cell":"shared/{record}"}}"#);
+        assert!(lines.contains(shared.as_str()), "{shared}");
+    }
 }

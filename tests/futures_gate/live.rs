@@ -23,7 +23,9 @@
 //! `tests/policy/`, which place them.
 
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
 use std::future::Future;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -126,10 +128,11 @@ fn today() -> String {
 
 /// Writes what a run found of a family to the evidence directory, where
 /// one is named, and answers where. A run of a tree that is a commit names
-/// its file by the day and by that commit, so that a record's link goes on
-/// leading to what its own commit found: a later run of another commit
-/// writes a file of its own. A tree with changes of its own has no record,
-/// and its file is named by the day alone.
+/// its file by the day and by that commit, and the file is written once: a
+/// later run of another commit writes a file of its own, and a later run of
+/// the same commit and day leaves the first one's as it is, so that nothing
+/// replaces a file a record links to. A tree with changes of its own has
+/// no record, and its file, named by the day alone, is replaced.
 fn written(family: &str, what: &str, commit: Option<&str>, found: &Value) -> Option<PathBuf> {
     let text = serde_json::to_string_pretty(found).expect("the evidence as text");
     println!("{text}");
@@ -138,8 +141,53 @@ fn written(family: &str, what: &str, commit: Option<&str>, found: &Value) -> Opt
         .filter(|path| !path.is_empty())?;
     std::fs::create_dir_all(&directory).expect("the evidence directory");
     let path = Path::new(&directory).join(evidence_file(family, what, &today(), commit));
-    std::fs::write(&path, format!("{text}\n")).expect("the evidence written");
+    let wrote = write_evidence(&path, &format!("{text}\n"), commit.is_some());
+    if !wrote.expect("the evidence written") {
+        println!(
+            "{} stands as an earlier run of this commit wrote it",
+            path.display()
+        );
+    }
     Some(path)
+}
+
+/// Writes `text` to `path`, and answers whether it did. A file of a commit
+/// is one a record may link to: it is made, never replaced, and where it is
+/// there already nothing is written.
+fn write_evidence(path: &Path, text: &str, of_a_commit: bool) -> std::io::Result<bool> {
+    if !of_a_commit {
+        std::fs::write(path, text)?;
+        return Ok(true);
+    }
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => {
+            file.write_all(text.as_bytes())?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[test]
+fn a_file_of_a_commit_is_written_once_and_one_of_no_commit_is_replaced() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let linked = dir
+        .path()
+        .join("binance-inverse-demo-2026-12-29-0123456789ab.json");
+    assert!(write_evidence(&linked, "the first run\n", true).expect("written"));
+    assert!(!write_evidence(&linked, "a later run\n", true).expect("left as it is"));
+    let held = std::fs::read_to_string(&linked).expect("the file");
+    assert_eq!(
+        held, "the first run\n",
+        "a later run replaced a file of a commit"
+    );
+
+    let loose = dir.path().join("binance-inverse-demo-2026-12-29.json");
+    assert!(write_evidence(&loose, "the first run\n", false).expect("written"));
+    assert!(write_evidence(&loose, "a later run\n", false).expect("written"));
+    let held = std::fs::read_to_string(&loose).expect("the file");
+    assert_eq!(held, "a later run\n");
 }
 
 /// The name of the file a run of `day` writes for a family: of the commit
