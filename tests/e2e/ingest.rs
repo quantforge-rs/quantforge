@@ -35,7 +35,7 @@ const SECOND_MS: i64 = 1_000;
 /// How long a step may take before the test fails instead of hanging.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-fn market() -> MarketId {
+pub(crate) fn market() -> MarketId {
     MarketId::new(
         ExchangeId::BinanceSpot,
         Symbol::new("BTCUSDT").expect("a symbol"),
@@ -45,7 +45,7 @@ fn market() -> MarketId {
 
 /// `serve run` on the bed's store, taking the stand-in's market in over
 /// `transport`.
-fn serving(bed: &TestBed, stand_in: &StandIn, transport: &str) -> Served {
+pub(crate) fn serving(bed: &TestBed, stand_in: &StandIn, transport: &str) -> Served {
     let served = Served::start_with(bed, |cmd| {
         cmd.args(["--base-url", &stand_in.url])
             .args(["--ingest", "btcusdt:1s", "--ingest-transport", transport])
@@ -56,12 +56,12 @@ fn serving(bed: &TestBed, stand_in: &StandIn, transport: &str) -> Served {
 }
 
 /// The open time of the newest bar the store holds of the market.
-fn newest(store: &AnyStore) -> Option<i64> {
+pub(crate) fn newest(store: &AnyStore) -> Option<i64> {
     store.max_open_time_ms(&market()).expect("the newest bar")
 }
 
 /// Waits until `met` answers, a short while between two looks.
-fn until<T>(what: &str, mut met: impl FnMut() -> Option<T>) -> T {
+pub(crate) fn until<T>(what: &str, mut met: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + PATIENCE;
     loop {
         if let Some(found) = met() {

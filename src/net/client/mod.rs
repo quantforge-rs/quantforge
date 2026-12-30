@@ -1,27 +1,38 @@
 //! The client of a QuantForge server's routes: what `backtest --remote`
-//! speaks. It agrees on a protocol version first, through `GET /version`,
-//! and then asks under that version's paths, as [`protocol`](crate::protocol)
-//! specifies them: the runtime the server's workers run bundles on, the
-//! markets it stores, a bundle uploaded under its code hash, a job
-//! submitted, where it stands, its log followed to its end, and its result,
-//! every downloaded file checked against the size and hash the server
-//! listed before it is decoded.
+//! speaks, and what a server's bars are read through. It agrees on a
+//! protocol version first, through `GET /version`, and then asks under that
+//! version's paths, as [`protocol`](crate::protocol) specifies them: the
+//! runtime the server's workers run bundles on, the markets it stores, a
+//! bundle uploaded under its code hash, a job submitted, where it stands,
+//! its log followed to its end, and its result, every downloaded file
+//! checked against the size and hash the server listed before it is
+//! decoded.
 //!
-//! A refusal is the server's [`ErrorBody`], its message word for word. A
-//! request that changes nothing is sent again while the server answers
-//! `503` with `Retry-After`, a few times; a submission never is, since one
-//! the server took but could not answer for would run twice.
+//! A market's stored bars are asked for as a range ([`RemoteClient::candles`])
+//! and the segments it lists downloaded, each held to the size listed
+//! ([`RemoteClient::segment`]); the bars that close are followed over a
+//! session of `/stream` ([`RemoteClient::bars`], a [`BarSession`]), whose
+//! hello states the versions this build speaks.
 //!
-//! A token is sent with every request, as `Authorization: Bearer`, and
-//! never shown: no server checks one yet. It goes only over `https`, or
-//! over `http` to this machine, and the client refuses to start otherwise.
+//! A refusal is the server's [`ErrorBody`](crate::protocol::ErrorBody), its
+//! message word for word. A request that changes nothing is sent again
+//! while the server answers `503` with `Retry-After`, a few times; a
+//! submission never is, since one the server took but could not answer for
+//! would run twice.
+//!
+//! A token is sent with every request, as `Authorization: Bearer`, and in a
+//! session's hello, and never shown: no server checks one yet. It goes only
+//! over `https`, or over `http` to this machine, and the client refuses to
+//! start otherwise.
 
 mod address;
+mod bars;
 mod error;
+mod history;
 mod logs;
 mod result;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::fmt;
 use std::time::Duration;
@@ -39,6 +50,7 @@ use crate::protocol::{ErrorEnvelope, ProtoVersion, ServerVersion, VersionRange};
 
 pub use address::server_url;
 use address::{loopback, shown};
+pub use bars::{BarEvent, BarSession};
 pub use error::ClientError;
 pub use logs::LogEvent;
 pub use result::RemoteResult;
@@ -65,6 +77,8 @@ pub struct RemoteClient {
     release: String,
     version: ProtoVersion,
     bearer: Option<HeaderValue>,
+    /// The token as a session's hello states it.
+    token: Option<AuthToken>,
 }
 
 impl fmt::Debug for RemoteClient {
@@ -100,7 +114,7 @@ impl RemoteClient {
         if token.is_some() && url.scheme() != "https" && !loopback(&url) {
             return Err(ClientError::CleartextToken { url: shown(&url) });
         }
-        let bearer = token.map(|token| bearer(&token)).transpose()?;
+        let bearer = token.as_ref().map(bearer).transpose()?;
         let mut builder = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
@@ -125,6 +139,7 @@ impl RemoteClient {
             release: String::new(),
             version: ProtoVersion(0),
             bearer,
+            token,
         };
         let address = client.at("version");
         let server: ServerVersion = client

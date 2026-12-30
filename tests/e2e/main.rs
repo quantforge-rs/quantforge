@@ -73,6 +73,11 @@
 //! session that resumes every bar once, and a store that takes no write is
 //! sent nothing of meanwhile.
 //!
+//! [`source`] follows such a server from this process, a sync on
+//! `RemoteMarketDataSource` with a store of its own: the server is killed
+//! under it, stays away for bars on end and is started again, and the
+//! sync's store then holds every bar the server's does, each once.
+//!
 //! `interrupts` stops `trade run`, `data sync`, `monitor watch` and `trade
 //! close` with Ctrl-C or SIGTERM outside a sleep, sent as the mock serves
 //! one of their requests. Unix only, as no signal asks a process to stop on
@@ -139,6 +144,7 @@ mod serve;
 #[path = "../storage/postgres/server.rs"]
 mod server;
 mod snapshot;
+mod source;
 mod stand_in;
 mod storage;
 mod streams;

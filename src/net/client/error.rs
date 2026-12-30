@@ -84,6 +84,15 @@ pub enum ClientError {
         body: ErrorBody,
     },
 
+    /// The server refused a session of its stream with an `error` frame,
+    /// before it welcomed it. Its message is the server's own, word for
+    /// word.
+    #[error("{}", .body.message)]
+    RefusedSession {
+        /// The frame's code, message and supported versions.
+        body: ErrorBody,
+    },
+
     /// A file the server sent is not the file it listed: another size,
     /// another hash, or bytes the result format does not read.
     #[error("the server at {url} sent {what}")]
@@ -99,7 +108,7 @@ impl ClientError {
     /// The code of a refusal, or `None` for any other failure.
     pub fn code(&self) -> Option<ErrorCode> {
         match self {
-            Self::Refused { body, .. } => Some(body.code),
+            Self::Refused { body, .. } | Self::RefusedSession { body } => Some(body.code),
             _ => None,
         }
     }
