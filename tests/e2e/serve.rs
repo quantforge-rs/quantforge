@@ -42,6 +42,8 @@ pub(crate) struct Served {
     pub(crate) worker_isolation: String,
     /// What it says its job workers run bundles on.
     pub(crate) job_runtime: String,
+    /// The markets it says it takes in, each as its `ingest:` line names it.
+    pub(crate) ingest: Vec<String>,
     pub(crate) address: SocketAddr,
 }
 
@@ -109,6 +111,7 @@ impl Served {
             job_limits: String::new(),
             worker_isolation: String::new(),
             job_runtime: String::new(),
+            ingest: Vec::new(),
             address: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
         served.storage = served.next("storage");
@@ -116,7 +119,14 @@ impl Served {
         served.job_limits = served.next("job_limits");
         served.worker_isolation = served.next("worker_isolation");
         served.job_runtime = served.next("job_runtime");
-        let url = served.next("listening");
+        // A line for each market it takes in, and then where it listens.
+        let url = loop {
+            let line = served.line("listening");
+            match line.strip_prefix("ingest: ") {
+                Some(market) => served.ingest.push(market.to_string()),
+                None => break value_of("listening", &line),
+            }
+        };
         served.address = url
             .strip_prefix("http://")
             .and_then(|address| address.parse().ok())
@@ -124,15 +134,23 @@ impl Served {
         served
     }
 
+    /// The next stdout line, where a `key:` line is due.
+    fn line(&self, key: &str) -> String {
+        self.lines
+            .recv_timeout(PATIENCE)
+            .unwrap_or_else(|error| panic!("no `{key}:` line: {error}"))
+    }
+
     /// The value of the next stdout line, which must be `key: value`.
     fn next(&self, key: &str) -> String {
-        let line = self
-            .lines
-            .recv_timeout(PATIENCE)
-            .unwrap_or_else(|error| panic!("no `{key}:` line: {error}"));
-        line.strip_prefix(&format!("{key}: "))
-            .unwrap_or_else(|| panic!("expected `{key}: ...`, got {line:?}"))
-            .to_string()
+        value_of(key, &self.line(key))
+    }
+
+    /// Kills the process where it stands, as a crash would, and waits until
+    /// it is gone.
+    pub(crate) fn kill(&mut self) {
+        self.child.kill().expect("kill the server");
+        self.wait();
     }
 
     /// The process's ID.
@@ -175,6 +193,13 @@ impl Drop for Served {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The value of `line`, which must be `key: value`.
+fn value_of(key: &str, line: &str) -> String {
+    line.strip_prefix(&format!("{key}: "))
+        .unwrap_or_else(|| panic!("expected `{key}: ...`, got {line:?}"))
+        .to_string()
 }
 
 /// Reads a response to the end of its connection: its status and body.
@@ -497,6 +522,55 @@ mod signals {
             ]
         );
         assert_eq!(served.stderr(), "");
+    }
+
+    #[test]
+    fn serve_run_stops_taking_its_markets_in_as_it_stops() {
+        use quantforge::{CandleStore, ExchangeId, Interval, MarketId, Symbol};
+
+        let stand_in = crate::streams::StandIn::pushing();
+        let bed = TestBed::new();
+        let mut served = Served::start_with(&bed, |cmd| {
+            cmd.args(["--base-url", &stand_in.url]).args([
+                "--ingest",
+                "BTCUSDT:1s",
+                "--ingest-transport",
+                "ws",
+            ]);
+        });
+        assert_eq!(served.ingest, ["binance_spot BTCUSDT 1s"]);
+        // A bar is stored: the server follows the exchange's stream.
+        let store = bed.store();
+        let symbol = Symbol::new("BTCUSDT").expect("a symbol");
+        let market = MarketId::new(ExchangeId::BinanceSpot, symbol, Interval::S1);
+        let newest = || store.max_open_time_ms(&market).expect("the newest bar");
+        let deadline = Instant::now() + PATIENCE;
+        while newest().is_none() {
+            assert!(Instant::now() < deadline, "the server stored no bar");
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        // A request in progress holds the server in its shutdown: whatever
+        // stops meanwhile was stopped by the server, not by its exit.
+        let mut request = served.start_request();
+        served.signal("TERM");
+        assert_eq!(served.next("shutdown"), "SIGTERM");
+        served.wait_until_refused();
+        // The bar it had in hand is stored by now, and no bar after it is,
+        // though the exchange goes on closing one every second.
+        thread::sleep(SETTLE);
+        let stopped_at = newest();
+        thread::sleep(Duration::from_millis(2_500));
+        assert_eq!(newest(), stopped_at, "a bar stored while the server stops");
+        let running = served.child.try_wait().expect("the process status");
+        assert_eq!(running, None, "the server exited before its request");
+
+        request.write_all(b"\r\n").expect("finish the request");
+        assert_eq!(response(request), (200, "ok".to_string()));
+        assert!(served.wait().success());
+        assert_eq!(served.next("stopped"), "requests in progress finished");
+        assert_eq!(served.stderr(), "");
+        assert_eq!(newest(), stopped_at);
     }
 
     #[test]

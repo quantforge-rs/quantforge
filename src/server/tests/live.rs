@@ -3,11 +3,13 @@
 //! refused and closed with the code that says why, in `hello`; the bars two
 //! sessions are sent, a resume's replay and its notices in `bars`; a
 //! subscribe or a frame refused in `sessions`; silence, a client that falls
-//! behind and a server that stops in `endings`.
+//! behind and a server that stops in `endings`; and a sync that stores bars
+//! and hands them to the server's sessions in `publishing`.
 
 mod bars;
 mod endings;
 mod hello;
+mod publishing;
 mod sessions;
 
 use futures_util::{SinkExt, StreamExt};
@@ -47,7 +49,7 @@ fn close(bed: &Bed, live: &LiveBars, market: &MarketId, minutes: impl IntoIterat
         bed.store
             .upsert_candles(market, std::slice::from_ref(&candle))
             .expect("a stored bar");
-        assert!(live.publish(market, &candle, candle.close_time_ms + 250));
+        assert!(live.took_in(market, &candle, candle.close_time_ms + 250));
     }
 }
 

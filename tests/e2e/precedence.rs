@@ -21,6 +21,12 @@
 //! its stream, and end after two iterations: a sync by the stream connects
 //! after its first pass, and one over the pages never does.
 //!
+//! `serve run`'s four ingestion settings follow its order too. Their
+//! servers start: the markets each takes in are the ones its `ingest:`
+//! lines name, the product line is the one a store bound to no environment
+//! is refused for, and the transport and the pace of the pages show in the
+//! connections and the requests the stand-in of `streams` records.
+//!
 //! The renamed `--binance-base-url` and `QF_BINANCE_BASE_URL` are refused
 //! here too, from either source.
 //!
@@ -41,9 +47,11 @@ use crate::stand_in;
 use crate::streams::StandIn;
 use assert_cmd::Command;
 use predicates::prelude::*;
-use quantforge::{exchange, ms_to_rfc3339, now_utc_ms};
+use quantforge::{
+    CandleStore, ExchangeId, Interval, MarketId, Symbol, exchange, ms_to_rfc3339, now_utc_ms,
+};
 use std::ffi::OsString;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const DATA_VALIDATE: [&str; 6] = [
     "data",
@@ -966,6 +974,242 @@ fn remote_token_flag_beats_its_variable_and_an_empty_one_sends_none() {
             "flag {flag:?}, variable {variable:?}"
         );
     }
+}
+
+// serve run --ingest and its three settings: what a server says it takes
+// in, the line it is refused for, and what it asks of the stand-in.
+
+#[test]
+fn ingest_flag_beats_qf_ingest_and_a_market_that_cannot_be_read_is_refused_before_the_store() {
+    let three = [
+        "binance_spot BTCUSDT 1m",
+        "binance_spot ETHUSDT 1m",
+        "binance_spot SOLUSDT 15m",
+    ];
+    let cases: [(&[&str], Option<&str>, &[&str]); 5] = [
+        (&[], None, &[]),
+        (&[], Some("ETHUSDT:1m,solusdt:15m"), &three[1..]),
+        (&["BTCUSDT:1m"], Some("ETHUSDT:1m"), &three[..1]),
+        // Given again, and several at once.
+        (&["BTCUSDT:1m", "ETHUSDT:1m,SOLUSDT:15m"], None, &three),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (&["BTCUSDT:1m"], Some("nonsense"), &three[..1]),
+    ];
+    for (flags, variable, markets) in cases {
+        let bed = TestBed::new();
+        let served = Served::start_with(&bed, |cmd| {
+            cmd.args(["--base-url", UNROUTABLE_URL]);
+            if let Some(variable) = variable {
+                cmd.env("QF_INGEST", variable);
+            }
+            for flag in flags {
+                cmd.args(["--ingest", flag]);
+            }
+        });
+        assert_eq!(
+            served.ingest, markets,
+            "flags {flags:?}, variable {variable:?}"
+        );
+    }
+
+    // From either source, a market that cannot be read, or that is named
+    // twice, is refused before anything is created.
+    for (given, refusal) in [
+        (
+            "BTCUSDT",
+            "--ingest takes a market as SYMBOL:INTERVAL, such as BTCUSDT:1m, and `BTCUSDT` is \
+             not one",
+        ),
+        (":1m", "and `:1m` is not one"),
+        ("BTCUSDT:7m", "failed to parse --ingest BTCUSDT:7m"),
+        (
+            "BTCUSDT:1m,btcusdt:1m",
+            "--ingest names BTCUSDT 1m twice: a server takes a market in once",
+        ),
+    ] {
+        for by_flag in [true, false] {
+            let bed = TestBed::new();
+            let mut cmd = serve_cmd(&bed);
+            cmd.args(["--base-url", UNROUTABLE_URL]);
+            if by_flag {
+                cmd.args(SERVE_RUN).args(["--ingest", given]);
+            } else {
+                cmd.env("QF_INGEST", given).args(SERVE_RUN);
+            }
+            cmd.assert()
+                .code(1)
+                .stdout("")
+                .stderr(predicate::str::contains(refusal));
+            assert!(!bed.db_path().exists(), "{given} created a database");
+        }
+    }
+}
+
+#[test]
+fn ingest_category_flag_beats_its_variable_and_the_variable_beats_spot() {
+    // A store bound to no environment takes Spot in, and is refused a
+    // futures line, by name, before it listens.
+    for (flag, variable, line) in [
+        (Some("inverse"), Some("linear"), "inverse"),
+        (None, Some("linear"), "linear"),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (Some("linear"), Some("nonsense"), "linear"),
+    ] {
+        let bed = TestBed::new();
+        let mut cmd = serve_cmd(&bed);
+        cmd.args(["--base-url", UNROUTABLE_URL]);
+        if let Some(variable) = variable {
+            cmd.env("QF_INGEST_CATEGORY", variable);
+        }
+        cmd.args(SERVE_RUN).args(["--ingest", "BTCUSDT:1m"]);
+        if let Some(flag) = flag {
+            cmd.args(["--ingest-category", flag]);
+        }
+        cmd.assert()
+            .code(1)
+            .stdout("")
+            .stderr(predicate::str::contains(format!(
+                "is not bound to an environment, and binance's {line} line is read from the \
+                 hosts of one"
+            )));
+    }
+    for (flag, variable) in [(None, None), (Some("spot"), Some("linear"))] {
+        let bed = TestBed::new();
+        let served = Served::start_with(&bed, |cmd| {
+            cmd.args(["--base-url", UNROUTABLE_URL]);
+            if let Some(variable) = variable {
+                cmd.env("QF_INGEST_CATEGORY", variable);
+            }
+            cmd.args(["--ingest", "BTCUSDT:1m"]);
+            if let Some(flag) = flag {
+                cmd.args(["--ingest-category", flag]);
+            }
+        });
+        assert_eq!(served.ingest, ["binance_spot BTCUSDT 1m"]);
+    }
+
+    let bed = TestBed::new();
+    let mut cmd = serve_cmd(&bed);
+    cmd.env("QF_INGEST_CATEGORY", "futures").args(SERVE_RUN);
+    cmd.assert().code(2).stderr(predicate::str::contains(
+        "invalid value 'futures' for '--ingest-category <CATEGORY>'",
+    ));
+    assert!(!bed.db_path().exists(), "a category created a database");
+}
+
+/// The stand-in's market, which a server takes in a bar of every second.
+fn seconds() -> MarketId {
+    MarketId::new(
+        ExchangeId::BinanceSpot,
+        Symbol::new("BTCUSDT").expect("a symbol"),
+        Interval::S1,
+    )
+}
+
+/// A server on `bed` that takes the stand-in's market in, with the
+/// ingestion settings `configure` adds, once its store holds a bar of it.
+fn ingesting(
+    bed: &TestBed,
+    stand_in: &StandIn,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> Served {
+    let served = Served::start_with(bed, |cmd| {
+        cmd.args(["--base-url", &stand_in.url, "--ingest", "BTCUSDT:1s"]);
+        configure(cmd);
+    });
+    let store = bed.store();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while store
+        .max_open_time_ms(&seconds())
+        .expect("a read")
+        .is_none()
+    {
+        assert!(Instant::now() < deadline, "the server stored no bar");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    served
+}
+
+#[test]
+fn ingest_transport_flag_beats_its_variable_and_the_variable_beats_the_pages() {
+    for (flag, variable, streamed) in [
+        (None, None, false),
+        (None, Some("ws"), true),
+        (Some("rest"), Some("ws"), false),
+        (Some("ws"), Some("rest"), true),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (Some("rest"), Some("nonsense"), false),
+    ] {
+        let stand_in = StandIn::pushing();
+        let bed = TestBed::new();
+        let _served = ingesting(&bed, &stand_in, |cmd| {
+            cmd.args(["--ingest-poll-secs", "1"]);
+            if let Some(variable) = variable {
+                cmd.env("QF_INGEST_TRANSPORT", variable);
+            }
+            if let Some(flag) = flag {
+                cmd.args(["--ingest-transport", flag]);
+            }
+        });
+        // A bar is stored: a server that follows the stream has connected
+        // to it by then, and one that reads the pages never does.
+        assert_eq!(
+            !stand_in.upgrades().is_empty(),
+            streamed,
+            "flag {flag:?}, variable {variable:?}"
+        );
+    }
+
+    let bed = TestBed::new();
+    let mut cmd = serve_cmd(&bed);
+    cmd.env("QF_INGEST_TRANSPORT", "WS").args(SERVE_RUN);
+    cmd.assert().code(2).stderr(predicate::str::contains(
+        "invalid value 'WS' for '--ingest-transport <TRANSPORT>'",
+    ));
+    assert!(!bed.db_path().exists(), "a transport created a database");
+}
+
+#[test]
+fn ingest_poll_secs_flag_beats_its_variable_and_the_variable_beats_five_seconds() {
+    // Over six seconds, a server that reads the pages every second asks for
+    // them many times, and one that waits a minute, or five seconds, has
+    // made its first pass and one more at most.
+    for (flag, variable, often) in [
+        (Some("1"), Some("60"), true),
+        (None, Some("1"), true),
+        (Some("60"), Some("1"), false),
+        (None, None, false),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (Some("1"), Some("nonsense"), true),
+    ] {
+        let stand_in = StandIn::pushing();
+        let bed = TestBed::new();
+        let served = Served::start_with(&bed, |cmd| {
+            cmd.args(["--base-url", &stand_in.url, "--ingest", "BTCUSDT:1s"]);
+            if let Some(variable) = variable {
+                cmd.env("QF_INGEST_POLL_SECS", variable);
+            }
+            if let Some(flag) = flag {
+                cmd.args(["--ingest-poll-secs", flag]);
+            }
+        });
+        std::thread::sleep(Duration::from_secs(6));
+        let asked = stand_in.pages().len();
+        drop(served);
+        assert_eq!(
+            asked >= 4,
+            often,
+            "flag {flag:?}, variable {variable:?}: {asked} pages"
+        );
+    }
+
+    let bed = TestBed::new();
+    let mut cmd = serve_cmd(&bed);
+    cmd.args(SERVE_RUN).args(["--ingest-poll-secs", "0"]);
+    cmd.assert().code(2).stderr(predicate::str::contains(
+        "invalid value '0' for '--ingest-poll-secs <SECS>'",
+    ));
+    assert!(!bed.db_path().exists(), "a pace of 0 created a database");
 }
 
 // --transport: a sync by the stream connects to it, which the stand-in of

@@ -1,7 +1,7 @@
 # Configuration
 
 Every QuantForge setting is a command-line flag. The ten global settings, the
-seven settings of `serve run`, two of `backtest`, the token of a `--remote`
+eleven settings of `serve run`, two of `backtest`, the token of a `--remote`
 run and the Python interpreter of a local one, which `trade run` reads too,
 and the transport of `data sync` also read a `QF_*` environment variable as
 a fallback; every other per-command option is a flag only. A job's ID, the
@@ -149,6 +149,10 @@ Explanations belong in the Setting cell.
 | Memory one backtest job may use, in MiB of address space, at least 1; a job that needs more is stopped and fails as `invalid_request`, saying so. Enforced on Linux only | `--job-memory-mib <mib>` | `QF_JOB_MEMORY_MIB` | `4096` | `serve run` |
 | Wall-clock time one backtest job may run, in seconds, at least 1; the server then kills its worker, and the job fails as `invalid_request`, saying so. The `job_limits:` line shows all three | `--job-wall-secs <secs>` | `QF_JOB_WALL_SECS` | `1800` | `serve run` |
 | Python interpreter that runs each job's bundle: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages bundles may import (NumPy, pandas) installed beside it; a path that is no file is refused before anything is opened. Omitted, the server runs no bundle, and each job fails as it starts, `unavailable`. The `job_runtime:` line shows what its workers offer; see [python-worker.md](python-worker.md) | `--job-python <path>` | `QF_JOB_PYTHON` | none | `serve run` |
+| Market the server takes in from the exchange itself, as `SYMBOL:INTERVAL`, such as `BTCUSDT:1m`: its bars are stored from the one after the last the store holds, or from the next bar to open where it holds none, and each is sent to the sessions of `/stream` that follow the market once the store has it. Repeat the flag, or separate markets with commas, as the variable does; one named twice, or that is no symbol and interval, is refused before anything is opened. Omitted, the server takes nothing in, and asks no exchange anything. Each market taken in has an `ingest:` line; see [what a server takes in](#what-a-server-takes-in) | `--ingest <symbol:interval>` | `QF_INGEST` | none | `serve run` |
+| Product line of `--exchange` that every `--ingest` market trades on: `spot`, read from `--base-url`, or `linear` or `inverse`, the exchange's futures, read from the hosts of the environment the store is bound to, as `data sync --category` reads them | `--ingest-category <category>` | `QF_INGEST_CATEGORY` | `spot` | `serve run` |
+| How the server learns of the bars that close on the `--ingest` markets: `rest` reads the exchange's pages again every `--ingest-poll-secs`, and `ws` takes each bar from the exchange's stream as it closes, filling from the pages what closed while no connection was open; `ws` on an exchange that pushes no candles is refused before any request | `--ingest-transport <transport>` | `QF_INGEST_TRANSPORT` | `rest` | `serve run` |
+| Seconds between two reads of an `--ingest` market's pages, at least 1; with `--ingest-transport ws` it paces nothing | `--ingest-poll-secs <secs>` | `QF_INGEST_POLL_SECS` | `5` | `serve run` |
 
 ## Storage backends
 
@@ -439,6 +443,91 @@ quantforge data validate --category inverse --symbol BTCUSD_PERP
 [futures-venues.md](futures-venues.md#candles) has what each line is asked,
 and what was measured of it.
 
+## What a server takes in
+
+`serve run --ingest BTCUSDT:1m`, or `QF_INGEST` where the flag is left out,
+has a server follow a market itself, as `data sync` follows one, and send
+each bar to the sessions of `/stream` that follow it. Without it a server
+takes nothing in: its store is written by a `data sync` beside it, and a
+session is sent the stored bars it resumes from and none after them.
+
+- **A bar is sent once the store has it, never before.** Each page of
+  candles, and each candle the exchange's stream brings, is stored in one
+  write, and its bars are handed to the sessions only when that write has
+  answered, which a store does after its commit
+  ([storage-durability.md](storage-durability.md#the-contract)). A write
+  that fails, is rolled back, or loses its answer sends nothing. So every
+  bar a session is sent is one `/v1/candles` serves: a client that fills a
+  gap from the history routes never finds a hole where a bar it was sent
+  should be.
+- **A market's bars are sent in the order they opened, each once.** The
+  server keeps the open time of the last bar it sent of each market, and
+  passes over one that does not open after it. A bar that is stored and was
+  not sent, as when a server is killed between its commit and the send, is
+  replayed to a session that resumes after it.
+- **Each market is taken up where the store stands:** from the bar after
+  the last one it holds, however long ago that closed, or from the next bar
+  to open where it holds none. A `data sync` with `--start` fills a longer
+  history first. A session can follow a market only once the store holds a
+  bar of it; until then its `subscribe` is refused as `not_found`.
+- **One server takes a market in once,** and `--ingest` refuses a market
+  named twice. Other writers of the same store take nothing from that: a
+  `data sync` beside the server, or a second server on one PostgreSQL
+  database, stores the same rows, and the server takes each bar from the
+  exchange itself, stores it, which changes nothing where the other was
+  first, and sends it once its own write has answered. Each server sends
+  to its own sessions alone.
+- **What fails is waited out.** An exchange that cannot be read, and a
+  store that does not answer or refuses a write, are each logged as a
+  warning, at `--log-level warn` or above, and waited out: a second after
+  the first failure in a row, twice the one before after each failure
+  more, up to a minute, every wait cut at random to between half of that
+  and all of it, and the longest wait at once for a failure that does not
+  pass by itself, such as a symbol the exchange does not list. The market
+  is then taken up from the bar after the last one stored. Nothing ends a
+  market's ingester but the server's stop.
+- **`--ingest-transport`** is `data sync`'s `--transport`
+  ([above](#following-a-market-by-its-stream)): `rest`, the default, reads
+  the pages again every `--ingest-poll-secs`, and stores a bar once its
+  pages no longer change it, a second after its close on Spot and a minute
+  after it on a futures line; `ws` takes each bar from the exchange's
+  stream as it closes.
+- **`--ingest-category`** names the product line of every `--ingest`
+  market. Spot is read from `--base-url`, and a store bound to an
+  environment takes it in only from an endpoint of that environment, as a
+  sync does. A futures line is read from the hosts of the environment the
+  store is bound to ([above](#futures-lines-in-the-data-commands)), and a
+  store bound to none is refused it before the server listens.
+- **Each market's ingester runs on a thread of its own,** beside the
+  routes: its writes go to the store's pool like theirs, each bounded at 30
+  seconds, and wait for a free connection as any call does
+  ([storage-durability.md](storage-durability.md#how-long-a-call-may-take)).
+  The market's segments are packed as its bars are stored, as a sync packs
+  them.
+- **It stops with the server.** On Ctrl-C or SIGTERM an ingester stores the
+  page or the bar it has in hand, sends it, and asks for no more.
+
+A `bar_closed` frame's `ingest_ms` is when the server took the bar in. The
+server also counts how long each bar it sent took, from that moment and
+from the moment the store answered for it, to the moment the bar had been
+handed to every session that follows its market: put on the session's
+queue, or, for a session that had fallen behind and is being closed,
+counted among the bars it is told it lost
+(`server::LiveBars::latency`); no route serves the counts yet.
+
+Nearly all of that time is the store's commit, which is flushed before it
+answers. Measured on 2026-12-30 on one machine (macOS 26, arm64, a release
+build), 2,000 bars taken one at a time and sent to 16 sessions:
+
+| Store | From taking a bar in: p50, p99 | From the store's answer: p50, p99 |
+| --- | --- | --- |
+| SQLite 3.46, `synchronous=full fullfsync=on` | 18.6 ms, 27.6 ms | 0.030 ms, 0.090 ms |
+| PostgreSQL 16.15, in a container on the same machine | 1.44 ms, 2.98 ms | 0.006 ms, 0.015 ms |
+
+`cargo test --release --test storage latency -- --ignored --nocapture`
+measures it on another machine, and on PostgreSQL where
+`QUANTFORGE_TEST_POSTGRES_URL` names a server.
+
 ## Following a live run's account
 
 `trade run --mode live` follows its account by the stream on which its
@@ -599,8 +688,9 @@ next check, where nothing it began is under way:
   ([below](#python-strategies-in-trade-run)).
 
 `serve run` stops on the same two signals in a way of its own: it finishes
-the requests in progress, closes the sessions of `/stream`, and fails the
-jobs that run. A process killed with
+the requests in progress, closes the sessions of `/stream`, stops taking
+its `--ingest` markets in once the page or the bar in hand is stored, and
+fails the jobs that run. A process killed with
 SIGKILL, or by the loss of its machine, ends where it stands: a live
 order's fill that was not recorded yet is then missing from its run's
 journal ([storage-durability.md](storage-durability.md#retrying)).
@@ -933,6 +1023,8 @@ nothing to say.
 | `default` | the value it has where nothing gives one, as it would be typed; `"false"` for a flag that takes none, but for `--help` and `--version` |
 | `possible_values` | the values it takes, where the parser knows them all; an empty list says nothing about which are refused |
 | `required` | whether the parser refuses the command without it. Of flags of which one has to be given, as `trade close` needs `--entry` or `--run-id`, none is `required` by itself, and `usage` shows them together |
+| `repeatable` | whether it may be given again, each time with one value more, as `serve run --ingest` is for each market; any other flag given twice is refused |
+| `value_delimiter` | the character that parts several values given at once, in the flag's value and in its variable, as the comma of `--ingest BTCUSDT:1m,ETHUSDT:1m`; `null` where a value is one value |
 | `global` | whether every command takes it, on either side of the command's name |
 | `help_heading` | the section of `--help` it is listed in; `null` for `Options` and `Arguments` |
 | `help` | its text in `--help`, without the variable, the default and the possible values that `--help` adds to it |

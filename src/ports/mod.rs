@@ -24,7 +24,9 @@
 //! [`KlineStream`] brings the candles an exchange pushes as each closes, and
 //! a [`UserDataStream`] what moves in an account; and [`submit_once`] looks
 //! an order up by its client ID where its request ended with no answer, and
-//! never sends it again.
+//! never sends it again. A [`Publisher`] is where a market's closed bars go
+//! once a store has them: the seam an ingester hands them on through, to a
+//! server's sessions or to an adapter written against it (`publisher`).
 
 pub mod futures;
 
@@ -33,6 +35,7 @@ mod execution;
 mod jobs;
 pub(crate) mod klines;
 mod policy;
+pub(crate) mod publisher;
 mod storage;
 mod stream;
 mod trading;
@@ -43,6 +46,7 @@ pub use execution::ExecutionStore;
 pub use jobs::JobStore;
 pub use klines::KlinePages;
 pub use policy::PolicyStore;
+pub use publisher::{Arrival, CommittedBar, PublishError, Publisher};
 pub use storage::{
     CandleQuery, CandleStore, RunJournalStore, SegmentStore, StorageError, StorageErrorKind,
     StoreControl,

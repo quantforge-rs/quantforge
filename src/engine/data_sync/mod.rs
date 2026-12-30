@@ -13,14 +13,28 @@
 //! `poll_interval`, or it takes each candle from the exchange's stream as
 //! the exchange closes it, and fills from the pages whatever closed while
 //! no connection was open ([`stream`]).
+//!
+//! A sync that publishes ([`DataSyncEngine::with_publisher`]) hands each
+//! candle to a [`Publisher`] once the store has it, and never before
+//! (`sink`): whoever is told of a bar can then read it back. Such a sync
+//! takes every candle from where it began itself, oldest first, so what it
+//! hands on of a market rises by open time, each candle once. A server's
+//! sync also has no operator to start it again, and goes on through its
+//! failures ([`DataSyncEngine::unattended`], in `unattended`). `progress`
+//! is where a sync stands, and what each iteration adds to it.
 
+mod progress;
 mod range;
+mod sink;
 mod stream;
+mod unattended;
 
 pub(crate) use range::sync_market_range;
 
+use self::progress::Progress;
+use self::range::Fetch;
 use crate::engine::{EngineError, Interrupts};
-use crate::{CandleStore, MarketDataConnector, MarketId, SegmentStore, now_utc_ms};
+use crate::{CandleStore, MarketDataConnector, MarketId, Publisher, SegmentStore, now_utc_ms};
 use std::time::Duration;
 use tracing::{info, warn};
 
@@ -72,34 +86,15 @@ pub struct DataSyncEngine<'a> {
     source: &'a dyn MarketDataConnector,
     store: &'a dyn CandleStore,
     segments: Option<&'a dyn SegmentStore>,
+    publisher: Option<&'a dyn Publisher>,
     interrupts: Interrupts,
+    /// Whether a failure is waited out instead of ending the sync.
+    unattended: bool,
 }
 
 impl<'a> std::fmt::Debug for DataSyncEngine<'a> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DataSyncEngine").finish_non_exhaustive()
-    }
-}
-
-/// Where a sync stands between its iterations.
-#[derive(Debug)]
-struct Progress {
-    summary: DataSyncSummary,
-    /// The open time of the next candle the sync takes.
-    next_start_time_ms: i64,
-    /// The end of the range the last pass read.
-    last_effective_end_ms: i64,
-    /// Where the last pass held back a candle that had not settled.
-    unsettled_from_ms: Option<i64>,
-    /// Whether the segments have been packed since a refresh last failed.
-    refreshed: bool,
-}
-
-impl Progress {
-    /// Whether the sync takes another iteration: not once it has run
-    /// `max_loops`, nor once a bounded window is complete.
-    fn goes_on(&self, cfg: &DataSyncConfig) -> bool {
-        should_continue(cfg, self.next_start_time_ms, self.summary.iterations)
     }
 }
 
@@ -109,8 +104,35 @@ impl<'a> DataSyncEngine<'a> {
             source,
             store,
             segments: None,
+            publisher: None,
             interrupts: Interrupts::new(),
+            unattended: false,
         }
+    }
+
+    /// Hands each candle to `publisher` once the store has it: after the
+    /// write that stores it answered, never before, and not at all where
+    /// that write failed or its outcome is unknown. A market's candles are
+    /// handed on oldest first, and the sync takes every candle from its
+    /// start on itself: one another writer stored first is stored again,
+    /// which changes nothing, and handed on like any other.
+    pub fn with_publisher(mut self, publisher: &'a dyn Publisher) -> Self {
+        self.publisher = Some(publisher);
+        self
+    }
+
+    /// Keeps the sync going through whatever fails once it has begun, as a
+    /// server's has no operator to start it again: an exchange that cannot
+    /// be read and a store that does not answer are each logged and waited
+    /// out, a second after the first failure in a row and up to a minute
+    /// after many, and the sync then goes on from the candle after the last
+    /// one it stored. A write whose answer was lost is made again, and
+    /// lands once. Only a stop, its window's end or its iterations end such
+    /// a sync; a configuration it refuses still fails before its first
+    /// request.
+    pub fn unattended(mut self) -> Self {
+        self.unattended = true;
+        self
     }
 
     /// Packs the market's segments after the first pass and after every
@@ -167,12 +189,10 @@ impl<'a> DataSyncEngine<'a> {
             refreshed: false,
         };
 
-        self.pass(cfg, &mut progress).await?;
-        if progress.goes_on(cfg) {
-            match cfg.transport {
-                SyncTransport::Rest => self.poll(cfg, &mut progress).await?,
-                SyncTransport::Stream => self.follow_stream(cfg, &mut progress).await?,
-            }
+        if self.unattended {
+            self.keep_on(cfg, &mut progress).await;
+        } else {
+            self.advance(cfg, &mut progress).await?;
         }
 
         // A bounded sync that ends before reaching its end boundary leaves a
@@ -197,6 +217,23 @@ impl<'a> DataSyncEngine<'a> {
         Ok(progress.summary)
     }
 
+    /// A pass over the pages from where the sync stands, and then, for a
+    /// sync that follows, its transport until the sync ends.
+    async fn advance(
+        &self,
+        cfg: &DataSyncConfig,
+        progress: &mut Progress,
+    ) -> Result<(), EngineError> {
+        self.pass(cfg, progress).await?;
+        if progress.goes_on(cfg) {
+            match cfg.transport {
+                SyncTransport::Rest => self.poll(cfg, progress).await?,
+                SyncTransport::Stream => self.follow_stream(cfg, progress).await?,
+            }
+        }
+        Ok(())
+    }
+
     /// Follows the market over its pages: a pass every `poll_interval`.
     async fn poll(&self, cfg: &DataSyncConfig, progress: &mut Progress) -> Result<(), EngineError> {
         while !self.interrupts.sleep(cfg.poll_interval).await {
@@ -215,18 +252,13 @@ impl<'a> DataSyncEngine<'a> {
         progress.last_effective_end_ms = end_time_ms;
 
         if progress.next_start_time_ms <= end_time_ms {
-            let outcome = sync_market_range(
-                self.source,
-                self.store,
-                &cfg.market,
-                progress.next_start_time_ms,
-                end_time_ms,
-                cfg.batch_limit,
-                &self.interrupts,
-            )
-            .await?;
-            progress.unsettled_from_ms = outcome.unsettled_from_ms;
-            self.record(cfg, progress, outcome.written, outcome.first_open_time_ms)?;
+            let fetch = Fetch {
+                market: &cfg.market,
+                range: progress.next_start_time_ms..=end_time_ms,
+                batch_limit: cfg.batch_limit,
+                closed_through_ms: None,
+            };
+            self.fetch(cfg, progress, fetch).await?;
         } else {
             info!(
                 next_start_time_ms = progress.next_start_time_ms,
@@ -234,62 +266,6 @@ impl<'a> DataSyncEngine<'a> {
             );
         }
         progress.summary.iterations += 1;
-        Ok(())
-    }
-
-    /// Takes in what an iteration stored, `written` candles from
-    /// `first_open_time_ms` on: the summary's counts, the segments, which
-    /// are packed after the first iteration and after every one that
-    /// writes, and the open time of the next candle the sync takes.
-    fn record(
-        &self,
-        cfg: &DataSyncConfig,
-        progress: &mut Progress,
-        written: usize,
-        first_open_time_ms: Option<i64>,
-    ) -> Result<(), EngineError> {
-        let summary = &mut progress.summary;
-        summary.written += written;
-        if summary.first_synced_open_time_ms.is_none() {
-            summary.first_synced_open_time_ms = first_open_time_ms;
-        }
-        summary.last_open_time_ms = self.store.max_open_time_ms(&cfg.market)?;
-
-        if let Some(segments) = self.segments
-            && (written > 0 || !progress.refreshed)
-        {
-            match segments.refresh_segments(&cfg.market) {
-                Ok(refresh) => {
-                    progress.refreshed = true;
-                    summary.segments_built += refresh.built;
-                    info!(
-                        built = refresh.built,
-                        unchanged = refresh.unchanged,
-                        blocked = refresh.blocked,
-                        "segments refreshed"
-                    );
-                }
-                Err(error) => {
-                    // The dirty marks remain; a later pass repacks them.
-                    progress.refreshed = false;
-                    warn!(%error, "segment refresh failed; candles are stored");
-                }
-            }
-        }
-
-        if let Some(max_open_time_ms) = summary.last_open_time_ms {
-            progress.next_start_time_ms = progress
-                .next_start_time_ms
-                .max(max_open_time_ms + cfg.market.interval.step_ms());
-        }
-
-        info!(
-            written,
-            total_written = summary.written,
-            next_start_time_ms = progress.next_start_time_ms,
-            last_open_time_ms = ?summary.last_open_time_ms,
-            "data sync iteration finished"
-        );
         Ok(())
     }
 }

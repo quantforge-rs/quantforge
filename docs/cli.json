@@ -16,6 +16,8 @@
           "default": "data/market.sqlite",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Storage",
           "help": "SQLite database path; refused with --storage postgres"
@@ -31,6 +33,8 @@
             "postgres"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Storage",
           "help": "Storage backend"
@@ -43,6 +47,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Storage",
           "help": "PostgreSQL URL, postgres://USER:PASSWORD@HOST:PORT/DATABASE, optionally with sslmode and sslrootcert; prefer QF_POSTGRES_URL: command-line values can land in shell history and process listings"
@@ -55,6 +61,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Storage",
           "help": "Most PostgreSQL connections this process opens; omitted, 2, or 8 for serve run"
@@ -67,6 +75,8 @@
           "default": "5",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Storage",
           "help": "Seconds opening a PostgreSQL connection, TLS included, may take"
@@ -81,6 +91,8 @@
             "binance"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": null,
           "help": "Exchange to connect to"
@@ -93,6 +105,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": null,
           "help": "Exchange API base URL; omitted, the exchange's production endpoint"
@@ -105,6 +119,8 @@
           "default": "info",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": null,
           "help": "Log filter (trace, debug, info, warn, error or a full tracing filter expression)"
@@ -117,6 +133,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Exchange credentials",
           "help": "API key for the exchange's signed endpoints (monitor, trade close, trade run --mode live); prefer QF_API_KEY: command-line values can land in shell history and process listings"
@@ -129,6 +147,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": true,
           "help_heading": "Exchange credentials",
           "help": "API secret paired with --api-key; prefer QF_API_SECRET: command-line values can land in shell history and process listings"
@@ -141,6 +161,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -153,6 +175,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print version"
@@ -174,6 +198,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -195,6 +221,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -207,6 +235,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -223,6 +253,8 @@
             "inverse"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Product line of the exchange: spot, or its linear or inverse futures, read from the hosts of the environment the store is bound to"
@@ -235,6 +267,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "RFC3339 start time. Omit to begin syncing from the current time"
@@ -247,6 +281,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "RFC3339 end time. Omit to keep syncing indefinitely"
@@ -259,6 +295,8 @@
           "default": "1000",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -271,6 +309,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "When --end is set, keep polling until that end boundary is reached"
@@ -286,6 +326,8 @@
             "ws"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes"
@@ -298,6 +340,8 @@
           "default": "5",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -310,6 +354,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -322,6 +368,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -343,6 +391,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -355,6 +405,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -371,6 +423,8 @@
             "inverse"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Product line of the exchange: spot, or its linear or inverse futures"
@@ -383,6 +437,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -395,6 +451,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -407,6 +465,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -428,6 +488,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "SQLite database to copy; opened read-only and never changed"
@@ -440,6 +502,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "After copying, compare every row of the copy with the source; any difference exits non-zero"
@@ -452,6 +516,8 @@
           "default": "5000",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Rows read and written at a time"
@@ -464,6 +530,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Copy although the source records runs still starting or running, once you have checked that nothing writes to it"
@@ -476,6 +544,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -498,6 +568,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -510,6 +582,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -522,6 +596,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -534,6 +610,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -546,6 +624,8 @@
           "default": "10000",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -558,6 +638,8 @@
           "default": "10",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -570,6 +652,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "Python strategy to run: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs here, in the interpreter --python names, or on --remote"
@@ -582,6 +666,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "The strategy's file and class, as in strategy.py:MyStrategy, for a --strategy without a quantforge.toml"
@@ -594,6 +680,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml"
@@ -606,6 +694,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "Python interpreter that runs the --strategy here, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python; a run on --remote takes none"
@@ -618,6 +708,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
           "help": "QuantForge server to run the backtest on, such as http://127.0.0.1:9600: it runs the --strategy bundle on the candles it stores, and the report prints here"
@@ -630,6 +722,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
           "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
@@ -642,6 +736,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
           "help": "Print the job's ID once the server has queued it, and leave; `backtest jobs status` reports it later"
@@ -654,6 +750,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -675,6 +773,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -696,6 +796,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The job's ID, as `backtest --remote` printed it"
@@ -708,6 +810,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
           "help": "QuantForge server that holds the job, such as http://127.0.0.1:9600"
@@ -720,6 +824,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
           "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
@@ -732,6 +838,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
           "help": "Follow the job's log until the job ends, then report it; Ctrl-C leaves it running again"
@@ -744,6 +852,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -765,6 +875,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -786,6 +898,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -798,6 +912,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -810,6 +926,8 @@
           "default": "100",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -825,6 +943,8 @@
             "live"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -837,6 +957,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -849,6 +971,8 @@
           "default": "5",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -861,6 +985,8 @@
           "default": "300",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -873,6 +999,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -885,6 +1013,8 @@
           "default": "1000",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -897,6 +1027,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -909,6 +1041,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -921,6 +1055,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "Python strategy to run, in either mode: a .py file, or a directory to bundle, whose own quantforge.toml is used as it is. It runs in the interpreter --python names"
@@ -933,6 +1069,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "The strategy's file and class, as in strategy.py:MyStrategy, for a --strategy without a quantforge.toml"
@@ -945,6 +1083,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "The strategy's parameters as TOML key = value pairs, as in fast=20,slow=50, for a --strategy without a quantforge.toml"
@@ -957,6 +1097,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Python strategy",
           "help": "Python interpreter that runs the --strategy, with quantforge-py of this release installed beside it, such as a virtualenv's bin/python"
@@ -969,6 +1111,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -990,6 +1134,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1002,6 +1148,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1014,6 +1162,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Strategy whose latest run on the market is closed: its entry, as `trade run` prints it after `strategy:`"
@@ -1026,6 +1176,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Run to close"
@@ -1038,6 +1190,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1050,6 +1204,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1071,6 +1227,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1092,6 +1250,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1104,6 +1264,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1116,6 +1278,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Strategy whose latest run on the market is reported: its entry, as `trade run` prints it after `strategy:`. With neither --entry nor --run-id the report shows the account alone"
@@ -1128,6 +1292,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Run to report"
@@ -1140,6 +1306,8 @@
           "default": "10",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1152,6 +1320,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1173,6 +1343,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1185,6 +1357,8 @@
           "default": "1m",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1197,6 +1371,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Strategy whose latest run on the market is reported: its entry, as `trade run` prints it after `strategy:`. With neither --entry nor --run-id the report shows the account alone"
@@ -1209,6 +1385,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Run to report"
@@ -1221,6 +1399,8 @@
           "default": "10",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1233,6 +1413,8 @@
           "default": "5",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1245,6 +1427,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1257,6 +1441,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1278,6 +1464,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1290,6 +1478,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1311,6 +1501,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1323,6 +1515,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The order's ID, as the exchange gave it"
@@ -1335,6 +1529,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The order's client ID, by which an order the exchange does not know is shown as the store holds it"
@@ -1347,6 +1543,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1368,6 +1566,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1380,6 +1580,8 @@
           "default": "20",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1392,6 +1594,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1413,6 +1617,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1425,6 +1631,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "buy or sell"
@@ -1437,6 +1645,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Quantity in the base asset, floored onto the market's step"
@@ -1449,6 +1659,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Limit price in the quote asset, moved onto the market's tick toward the better price"
@@ -1461,6 +1673,8 @@
           "default": "gtc",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "How long the order rests: gtc (until cancelled), ioc (what fills at once; the rest expires) or fok (whole at once, or not at all)"
@@ -1473,6 +1687,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The order's client ID; omitted, one is derived from the store and the time. An order already placed under it is shown, nothing is sent, and the command fails"
@@ -1485,6 +1701,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1497,6 +1715,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1518,6 +1738,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1530,6 +1752,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The resting order's ID, as the exchange gave it"
@@ -1542,6 +1766,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The resting order's client ID"
@@ -1554,6 +1780,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The new limit price in the quote asset, moved onto the market's tick toward the better price"
@@ -1566,6 +1794,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "The order's new total quantity in the base asset, what it has filled included: only what is left of it is placed, and nothing where its fills already meet it"
@@ -1578,6 +1808,8 @@
           "default": "gtc",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "How long the new order rests: gtc (until cancelled), ioc (what fills at once; the rest expires) or fok (whole at once, or not at all)"
@@ -1590,6 +1822,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1602,6 +1836,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1623,6 +1859,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1635,6 +1873,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1647,6 +1887,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1659,6 +1901,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1671,6 +1915,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1692,6 +1938,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1704,6 +1952,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1716,6 +1966,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1737,6 +1989,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1758,6 +2012,8 @@
           "default": "127.0.0.1:9600",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "IP address and port to listen on; port 0 picks a free port"
@@ -1770,6 +2026,8 @@
           "default": "527040",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Most bars one /v1/candles answer or backtest job may span; a longer range is refused"
@@ -1782,6 +2040,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Backtest jobs that run at once, the rest waiting their turn; omitted, half the CPU cores"
@@ -1794,6 +2054,8 @@
           "default": "600",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Job limits",
           "help": "CPU time one backtest job may use, in seconds; a job that uses more is stopped"
@@ -1806,6 +2068,8 @@
           "default": "4096",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Job limits",
           "help": "Memory one backtest job may use, in MiB of address space; enforced on Linux"
@@ -1818,6 +2082,8 @@
           "default": "1800",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Job limits",
           "help": "Wall-clock time one backtest job may run, in seconds, before it is stopped"
@@ -1830,9 +2096,74 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": "Job runtime",
           "help": "Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start"
+        },
+        {
+          "long": "--ingest",
+          "short": null,
+          "value_name": "SYMBOL:INTERVAL",
+          "env": "QF_INGEST",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": true,
+          "value_delimiter": ",",
+          "global": false,
+          "help_heading": "Ingestion",
+          "help": "Market to take in from the exchange and publish on /stream as each bar closes, as SYMBOL:INTERVAL; repeat it, or separate markets with commas"
+        },
+        {
+          "long": "--ingest-category",
+          "short": null,
+          "value_name": "CATEGORY",
+          "env": "QF_INGEST_CATEGORY",
+          "default": "spot",
+          "possible_values": [
+            "spot",
+            "linear",
+            "inverse"
+          ],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Ingestion",
+          "help": "Product line of the exchange that the --ingest markets trade on"
+        },
+        {
+          "long": "--ingest-transport",
+          "short": null,
+          "value_name": "TRANSPORT",
+          "env": "QF_INGEST_TRANSPORT",
+          "default": "rest",
+          "possible_values": [
+            "rest",
+            "ws"
+          ],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Ingestion",
+          "help": "How the --ingest markets' new bars are learned of: rest reads the pages again every --ingest-poll-secs, ws takes each bar from the exchange's stream as it closes"
+        },
+        {
+          "long": "--ingest-poll-secs",
+          "short": null,
+          "value_name": "SECS",
+          "env": "QF_INGEST_POLL_SECS",
+          "default": "5",
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Ingestion",
+          "help": "Seconds between two reads of an --ingest market's pages"
         },
         {
           "long": "--help",
@@ -1842,6 +2173,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1863,6 +2196,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1884,6 +2219,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1909,6 +2246,8 @@
             "demo"
           ],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1921,6 +2260,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1933,6 +2274,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"
@@ -1954,6 +2297,8 @@
           "default": null,
           "possible_values": [],
           "required": true,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1969,6 +2314,8 @@
             "live"
           ],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1981,6 +2328,8 @@
           "default": "false",
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": null
@@ -1993,6 +2342,8 @@
           "default": null,
           "possible_values": [],
           "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
           "global": false,
           "help_heading": null,
           "help": "Print help"

@@ -10,6 +10,7 @@ use self::stand_in::{Asked, PUSHED_AFTER, Plan, StandIn, Then, bar, open_until};
 use super::*;
 use crate::engine::Interrupts;
 use crate::engine::backoff::{FIRST_WAIT, LONGEST_WAIT};
+use crate::ports::publisher::tests::Recorded;
 use crate::{
     CandleQuery, CandleStore, DataSyncSummary, ExchangeErrorKind, ExchangeId, Interval, MarketId,
     SqliteStore, Symbol, SyncTransport, validate_candles,
@@ -176,6 +177,42 @@ async fn candles_the_stream_skips_are_filled_from_the_pages_before_the_next_one(
         pages[3],
         Asked::Page(Duration::from_secs(8 * 60) + PUSHED_AFTER, true)
     );
+}
+
+// What a sync that publishes hands on is what it stores, in the order it
+// stores it: the first pass's pages, each candle the stream brings, and the
+// pages that fill what the stream skipped or lost with its connection.
+#[tokio::test(start_paused = true)]
+async fn a_stream_sync_that_publishes_hands_on_what_it_stores_through_a_gap_and_a_lost_connection()
+{
+    let stand_in = StandIn::new(MINUTE_MS, 10, |origin| {
+        vec![Plan::Open {
+            until: Some(Duration::from_secs(12 * 60)),
+            then: Then::Fails(ExchangeErrorKind::Transport),
+            skipped: vec![origin + 5 * MINUTE_MS],
+        }]
+    });
+    let origin = stand_in.origin_ms();
+    let (first_ms, last_ms) = (origin - 10 * MINUTE_MS, origin + 30 * MINUTE_MS);
+    let cfg = following(Interval::M1, first_ms, Some(last_ms));
+    let (_tempdir, store) = store();
+    let recorded = Recorded::default();
+    let summary = DataSyncEngine::new(&stand_in, &store)
+        .with_publisher(&recorded)
+        .run(&cfg)
+        .await
+        .expect("a sync");
+    assert_eq!(summary.written, 41);
+    let stored = store
+        .load_candles(&cfg.market, CandleQuery::default())
+        .expect("the candles");
+    assert_continuous(&cfg, &stored, first_ms, last_ms);
+    let handed_on: Vec<Candle> = recorded.bars().into_iter().map(|(_, bar, _)| bar).collect();
+    assert_eq!(
+        handed_on, stored,
+        "each candle once, in the order they opened"
+    );
+    assert_eq!(streams(&stand_in).len(), 2, "the connection was lost once");
 }
 
 // The network goes down for seven minutes with the stream open: the sync

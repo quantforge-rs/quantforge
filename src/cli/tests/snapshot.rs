@@ -42,6 +42,8 @@ struct ArgumentEntry {
     default: Option<String>,
     possible_values: Vec<String>,
     required: bool,
+    repeatable: bool,
+    value_delimiter: Option<String>,
     global: bool,
     help_heading: Option<String>,
     help: Option<String>,
@@ -106,14 +108,17 @@ fn usage(command: &Command) -> Vec<String> {
 }
 
 /// Whether the format says all there is to an argument: one name of each kind,
-/// given once, with one value or none, and one default or none.
+/// with one value each time it is given or none, and one default or none. One
+/// that is given once holds one value; one that may be given again may also
+/// hold several at once, apart by its delimiter.
 fn fits_the_format(arg: &Arg) -> bool {
+    let one_value = || {
+        arg.get_num_args() == Some(1.into())
+            && arg.get_value_names().is_some_and(|names| names.len() == 1)
+    };
     let value = match arg.get_action() {
-        ArgAction::Set => {
-            arg.get_num_args() == Some(1.into())
-                && arg.get_value_names().is_some_and(|names| names.len() == 1)
-                && arg.get_value_delimiter().is_none()
-        }
+        ArgAction::Set => one_value() && arg.get_value_delimiter().is_none(),
+        ArgAction::Append => one_value(),
         ArgAction::SetTrue | ArgAction::Help | ArgAction::Version => true,
         _ => false,
     };
@@ -149,6 +154,8 @@ fn argument(arg: &Arg, path: &str) -> ArgumentEntry {
             .map(|value| value.get_name().to_string())
             .collect(),
         required: arg.is_required_set(),
+        repeatable: matches!(arg.get_action(), ArgAction::Append),
+        value_delimiter: arg.get_value_delimiter().map(String::from),
         global: arg.is_global_set(),
         help_heading: arg.get_help_heading().map(str::to_string),
         help: arg
@@ -281,7 +288,8 @@ fn a_command_or_an_argument_that_is_hidden_is_left_out_and_a_global_one_listed_o
         );
     let help = json!({
         "long": "--help", "short": "-h", "value_name": null, "env": null, "default": null,
-        "possible_values": [], "required": false, "global": false, "help_heading": null,
+        "possible_values": [], "required": false, "repeatable": false,
+        "value_delimiter": null, "global": false, "help_heading": null,
         "help": "Print help",
     });
     assert_eq!(
@@ -298,6 +306,7 @@ fn a_command_or_an_argument_that_is_hidden_is_left_out_and_a_global_one_listed_o
                             "long": "--level", "short": "-l", "value_name": "LEVEL",
                             "env": "TOOL_LEVEL", "default": "low",
                             "possible_values": ["low", "high"], "required": false,
+                            "repeatable": false, "value_delimiter": null,
                             "global": true, "help_heading": "Logging", "help": null,
                         },
                         help,
@@ -311,11 +320,13 @@ fn a_command_or_an_argument_that_is_hidden_is_left_out_and_a_global_one_listed_o
                         {
                             "long": null, "short": null, "value_name": "FILE", "env": null,
                             "default": null, "possible_values": [], "required": true,
+                            "repeatable": false, "value_delimiter": null,
                             "global": false, "help_heading": null, "help": "What to run",
                         },
                         {
                             "long": "--quiet", "short": null, "value_name": null, "env": null,
                             "default": "false", "possible_values": [], "required": false,
+                            "repeatable": false, "value_delimiter": null,
                             "global": false, "help_heading": null, "help": "Print less",
                         },
                         help,
@@ -338,15 +349,38 @@ fn an_argument_the_format_has_no_field_for_does_not_fit_it() {
     assert!(fits(
         Arg::new("file").long("file").action(ArgAction::SetTrue)
     ));
+    // One that may be given again, with several values at once or not.
+    assert!(fits(file().action(ArgAction::Append)));
+    assert!(fits(file().action(ArgAction::Append).value_delimiter(',')));
     for more in [
-        file().action(ArgAction::Append),
         file().num_args(2),
         file().num_args(0..=1),
         file().value_delimiter(','),
+        file().action(ArgAction::Append).num_args(1..),
         file().visible_alias("path"),
         file().short('f').visible_short_alias('p'),
         Arg::new("file").short('f').action(ArgAction::Count),
     ] {
         assert!(!fits(more.clone()), "{more:?}");
     }
+}
+
+#[test]
+fn an_argument_that_may_be_given_again_says_so_and_what_parts_its_values() {
+    let root = Command::new("tool").arg(
+        Arg::new("market")
+            .long("market")
+            .value_name("MARKET")
+            .action(ArgAction::Append)
+            .value_delimiter(','),
+    );
+    let described = serde_json::to_value(reference(root)).expect("json");
+    assert_eq!(
+        described["commands"][0]["arguments"][0],
+        json!({
+            "long": "--market", "short": null, "value_name": "MARKET", "env": null,
+            "default": null, "possible_values": [], "required": false, "repeatable": true,
+            "value_delimiter": ",", "global": false, "help_heading": null, "help": null,
+        })
+    );
 }
