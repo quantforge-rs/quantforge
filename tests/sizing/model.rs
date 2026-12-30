@@ -6,44 +6,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use quantforge::model::futures::{
-    AMOUNT_PLACES, DRIFT_LIMIT, Freshness, PolicySnapshot, SizedEntry, SizingFaultKind, SizingInput,
+    AMOUNT_PLACES, DRIFT_LIMIT, Freshness, SizingFaultKind, SizingInput,
 };
 use quantforge::model::{Category, PositionSide, Venue};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::cases::{Case, Fixture, Given, answered, fixture, refused_by_policy};
-
-/// A case's answer on the pure model, and its sized entry where it has one.
-pub(crate) fn replay(fixture: &Fixture, case: &Case) -> (Value, Option<SizedEntry>) {
-    let admitted_on = case.admitted_on(fixture);
-    let given = Given::of(fixture, &case.inputs);
-    let policy = case.policy(&admitted_on);
-    match policy.entry_snapshot(&admitted_on) {
-        Err(refusal) => {
-            assert!(
-                case.inputs.snapshot.is_none(),
-                "{}: the policy refuses the entry: {refusal}",
-                case.id
-            );
-            let settle = &given.instrument.id().settle;
-            (refused_by_policy(settle, refusal.refusal.as_str()), None)
-        }
-        Ok(snapshot) => {
-            let stored = serde_json::to_value(&snapshot).expect("a snapshot");
-            assert_eq!(
-                Some(&stored),
-                case.inputs.snapshot.as_ref(),
-                "{}: the snapshot the entry is admitted under",
-                case.id
-            );
-            // The stored form reads back to the same snapshot, and sizing
-            // works from that one: what a store hands back.
-            let read: PolicySnapshot = serde_json::from_value(stored).expect("read back");
-            assert_eq!(read, snapshot, "{}", case.id);
-            answered(&case.inputs, &given, &read)
-        }
-    }
-}
+use crate::cases::{fill_report, fixture, replay};
 
 #[test]
 fn the_fixture_is_the_format_and_carries_the_constants_this_build_sizes_with() {
@@ -198,30 +166,7 @@ fn every_fill_case_reports_the_risk_taken_beside_the_risk_sized() {
     for case in &fixture.fills {
         let (_, entry) = replay(&fixture, fixture.case(&case.entry));
         let entry = entry.unwrap_or_else(|| panic!("{}: its entry is not sized", case.id));
-        let fills: Vec<_> = case
-            .fills
-            .iter()
-            .map(|fill| (fill.price, fill.quantity))
-            .collect();
-        let got = match entry.fill_risk(&fills) {
-            Err(fault) => json!({
-                "status": "fault",
-                "fault": {
-                    "kind": fault.kind().as_str(),
-                    "input": fault.input().map(|input| input.as_str()),
-                },
-            }),
-            Ok(risk) => json!({
-                "status": "reported",
-                "filled": risk.filled.value().to_string(),
-                "expected": risk.expected.amount().to_string(),
-                "actual": risk.actual.amount().to_string(),
-                "deviation": risk.deviation.amount().to_string(),
-                "budget": risk.budget.amount().to_string(),
-                "exceeds_budget": risk.exceeds_budget,
-                "past_stop": risk.past_stop,
-            }),
-        };
+        let got = fill_report(&entry, case);
         if got != case.result {
             wrong.push(format!(
                 "{}:\n  reported {got}\n  recorded {}",

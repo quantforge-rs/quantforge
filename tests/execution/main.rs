@@ -38,6 +38,10 @@
 //!   the store: what a restart finds, what an event asks for, a cycle that
 //!   closes only where the snapshot and the fills agree, and what it made,
 //!   provisional until its ledger has settled.
+//! - `lives`: the tests of those three: every life carried whole on each
+//!   backend, and what a cycle made. They stand apart from the harnesses,
+//!   which the futures conformance gate (`tests/futures_gate/`) compiles
+//!   too.
 //! - `isolation`: the same alert on two venues.
 //! - `crash`: a writer that dies right after each step of a signal's
 //!   life, and one killed at no step in particular, with what each left
@@ -53,6 +57,7 @@ mod crash;
 mod docs;
 mod fixtures;
 mod isolation;
+mod lives;
 mod orders;
 mod recovery;
 mod replace;

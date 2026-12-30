@@ -111,6 +111,7 @@ pages = [
 title = "Exchanges"
 pages = [
   { file = "docs/exchange-feature-matrix.md", audience = "users" },
+  { file = "docs/futures-conformance.md", audience = "operators" },
   { file = "docs/adding-an-exchange.md", audience = "contributors" },
 ]
 

@@ -1050,6 +1050,20 @@ code.
   profile's own route to a venue played on this machine and carried through
   the ledger on both backends; and the document held to the code, the order
   of a unit's checks among it
+- `tests/futures_gate/`: the futures conformance gate of
+  [futures-conformance.md](futures-conformance.md): the cells of the parity
+  matrix whose evidence is its story's, on the linear and the inverse
+  family, each held to the cases an independent model's plan names for it
+  (`tests/fixtures/binance_futures_conformance_cases.json`): a line's reads
+  through a profile's own route, entries sized, the three models' lives
+  carried through the ledger by the harnesses of `tests/execution/`, on
+  SQLite and, with `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL, the same
+  lives' rows compared between the two stores, and one position's life on
+  four contracts from the same economic inputs, the two inverse ones of
+  different worth among them; a cell passed only where every case of it
+  ran and passed, the controls that show the gate fail, the records a run
+  may add to the evidence ledger, the page held to the plan, and, on
+  demand, what Binance's futures demo says of each line
 - `tests/parity/`: the parity matrix in `docs/parity/` — its rules, the cell
   and evidence ledgers, the dated universe list, the rendered `matrix.md`,
   and the code that implements its state machines and vocabularies

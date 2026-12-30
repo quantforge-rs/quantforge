@@ -14,6 +14,10 @@
 //! [`ExecutionLedger::account`] recorded.
 //!
 //! Beside them, what a cycle made, held to the model's accounting cases.
+//!
+//! The tests that carry every scenario whole are in `lives`; the futures
+//! conformance gate (`tests/futures_gate/`) carries the ones its plan names
+//! for a cell by the same harness.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -29,11 +33,11 @@ use quantforge::model::execution::{
 };
 use quantforge::model::futures::{
     CoverageGap, CoveredStop, CycleAccounting, Exposure, FuturesFill, FuturesOrder, HistoryRead,
-    LedgerEntry, Liquidation, LiquidationGap, MarginMode, OrderLeg, PoolScope, PositionCycle,
-    PositionCycleId, PositionSnapshot, RecordedStop, SignalId, StopOrder, StopRef,
+    LedgerEntry, Liquidation, LiquidationGap, MarginMode, OrderLeg, PositionCycle, PositionCycleId,
+    PositionSnapshot, RecordedStop, SignalId, StopOrder, StopRef,
 };
 use quantforge::model::{
-    Asset, Environment, InstrumentId, Leverage, OperationId, PositionSide, Price, Quantity,
+    Environment, InstrumentId, Leverage, OperationId, PositionSide, Price, Quantity,
     Venue as VenueName,
 };
 use quantforge::ports::Clock;
@@ -46,22 +50,22 @@ use tokio::time::timeout;
 
 use crate::account_venue::{AccountVenue, Asked, BOUND};
 use crate::fixtures::{Line, fenced, line};
-use crate::support::{Backend, Manual, T, block_on, on_each_backend};
+use crate::support::{Backend, Manual, T, block_on};
 
 /// The cases and scenarios `recovery_cases.py` writes.
 const CASES: &str = include_str!("../fixtures/binance_futures_recovery_cases.json");
 
 #[derive(Deserialize)]
-struct Fixture {
+pub(crate) struct Fixture {
     format: u32,
-    accounting_cases: Vec<Accounted>,
-    scenarios: Vec<Scenario>,
+    pub(crate) accounting_cases: Vec<Accounted>,
+    pub(crate) scenarios: Vec<Scenario>,
 }
 
 /// One cycle's fills and ledger entries, and what it made.
 #[derive(Deserialize)]
-struct Accounted {
-    name: String,
+pub(crate) struct Accounted {
+    pub(crate) name: String,
     instrument: InstrumentId,
     side: PositionSide,
     fills: Vec<FuturesFill>,
@@ -69,12 +73,12 @@ struct Accounted {
     closed: bool,
     read: Option<HistoryRead>,
     settle_ms: i64,
-    expected: Value,
+    pub(crate) expected: Value,
 }
 
 #[derive(Deserialize)]
-struct Scenario {
-    name: String,
+pub(crate) struct Scenario {
+    pub(crate) name: String,
     line: String,
     side: PositionSide,
     account: String,
@@ -159,7 +163,7 @@ struct Holds {
     ledger: Vec<Value>,
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let fixture: Fixture = serde_json::from_str(CASES).expect("the cases");
     assert_eq!(fixture.format, 1, "a format this test reads");
     fixture
@@ -227,7 +231,7 @@ fn prompt(found: Option<Prompt>) -> Value {
     }
 }
 
-fn credentials() -> ApiCredentials {
+pub(crate) fn credentials() -> ApiCredentials {
     ApiCredentials {
         api_key: "key-sentinel".to_string(),
         secret: "secret-sentinel".to_string(),
@@ -484,7 +488,10 @@ impl<S: ExecutionStore + StoreControl> Run<'_, S> {
     }
 }
 
-fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
+/// Follows `told` on its account's stream and reads it back into the
+/// store of `backend`, and fails where a step comes to anything but what it
+/// says.
+pub(crate) fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
     let name = &told.name;
     let store = backend.open();
     store.activate(T).expect("activated");
@@ -584,134 +591,33 @@ fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
     });
 }
 
-fn every_scenario_on<B: Backend>(new: impl Fn() -> Option<B>) {
-    let fixture = fixture();
-    assert!(fixture.scenarios.len() >= 39, "{}", fixture.scenarios.len());
-    for told in &fixture.scenarios {
-        let Some(backend) = new() else {
-            return;
-        };
-        scenario_on(&backend, told);
-    }
+/// What `case`'s fills and ledger entries made, as the model's cases state
+/// it.
+pub(crate) fn made(case: &Accounted) -> Value {
+    made_of(case, &case.fills)
 }
 
-// Funding across a restart and a stop that triggers while nothing runs, on
-// every line and side; and on one side of each line: events that come
-// twice and out of order, events that never came, a snapshot older than the
-// trades, a position changed and closed by hand, a stop Binance refuses and
-// one that triggers and trades nothing, a position added to ahead of its
-// snapshot, a stop's report older than the store's own, a stop listed
-// after it ended, a stop its operator moved, a liquidation and a
-// deleveraging, readings cut short where Binance does not answer, and the
-// protector's own close. Then a position sold through flat, one closed and
-// opened again by hand, and one older than Binance keeps.
-#[test]
-fn every_recovery_scenario_is_read_back_into_the_store_on_sqlite() {
-    every_scenario_on(|| Some(crate::support::Sqlite::new()));
-}
-
-#[cfg(feature = "postgres")]
-#[test]
-fn every_recovery_scenario_is_read_back_into_the_store_on_postgres() {
-    every_scenario_on(crate::support::postgres::Postgres::new);
-}
-
-// An entry whose order was recorded and not settled is its executor's: its
-// fills are recorded as the intent is settled, by `resume` after a restart.
-// Until then the position is not read back, and nothing is asked.
-fn a_position_whose_intent_is_unsettled_is_not_read_back<B: Backend>(backend: &B) {
-    let store = backend.open();
-    store.activate(T).expect("activated");
-    let clock = Arc::new(Manual::at(T + 6_000));
-    let line = line("binance linear");
-    block_on(async {
-        let venue = AccountVenue::start("9001234", T).await;
-        let gateway =
-            FuturesGateway::at_stand_in(VenueName::Binance, Environment::Demo, &venue.url)
-                .expect("a gateway")
-                .timed_by(clock.clone());
-        let route = gateway.open(&line.identity, credentials()).await;
-        let route = route.expect("a route");
-        let ledger = ExecutionLedger::new(&store, clock.as_ref());
-        let entry = crate::orders::started(&store, &ledger, &line, "entry", "trend", 0);
-        let lease = line.lease(&store, "executor-a", T + 7_000);
-        let usdt = PoolScope::Asset(Asset::new("USDT").expect("an asset"));
-        let pool = store.pool(line.identity.account_ref(), &usdt);
-        let held = line.reservation(entry.operation, "205.18548", T + 8_000);
-        let revision = pool.expect("the pool").revision;
-        ledger
-            .record_attempt(
-                &lease.fence(),
-                &entry.intent,
-                &entry.id,
-                Some((held, revision)),
-            )
-            .expect("recorded");
-        let (account, orders) = (
-            route.account(Lane::Protective),
-            route.orders(Lane::Protective),
-        );
-        let protection = route.protection();
-        let readers = PositionReaders {
-            account: account.as_ref(),
-            orders: orders.as_ref(),
-            protection: protection.as_ref(),
-        };
-        clock.set(T + 9_000);
-        let read = ledger
-            .read_back(&lease.fence(), &line.scope(), readers)
-            .await;
-        let read = read.expect("an answer");
-        assert_eq!(read.differences, [Difference::UnsettledIntent]);
-        assert!(!read.in_step());
-        assert_eq!(
-            (read.cycle, read.held, read.read_at_ms),
-            (None, None, T + 9_000)
-        );
-        let (wrong, left) = venue.faults();
-        assert!(wrong.is_empty() && left == 0, "nothing is asked: {wrong:?}");
-        // Another profile's scope is not this position's to read by.
-        let other = crate::fixtures::line("binance inverse");
-        let refused = ledger
-            .read_back(&lease.fence(), &other.scope(), readers)
-            .await;
-        let refused = refused.expect_err("a scope of another line");
-        assert!(
-            refused
-                .to_string()
-                .contains("the scope is not of the position that is read"),
-            "{refused}"
-        );
-    });
-}
-
-on_each_backend!(a_position_whose_intent_is_unsettled_is_not_read_back);
-
-#[test]
-fn what_a_cycle_made_is_what_the_accounting_cases_say() {
-    let fixture = fixture();
-    assert!(fixture.accounting_cases.len() >= 31, "the cases");
-    for case in &fixture.accounting_cases {
-        let name = &case.name;
-        let made = CycleAccounting::derive(
-            &case.instrument,
-            case.side,
-            &case.fills,
-            &case.ledger,
-            case.closed,
-            case.read.as_ref(),
-            case.settle_ms,
-        )
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let gaps: Vec<&str> = made.gaps.iter().map(|gap| gap.as_str()).collect();
-        let found = json!({
-            "pnl": made.pnl,
-            "gaps": gaps,
-            "trades": made.trades,
-            "closing_trade": made.closing_trade,
-            "held": made.held.map(|held| held.to_string()),
-            "adjustments": made.adjustments,
-        });
-        assert_eq!(found, case.expected, "{name}");
-    }
+/// What `case`'s cycle made of `fills` and of its own ledger entries: of
+/// the fills a store holds, where they are read back from one.
+pub(crate) fn made_of(case: &Accounted, fills: &[FuturesFill]) -> Value {
+    let name = &case.name;
+    let made = CycleAccounting::derive(
+        &case.instrument,
+        case.side,
+        fills,
+        &case.ledger,
+        case.closed,
+        case.read.as_ref(),
+        case.settle_ms,
+    )
+    .unwrap_or_else(|error| panic!("{name}: {error}"));
+    let gaps: Vec<&str> = made.gaps.iter().map(|gap| gap.as_str()).collect();
+    json!({
+        "pnl": made.pnl,
+        "gaps": gaps,
+        "trades": made.trades,
+        "closing_trade": made.closing_trade,
+        "held": made.held.map(|held| held.to_string()),
+        "adjustments": made.adjustments,
+    })
 }

@@ -15,6 +15,7 @@ held to:
 | [`order_cases.py`](#order_casespy-what-a-futures-line-sends) | what each line answers an order, a cancel and a lookup with, what the shared contract holds of it, and where an intent then stands | `binance_futures_order_cases.json` |
 | [`stop_cases.py`](#stop_casespy-a-positions-stop) | what each line answers a stop placed, read, replaced or cancelled with, the orders Binance places itself, what the shared contract holds of each, and where a position's protection then stands | `binance_futures_stop_cases.json` |
 | [`recovery_cases.py`](#recovery_casespy-an-accounts-stream-its-ledger-and-a-position-read-back) | what each line pushes on an account's stream and keeps of its income, what the shared contract holds of each, what a position cycle made, and a position that is read back after a restart | `binance_futures_recovery_cases.json` |
+| [`conformance_cases.py`](#conformance_casespy-the-gates-plan-and-its-matched-lives) | which of the other scripts' cases are the evidence of each cell of the parity matrix, and one position's life on four contracts from the same economic inputs | `binance_futures_conformance_cases.json` |
 | [`sizing.py`](#sizingpy-risk-sizing-and-accounting) | risk sizing and accounting | `sizing_cases.json` |
 | [`policy_cases.py`](#policy_casespy-a-profiles-policy) | a profile's policy | `policy_cases.json` |
 | [`signal_cases.py`](#signal_casespy-a-tradingview-alerts-payload) | a TradingView alert's payload | `signal_cases.json` |
@@ -503,6 +504,70 @@ Change a case or a scenario here, never in the fixture, and write the
 fixture again. When Binance changes a page, read it again: correct the
 script, set `READ`, and bring the adapter and the page to it in the same
 change.
+
+## `conformance_cases.py`: the gate's plan and its matched lives
+
+```bash
+python3 -I spikes/futures-contract/conformance_cases.py --write tests/fixtures/binance_futures_conformance_cases.json
+```
+
+What the futures conformance gate (`tests/futures_gate/`,
+[futures-conformance.md](../../docs/futures-conformance.md)) holds
+Binance's two lines to. It shares no code with the Rust, and the Rust
+chooses none of what it is held to. `--write` writes two things:
+
+- **The plan.** For every cell of the
+  [parity matrix](../../docs/parity/cells.txt) whose evidence the matrix
+  gives the gate's story, on the linear and the inverse family, the cases
+  of the scripts above that show the cell's operation done: a read that
+  came to an answer, an entry that filled, a stop read back as covering its
+  position, a cycle whose accounting is final. A refusal, a fault and an
+  unknown outcome are named beside them, run with them, and never counted
+  as the evidence of an operation. It also says which cells a passing run
+  is recorded for, what each of the others waits for, which cells the gate
+  does not run and what holds them, the instruments, accounts and modes the
+  adapter takes and refuses with the cases that show each, and, for every
+  value the matrix says Binance does not give, the case that shows how it
+  is represented and the case that reads the other source.
+- **The matched lives.** One position on `BTCUSDT`, `SOLUSDT`,
+  `BTCUSD_PERP` and `ETHUSD_PERP`, long and short, each sized from the same
+  capital in USD at its entry price, the same risk, stop distance and
+  leverage, filled two ticks worse than expected, held over one funding
+  payment and closed after the same move. Each is written four ways, in
+  the shapes of the scripts above so that their harnesses run it: a sizing
+  case, the report of what its fill risked, a scenario of
+  [`order_cases.py`](#order_casespy-what-a-futures-line-sends)'s shape for
+  the ledger on both stores, with the fills the store must then hold, and
+  an accounting case of
+  [`recovery_cases.py`](#recovery_casespy-an-accounts-stream-its-ledger-and-a-position-read-back)'s.
+
+Where its inputs come from: the cells from `docs/parity/cells.txt` and the
+matrix, the other scripts' cases from their fixtures, which the plan names
+by their hashes, and each contract's rules and brackets from the listing
+[`sizing.py`](#sizingpy-risk-sizing-and-accounting) records. Every venue
+answer of a matched life follows the shapes of `order_cases.py`'s, with
+figures worked out here: no key was used.
+
+The script checks itself. Of the plan: every cell of the story is planned
+once; every promised operation has a case that shows it done on each
+family, each side and each store its capability spans; no case is both
+evidence and beside it; and both inverse contracts are carried through
+each store on both sides. Of the matched lives: each entry is sized twice,
+in exact fractions and again in decimals of sixty digits by other steps,
+and the two agree; its risk is within the budget and one more step would
+not be; the same inputs give each contract the exposure its own formula
+makes of them, the two inverse contracts within one of the larger of each
+other, in counts that differ; what was realized, valued at the closing
+price, is the entry's worth times the move; and what a cycle made is what
+its wallet gained. **It fails where an answer would also come of another
+contract's face value, of the other family's formula, of a stop rounded
+towards the entry or of a quantity rounded up**, for the quantity, the
+realized amount and the fee alike: a case that a copied formula passes
+tells nothing. It exits non-zero otherwise.
+
+Change a rule or a life here, never in the fixture, and write the fixture
+again. Write it again as well whenever one of the fixtures above changes:
+the gate fails until the plan names them as they are.
 
 ## `sizing.py`: risk sizing and accounting
 

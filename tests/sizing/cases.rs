@@ -417,3 +417,64 @@ pub(crate) fn refused_by_policy(settle: &Asset, reason: &str) -> Value {
     put_refusal(&mut out, reason);
     Value::Object(out)
 }
+
+/// A case's answer on the pure model, and its sized entry where it has one.
+pub(crate) fn replay(fixture: &Fixture, case: &Case) -> (Value, Option<SizedEntry>) {
+    let admitted_on = case.admitted_on(fixture);
+    let given = Given::of(fixture, &case.inputs);
+    let policy = case.policy(&admitted_on);
+    match policy.entry_snapshot(&admitted_on) {
+        Err(refusal) => {
+            assert!(
+                case.inputs.snapshot.is_none(),
+                "{}: the policy refuses the entry: {refusal}",
+                case.id
+            );
+            let settle = &given.instrument.id().settle;
+            (refused_by_policy(settle, refusal.refusal.as_str()), None)
+        }
+        Ok(snapshot) => {
+            let stored = serde_json::to_value(&snapshot).expect("a snapshot");
+            assert_eq!(
+                Some(&stored),
+                case.inputs.snapshot.as_ref(),
+                "{}: the snapshot the entry is admitted under",
+                case.id
+            );
+            // The stored form reads back to the same snapshot, and sizing
+            // works from that one: what a store hands back.
+            let read: PolicySnapshot = serde_json::from_value(stored).expect("read back");
+            assert_eq!(read, snapshot, "{}", case.id);
+            answered(&case.inputs, &given, &read)
+        }
+    }
+}
+
+/// What the fills of `case` risked, beside what `entry` was sized with, as
+/// the Python model records a fill report.
+pub(crate) fn fill_report(entry: &SizedEntry, case: &FillCase) -> Value {
+    let fills: Vec<_> = case
+        .fills
+        .iter()
+        .map(|fill| (fill.price, fill.quantity))
+        .collect();
+    match entry.fill_risk(&fills) {
+        Err(fault) => json!({
+            "status": "fault",
+            "fault": {
+                "kind": fault.kind().as_str(),
+                "input": fault.input().map(|input| input.as_str()),
+            },
+        }),
+        Ok(risk) => json!({
+            "status": "reported",
+            "filled": risk.filled.value().to_string(),
+            "expected": risk.expected.amount().to_string(),
+            "actual": risk.actual.amount().to_string(),
+            "deviation": risk.deviation.amount().to_string(),
+            "budget": risk.budget.amount().to_string(),
+            "exceeds_budget": risk.exceeds_budget,
+            "past_stop": risk.past_stop,
+        }),
+    }
+}
