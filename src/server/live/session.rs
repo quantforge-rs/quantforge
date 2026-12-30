@@ -80,6 +80,9 @@ struct Session {
     queue: Receiver<Queued>,
     sender: Sender<Queued>,
     lag: Arc<Lag>,
+    /// When the client will have been silent for as long as a session may
+    /// be: the session then ends, whatever it is doing.
+    silent_at: Instant,
     /// Ticks once the client has not been heard for as long as a ping
     /// waits, and at that pace from then on.
     ping: Interval,
@@ -101,6 +104,7 @@ pub(super) async fn run(socket: WebSocket, live: LiveBars) {
         queue,
         sender,
         lag: Arc::new(Lag::default()),
+        silent_at: Instant::now() + Duration::from_millis(limits.idle_timeout_ms.into()),
         ping,
         nonce: 0,
     };
@@ -121,8 +125,7 @@ impl Session {
         // that answers its pings is never taken for gone, however much it
         // is sent.
         self.ping.reset();
-        let unheard = tokio::time::sleep(idle);
-        tokio::pin!(unheard);
+        self.silent_at = Instant::now() + idle;
         loop {
             if self.lag.is_behind() {
                 return End::Slow;
@@ -138,14 +141,14 @@ impl Session {
                 message = self.socket.recv() => match message {
                     Some(Ok(message)) => {
                         // Heard now, whatever the answer takes.
-                        unheard.as_mut().reset(Instant::now() + idle);
+                        self.silent_at = Instant::now() + idle;
                         self.ping.reset();
                         self.hear(message).await
                     }
                     None | Some(Err(_)) => Err(End::Gone),
                 },
-                () = &mut unheard => Err(End::Idle),
-                _ = self.ping.tick() => self.ping().await,
+                () = tokio::time::sleep_until(self.silent_at) => Err(End::Idle),
+                _ = self.ping.tick() => self.ping(self.silent_at).await,
                 () = std::future::ready(()), if replaying => self.replay().await,
                 queued = self.queue.recv(), if !replaying => match queued {
                     Some(queued) => self.deliver(queued).await,
@@ -171,7 +174,12 @@ impl Session {
         match serde_json::from_str::<ClientFrame>(&text) {
             Ok(ClientFrame::Subscribe(asked)) => self.subscribe(asked).await,
             Ok(ClientFrame::Ping(Ping { nonce })) => {
-                say(&mut self.socket, &ServerFrame::Pong(Pong { nonce })).await
+                say(
+                    &mut self.socket,
+                    self.silent_at,
+                    &ServerFrame::Pong(Pong { nonce }),
+                )
+                .await
             }
             // A pong was heard, which is all it is for; a frame of a later
             // revision is ignored.
@@ -187,16 +195,22 @@ impl Session {
         }
     }
 
-    /// Pings the client, with the nonce after the last.
-    async fn ping(&mut self) -> Result<(), End> {
+    /// Pings the client, with the nonce after the last, as [`send`] sends
+    /// a message.
+    async fn ping(&mut self, silent_at: Instant) -> Result<(), End> {
         self.nonce = self.nonce.wrapping_add(1);
         let ping = ServerFrame::Ping(Ping { nonce: self.nonce });
-        say(&mut self.socket, &ping).await
+        say(&mut self.socket, silent_at, &ping).await
     }
 
     /// Refuses one frame, after which the session goes on.
     async fn refuse(&mut self, refusal: Refusal) -> Result<(), End> {
-        say(&mut self.socket, &ServerFrame::Error(body(refusal))).await
+        say(
+            &mut self.socket,
+            self.silent_at,
+            &ServerFrame::Error(body(refusal)),
+        )
+        .await
     }
 
     /// Follows the market a `subscribe` names, and takes up what it asks of
@@ -236,12 +250,13 @@ impl Session {
         tokio::pin!(read);
         // The store takes the time its calls are given, which is not the
         // client's: the client is pinged meanwhile as it would be, and what
-        // it answers is read before it is taken for gone.
+        // it answers is read before it is taken for gone. Its silence is
+        // not counted through a wait in which it cannot be heard.
         let stored = loop {
             tokio::select! {
                 biased;
                 stored = &mut read => break stored,
-                _ = self.ping.tick() => self.ping().await?,
+                _ = self.ping.tick() => self.ping(Instant::now() + SEND_PATIENCE).await?,
             }
         };
         let replay = match stored {
@@ -264,7 +279,7 @@ impl Session {
             });
         }
         match beyond {
-            Some(notice) => say(&mut self.socket, &notice).await,
+            Some(notice) => say(&mut self.socket, self.silent_at, &notice).await,
             None => Ok(()),
         }
     }
@@ -290,7 +305,7 @@ impl Session {
                 last_open_ms,
             } => {
                 let notice = subscription.gap(first_open_ms, last_open_ms, GapReason::NoData);
-                say(&mut self.socket, &notice).await?;
+                say(&mut self.socket, self.silent_at, &notice).await?;
             }
         }
         // A stored bar's arrival is not kept: it carries no ingest time.
@@ -305,7 +320,7 @@ impl Session {
             error!(%failure, "a stored bar's frame cannot be written");
             End::Failed
         })?;
-        send(&mut self.socket, Message::Text(text)).await
+        send(&mut self.socket, self.silent_at, Message::Text(text)).await
     }
 
     /// Sends a bar from the queue, unless the session has it already.
@@ -326,10 +341,15 @@ impl Session {
                 last_open_ms,
             } => {
                 let notice = subscription.gap(first_open_ms, last_open_ms, GapReason::NoData);
-                say(&mut self.socket, &notice).await?;
+                say(&mut self.socket, self.silent_at, &notice).await?;
             }
         }
-        send(&mut self.socket, Message::Text(queued.frame)).await
+        send(
+            &mut self.socket,
+            self.silent_at,
+            Message::Text(queued.frame),
+        )
+        .await
     }
 }
 
@@ -353,20 +373,23 @@ fn body(refusal: Refusal) -> ErrorBody {
     }
 }
 
-/// Sends one frame.
-async fn say(socket: &mut WebSocket, frame: &ServerFrame) -> Result<(), End> {
+/// Sends one frame, as [`send`] sends a message.
+async fn say(socket: &mut WebSocket, silent_at: Instant, frame: &ServerFrame) -> Result<(), End> {
     let text = serde_json::to_string(frame).map_err(|failure| {
         error!(%failure, "a frame cannot be written");
         End::Failed
     })?;
-    send(socket, Message::Text(text.into())).await
+    send(socket, silent_at, Message::Text(text.into())).await
 }
 
-/// Sends one message, or gives the client up when it does not take it in
-/// time.
-async fn send(socket: &mut WebSocket, message: Message) -> Result<(), End> {
-    match tokio::time::timeout(SEND_PATIENCE, socket.send(message)).await {
+/// Sends one message, or gives the client up: when it does not take the
+/// message in time, and at `silent_at`, when it has said nothing for as
+/// long as a session may be silent, though a message is on its way to it.
+async fn send(socket: &mut WebSocket, silent_at: Instant, message: Message) -> Result<(), End> {
+    let patience = Instant::now() + SEND_PATIENCE;
+    match tokio::time::timeout_at(patience.min(silent_at), socket.send(message)).await {
         Ok(Ok(())) => Ok(()),
+        Err(_) if silent_at <= patience => Err(End::Idle),
         _ => Err(End::Gone),
     }
 }

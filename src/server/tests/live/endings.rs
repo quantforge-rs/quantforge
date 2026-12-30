@@ -248,6 +248,63 @@ async fn a_replay_that_a_slow_consumer_was_not_sent_is_named_in_its_markets_noti
     assert_eq!(client.closed().await.0, CloseCode::SlowConsumer);
 }
 
+// A send that waits for its client is given thirty seconds, and a session's
+// silence half a second here: the silence ends the session, though a frame
+// is on its way. The client's connection holds little, and the replay is
+// more than any connection holds, so that the server's sends soon wait.
+#[tokio::test]
+async fn a_client_that_reads_nothing_more_is_given_up_once_it_has_been_silent_too_long() {
+    const BARS: i64 = 30_000;
+    let bed = Bed::new();
+    let btc = market(Category::Spot);
+    bed.store
+        .upsert_candles(&btc, &(0..BARS).map(bar).collect::<Vec<_>>())
+        .expect("stored bars");
+    let limits = LiveLimits {
+        max_resume_bars: 30_000,
+        idle_timeout_ms: 500,
+        ..LiveLimits::default()
+    };
+    let (address, live) = stream(&bed, limits).await;
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .set_recv_buffer_size(4 << 10)
+        .expect("a small buffer");
+    let connection = socket.connect(address).await.expect("a connection");
+    let (mut client, _) =
+        tokio_tungstenite::client_async(format!("ws://{address}/stream"), connection)
+            .await
+            .expect("a WebSocket");
+    client
+        .send(Message::Text(HELLO.into()))
+        .await
+        .expect("a hello sent");
+    let welcome = within("welcome", client.next())
+        .await
+        .expect("an open session")
+        .expect("a message");
+    assert!(matches!(&welcome, Message::Text(text) if text.contains(r#""type":"welcome""#)));
+
+    // Its last word: from here on it neither reads nor says anything.
+    let asked = Instant::now();
+    client
+        .send(Message::Text(subscribe(&btc, Some(at(0))).into()))
+        .await
+        .expect("a subscribe sent");
+    // The session ends after the half second of silence and the five its
+    // last words are given, which no one reads: long before a send's
+    // thirty seconds are over.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while live.sessions() > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session ends with its client's silence, not with a send's patience");
+    assert!(asked.elapsed() >= Duration::from_millis(500));
+    drop(client);
+}
+
 #[tokio::test]
 async fn a_client_that_closes_its_session_has_its_close_answered() {
     let bed = Bed::new();

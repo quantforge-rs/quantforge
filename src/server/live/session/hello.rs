@@ -30,6 +30,7 @@ impl Session {
         let limits = self.live.limits();
         let mut stopping = self.live.stopping();
         let late = Instant::now() + Duration::from_millis(limits.idle_timeout_ms.into());
+        self.silent_at = late;
         let first = loop {
             let message = tokio::select! {
                 biased;
@@ -86,7 +87,7 @@ impl Session {
                 idle_timeout_ms: limits.idle_timeout_ms,
             },
         });
-        say(&mut self.socket, &welcome).await
+        say(&mut self.socket, self.silent_at, &welcome).await
     }
 }
 

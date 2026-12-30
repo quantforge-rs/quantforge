@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes};
+use tokio::time::Instant;
 
 use super::super::hub::widen;
 use super::{End, Session, say, send};
@@ -52,15 +53,17 @@ impl Session {
         let Some(code) = code.as_u16() else {
             return;
         };
+        // A client that was silent for too long is told so all the same.
+        let until = Instant::now() + LAST_WORDS;
         let last_words = async {
             for frame in &last {
-                say(&mut self.socket, frame).await?;
+                say(&mut self.socket, until, frame).await?;
             }
             let close = CloseFrame {
                 code,
                 reason: Utf8Bytes::from_static(reason),
             };
-            send(&mut self.socket, Message::Close(Some(close))).await?;
+            send(&mut self.socket, until, Message::Close(Some(close))).await?;
             // The client's own close says that it has every frame.
             while let Some(Ok(_)) = self.socket.recv().await {}
             Ok::<(), End>(())
