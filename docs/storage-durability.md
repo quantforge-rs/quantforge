@@ -196,7 +196,7 @@ twice. The closure holds storage calls and nothing else: an exchange request
 inside it would be sent again. No caller uses it yet: no race between writers
 has ever ended in `conflict` ([what was exercised](#what-was-exercised)).
 
-Two callers make writes again of their own: writes that land once however
+These callers make writes again of their own: writes that land once however
 often they are made, as `recovery.asked_again_lands_once` holds, and for a
 live run also appends, which are looked for first:
 
@@ -283,6 +283,21 @@ live run also appends, which are looked for first:
   of the log. The run goes on meanwhile, and what it writes of its own
   orders waits for the store as above.
 
+- **A server's ingester** (`serve run --ingest`) stores each page of
+  candles, or each candle its exchange's stream brings, in one write, and
+  hands the bars of a write to the sessions of `/stream` only once that
+  write has answered: one that fails, whatever its kind, sends nothing. It
+  then waits, a second after the first failure in a row and up to a minute
+  after many, the longest wait at once for a failure that does not pass by
+  itself, and makes the write again from the bar after the last one it
+  stored. Candles land once however often they are written, so a write
+  whose outcome was unknown is found out by making it again, and its bars
+  are sent then. A server killed before a write's answer has sent none of
+  that write's bars; the one started after it takes the market up after
+  the newest bar the store holds, and a bar that had landed all the same is
+  replayed to a session that resumes
+  ([configuration.md](configuration.md#what-a-server-takes-in)).
+
 An HTTP route answers `unavailable`, `contention` and `conflict` with a 503
 and `outcome_unknown` with a 500, in the terms of ADR 0001, and every other
 kind with a 500 as well. Its message never carries the store's own words,
@@ -348,6 +363,9 @@ crash and a database crash, and say nothing of the last two.
 | A server's store goes away while a job runs and another waits, both backends | A SQLite file that cannot be opened, and PostgreSQL crashed and held down (`tests/workers/outages.rs`); `serve run` through a crash (`tests/e2e/outages.rs`) | `503` while it is away; the finished job served as it was, the running one ended once the store is back, its log kept, and the queued one run once; within the pool's 8 connections, and none left, nor any worker, once the server stops |
 | A job's store away past ten tries, its answers lost, the job cancelled or its server stopping meanwhile | `src/server/tests/outages.rs` | The job waits and succeeds once; a write asked again lands once; a job cancelled while its provenance, its log or its end cannot be written gives up without asking the store again, stays `cancelled`, and its slot goes to the next job; a server that stops gives up at once, leaving the job for the next start to fail |
 | Candles written while jobs start, both backends | A writer correcting a candle in every window and refreshing round after round (`tests/workers/ingestion.rs`) | Every segment a job's provenance names opens under its name, and every rerun is verified |
+| A server killed between its exchange's answer and its store's commit, both backends, on 2026-12-30 (PostgreSQL 16.15, SQLite 3.46, macOS arm64) | `serve run --ingest` killed with `SIGKILL` while its write waits for a lock the test holds, a session of `/stream` held to the store as each bar reaches it (`tests/e2e/ingest.rs`) | No bar sent that the store does not hold, and nothing left of the write; the server started after it sends a session that resumes every bar once, and `/v1/candles` serves each of them |
+| A server's store that takes no write for longer than a write waits, both backends | The same lock held for 7 s under a server that reads its exchange's pages, and let go (`tests/e2e/ingest.rs`) | Nothing stored or sent meanwhile; every bar that closed then stored and sent once, in order, afterwards |
+| A write that fails, is rolled back or loses its answer under a sync that publishes | A store that fails on cue, each kind in turn, and a real lock held past a write's wait (`src/engine/data_sync/sink/tests.rs`, `src/server/tests/live/publishing.rs`) | Nothing handed on of that write, though one whose answer was lost had landed; left to itself the sync makes the write again, and hands each bar on once |
 
 The settings in force in the runs of 2026-11-28, as the stores read them
 back and `store status` prints them:

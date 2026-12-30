@@ -219,15 +219,19 @@ pub use model::{
 /// report through, with `ExchangeErrorKind` classifying an exchange's
 /// failures in terms every exchange shares. A futures adapter implements
 /// the ports in `ports::futures` instead, and reports through the same
-/// `ExchangeError`.
+/// `ExchangeError`. An adapter that carries closed bars elsewhere implements
+/// `Publisher`: an ingester hands it each bar the store has, as a
+/// `CommittedBar` with its `Arrival`, and logs the `PublishError` of one it
+/// could not hand on.
 pub use ports::{
-    AccountConnector, CancelReplaceOutcome, CandleQuery, CandleStore, ExchangeCapabilities,
-    ExchangeConnector, ExchangeError, ExchangeErrorKind, ExecutionStore, JobStore, KlinePages,
-    KlineStream, Lookup, MarketDataCapabilities, MarketDataConnector, OrderCapabilities,
-    PolicyStore, ReplaceLeg, RunJournalStore, SegmentStore, SignedConnectors, StorageError,
-    StorageErrorKind, StoreControl, StreamCapabilities, StreamEnd, SystemClock, TradingConnector,
-    TransferBegun, TransferSnapshot, TransferSource, TransferTarget, UserDataStream,
-    UserDataUpdate, submit_once, submit_once_reported,
+    AccountConnector, Arrival, CancelReplaceOutcome, CandleQuery, CandleStore, CommittedBar,
+    ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeErrorKind, ExecutionStore,
+    JobStore, KlinePages, KlineStream, Lookup, MarketDataCapabilities, MarketDataConnector,
+    OrderCapabilities, PolicyStore, PublishError, Publisher, ReplaceLeg, RunJournalStore,
+    SegmentStore, SignedConnectors, StorageError, StorageErrorKind, StoreControl,
+    StreamCapabilities, StreamEnd, SystemClock, TradingConnector, TransferBegun, TransferSnapshot,
+    TransferSource, TransferTarget, UserDataStream, UserDataUpdate, submit_once,
+    submit_once_reported,
 };
 
 /// What building an exchange's connectors takes and returns. The registry

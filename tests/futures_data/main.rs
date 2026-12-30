@@ -9,6 +9,8 @@
 //!   segments it packs, which both stores name alike;
 //! - [`command`]: `data sync` and `data validate` with `--category`, from
 //!   the store's environment to the rows it leaves;
+//! - [`serve`]: `serve run --ingest` with `--ingest-category`, a server
+//!   that takes a line in and sends its bars to a session by its category;
 //! - [`live`]: Binance's own public hosts asked through the same gateway,
 //!   only where `QUANTFORGE_TEST_FUTURES_MARKET_DATA=1` is set.
 //!
@@ -17,6 +19,7 @@
 
 mod command;
 mod live;
+mod serve;
 mod stand_in;
 mod sync;
 

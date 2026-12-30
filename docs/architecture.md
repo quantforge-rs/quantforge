@@ -99,7 +99,8 @@ src/
 │   │   └── close_position.rs   quantforge monitor close-position: market-sell the free balance
 │   ├── serve/                  the server other instances connect to
 │   │   ├── mod.rs              quantforge serve: subcommand enum and dispatch
-│   │   └── run.rs              quantforge serve run: listen, answer, and stop on a signal
+│   │   ├── run.rs              quantforge serve run: listen, answer, and stop on a signal
+│   │   └── ingest.rs           what serve run takes in with --ingest: each market synced on a thread of its own, and its bars handed to the server's sessions once stored
 │   ├── store/                  the database's own record: environment, identity, legacy runs
 │   │   ├── mod.rs              quantforge store: subcommand enum and dispatch
 │   │   ├── status.rs           quantforge store status: identity, environment, migrations, legacy runs
@@ -295,6 +296,7 @@ src/
 │   ├── mod.rs                  Spot connector traits, their capabilities and errors; re-exports the storage ports
 │   ├── klines.rs               KlinePages: a window of candles walked page by page, each candle once
 │   ├── stream.rs               KlineStream and UserDataStream: a market's candles as they close, and an account's orders and balances as they move, over a connection that ends
+│   ├── publisher.rs            Publisher: where a market's closed bars go once a store has them, CommittedBar and its Arrival, and what a publisher and an ingester each promise
 │   ├── clock.rs                Clock, the injected time source, and SystemClock
 │   ├── trading.rs              CancelReplaceOutcome and ReplaceLeg: each half as answered; Lookup and submit_once: an order sent once, then looked up
 │   ├── storage.rs              CandleStore, SegmentStore, RunJournalStore, StoreControl, StorageError
@@ -575,15 +577,22 @@ src/
 │   ├── interrupts.rs           Interrupts: how many times a run was asked to stop, which the engines check and a strategy's session heeds
 │   ├── backoff.rs              Backoff: the waits before a lost stream is opened again, and which failures pass by themselves
 │   ├── data_sync/              DataSyncEngine: historical and incremental ingestion
-│   │   ├── mod.rs              the engine, its first pass, and how it follows: the pages again, or the stream; the segments kept packed
+│   │   ├── mod.rs              the engine, its first pass, and how it follows: the pages again, or the stream
+│   │   ├── progress.rs         where a sync stands, what an iteration stored counted and moved past even where it failed part of the way, and the segments kept packed
 │   │   ├── range.rs            fetching one range, settled candles only, or closed by the exchange's word; live trading shares it
 │   │   ├── range/              its unit tests, beside it for the line budget
 │   │   │   └── tests.rs        when a candle settles, what a page writes and holds back, the cutoff, an interrupt, three days of minutes
+│   │   ├── sink.rs             where a sync's candles go: the store, and only once its write has answered, the publisher
+│   │   ├── sink/               its unit tests, beside it for the line budget
+│   │   │   └── tests.rs        each candle handed on once the store holds it, none of a write that failed or lost its answer, and another writer's candles taken all the same
 │   │   ├── stream.rs           following a market by its stream: each candle once, gaps filled from the pages, a connection opened again
 │   │   ├── stream/             its unit tests, beside it for the line budget
 │   │   │   ├── tests.rs        on a paused clock: each candle once, gaps filled, an outage, the daily cut, the waits, an interrupt
 │   │   │   └── tests/          what those tests run against
 │   │   │       └── stand_in.rs StandIn: an exchange whose pages and connections follow a script, on the paused clock
+│   │   ├── unattended.rs       a sync left to itself, as a server's is: each failure logged and waited out, and the sync taken up after the last candle it stored
+│   │   ├── unattended/         its unit tests, beside it for the line budget
+│   │   │   └── tests.rs        on a paused clock: a failed write waited out and made again, the longest wait for what does not pass, and a stop that ends the wait
 │   │   └── tests.rs            the engine's unit tests: a range's start and end, when a sync goes on, what is left uncovered
 │   ├── transfer/               TransferEngine: a store copied into another, and the copy verified
 │   │   ├── mod.rs              the copy: batches that stand alone, the record, resuming
@@ -678,10 +687,11 @@ src/
     │   │   └── tests.rs        numbering and cursors, what a log drops and how it says so, its end and its stored form
     │   └── worker.rs           JobWorker: what runs a job, its cancel, and the worker with no runtime
     ├── live/                   LiveBars: the stream route, its sessions, and the bars handed to them
-    │   ├── mod.rs              LiveBars and LiveLimits, a bar published, the route, and the stop that closes every session
+    │   ├── mod.rs              LiveBars and LiveLimits, the server's sessions as a Publisher and what they are promised, the route, and the stop that closes every session
     │   ├── hub.rs              who follows which market, a bar's frame written once and put on each follower's queue, and what a full queue lost
     │   ├── hub/                its unit tests, beside it for the line budget
     │   │   └── tests.rs        the same bytes for every follower, a market's bars each once and in order, a full queue, and followers let go
+    │   ├── latency.rs          PublishLatency: how long each bar handed on took, from its arrival and from its commit, counted in buckets
     │   ├── subscription.rs     a subscribe read into its market, the stored bars a resume replays, and each bar's turn: sent once, or named in a notice
     │   ├── subscription/       its unit tests, beside it for the line budget
     │   │   └── tests.rs        a subscription's turns and notices, the grid a resume point is read on, and what a replay reads of a store
@@ -744,6 +754,7 @@ src/
         ├── live/               what a session is sent, and what it is told
         │   ├── hello.rs        a hello welcomed at the version both sides speak, or refused and closed with the code that says why; the route asked as no WebSocket
         │   ├── bars.rs         two sessions sent the same bars in order, a resume taken up by the bars that close, and a notice of every bar that does not go
+        │   ├── publishing.rs   a sync's bars sent to a session once stored, none of a write the store did not take, and the time each took counted
         │   ├── sessions.rs     a subscribe refused, by the server's word or its store's, a frame refused or passed over, and the session going on
         │   └── endings.rs      a silent client pinged and closed as idle, one that falls behind told what it lost, a client's own close answered, and a server that stops
         ├── segments.rs         stored bytes, 304s, unknown hashes, and damaged copies never sent
@@ -819,7 +830,13 @@ session of `/stream` follows markets' bars as they close: `server::LiveBars`
 hands each bar it is given, once the store has it, to the sessions that
 follow its market, the bar's frame written once and no more than a bounded
 queue of them kept for a session, and a session that falls behind is
-closed, never buffered for. The engines reach the exchange
+closed, never buffered for. It is given them through `ports::Publisher`,
+the seam between whoever stores a bar and whoever is told of it: the data
+sync engine hands a bar on only once the write that stores it has answered,
+so no session is sent a bar the history routes cannot serve, and `serve run
+--ingest` runs one such sync for each market it names, on a thread of its
+own, through whatever fails. A broker's adapter is another publisher,
+written against the same trait. The engines reach the exchange
 and storage adapters only through the `ports` traits; the binary chooses
 which adapters to pass in, building the connectors of the exchange that
 `--exchange` names through `exchange::connect`, and opening the store that
@@ -898,7 +915,11 @@ code.
   a running process — its routes, and how it stops on a signal —
   `history.rs` and `jobs.rs` for its history and job routes on each
   backend, `live.rs` for a session of its stream that resumes from the
-  store on each backend, `remote.rs` for `backtest --remote` against a server hosted in
+  store on each backend, `ingest.rs` for `serve run --ingest` on each
+  backend, a session held to the store as each bar reaches it: a server
+  killed between the exchange's answer and its store's commit, the one
+  started after it, and a store that takes no write for a while,
+  `remote.rs` for `backtest --remote` against a server hosted in
   the test, its report held to the local one and to the goldens, `local.rs`
   for a Python strategy's run on this machine up to its worker's start,
   the interpreter named, the flags checked and the candles read on each
@@ -1014,7 +1035,9 @@ code.
   records read back from the copy and none of the source's authority in it
   (`transfer/`); and, on
   demand, a 100,000-candle batch
-  on each backend (`measure.rs`)
+  on each backend (`measure.rs`), and a bar's way from its ingester
+  through each backend's commit to a server's sessions, timed
+  (`latency.rs`)
 - `tests/exchange_boundary.rs`: keeps every module outside `src/exchange/`
   from naming a concrete exchange adapter, the code and `--help` outside
   the Binance adapter from hardcoding Binance, and each venue's own
@@ -1029,9 +1052,11 @@ code.
   streams on both lines, through the gateway and data sync on SQLite and,
   with `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL, each store held to
   the candles, the gaps and the packed windows the model wrote and the two
-  to each other down to a segment's name; and `data sync` and `data
+  to each other down to a segment's name; `data sync` and `data
   validate` with `--category`, from what refuses a futures line before any
-  request to the rows a sync leaves
+  request to the rows a sync leaves; and `serve run --ingest` with
+  `--ingest-category`, a line's bars stored under its own key and sent to
+  a session by its category
 - `tests/policy/`: an automation profile's policy against
   [automation-policy.md](automation-policy.md): the shared cases of
   `tests/fixtures/policy_cases.json` on all four futures product lines,

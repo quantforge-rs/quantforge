@@ -102,7 +102,7 @@ pub use jobs::{
     Cancel, DEFAULT_LOG_BYTES, DEFAULT_LOG_LINE_BYTES, DEFAULT_LOG_LINES, JobInput, JobLimits,
     JobLog, JobWorker, Jobs, LogLimits, NoRuntime, WorkerOutcome,
 };
-pub use live::{LiveBars, LiveLimits};
+pub use live::{LatencyHistogram, LiveBars, LiveLimits, PublishLatency};
 pub use results::{BacktestOutput, ResultFile};
 pub use signal::{external_signal, read_signal, refusal_receipt};
 pub use store::{ServedStore, ServerStore, StoreLimits};

@@ -31,6 +31,35 @@ fn candle(open_time_ms: i64) -> Candle {
     }
 }
 
+/// What a fetch of `range`, whose candles the exchange has closed through
+/// the one that closes at `closed_through_ms`, stores, as a sync that
+/// follows a stream fills a gap.
+async fn closed_range(
+    source: &dyn MarketDataConnector,
+    store: &dyn CandleStore,
+    market: &MarketId,
+    range: RangeInclusive<i64>,
+    closed_through_ms: TimestampMs,
+    interrupts: &Interrupts,
+) -> Result<SyncRangeOutcome, EngineError> {
+    let fetch = Fetch {
+        market,
+        range,
+        batch_limit: 1000,
+        closed_through_ms: Some(closed_through_ms),
+    };
+    let mut outcome = SyncRangeOutcome::default();
+    fetch_range(
+        source,
+        Sink::new(store, None),
+        fetch,
+        interrupts,
+        &mut outcome,
+    )
+    .await?;
+    Ok(outcome)
+}
+
 /// A page of candles, built from the clock at the moment it is
 /// requested.
 type Page = Box<dyn Fn(TimestampMs) -> Vec<Candle> + Send>;
@@ -179,16 +208,7 @@ async fn a_range_the_exchange_says_closed_is_stored_however_recently_it_closed()
         let interrupts = Interrupts::new();
         let outcome = match closed_through_ms {
             Some(closed_ms) => {
-                sync_closed_range(
-                    &source,
-                    &store,
-                    &market(),
-                    0..=now,
-                    1000,
-                    closed_ms,
-                    &interrupts,
-                )
-                .await
+                closed_range(&source, &store, &market(), 0..=now, closed_ms, &interrupts).await
             }
             None => sync_market_range(&source, &store, &market(), 0, now, 1000, &interrupts).await,
         }
@@ -386,12 +406,11 @@ async fn the_streams_word_stores_a_candle_its_exchanges_pages_would_still_hold_b
     source.settle_ms = 30_000;
     let (market, interrupts) = (market(), Interrupts::new());
     let closed_through_ms = now_utc_ms();
-    let filled = sync_closed_range(
+    let filled = closed_range(
         &source,
         &store,
         &market,
         0..=60_000,
-        1000,
         closed_through_ms,
         &interrupts,
     );

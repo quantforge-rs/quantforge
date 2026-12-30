@@ -14,7 +14,10 @@
 //!    refuses one it cannot serve with an `error` frame, and the session goes
 //!    on.
 //! 4. For each market, [`BarClosed`] frames follow in open-time order, one
-//!    per bar. Where the server cannot deliver bars, a [`GapNotice`] says
+//!    per bar: each opens after the one before it, and none comes twice. A
+//!    bar is sent only once the server's store holds it, so the history
+//!    routes ([`segments`](super::segments)) serve every bar a session was
+//!    ever sent. Where the server cannot deliver bars, a [`GapNotice`] says
 //!    which and why, so that a client never misses a bar without knowing.
 //! 5. Either side may send a [`Ping`], which the other answers with a
 //!    [`Pong`] carrying the same nonce. The server pings a session it has

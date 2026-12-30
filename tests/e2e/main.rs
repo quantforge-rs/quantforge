@@ -66,6 +66,13 @@
 //! loopback port: a lost network, a daily cut and a shutdown waited out,
 //! and every candle stored once, as a sync over the pages stores it.
 //!
+//! [`ingest`] has `serve run --ingest` take that stand-in's market in, on
+//! each backend, with a session held to the store as each bar reaches it:
+//! a server killed between the exchange's answer and its store's commit has
+//! sent no bar the store does not hold, the one started after it sends a
+//! session that resumes every bar once, and a store that takes no write is
+//! sent nothing of meanwhile.
+//!
 //! `interrupts` stops `trade run`, `data sync`, `monitor watch` and `trade
 //! close` with Ctrl-C or SIGTERM outside a sleep, sent as the mock serves
 //! one of their requests. Unix only, as no signal asks a process to stop on
@@ -110,6 +117,7 @@ mod double;
 mod faults;
 mod harness;
 mod history;
+mod ingest;
 #[cfg(unix)]
 mod interrupts;
 mod jobs;

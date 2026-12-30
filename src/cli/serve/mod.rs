@@ -4,6 +4,7 @@ use super::context::AppContext;
 use anyhow::Result;
 use clap::Subcommand;
 
+mod ingest;
 mod run;
 
 use run::{ServeRunArgs, handle_serve_run};
@@ -26,6 +27,15 @@ impl ServeCommand {
 
 pub(crate) async fn dispatch(ctx: &AppContext, command: ServeCommand) -> Result<()> {
     match command {
-        ServeCommand::Run(args) => handle_serve_run(ctx, args).await,
+        ServeCommand::Run(args) => {
+            // The base URL is Spot's, so only a server that takes Spot in
+            // is held to it, as a sync is: a futures line reads the store's
+            // environment itself, and a server that takes nothing in asks
+            // no exchange anything.
+            if args.ingests_spot() {
+                ctx.verify_environment()?;
+            }
+            handle_serve_run(ctx, args).await
+        }
     }
 }

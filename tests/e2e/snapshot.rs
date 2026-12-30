@@ -301,6 +301,8 @@ struct ReferenceArgument {
     default: Option<String>,
     possible_values: Vec<String>,
     required: bool,
+    repeatable: bool,
+    value_delimiter: Option<String>,
     global: bool,
     help_heading: Option<String>,
     help: Option<String>,
@@ -428,6 +430,14 @@ fn the_reference_says_what_every_commands_help_says() {
                 usage[0].contains(&format!(" {typed}")),
                 argument.required,
                 "{path}: whether {typed} is required"
+            );
+            // Only a flag that takes a value is given again for another, and
+            // only one given again holds several at once.
+            let valued = argument.value_name.is_some();
+            assert!(valued || !argument.repeatable, "{path}: {typed}");
+            assert!(
+                argument.repeatable || argument.value_delimiter.is_none(),
+                "{path}: {typed}"
             );
         }
 

@@ -12,6 +12,10 @@ mod migrate;
 mod sync;
 mod validate;
 
+// `serve run --ingest` reads a product line, and follows it, as a sync does.
+pub(crate) use line::futures_market_data;
+pub(crate) use sync::CliTransport;
+
 use migrate::{DataMigrateArgs, handle_data_migrate};
 use sync::{DataSyncArgs, handle_data_sync};
 use validate::{DataValidateArgs, handle_data_validate};

@@ -19,6 +19,12 @@ Job limits:
 Job runtime:
       --job-python <PATH>  Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start [env: QF_JOB_PYTHON=]
 
+Ingestion:
+      --ingest <SYMBOL:INTERVAL>      Market to take in from the exchange and publish on /stream as each bar closes, as SYMBOL:INTERVAL; repeat it, or separate markets with commas [env: QF_INGEST=]
+      --ingest-category <CATEGORY>    Product line of the exchange that the --ingest markets trade on [env: QF_INGEST_CATEGORY=] [default: spot] [possible values: spot, linear, inverse]
+      --ingest-transport <TRANSPORT>  How the --ingest markets' new bars are learned of: rest reads the pages again every --ingest-poll-secs, ws takes each bar from the exchange's stream as it closes [env: QF_INGEST_TRANSPORT=] [default: rest] [possible values: rest, ws]
+      --ingest-poll-secs <SECS>       Seconds between two reads of an --ingest market's pages [env: QF_INGEST_POLL_SECS=] [default: 5]
+
 Storage:
       --db <DB>
           SQLite database path; refused with --storage postgres [env: QF_DB=] [default: data/market.sqlite]

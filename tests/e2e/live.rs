@@ -51,18 +51,39 @@ impl Session {
     }
 
     /// Sends one frame.
-    fn say(&mut self, text: &str) {
+    pub(crate) fn say(&mut self, text: &str) {
         self.0
             .send(Message::Text(text.into()))
             .expect("a frame sent");
     }
 
     /// The next frame.
-    fn frame(&mut self) -> ServerFrame {
+    pub(crate) fn frame(&mut self) -> ServerFrame {
         match self.0.read().expect("a message") {
             Message::Text(text) => serde_json::from_str(text.as_str())
                 .unwrap_or_else(|why| panic!("{}: {why}", text.as_str())),
             other => panic!("no frame: {other:?}"),
+        }
+    }
+
+    /// The next frame that comes within `patience`, or none where nothing
+    /// comes, or the connection has ended.
+    pub(crate) fn frame_within(&mut self, patience: Duration) -> Option<ServerFrame> {
+        if let MaybeTlsStream::Plain(tcp) = self.0.get_mut() {
+            tcp.set_read_timeout(Some(patience))
+                .expect("a bound on the read");
+        }
+        let read = self.0.read();
+        if let MaybeTlsStream::Plain(tcp) = self.0.get_mut() {
+            tcp.set_read_timeout(Some(Duration::from_secs(30)))
+                .expect("a bound on each read");
+        }
+        match read {
+            Ok(Message::Text(text)) => Some(
+                serde_json::from_str(text.as_str())
+                    .unwrap_or_else(|why| panic!("{}: {why}", text.as_str())),
+            ),
+            _ => None,
         }
     }
 
@@ -87,7 +108,7 @@ fn market(category: Category) -> MarketId {
 }
 
 /// A `subscribe` for `market`, from `resume` on.
-fn subscribe(market: &MarketId, resume: i64) -> String {
+pub(crate) fn subscribe(market: &MarketId, resume: i64) -> String {
     serde_json::json!({
         "type": "subscribe",
         "exchange": market.exchange.venue().as_str(),

@@ -21,8 +21,10 @@
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
-use super::range::sync_closed_range;
-use super::{DataSyncConfig, DataSyncEngine, Progress};
+use super::progress::{Progress, Stored};
+use super::range::Fetch;
+use super::sink::Received;
+use super::{DataSyncConfig, DataSyncEngine};
 use crate::engine::EngineError;
 use crate::engine::backoff::{Backoff, STEADY, chain, passes, random};
 use crate::{Candle, ExchangeError, KlineStream};
@@ -182,6 +184,7 @@ impl DataSyncEngine<'_> {
                 Err(err) if passes(&err) => return Ok(Tail::Failed(err)),
                 Err(err) => return Err(err.into()),
             };
+            let received = Received::now();
             *delivered = true;
 
             let open_time_ms = candle.open_time_ms;
@@ -204,7 +207,7 @@ impl DataSyncEngine<'_> {
             if cfg.end_time_ms.is_some_and(|end_ms| open_time_ms > end_ms) {
                 return Ok(Tail::Done);
             }
-            self.take(cfg, progress, &candle)?;
+            self.take(cfg, progress, &candle, received)?;
             if self.stops(cfg, progress) {
                 return Ok(Tail::Done);
             }
@@ -230,34 +233,36 @@ impl DataSyncEngine<'_> {
             to_ms = end_ms,
             "candles closed that the stream did not bring; data sync fills them from the pages"
         );
-        let outcome = sync_closed_range(
-            self.source,
-            self.store,
-            &cfg.market,
-            progress.next_start_time_ms..=end_ms,
-            cfg.batch_limit,
-            closed_through_ms,
-            &self.interrupts,
-        )
-        .await?;
-        progress.unsettled_from_ms = outcome.unsettled_from_ms;
-        self.record(cfg, progress, outcome.written, outcome.first_open_time_ms)?;
+        let fetch = Fetch {
+            market: &cfg.market,
+            range: progress.next_start_time_ms..=end_ms,
+            batch_limit: cfg.batch_limit,
+            closed_through_ms: Some(closed_through_ms),
+        };
+        self.fetch(cfg, progress, fetch).await?;
         progress.summary.iterations += 1;
         Ok(())
     }
 
-    /// One iteration from the stream: `candle`, the next one the sync takes.
+    /// One iteration from the stream: `candle`, the next one the sync takes,
+    /// which reached it at `received`.
     fn take(
         &self,
         cfg: &DataSyncConfig,
         progress: &mut Progress,
         candle: &Candle,
+        received: Received,
     ) -> Result<(), EngineError> {
         let written = self
-            .store
-            .upsert_candles(&cfg.market, std::slice::from_ref(candle))?;
+            .sink()
+            .store(&cfg.market, std::slice::from_ref(candle), received)?;
         progress.unsettled_from_ms = None;
-        self.record(cfg, progress, written, Some(candle.open_time_ms))?;
+        let stored = Stored {
+            written,
+            first_open_time_ms: Some(candle.open_time_ms),
+            last_open_time_ms: Some(candle.open_time_ms),
+        };
+        self.record(cfg, progress, stored)?;
         progress.summary.iterations += 1;
         Ok(())
     }

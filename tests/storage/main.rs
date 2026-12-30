@@ -42,7 +42,9 @@
 //! - [`transfer`]: a store copied into another and verified, from a
 //!   read-only snapshot of SQLite into PostgreSQL, held to the checksums an
 //!   independent oracle wrote;
-//! - [`measure`]: a 100,000-candle batch on each backend, run on demand.
+//! - [`measure`]: a 100,000-candle batch on each backend, run on demand;
+//! - [`latency`]: a bar's way from its ingester through each backend's
+//!   commit to a server's sessions, timed, run on demand.
 
 mod any_store;
 mod boundary;
@@ -55,6 +57,7 @@ mod docs;
     reason = "the other test binaries use the rest of it"
 )]
 mod faults;
+mod latency;
 mod measure;
 mod migration;
 mod migration_account_events;

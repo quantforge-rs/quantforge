@@ -74,6 +74,8 @@ struct State {
     upgrades: Vec<(String, bool)>,
     /// The statuses the pages were answered with.
     pages: Vec<u16>,
+    /// The open times of the closed candles pushed, in turn.
+    pushed: Vec<i64>,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -236,6 +238,7 @@ async fn serve_stream(tcp: TcpStream, state: Shared) {
         if !push(&mut socket, open_ms).await {
             return;
         }
+        state.lock().expect("the state").pushed.push(open_ms);
         open_ms += SECOND_MS;
     }
     match end {
@@ -307,7 +310,7 @@ async fn push(socket: &mut WebSocketStream<TcpStream>, open_ms: i64) -> bool {
 
 /// A stand-in for Binance on a loopback port, serving its connections in
 /// turn as `connections` says. It stops when dropped. `precedence` syncs
-/// from it too.
+/// from it too, and `ingest` has a server take its market in.
 pub(crate) struct StandIn {
     pub(crate) url: String,
     state: Shared,
@@ -366,8 +369,14 @@ impl StandIn {
         self.state.lock().expect("the state").upgrades.clone()
     }
 
-    fn pages(&self) -> Vec<u16> {
+    /// The statuses its pages were answered with, in turn.
+    pub(crate) fn pages(&self) -> Vec<u16> {
         self.state.lock().expect("the state").pages.clone()
+    }
+
+    /// The open times of the closed candles it has pushed, in turn.
+    pub(crate) fn pushed(&self) -> Vec<i64> {
+        self.state.lock().expect("the state").pushed.clone()
     }
 }
 

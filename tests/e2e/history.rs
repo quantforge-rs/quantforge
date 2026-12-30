@@ -61,7 +61,7 @@ impl Fetched {
 
 /// `GET path`, with `extra` headers, on a connection the server closes once
 /// it has answered.
-fn fetch(address: SocketAddr, path: &str, extra: &[(&str, &str)]) -> Fetched {
+pub(crate) fn fetch(address: SocketAddr, path: &str, extra: &[(&str, &str)]) -> Fetched {
     request(address, "GET", path, extra, None)
 }
 
@@ -138,7 +138,7 @@ fn candle(open_time_ms: i64, close: &str, trades: Option<u64>) -> Candle {
 }
 
 /// A candle as text, every decimal with its scale.
-fn text(candle: &Candle) -> String {
+pub(crate) fn text(candle: &Candle) -> String {
     format!(
         "{} {} {} {} {} {} {} {:?}",
         candle.open_time_ms,
@@ -210,7 +210,7 @@ fn seed(bed: &TestBed) -> Vec<MarketId> {
     markets
 }
 
-fn candles_path(market: &MarketId, category: bool, start: i64, end: i64) -> String {
+pub(crate) fn candles_path(market: &MarketId, category: bool, start: i64, end: i64) -> String {
     let category = if category {
         format!("&category={}", market.category())
     } else {
@@ -227,7 +227,7 @@ fn candles_path(market: &MarketId, category: bool, start: i64, end: i64) -> Stri
 /// The bars a client reads from `range`, as the protocol says: each segment
 /// fetched by its hash and checked against its entry and its name, its bars
 /// in the range kept, then the tip.
-fn read_back(address: SocketAddr, range: &CandleRange) -> Vec<String> {
+pub(crate) fn read_back(address: SocketAddr, range: &CandleRange) -> Vec<String> {
     let mut bars = Vec::new();
     for entry in &range.segments {
         let fetched = fetch(address, &format!("/v1/segments/{}", entry.hash), &[]);

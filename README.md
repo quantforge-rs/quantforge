@@ -756,6 +756,21 @@ job_runtime: python 3.12, engine 0.2.0, numpy 2.3.5, pandas 2.3.3
 says how a job runs, what a bundle may import, and how a failure reaches
 the job's log with its traceback.
 
+A server takes in the markets `--ingest` names itself, as `data sync`
+would, and sends each bar to the sessions of `/stream` that follow its
+market, once the store has it:
+
+```bash
+# Two markets, each bar taken from the stream of the exchange as it closes
+cargo run -- serve run --ingest BTCUSDT:1m --ingest ETHUSDT:1m --ingest-transport ws
+```
+
+```text
+ingest: binance_spot BTCUSDT 1m
+ingest: binance_spot ETHUSDT 1m
+listening: http://127.0.0.1:9600
+```
+
 | Route | Answers |
 | --- | --- |
 | `GET /healthz` | `ok` |
@@ -797,15 +812,24 @@ the job's log with its traceback.
 - A session of `/stream` agrees on its protocol version in its first two
   frames, and follows each market it subscribes to: the stored bars it
   resumes from, then each bar as it closes, with a notice of every bar that
-  does not go. The server stores no bars itself yet, so none closes there:
-  a session is sent what it resumes from, and nothing after. A session
-  that does not read as fast as its bars close is told which it lost and
-  closed, to resume in a new one; the server never keeps more than 1,024
-  frames waiting for it.
+  does not go. A session that does not read as fast as its bars close is
+  told which it lost and closed, to resume in a new one; the server never
+  keeps more than 1,024 frames waiting for it.
+- The bars that close are those of the markets `--ingest` names, each
+  followed from the bar after the last the store holds, over the pages or,
+  with `--ingest-transport ws`, the stream of the exchange, on Spot or with
+  `--ingest-category` on a futures line. A bar is sent only once the store
+  has committed it, so a client that fills a gap from `/v1/candles` finds
+  every bar it was ever sent; a market's bars go in the order they opened,
+  each once; and an exchange or a store that fails is waited out, and
+  nothing is sent of a write that did not land
+  ([configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#what-a-server-takes-in)).
+  Without `--ingest` a server takes nothing in, and a session is sent what
+  it resumes from and nothing after.
 - On Ctrl-C or SIGTERM the server finishes the requests in progress, tells
-  the sessions of `/stream` that it is going away, and fails the jobs that
-  run, so that their clients submit them again; a second signal stops it
-  without waiting.
+  the sessions of `/stream` that it is going away, stops taking its
+  markets in, and fails the jobs that run, so that their clients submit
+  them again; a second signal stops it without waiting.
 
 The rustdoc of
 [`protocol`](https://github.com/quantforge-rs/quantforge/blob/main/src/protocol/mod.rs)

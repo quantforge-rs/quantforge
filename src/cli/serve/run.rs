@@ -5,14 +5,16 @@
 //! signal stops it without waiting. Its routes and job queue read and write
 //! the store the settings selected, each call bounded by the storage route
 //! budget, with as many calls at the store at once as its pool has
-//! connections. A session of `/stream` replays the stored bars it asks for;
-//! nothing in the command hands it a bar as one closes yet, and it is told
-//! when the server stops. Jobs run `--job-concurrency` at a time, each in a
+//! connections. A session of `/stream` replays the stored bars it asks for,
+//! is then sent each bar of the markets `--ingest` names once the store has
+//! it (`ingest`), and is told when the server stops. Jobs run
+//! `--job-concurrency` at a time, each in a
 //! worker process of its own, started ahead of it and held to
 //! `--job-cpu-secs`, `--job-memory-mib` and `--job-wall-secs`. The workers
 //! are the Python interpreter `--job-python` names, which runs each job's
 //! bundle; without it they have no runtime, and each job fails as it starts.
 
+use super::ingest::IngestArgs;
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
@@ -102,11 +104,21 @@ pub(crate) struct ServeRunArgs {
         value_name = "PATH"
     )]
     job_python: Option<PathBuf>,
+
+    #[command(flatten)]
+    ingest: IngestArgs,
 }
 
 impl ServeRunArgs {
-    /// Refuses, before anything is opened, an interpreter that is no file.
+    /// Whether the server takes in a market of the exchange's Spot line.
+    pub(crate) fn ingests_spot(&self) -> bool {
+        !self.ingest.is_empty() && self.ingest.is_spot()
+    }
+
+    /// Refuses, before anything is opened, an interpreter that is no file,
+    /// and a market to take in that cannot be read or is named twice.
     pub(crate) fn check(&self) -> Result<()> {
+        self.ingest.check()?;
         match &self.job_python {
             Some(python) if !python.is_file() => bail!(
                 "the Python interpreter for jobs, {}, is not a file: set --job-python or \
@@ -120,6 +132,8 @@ impl ServeRunArgs {
 }
 
 pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Result<()> {
+    // Before anything starts: what the server takes in, and from where.
+    let ingest = args.ingest.plan(ctx)?;
     let job_concurrency = match args.job_concurrency {
         Some(count) => usize::try_from(count).unwrap_or(usize::MAX),
         None => std::thread::available_parallelism().map_or(1, NonZeroUsize::get) / 2,
@@ -222,6 +236,9 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     println!("job_limits: {limits}");
     println!("worker_isolation: {posture}");
     println!("job_runtime: {runtime}");
+    // The markets go on being taken in until the server stops: each bar is
+    // stored, and then handed to the sessions that follow its market.
+    let mut ingestion = ingest.start(&ctx.store, &live)?;
     println!("listening: http://{address}");
 
     let (begin_shutdown, shutdown_begun) = oneshot::channel::<()>();
@@ -250,7 +267,9 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     // The receiver lives in the server until its shutdown begins.
     let _ = begin_shutdown.send(());
     tokio::select! {
-        (served, stopped, ()) = async { tokio::join!(&mut serving, jobs.stop(), live.stop()) } => {
+        (served, stopped, (), ()) = async {
+            tokio::join!(&mut serving, jobs.stop(), live.stop(), ingestion.stop())
+        } => {
             served.context("the server failed while shutting down")?;
             if stopped > 0 {
                 info!(stopped, "stopped the jobs that ran; each failed, to be submitted again");
