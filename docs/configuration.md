@@ -599,7 +599,8 @@ next check, where nothing it began is under way:
   ([below](#python-strategies-in-trade-run)).
 
 `serve run` stops on the same two signals in a way of its own: it finishes
-the requests in progress and fails the jobs that run. A process killed with
+the requests in progress, closes the sessions of `/stream`, and fails the
+jobs that run. A process killed with
 SIGKILL, or by the loss of its machine, ends where it stands: a live
 order's fill that was not recorded yet is then missing from its run's
 journal ([storage-durability.md](storage-durability.md#retrying)).

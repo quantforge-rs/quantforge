@@ -50,8 +50,10 @@ impl Hello {
 }
 
 /// The part of a [`Hello`] that is the same in every version: the versions
-/// the client speaks, and nothing else. A server decodes the first frame as
-/// this before anything else. A hello of any version decodes to it, even one
+/// the client speaks, and nothing else. A server decodes a first frame that
+/// names itself a `hello` as this before anything else of it, and refuses
+/// one that names itself anything else as no hello, whatever versions it
+/// states. A hello of any version decodes to it, even one
 /// whose other fields this build does not know, so a server can refuse a
 /// version it does not speak with `unsupported_version` and its own range.
 /// Only once the versions are agreed does it decode the frame as a
@@ -178,8 +180,8 @@ impl fmt::Display for SessionId {
     }
 }
 
-/// What a session may do. These limits are provisional until the stream's
-/// server is built.
+/// What a session may do: each server states its own, and a client reads
+/// them from its [`Welcome`] instead of assuming any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionLimits {
     /// The most markets the session may subscribe to at once. The server
@@ -188,10 +190,14 @@ pub struct SessionLimits {
     /// The most stored bars one `subscribe` replays. Bars before those are
     /// reported in a [`GapNotice`](super::GapNotice) as `beyond_resume`.
     pub max_resume_bars: u32,
-    /// How often the server pings a session it has nothing else to send to.
+    /// How long the server goes without hearing from the client before it
+    /// pings it, and between its pings from then on. A ping waits its turn
+    /// behind the frames the client has yet to take.
     pub ping_interval_ms: u32,
-    /// How long the server waits for any frame from the client before it
-    /// closes the session.
+    /// How long the server goes without hearing from the client before it
+    /// closes the session: any message counts, a pong among them, and so
+    /// does a frame the server refuses. The close waits for the store
+    /// where the time runs out while a `subscribe` is being answered.
     pub idle_timeout_ms: u32,
 }
 

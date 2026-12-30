@@ -162,9 +162,10 @@ src/
 │   │   ├── problems.rs         SignalProblem, SignalProblemCode, SignalProblems: why a body is no signal
 │   │   └── receipt.rs          SignalReceipt, ReceiptState: where a recorded signal stands, never an order
 │   └── stream/                 bars as they close, over a WebSocket
-│       ├── mod.rs              the session flow, ClientFrame and ServerFrame, Ping and Pong
+│       ├── mod.rs              the session flow, a client that falls behind, ClientFrame and ServerFrame, Ping and Pong
 │       ├── handshake.rs        Hello and HelloVersions, Welcome, AuthToken, SessionId, SessionLimits
-│       └── bars.rs             Subscribe, BarClosed, Bar, GapNotice, GapReason
+│       ├── bars.rs             Subscribe, BarClosed, Bar, GapNotice, GapReason
+│       └── close.rs            CloseCode: why the server ended a session, as the status code of its close
 ├── model/                      domain types every layer speaks
 │   ├── mod.rs                  ModelError and the re-exports
 │   ├── account.rs              VenueAccountId (issued, or a key fingerprint outside mainnet) and AccountRef
@@ -676,6 +677,18 @@ src/
     │   ├── log/                its unit tests, beside it for the line budget
     │   │   └── tests.rs        numbering and cursors, what a log drops and how it says so, its end and its stored form
     │   └── worker.rs           JobWorker: what runs a job, its cancel, and the worker with no runtime
+    ├── live/                   LiveBars: the stream route, its sessions, and the bars handed to them
+    │   ├── mod.rs              LiveBars and LiveLimits, a bar published, the route, and the stop that closes every session
+    │   ├── hub.rs              who follows which market, a bar's frame written once and put on each follower's queue, and what a full queue lost
+    │   ├── hub/                its unit tests, beside it for the line budget
+    │   │   └── tests.rs        the same bytes for every follower, a market's bars each once and in order, a full queue, and followers let go
+    │   ├── subscription.rs     a subscribe read into its market, the stored bars a resume replays, and each bar's turn: sent once, or named in a notice
+    │   ├── subscription/       its unit tests, beside it for the line budget
+    │   │   └── tests.rs        a subscription's turns and notices, the grid a resume point is read on, and what a replay reads of a store
+    │   ├── session.rs          one session: its client's frames answered, a replay sent a bar at a time, its bars from the queue, and its pings
+    │   └── session/            how a session opens, and how it ends
+    │       ├── hello.rs        the first frame read as a hello of any version, the version agreed and the welcome, or the refusal that ends it
+    │       └── ending.rs       a session's last words and the close that says why, and what one that fell behind is told it lost
     ├── workers/                the processes that run jobs, one per job, and what each may reach
     │   ├── mod.rs              the boundary, what each operating system enforces of it, and the packages a Python bundle may import
     │   ├── pool.rs             WorkerPool: workers started ahead of jobs, each killed after its one job
@@ -727,6 +740,12 @@ src/
         ├── rerun_hangups.rs    a rerun whose client hangs up, its slot held while the store still reads for it
         ├── results.rs          a result the store holds damaged, lost or unlisted, never sent
         ├── logs.rs             the log route's refusals, a stored log that reads as none, and a client that talks
+        ├── live.rs             the stream's server, and a client's end of a session
+        ├── live/               what a session is sent, and what it is told
+        │   ├── hello.rs        a hello welcomed at the version both sides speak, or refused and closed with the code that says why; the route asked as no WebSocket
+        │   ├── bars.rs         two sessions sent the same bars in order, a resume taken up by the bars that close, and a notice of every bar that does not go
+        │   ├── sessions.rs     a subscribe refused, by the server's word or its store's, a frame refused or passed over, and the session going on
+        │   └── endings.rs      a silent client pinged and closed as idle, one that falls behind told what it lost, a client's own close answered, and a server that stops
         ├── segments.rs         stored bytes, 304s, unknown hashes, and damaged copies never sent
         ├── store.rs            storage failures named to no client, and the turns at the store
         ├── jobs.rs             uploads stored once, and every upload refused before it is stored
@@ -795,7 +814,12 @@ or ends the run with what an operator can do
 ([reconciliation.md](reconciliation.md)).
 What a job writes while it runs reaches the server as frames from its
 worker, is kept in a log bounded per job, followed by clients over a
-WebSocket or a page at a time, and stored with the job at its end. The engines reach the exchange
+WebSocket or a page at a time, and stored with the job at its end. A
+session of `/stream` follows markets' bars as they close: `server::LiveBars`
+hands each bar it is given, once the store has it, to the sessions that
+follow its market, the bar's frame written once and no more than a bounded
+queue of them kept for a session, and a session that falls behind is
+closed, never buffered for. The engines reach the exchange
 and storage adapters only through the `ports` traits; the binary chooses
 which adapters to pass in, building the connectors of the exchange that
 `--exchange` names through `exchange::connect`, and opening the store that
@@ -873,7 +897,8 @@ code.
   PostgreSQL, `serve.rs` for `serve run` as
   a running process — its routes, and how it stops on a signal —
   `history.rs` and `jobs.rs` for its history and job routes on each
-  backend, `remote.rs` for `backtest --remote` against a server hosted in
+  backend, `live.rs` for a session of its stream that resumes from the
+  store on each backend, `remote.rs` for `backtest --remote` against a server hosted in
   the test, its report held to the local one and to the goldens, `local.rs`
   for a Python strategy's run on this machine up to its worker's start,
   the interpreter named, the flags checked and the candles read on each

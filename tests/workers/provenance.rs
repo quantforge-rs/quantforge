@@ -15,7 +15,8 @@ use std::time::Duration;
 use quantforge::protocol::ContentHash;
 use quantforge::protocol::jobs::{Provenance, RerunReport, RerunVerdict};
 use quantforge::server::{
-    self, History, HistoryLimits, JobLimits, Jobs, LogLimits, ServerStore, StoreLimits,
+    self, History, HistoryLimits, JobLimits, Jobs, LiveBars, LiveLimits, LogLimits, ServerStore,
+    StoreLimits,
 };
 use quantforge::{Candle, CandleStore, SegmentStore};
 use serde_json::{Value, json};
@@ -80,11 +81,13 @@ pub(crate) async fn serve(store: ServerStore, pool: &Pool) -> (SocketAddr, Jobs)
     jobs.start().await.expect("a started queue");
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
     let address = listener.local_addr().expect("its address");
+    let live = LiveBars::new(store.clone(), LiveLimits::default());
     let history = History::new(store, HistoryLimits::default());
     tokio::spawn(server::serve(
         listener,
         history,
         jobs.clone(),
+        live,
         std::future::pending(),
     ));
     (address, jobs)

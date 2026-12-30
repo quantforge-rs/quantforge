@@ -61,6 +61,11 @@ impl Refusal {
         Self::new(ErrorCode::Conflict, message)
     }
 
+    /// The request would take a session past one of its limits.
+    pub(super) fn limit_exceeded(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::LimitExceeded, message)
+    }
+
     /// The server cannot answer now, and a retry can succeed.
     pub(super) fn unavailable(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Unavailable, message)

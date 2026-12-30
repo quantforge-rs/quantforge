@@ -6,6 +6,26 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `serve run` answers `GET /stream`, a WebSocket on which a session follows markets' bars as they close, in the frames of `protocol::stream`: the client's `hello` states the versions it speaks and the server's `welcome` names the one the session runs at, with the session's id, the server's clock and the session's limits; the URL names no version
+- a `hello` of versions the server does not speak is answered with an `error` frame, `unsupported_version` and the versions it does speak, and the session is closed with the status code 4001; a first frame that is no hello is answered `invalid_request` and closed with 4000
+- a session follows a market by a `subscribe` frame, 16 markets at most, and a subscribe the server cannot serve is refused in an `error` frame, after which the session goes on: `invalid_request` for a market not in its canonical form, `not_found` for one the server stores no bars of, `conflict` for one the session follows already, `limit_exceeded` beyond the 16, and `unavailable` where the store could not answer in time
+- a `subscribe` with `resume_from_open_ms` replays the stored bars from there, the newest 1,000 at most, and then the bars that close after them, each bar once and in the order they opened; a `gap_notice` names every bar that does not go, as `beyond_resume` where the store holds bars older than a resume replays, which the history routes serve, and as `no_data` where the server holds none
+- `server::LiveBars::publish` hands a closed bar to every session that follows its market, to be called once the store has the bar: its frame is written once, whatever the number of sessions, and a bar that does not open after its market's last is handed to no one; no command publishes yet, so a session of `serve run` is sent the stored bars it resumes from and none after them
+- a replay goes out a bar at a time, the client heard between any two: a `ping` sent while one goes out is answered before it ends
+- a ping of the server's that falls due while a replay goes out is sent between two of its bars; one that falls due while a frame waits for a client that does not read goes out only once that frame has, and a client that takes no frame for 30 seconds is given up
+- the client is pinged while the store is read for its `subscribe`
+- a `bar_closed` frame carries `ingest_ms`, when the server took the bar in, for a client to measure how long the bar was on its way; a bar replayed from the store carries none
+- the server keeps no more than 1,024 frames waiting for a session and never waits for a client: a session that does not read as fast as its bars close is sent no more bars, then a `gap_notice` with `slow_consumer` for each market, which says which bars it did not get, and is closed with the status code 4002; a new session takes them up with `resume_from_open_ms`
+- the server pings a session it has not heard from for 15 seconds, and again every 15 while it hears nothing, so a client answers each `ping` with a `pong`
+- the server closes a session it has not heard from for 45 seconds with the status code 4003, at that time even while a frame waits for a client that has stopped reading
+- no silence is judged while the store is read for a `subscribe`, when the client cannot be heard: an idle close that falls due meanwhile comes once the store has answered, later by no more than the read
+- a client's own `ping` is answered with a `pong` of its nonce
+- `protocol::stream::CloseCode` names the status codes the server ends a session with: 4000 `InvalidRequest`, 4001 `UnsupportedVersion`, 4002 `SlowConsumer`, 4003 `IdleTimeout`, and WebSocket's own 1001 `GoingAway`, which a stopping `serve run` closes every session with, and 1011 `Internal`
+- a `hello`'s token is read and neither checked nor logged: the stream asks for no credentials yet, as the server's other routes ask for none
+- every connection `serve run` accepts has `TCP_NODELAY` set, so that a bar's frame is sent as it is written
+- `server::serve` takes the server's `LiveBars` beside its `History` and its `Jobs`, and `LiveBars::stop` closes its sessions
+- a `subscribe`, a `/v1/candles` query and a job's data name an interval in its exact spelling: one with spaces around it, which was read as the interval, is refused as `invalid_request`
+
 - `exchange::FuturesGateway` is a program's way to Binance's USDⓈ-M and COIN-M futures: it is told the venue, the environment and the category, never a URL, and binds each line to the REST, stream and order API endpoints that Binance documents for that environment, `mainnet` or `demo`; no command uses it yet
 - `FuturesGateway::at_stand_in` puts a server on this machine in the place of Binance's futures demo, for a program's tests: every endpoint keeps its documented path there, and a request goes to a loopback address alone and through no proxy that the environment names, so that no credential leaves the machine; `mainnet` is refused
 - a futures `testnet` is refused, since Binance's one test system for futures is its demo trading: name the environment `demo`

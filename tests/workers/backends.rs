@@ -17,8 +17,8 @@ use futures_util::StreamExt;
 use quantforge::protocol::ContentHash;
 use quantforge::protocol::bundle::Bundle;
 use quantforge::server::{
-    self, History, HistoryLimits, JobLimits, Jobs, LogLimits, ServedStore, ServerStore,
-    StoreLimits, WorkerPool,
+    self, History, HistoryLimits, JobLimits, Jobs, LiveBars, LiveLimits, LogLimits, ServedStore,
+    ServerStore, StoreLimits, WorkerPool,
 };
 use quantforge::{
     CandleStore, ExchangeId, Interval, JobStore, MarketId, ResultHash, SqliteStore, Symbol,
@@ -126,11 +126,13 @@ async fn serve<B: Backend>(backend: &B, pool: &WorkerPool, concurrency: usize) -
     jobs.start().await.expect("a started queue");
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
     let address = listener.local_addr().expect("its address");
+    let live = LiveBars::new(store.clone(), LiveLimits::default());
     let history = History::new(store, HistoryLimits::default());
     tokio::spawn(server::serve(
         listener,
         history,
         jobs,
+        live,
         std::future::pending(),
     ));
     address

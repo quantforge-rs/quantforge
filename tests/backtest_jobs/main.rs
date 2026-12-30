@@ -18,7 +18,8 @@ use quantforge::protocol::results::{
 use quantforge::protocol::{ContentHash, ErrorBody, ErrorCode};
 use quantforge::server::{
     self, BacktestOutput, Cancel, History, HistoryLimits, JobInput, JobLimits, JobLog, JobWorker,
-    Jobs, LogLimits, NoRuntime, ResultFile, ServedStore, ServerStore, StoreLimits, WorkerOutcome,
+    Jobs, LiveBars, LiveLimits, LogLimits, NoRuntime, ResultFile, ServedStore, ServerStore,
+    StoreLimits, WorkerOutcome,
 };
 use quantforge::{
     BacktestConfig, BacktestEngine, BacktestResult, BundleHash, Candle, CandleQuery, CandleStore,
@@ -329,11 +330,13 @@ async fn jobs_keeping<B: Backend, W: JobWorker + 'static>(
 async fn serve(store: ServerStore, jobs: Jobs) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
     let address = listener.local_addr().expect("its address");
+    let live = LiveBars::new(store.clone(), LiveLimits::default());
     let history = History::new(store, HistoryLimits::default());
     tokio::spawn(server::serve(
         listener,
         history,
         jobs,
+        live,
         std::future::pending(),
     ));
     address

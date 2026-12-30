@@ -50,6 +50,7 @@ async fn a_query_is_refused_before_the_store_is_asked_unless_every_value_is_cano
         (with("symbol", ""), "symbol is empty".to_string()),
         (with("interval", "1M"), "interval \"1M\" is not one of QuantForge's intervals".to_string()),
         (with("interval", "60s"), "interval \"60s\" is not one of".to_string()),
+        (with("interval", " 1m"), "interval \" 1m\" is not one of QuantForge's intervals".to_string()),
         (with("start_open_ms", &(T + MINUTE * 10).to_string()), format!("start_open_ms {} is after end_open_ms {}", T + 10 * MINUTE, T + 9 * MINUTE)),
         (with("start_open_ms", "9007199254740992"), "start_open_ms 9007199254740992 is not below 2^53 in magnitude".to_string()),
         (with("end_open_ms", "-9007199254740992"), "end_open_ms -9007199254740992 is not below 2^53".to_string()),
