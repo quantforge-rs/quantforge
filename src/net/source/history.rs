@@ -249,7 +249,9 @@ impl Inner {
     }
 
     /// Refuses `next`, a bar of an answer, where it does not open after
-    /// `last`, the bar before it, or is no bar of the market's interval.
+    /// `last`, the bar before it, or is no bar of the market's interval,
+    /// on the grid of the bar before it or, for an answer's first bar, of
+    /// the newest bar handed on.
     fn rises(
         &self,
         market: &MarketId,
@@ -270,7 +272,10 @@ impl Inner {
                 ),
             ));
         }
-        match misshapen(market, next, last_ms) {
+        // An answer's first bar is held to the grid of the newest bar handed
+        // on of the market: a stream is held to that bar's grid in turn.
+        let known_ms = last_ms.or_else(|| self.newest(market));
+        match misshapen(market, next, known_ms) {
             Some(why) => Err(unreadable(&self.client, format_args!("listed {why}"))),
             None => Ok(()),
         }

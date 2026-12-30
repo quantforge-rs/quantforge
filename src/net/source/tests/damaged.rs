@@ -14,7 +14,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 
 use super::*;
-use crate::net::client::tests::refusal;
+use crate::net::client::tests::{refusal, speaking};
 use crate::protocol::ContentHash;
 use crate::protocol::segments::{CandleRangeQuery, SEGMENT_FORMAT, SegmentEntry, SegmentRange};
 use crate::storage::segments;
@@ -77,7 +77,7 @@ fn answering(
                 }
             }),
         );
-    (crate::net::client::tests::speaking(router), downloads)
+    (speaking(router), downloads)
 }
 
 /// What a source at a server played by `router` answers for the market's
@@ -214,6 +214,38 @@ async fn a_ranges_bar_that_is_none_of_its_markets_interval_is_refused() {
         format!(
             "listed the bar of {named} that opens at {}, off the grid of the one that opens \
              at {}",
+            T + 3 * MINUTE + 1,
+            T + 2 * MINUTE
+        )
+    );
+
+    // An answer's first bar is held to the grid of the newest bar the
+    // source handed on, which a stream is held to in turn.
+    let mut first_late = bar(3);
+    first_late.open_time_ms += 1;
+    first_late.close_time_ms += 1;
+    let later = speaking(Router::new().route(
+        "/v1/candles",
+        get(move |Query(query): Query<CandleRangeQuery>| {
+            let tip = match query.start_open_ms {
+                T => bars(0..=2),
+                _ => vec![first_late.clone()],
+            };
+            async move { Json(answer(&query, Vec::new(), &tip)) }
+        }),
+    ));
+    let (source, url) = source_at(later).await;
+    assert_eq!(minutes(&fetch(&source, 0, 2, None).await), [0, 1, 2]);
+    let window = request(&market(), Some(T + 3 * MINUTE), Some(T + 10 * MINUTE), None);
+    let off_grid = source
+        .fetch_klines(&window)
+        .await
+        .expect_err("off the grid");
+    assert_eq!(
+        off_grid.to_string(),
+        format!(
+            "invalid response: the server at {url} listed the bar of {named} that opens at {}, \
+             off the grid of the one that opens at {}",
             T + 3 * MINUTE + 1,
             T + 2 * MINUTE
         )
