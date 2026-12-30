@@ -182,6 +182,72 @@ async fn a_session_that_falls_behind_is_told_what_it_lost_and_closed_as_a_slow_c
     again.settled().await;
 }
 
+// A market's replay has not gone out when another market's bars fill the
+// queue: the store's read is held back until they have, so that every bar
+// of the replay is still to send as the session ends.
+#[tokio::test]
+async fn a_replay_that_a_slow_consumer_was_not_sent_is_named_in_its_markets_notice() {
+    let bed = Bed::new();
+    let btc = market(Category::Spot);
+    let eth = market_of(VENUE, Category::Spot, "ETHUSDT", Interval::M1);
+    bed.store
+        .upsert_candles(&btc, &(0..6).map(bar).collect::<Vec<_>>())
+        .expect("stored bars");
+    bed.store
+        .upsert_candles(&eth, &[bar(0)])
+        .expect("a stored bar");
+    let (began, begun) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let held = Faulty::stalling(bed.store.within(Duration::from_secs(2)), began, released);
+    let history = History::new(served(held), HistoryLimits::default());
+    let limits = LiveLimits {
+        queue_frames: 4,
+        ..LiveLimits::default()
+    };
+    let live = LiveBars::new(history.store().clone(), limits);
+    let address = start_live(history.clone(), idle(&history), live.clone()).await;
+    // Waits, off the runtime's thread, until a read of the store has begun.
+    let read_began = |begun: std::sync::mpsc::Receiver<()>| async move {
+        tokio::task::spawn_blocking(move || {
+            begun
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the store's read began");
+            begun
+        })
+        .await
+        .expect("the wait")
+    };
+
+    let mut client = Client::open(address).await;
+    // ETH from the next bar on: its one read is let go at once.
+    client.say(&subscribe(&eth, None)).await;
+    let begun = read_began(begun).await;
+    release.send(()).expect("the read waits to be let go");
+    client.settled().await;
+    // BTC from its first bar: the read of its six stored bars is held.
+    client.say(&subscribe(&btc, Some(at(0)))).await;
+    let _begun = read_began(begun).await;
+
+    // Six bars of ETH close meanwhile, of which the queue takes four.
+    close(&bed, &live, &eth, 1..7);
+    release.send(()).expect("the read waits to be let go");
+
+    let slow = |symbol: &str, first: i64, last: i64| GapNotice {
+        exchange: VENUE.as_str().to_string(),
+        category: "spot".to_string(),
+        symbol: symbol.to_string(),
+        interval: "1m".to_string(),
+        first_open_ms: at(first),
+        last_open_ms: at(last),
+        reason: GapReason::SlowConsumer,
+    };
+    // No bar of either: ETH's that closed, and every stored bar of BTC that
+    // the session asked for and was never sent.
+    assert_eq!(client.gap().await, slow("ETHUSDT", 1, 6));
+    assert_eq!(client.gap().await, slow("BTCUSDT", 0, 5));
+    assert_eq!(client.closed().await.0, CloseCode::SlowConsumer);
+}
+
 #[tokio::test]
 async fn a_client_that_closes_its_session_has_its_close_answered() {
     let bed = Bed::new();
