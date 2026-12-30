@@ -132,19 +132,42 @@ async fn a_first_frame_that_is_no_hello_is_refused_and_the_session_never_opens()
     let (address, live) = stream(&bed, LiveLimits::default()).await;
     let subscribe = subscribe(&market(Category::Spot), None);
     for (first, said) in [
-        // Another frame first, a hello that lacks a field, and what is no
-        // frame at all.
+        // Another frame first, whatever versions it claims: the ones this
+        // server speaks, or ones it does not, which only a hello is refused
+        // for.
         (
             subscribe.as_str(),
-            "the first frame is not a hello: missing field `proto_version`",
+            "the first frame is not a hello: its type is another",
         ),
         (
             r#"{"type":"ping","nonce":1}"#,
-            "the first frame is not a hello: missing field",
+            "the first frame is not a hello: its type is another",
         ),
         (
             r#"{"type":"ping","nonce":1,"proto_version":1,"min_supported":1}"#,
             "the first frame is not a hello: its type is another",
+        ),
+        (
+            r#"{"type":"ping","proto_version":2,"min_supported":2}"#,
+            "the first frame is not a hello: its type is another",
+        ),
+        (
+            r#"{"type":"welcome","proto_version":9,"min_supported":7}"#,
+            "the first frame is not a hello: its type is another",
+        ),
+        // A frame that names itself nothing, a hello that lacks a field,
+        // and what is no frame at all.
+        (
+            r#"{"proto_version":9,"min_supported":7}"#,
+            "the first frame is not a hello: missing field `type`",
+        ),
+        (
+            r#"{"type":7,"proto_version":1,"min_supported":1}"#,
+            "the first frame is not a hello: invalid type: integer `7`, expected a string",
+        ),
+        (
+            r#"{"type":"hello"}"#,
+            "the first frame is not a hello: missing field `proto_version`",
         ),
         (
             r#"{"type":"hello","proto_version":1,"min_supported":1,"capabilities":[]}"#,

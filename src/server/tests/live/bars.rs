@@ -156,6 +156,90 @@ async fn a_session_that_resumes_while_bars_close_is_sent_each_bar_once() {
     }
 }
 
+// The overlap made certain: the store's read is held back until a bar has
+// been stored and handed on, so that the bar reaches the session both ways.
+#[tokio::test]
+async fn a_bar_that_closes_while_a_resume_reads_the_store_is_sent_once() {
+    let bed = Bed::new();
+    let btc = market(Category::Spot);
+    bed.store
+        .upsert_candles(&btc, &(0..3).map(bar).collect::<Vec<_>>())
+        .expect("stored bars");
+    let (began, begun) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let held = Faulty::stalling(bed.store.within(Duration::from_secs(2)), began, released);
+    let history = History::new(served(held), HistoryLimits::default());
+    let live = LiveBars::new(history.store().clone(), LiveLimits::default());
+    let address = start_live(history.clone(), idle(&history), live.clone()).await;
+
+    let mut client = Client::open(address).await;
+    client.say(&subscribe(&btc, Some(at(0)))).await;
+    // The read has begun, and waits: the session follows its market
+    // already, before the store has told it anything.
+    tokio::task::spawn_blocking(move || {
+        begun
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the store's read began")
+    })
+    .await
+    .expect("the wait");
+    assert_eq!(live.followers(&btc), 1);
+
+    // Bar 3 closes now: it waits in the session's queue, and the read,
+    // once let go, finds it in the store as well. Bar 4 closes after the
+    // read, and reaches the session by its queue alone.
+    close(&bed, &live, &btc, [3]);
+    release.send(()).expect("the read waits to be let go");
+    let mut bars = Vec::new();
+    for _ in 0..4 {
+        let (_, closed) = client.bar().await;
+        assert_eq!(closed.ingest_ms, None, "the first four are replayed");
+        bars.push(closed);
+    }
+    close(&bed, &live, &btc, [4]);
+    let (_, last) = client.bar().await;
+    assert!(last.ingest_ms.is_some(), "the fifth closed as it was sent");
+    bars.push(last);
+    // Each once and in order, and nothing after them: bar 3 is not sent
+    // again from the queue.
+    assert_continuous(&bars, 0);
+    client.settled().await;
+}
+
+// A replay goes a bar at a time: the client is heard between two of them.
+#[tokio::test]
+async fn a_ping_sent_while_a_replay_goes_out_is_answered_before_the_replay_ends() {
+    const BARS: i64 = 400;
+    let bed = Bed::new();
+    let btc = market(Category::Spot);
+    bed.store
+        .upsert_candles(&btc, &(0..BARS).map(bar).collect::<Vec<_>>())
+        .expect("stored bars");
+    let (address, _live) = stream(&bed, LiveLimits::default()).await;
+    let mut client = Client::open(address).await;
+    // Both are sent before anything of the replay is read.
+    client.say(&subscribe(&btc, Some(at(0)))).await;
+    client.say(r#"{"type":"ping","nonce":9}"#).await;
+
+    let (mut bars, mut answered_after) = (Vec::new(), None);
+    while bars.len() < BARS as usize || answered_after.is_none() {
+        match client.frame().await {
+            ServerFrame::BarClosed(closed) => bars.push(closed),
+            ServerFrame::Pong(pong) => {
+                assert_eq!(pong.nonce, 9);
+                answered_after = Some(bars.len());
+            }
+            other => panic!("neither a bar nor the pong: {other:?}"),
+        }
+    }
+    assert_continuous(&bars, 0);
+    let answered_after = answered_after.expect("the pong");
+    assert!(
+        answered_after < BARS as usize,
+        "the ping went unanswered until every bar of the replay was sent"
+    );
+}
+
 #[tokio::test]
 async fn a_resume_reaches_back_as_far_as_the_server_replays_and_names_the_bars_before() {
     let bed = Bed::new();

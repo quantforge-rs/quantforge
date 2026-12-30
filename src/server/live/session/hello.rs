@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use axum::extract::ws::Message;
+use serde::Deserialize;
 use tokio::time::Instant;
 use tracing::error;
 use uuid::Uuid;
@@ -16,6 +17,12 @@ use crate::protocol::stream::{
 };
 use crate::protocol::{ErrorBody, ErrorCode, ProtocolError, VersionRange};
 use crate::server::refusal::Refusal;
+
+/// A frame's name alone, which a hello of any version spells alike.
+#[derive(Deserialize)]
+struct Named {
+    r#type: String,
+}
 
 impl Session {
     /// Waits for the hello, agrees on a version, and welcomes the client.
@@ -42,7 +49,12 @@ impl Session {
         let no_hello = |why: serde_json::Error| {
             Refusal::invalid(format!("the first frame is not a hello: {why}"))
         };
-        // The versions first, which a hello of any version states alike.
+        // Its name first, then its versions: a hello of any version states
+        // both alike, and no other frame is refused for its versions.
+        let named = serde_json::from_str::<Named>(&first).map_err(|why| refused(no_hello(why)))?;
+        if named.r#type != "hello" {
+            return Err(refused(not_a_hello()));
+        }
         let offered = serde_json::from_str::<HelloVersions>(&first)
             .map_err(|why| refused(no_hello(why)))?
             .versions();
@@ -56,10 +68,7 @@ impl Session {
         match serde_json::from_str::<ClientFrame>(&first) {
             // No token is checked yet: this server issues none.
             Ok(ClientFrame::Hello(_)) => {}
-            Ok(_) => {
-                let why = "the first frame is not a hello: its type is another";
-                return Err(refused(Refusal::invalid(why)));
-            }
+            Ok(_) => return Err(refused(not_a_hello())),
             Err(why) => return Err(refused(no_hello(why))),
         }
         let session_id = SessionId::new(Uuid::new_v4().to_string()).map_err(|failure| {
@@ -79,6 +88,11 @@ impl Session {
         });
         say(&mut self.socket, &welcome).await
     }
+}
+
+/// A first frame that names itself something else.
+fn not_a_hello() -> Refusal {
+    Refusal::invalid("the first frame is not a hello: its type is another")
 }
 
 /// A session that never opens, since its first frame was no hello.

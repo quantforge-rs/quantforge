@@ -9,7 +9,7 @@
 //! | --- | --- |
 //! | `GET /healthz` | `200`, the plain text `ok`, while the server runs |
 //! | `GET /version` | `200`, a [`ServerVersion`]: this release and the protocol versions it speaks |
-//! | `GET /stream` | `101`, a WebSocket session that follows markets' bars as they close; asked as anything else, `400` |
+//! | `GET /stream` | `101`, a WebSocket session that follows markets' bars as they close; asked without a WebSocket upgrade, `400` |
 //! | `GET /v1/markets` | `200`, the markets the store holds candles of, and the open times each spans |
 //! | `GET /v1/candles` | `200`, one market's bars in a range: the segments that hold them, and the tip after them |
 //! | `GET /v1/segments/{hash}` | `200`, a segment's stored bytes, which any cache may keep for a year; or `304` |

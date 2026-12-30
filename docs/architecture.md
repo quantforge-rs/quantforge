@@ -685,9 +685,10 @@ src/
     │   ├── subscription.rs     a subscribe read into its market, the stored bars a resume replays, and each bar's turn: sent once, or named in a notice
     │   ├── subscription/       its unit tests, beside it for the line budget
     │   │   └── tests.rs        a subscription's turns and notices, the grid a resume point is read on, and what a replay reads of a store
-    │   ├── session.rs          one session: its client's frames answered, its bars sent, its pings, and its last words
-    │   └── session/            how a session opens
-    │       └── hello.rs        the first frame read as a hello of any version, the version agreed and the welcome, or the refusal that ends it
+    │   ├── session.rs          one session: its client's frames answered, a replay sent a bar at a time, its bars from the queue, and its pings
+    │   └── session/            how a session opens, and how it ends
+    │       ├── hello.rs        the first frame read as a hello of any version, the version agreed and the welcome, or the refusal that ends it
+    │       └── ending.rs       a session's last words and the close that says why, and what one that fell behind is told it lost
     ├── workers/                the processes that run jobs, one per job, and what each may reach
     │   ├── mod.rs              the boundary, what each operating system enforces of it, and the packages a Python bundle may import
     │   ├── pool.rs             WorkerPool: workers started ahead of jobs, each killed after its one job

@@ -16,7 +16,7 @@ const MINUTE: TimestampMs = 60_000;
 
 impl Hub {
     /// How many sessions follow `market`.
-    fn followers(&self, market: &MarketId) -> usize {
+    pub(in crate::server) fn followers(&self, market: &MarketId) -> usize {
         self.markets()
             .get(market)
             .map_or(0, |followed| followed.followers.len())

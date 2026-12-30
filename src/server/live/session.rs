@@ -1,22 +1,31 @@
 //! One session: the frames its client sends, each answered in turn, the
 //! bars of the markets it follows taken from its queue, the pings of a
 //! client that says nothing, and its last words, whichever way it ends.
-//! `hello` opens it: the client's first frame, and the version agreed.
+//! `hello` opens it, the client's first frame and the version agreed, and
+//! `ending` closes it.
+//!
+//! A session does one thing at a time, and looks at its client between any
+//! two: a replay goes out a bar at a time, so that however long it is the
+//! client is heard, pinged when it says nothing, and given up in time.
 
+mod ending;
 mod hello;
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
+use std::vec::IntoIter;
 
-use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
+use axum::extract::ws::{Message, WebSocket};
 use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::error;
 
 use super::LiveBars;
-use super::hub::{BarFrame, Lag, Queued, widen};
-use super::subscription::{self, Replay, Subscription, Turn};
+use super::hub::{BarFrame, Lag, Queued};
+use super::subscription::{self, Subscription, Turn};
+use crate::model::Candle;
 use crate::protocol::ErrorBody;
 use crate::protocol::stream::{
     ClientFrame, CloseCode, GapReason, Ping, Pong, ServerFrame, Subscribe,
@@ -27,10 +36,6 @@ use crate::server::selection::named;
 /// How long a client may take to accept one frame before the session gives
 /// it up.
 const SEND_PATIENCE: Duration = Duration::from_secs(30);
-
-/// How long a session that ends is given for its last words, and for its
-/// client's close after them.
-const LAST_WORDS: Duration = Duration::from_secs(5);
 
 /// How a session ends.
 #[derive(Debug)]
@@ -52,11 +57,23 @@ enum End {
     Failed,
 }
 
+/// The stored bars a subscription starts with, on their way to the client.
+struct Replaying {
+    subscription: u64,
+    candles: IntoIter<Candle>,
+    /// The market's frame, from the first of the bars on.
+    frame: Option<BarFrame>,
+}
+
 /// A session the server holds open.
 struct Session {
     socket: WebSocket,
     live: LiveBars,
     subscriptions: Vec<Subscription>,
+    /// The replays still to send, the first asked for first. Nothing is
+    /// taken from the queue meanwhile: a market's stored bars go before the
+    /// ones that close after them.
+    replays: VecDeque<Replaying>,
     /// The bars on their way to the client, and the end the hub fills.
     queue: Receiver<Queued>,
     sender: Sender<Queued>,
@@ -72,6 +89,7 @@ pub(super) async fn run(socket: WebSocket, live: LiveBars) {
         socket,
         live,
         subscriptions: Vec::new(),
+        replays: VecDeque::new(),
         queue,
         sender,
         lag: Arc::new(Lag::default()),
@@ -101,26 +119,22 @@ impl Session {
             if self.lag.is_behind() {
                 return End::Slow;
             }
+            let replaying = !self.replays.is_empty();
+            // In this order: what ends the session, then the client, then
+            // the two clocks, and only then a bar, so that no number of
+            // bars keeps the client from being heard or pinged.
             let step = tokio::select! {
                 biased;
                 () = stopped(&mut stopping) => Err(End::Away),
                 () = self.lag.behind() => Err(End::Slow),
                 message = self.socket.recv() => match message {
                     Some(Ok(message)) => {
-                        let answered = self.hear(message).await;
-                        // Heard just now: however long the answer took to
-                        // send, a replay's bars among it, that time is not
-                        // the client's silence.
+                        // Heard now, whatever the answer takes.
                         unheard.as_mut().reset(Instant::now() + idle);
                         ping.reset();
-                        answered
+                        self.hear(message).await
                     }
                     None | Some(Err(_)) => Err(End::Gone),
-                },
-                queued = self.queue.recv() => match queued {
-                    Some(queued) => self.deliver(queued).await,
-                    // The session holds an end of its own queue.
-                    None => Err(End::Failed),
                 },
                 () = &mut unheard => Err(End::Idle),
                 _ = ping.tick() => {
@@ -128,6 +142,12 @@ impl Session {
                     let ping = ServerFrame::Ping(Ping { nonce: self.nonce });
                     say(&mut self.socket, &ping).await
                 }
+                () = std::future::ready(()), if replaying => self.replay().await,
+                queued = self.queue.recv(), if !replaying => match queued {
+                    Some(queued) => self.deliver(queued).await,
+                    // The session holds an end of its own queue.
+                    None => Err(End::Failed),
+                },
             };
             if let Err(end) = step {
                 return end;
@@ -168,8 +188,8 @@ impl Session {
         say(&mut self.socket, &ServerFrame::Error(body(refusal))).await
     }
 
-    /// Follows the market a `subscribe` names, and replays what it asks of
-    /// the stored bars, or refuses the frame.
+    /// Follows the market a `subscribe` names, and takes up what it asks of
+    /// the stored bars to replay, or refuses the frame.
     async fn subscribe(&mut self, asked: Subscribe) -> Result<(), End> {
         let limits = self.live.limits();
         let (market, resume) = match subscription::read(&asked) {
@@ -208,57 +228,61 @@ impl Session {
                 return self.refuse(refusal).await;
             }
         };
-        self.subscriptions
-            .push(Subscription::new(id, market, resume));
-        self.replay(replay).await
-    }
-
-    /// Sends the newest subscription what it starts with.
-    async fn replay(&mut self, replay: Replay) -> Result<(), End> {
-        let Some(subscription) = self.subscriptions.last_mut() else {
-            return Ok(());
-        };
+        let mut subscription = Subscription::new(id, market, resume);
         let beyond = replay
             .beyond_open_ms
             .and_then(|last_open_ms| subscription.beyond_resume(last_open_ms));
-        if let Some(notice) = beyond {
-            say(&mut self.socket, &notice).await?;
+        self.subscriptions.push(subscription);
+        if !replay.candles.is_empty() {
+            self.replays.push_back(Replaying {
+                subscription: id,
+                candles: replay.candles.into_iter(),
+                frame: None,
+            });
         }
-        let mut frame: Option<BarFrame> = None;
-        for candle in &replay.candles {
-            // A replay is long: what ends a session is looked for as it goes.
-            if self.lag.is_behind() {
-                return Err(End::Slow);
-            }
-            if self.live.is_stopping() {
-                return Err(End::Away);
-            }
-            match subscription.turn(candle.open_time_ms) {
-                Turn::Skip => continue,
-                Turn::Send => {}
-                Turn::SendAfterGap {
-                    first_open_ms,
-                    last_open_ms,
-                } => {
-                    let notice = subscription.gap(first_open_ms, last_open_ms, GapReason::NoData);
-                    say(&mut self.socket, &notice).await?;
-                }
-            }
-            // A stored bar's arrival is not kept: it carries no ingest time.
-            let frame = match &mut frame {
-                Some(frame) => {
-                    frame.set(candle, None);
-                    frame
-                }
-                none => none.insert(BarFrame::new(&subscription.market, candle, None)),
-            };
-            let text = frame.text().map_err(|failure| {
-                error!(%failure, "a stored bar's frame cannot be written");
-                End::Failed
-            })?;
-            send(&mut self.socket, Message::Text(text)).await?;
+        match beyond {
+            Some(notice) => say(&mut self.socket, &notice).await,
+            None => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Sends the next stored bar of the replay that is under way.
+    async fn replay(&mut self) -> Result<(), End> {
+        let Some(replaying) = self.replays.front_mut() else {
+            return Ok(());
+        };
+        let subscription = self
+            .subscriptions
+            .iter_mut()
+            .find(|held| held.id == replaying.subscription);
+        let (Some(subscription), Some(candle)) = (subscription, replaying.candles.next()) else {
+            self.replays.pop_front();
+            return Ok(());
+        };
+        match subscription.turn(candle.open_time_ms) {
+            Turn::Skip => return Ok(()),
+            Turn::Send => {}
+            Turn::SendAfterGap {
+                first_open_ms,
+                last_open_ms,
+            } => {
+                let notice = subscription.gap(first_open_ms, last_open_ms, GapReason::NoData);
+                say(&mut self.socket, &notice).await?;
+            }
+        }
+        // A stored bar's arrival is not kept: it carries no ingest time.
+        let frame = match &mut replaying.frame {
+            Some(frame) => {
+                frame.set(&candle, None);
+                frame
+            }
+            none => none.insert(BarFrame::new(&subscription.market, &candle, None)),
+        };
+        let text = frame.text().map_err(|failure| {
+            error!(%failure, "a stored bar's frame cannot be written");
+            End::Failed
+        })?;
+        send(&mut self.socket, Message::Text(text)).await
     }
 
     /// Sends a bar from the queue, unless the session has it already.
@@ -283,77 +307,6 @@ impl Session {
             }
         }
         send(&mut self.socket, Message::Text(queued.frame)).await
-    }
-
-    /// Ends the session: its last words, the close that says why, and a
-    /// wait for the client's own close.
-    async fn close(mut self, end: End) {
-        // Nothing more is queued for the session, or counted as lost.
-        self.live.hub().leave(&self.lag);
-        let (last, code, reason) = match end {
-            End::Gone => return,
-            End::Left => {
-                // The socket answers a close itself, as it is read on.
-                let answered = async { while let Some(Ok(_)) = self.socket.recv().await {} };
-                let _ = tokio::time::timeout(LAST_WORDS, answered).await;
-                return;
-            }
-            End::Refused(body, code) => (
-                vec![ServerFrame::Error(body)],
-                code,
-                "the session was refused",
-            ),
-            End::Idle => (
-                Vec::new(),
-                CloseCode::IdleTimeout,
-                "the server heard nothing from the client in time",
-            ),
-            End::Slow => (
-                self.lost(),
-                CloseCode::SlowConsumer,
-                "the session did not read as fast as its bars closed; resume in a new one",
-            ),
-            End::Away => (
-                Vec::new(),
-                CloseCode::GoingAway,
-                "the server is stopping; open a session again once it is back",
-            ),
-            End::Failed => (Vec::new(), CloseCode::Internal, "the server failed"),
-        };
-        let Some(code) = code.as_u16() else {
-            return;
-        };
-        let last_words = async {
-            for frame in &last {
-                say(&mut self.socket, frame).await?;
-            }
-            let close = CloseFrame {
-                code,
-                reason: Utf8Bytes::from_static(reason),
-            };
-            send(&mut self.socket, Message::Close(Some(close))).await?;
-            // The client's own close says that it has every frame.
-            while let Some(Ok(_)) = self.socket.recv().await {}
-            Ok::<(), End>(())
-        };
-        let _ = tokio::time::timeout(LAST_WORDS, last_words).await;
-    }
-
-    /// What a session that fell behind did not get, a notice for each
-    /// market: the bars its queue had no room for, and the ones still in
-    /// it, which are not sent.
-    fn lost(&mut self) -> Vec<ServerFrame> {
-        let mut lost = self.lag.take();
-        while let Ok(queued) = self.queue.try_recv() {
-            widen(&mut lost, queued.subscription, queued.open_time_ms);
-        }
-        self.subscriptions
-            .iter()
-            .filter_map(|held| {
-                let (first_open_ms, last_open_ms) = *lost.get(&held.id)?;
-                held.slow_consumer(first_open_ms, last_open_ms)
-            })
-            .collect()
     }
 }
 

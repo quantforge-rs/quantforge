@@ -50,8 +50,10 @@ impl Hello {
 }
 
 /// The part of a [`Hello`] that is the same in every version: the versions
-/// the client speaks, and nothing else. A server decodes the first frame as
-/// this before anything else. A hello of any version decodes to it, even one
+/// the client speaks, and nothing else. A server decodes a first frame that
+/// names itself a `hello` as this before anything else of it, and refuses
+/// one that names itself anything else as no hello, whatever versions it
+/// states. A hello of any version decodes to it, even one
 /// whose other fields this build does not know, so a server can refuse a
 /// version it does not speak with `unsupported_version` and its own range.
 /// Only once the versions are agreed does it decode the frame as a

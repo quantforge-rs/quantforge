@@ -186,10 +186,6 @@ impl LiveBars {
         self.inner.stopping.subscribe()
     }
 
-    fn is_stopping(&self) -> bool {
-        *self.inner.stopping.borrow()
-    }
-
     /// Counts a session as open until what this answers is dropped.
     fn session_opened(&self) -> OpenSession {
         self.inner.sessions.send_modify(|open| *open += 1);
@@ -243,6 +239,11 @@ mod tests {
     use super::*;
 
     impl LiveBars {
+        /// How many sessions follow `market`.
+        pub(in crate::server) fn followers(&self, market: &MarketId) -> usize {
+            self.inner.hub.followers(market)
+        }
+
         /// The live plane of a server that speaks `versions`, so that a
         /// test meets one too new for it and one too old.
         pub(in crate::server) fn of_versions(
