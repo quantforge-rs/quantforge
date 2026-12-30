@@ -11,8 +11,8 @@
 //! it starts and the provenance route in `provenance`, the rerun route in
 //! `reruns` and its refusals in `rerun_refusals`, over the store and worker
 //! of `backtesting`, storage failures and the turns at the store in
-//! `store`, over the store of `faulty`, and requests made to do harm in
-//! `hostile`.
+//! `store`, over the store of `faulty`, requests made to do harm in
+//! `hostile`, and the stream's sessions in `live`.
 //! Literal venue names live in this file only: `tests/exchange_boundary.rs`
 //! reads the others as code.
 
@@ -21,6 +21,7 @@ mod faulty;
 mod history;
 mod hostile;
 mod jobs;
+mod live;
 mod logs;
 mod markets;
 mod outages;
@@ -84,9 +85,16 @@ async fn start(history: History) -> SocketAddr {
 /// Serves `history` and `jobs` on a free loopback port for the rest of the
 /// test.
 async fn start_with(history: History, jobs: Jobs) -> SocketAddr {
+    let live = LiveBars::new(history.store().clone(), LiveLimits::default());
+    start_live(history, jobs, live).await
+}
+
+/// Serves `history`, `jobs` and `live` on a free loopback port for the rest
+/// of the test.
+async fn start_live(history: History, jobs: Jobs, live: LiveBars) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
     let address = listener.local_addr().expect("its address");
-    tokio::spawn(serve(listener, history, jobs, std::future::pending()));
+    tokio::spawn(serve(listener, history, jobs, live, std::future::pending()));
     address
 }
 

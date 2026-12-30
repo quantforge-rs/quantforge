@@ -1,0 +1,105 @@
+//! How a session opens: the client's first frame read as a hello of any
+//! version, the version both sides speak agreed, and the welcome; or the
+//! refusal that ends a session before it opens.
+
+use std::time::Duration;
+
+use axum::extract::ws::Message;
+use tokio::time::Instant;
+use tracing::error;
+use uuid::Uuid;
+
+use super::{End, Session, body, not_text, say, stopped};
+use crate::model::now_utc_ms;
+use crate::protocol::stream::{
+    ClientFrame, CloseCode, HelloVersions, ServerFrame, SessionId, SessionLimits, Welcome,
+};
+use crate::protocol::{ErrorBody, ErrorCode, ProtocolError, VersionRange};
+use crate::server::refusal::Refusal;
+
+impl Session {
+    /// Waits for the hello, agrees on a version, and welcomes the client.
+    pub(super) async fn open(&mut self) -> Result<(), End> {
+        let limits = self.live.limits();
+        let mut stopping = self.live.stopping();
+        let late = Instant::now() + Duration::from_millis(limits.idle_timeout_ms.into());
+        let first = loop {
+            let message = tokio::select! {
+                biased;
+                () = stopped(&mut stopping) => return Err(End::Away),
+                message = tokio::time::timeout_at(late, self.socket.recv()) => message,
+            };
+            match message {
+                Err(_) => return Err(End::Idle),
+                Ok(Some(Ok(Message::Text(text)))) => break text,
+                Ok(Some(Ok(Message::Binary(_)))) => return Err(refused(not_text())),
+                // WebSocket's own, which say nothing of a session.
+                Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+                Ok(Some(Ok(Message::Close(_)))) => return Err(End::Left),
+                Ok(None | Some(Err(_))) => return Err(End::Gone),
+            }
+        };
+        let no_hello = |why: serde_json::Error| {
+            Refusal::invalid(format!("the first frame is not a hello: {why}"))
+        };
+        // The versions first, which a hello of any version states alike.
+        let offered = serde_json::from_str::<HelloVersions>(&first)
+            .map_err(|why| refused(no_hello(why)))?
+            .versions();
+        let speaking = self.live.versions();
+        let negotiated_version = speaking.negotiate(offered).map_err(|why| match why {
+            ProtocolError::PeerTooOld { .. } | ProtocolError::PeerTooNew { .. } => {
+                unsupported(speaking, offered)
+            }
+            other => refused(Refusal::invalid(other.to_string())),
+        })?;
+        match serde_json::from_str::<ClientFrame>(&first) {
+            // No token is checked yet: this server issues none.
+            Ok(ClientFrame::Hello(_)) => {}
+            Ok(_) => {
+                let why = "the first frame is not a hello: its type is another";
+                return Err(refused(Refusal::invalid(why)));
+            }
+            Err(why) => return Err(refused(no_hello(why))),
+        }
+        let session_id = SessionId::new(Uuid::new_v4().to_string()).map_err(|failure| {
+            error!(%failure, "a session's id cannot be made");
+            End::Failed
+        })?;
+        let welcome = ServerFrame::Welcome(Welcome {
+            negotiated_version,
+            session_id,
+            server_time_ms: now_utc_ms(),
+            limits: SessionLimits {
+                max_subscriptions: limits.max_subscriptions,
+                max_resume_bars: limits.max_resume_bars,
+                ping_interval_ms: limits.ping_interval_ms,
+                idle_timeout_ms: limits.idle_timeout_ms,
+            },
+        });
+        say(&mut self.socket, &welcome).await
+    }
+}
+
+/// A session that never opens, since its first frame was no hello.
+fn refused(refusal: Refusal) -> End {
+    End::Refused(body(refusal), CloseCode::InvalidRequest)
+}
+
+/// A session that never opens, since the server speaks none of the versions
+/// its hello offers.
+fn unsupported(speaking: VersionRange, offered: VersionRange) -> End {
+    let message = format!(
+        "this server speaks protocol versions {} to {}, and the hello offers {} to {}",
+        speaking.min_supported.0,
+        speaking.proto_version.0,
+        offered.min_supported.0,
+        offered.proto_version.0
+    );
+    let body = ErrorBody {
+        code: ErrorCode::UnsupportedVersion,
+        message,
+        supported: Some(speaking),
+    };
+    End::Refused(body, CloseCode::UnsupportedVersion)
+}

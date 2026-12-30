@@ -760,6 +760,7 @@ the job's log with its traceback.
 | --- | --- |
 | `GET /healthz` | `ok` |
 | `GET /version` | the server's version and the protocol versions it speaks |
+| `GET /stream` | a WebSocket session that follows markets' bars as they close, from the stored bars it asks to resume from |
 | `GET /v1/markets` | every market held, with the span of its candles |
 | `GET /v1/candles` | the segments that hold a range, and its newest candles inline |
 | `GET /v1/segments/{hash}` | one segment; it never changes, so any cache may keep it for a year |
@@ -793,9 +794,18 @@ the job's log with its traceback.
   store has packed, and segments packed for the job from the bars no
   segment held yet, so a later correction of the candles never changes
   what a job ran on, and a rerun of it reads the same bars.
-- On Ctrl-C or SIGTERM the server finishes the requests in progress and
-  fails the jobs that run, so that their clients submit them again; a second
-  signal stops it without waiting.
+- A session of `/stream` agrees on its protocol version in its first two
+  frames, and follows each market it subscribes to: the stored bars it
+  resumes from, then each bar as it closes, with a notice of every bar that
+  does not go. The server stores no bars itself yet, so none closes there:
+  a session is sent what it resumes from, and nothing after. A session
+  that does not read as fast as its bars close is told which it lost and
+  closed, to resume in a new one; the server never keeps more than 1,024
+  frames waiting for it.
+- On Ctrl-C or SIGTERM the server finishes the requests in progress, tells
+  the sessions of `/stream` that it is going away, and fails the jobs that
+  run, so that their clients submit them again; a second signal stops it
+  without waiting.
 
 The rustdoc of
 [`protocol`](https://github.com/quantforge-rs/quantforge/blob/main/src/protocol/mod.rs)
@@ -1143,7 +1153,7 @@ One Cargo package, layered as modules, innermost first:
 | `engine` | the drivers: `backtest`, `data_sync` and `live` |
 | `automation` | execution on external signals; so far the [policy service](https://github.com/quantforge-rs/quantforge/blob/main/docs/automation-policy.md), the [signal service](https://github.com/quantforge-rs/quantforge/blob/main/docs/signal-payload.md) and the ledger over the [execution store](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md), which only `monitor replace-order` reaches yet, for a Spot replacement |
 | `protocol` | the versioned wire types between instances; it uses nothing else in the crate, so that it can become a crate of its own |
-| `server` | what `serve run` hosts: history, the job queue and its workers |
+| `server` | what `serve run` hosts: history, the stream's sessions, the job queue and its workers |
 
 The binary adds `cli`, a module tree that mirrors the command tree:
 `quantforge monitor cancel-order` lives in `src/cli/monitor/cancel_order.rs`.

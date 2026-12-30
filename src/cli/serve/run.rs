@@ -5,19 +5,22 @@
 //! signal stops it without waiting. Its routes and job queue read and write
 //! the store the settings selected, each call bounded by the storage route
 //! budget, with as many calls at the store at once as its pool has
-//! connections. Jobs run `--job-concurrency` at a time, each in a worker
-//! process of its own, started ahead of it and held to `--job-cpu-secs`,
-//! `--job-memory-mib` and `--job-wall-secs`. The workers are the Python
-//! interpreter `--job-python` names, which runs each job's bundle; without
-//! it they have no runtime, and each job fails as it starts.
+//! connections. A session of `/stream` replays the stored bars it asks for;
+//! nothing in the command hands it a bar as one closes yet, and it is told
+//! when the server stops. Jobs run `--job-concurrency` at a time, each in a
+//! worker process of its own, started ahead of it and held to
+//! `--job-cpu-secs`, `--job-memory-mib` and `--job-wall-secs`. The workers
+//! are the Python interpreter `--job-python` names, which runs each job's
+//! bundle; without it they have no runtime, and each job fails as it starts.
 
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use quantforge::server::{
-    self, Guard, History, HistoryLimits, JobLimits, JobWorker, Jobs, LogLimits, PoolConfig,
-    ServerStore, StoreLimits, WorkerLimits, WorkerMode, WorkerPool, WorkerProgram,
+    self, Guard, History, HistoryLimits, JobLimits, JobWorker, Jobs, LiveBars, LiveLimits,
+    LogLimits, PoolConfig, ServerStore, StoreLimits, WorkerLimits, WorkerMode, WorkerPool,
+    WorkerProgram,
 };
 use quantforge::{StorageSettings, StoreOwner};
 use std::net::SocketAddr;
@@ -143,6 +146,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
             ..HistoryLimits::default()
         },
     );
+    let live = LiveBars::new(store.clone(), LiveLimits::default());
     let limits = WorkerLimits {
         cpu_secs: Some(args.job_cpu_secs),
         memory_mib: Some(args.job_memory_mib),
@@ -221,10 +225,16 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     println!("listening: http://{address}");
 
     let (begin_shutdown, shutdown_begun) = oneshot::channel::<()>();
-    let mut serving = pin!(server::serve(listener, history, jobs.clone(), async move {
-        // A dropped sender begins the shutdown as well.
-        let _ = shutdown_begun.await;
-    }));
+    let mut serving = pin!(server::serve(
+        listener,
+        history,
+        jobs.clone(),
+        live.clone(),
+        async move {
+            // A dropped sender begins the shutdown as well.
+            let _ = shutdown_begun.await;
+        }
+    ));
     let signal = tokio::select! {
         served = &mut serving => {
             served.context("the server failed")?;
@@ -240,7 +250,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     // The receiver lives in the server until its shutdown begins.
     let _ = begin_shutdown.send(());
     tokio::select! {
-        (served, stopped) = async { tokio::join!(&mut serving, jobs.stop()) } => {
+        (served, stopped, ()) = async { tokio::join!(&mut serving, jobs.stop(), live.stop()) } => {
             served.context("the server failed while shutting down")?;
             if stopped > 0 {
                 info!(stopped, "stopped the jobs that ran; each failed, to be submitted again");

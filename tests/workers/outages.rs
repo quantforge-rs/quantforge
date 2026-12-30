@@ -12,8 +12,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use quantforge::server::{
-    self, DEFAULT_MAX_SPAN_BARS, History, HistoryLimits, JobLimits, Jobs, LogLimits, ServerStore,
-    StoreLimits, WorkerPool,
+    self, DEFAULT_MAX_SPAN_BARS, History, HistoryLimits, JobLimits, Jobs, LiveBars, LiveLimits,
+    LogLimits, ServerStore, StoreLimits, WorkerPool,
 };
 use quantforge::{CandleStore, JobStore};
 use serde_json::Value;
@@ -80,11 +80,18 @@ impl Served {
         jobs.start().await.expect("a started queue");
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
         let address = listener.local_addr().expect("its address");
+        let live = LiveBars::new(store.clone(), LiveLimits::default());
         let history = History::new(store, HistoryLimits::default());
         let (shutdown, stopped) = oneshot::channel();
-        let serving = tokio::spawn(server::serve(listener, history, jobs.clone(), async {
-            let _ = stopped.await;
-        }));
+        let serving = tokio::spawn(server::serve(
+            listener,
+            history,
+            jobs.clone(),
+            live,
+            async {
+                let _ = stopped.await;
+            },
+        ));
         Self {
             address,
             jobs,

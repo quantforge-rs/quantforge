@@ -65,56 +65,13 @@ impl Selection {
     }
 
     fn read_parts(query: Parts<'_>) -> Result<Self, Refusal> {
-        let venue = Venue::ALL
-            .into_iter()
-            .find(|venue| venue.as_str() == query.exchange)
-            .ok_or_else(|| {
-                let names: Vec<&str> = Venue::ALL.iter().map(|venue| venue.as_str()).collect();
-                Refusal::invalid(format!(
-                    "exchange {:?} is not one QuantForge names; write one of {}",
-                    query.exchange,
-                    names.join(", ")
-                ))
-            })?;
-        let category = match query.category {
-            None => None,
-            Some(text) => Some(
-                Category::ALL
-                    .into_iter()
-                    .find(|category| category.as_str() == text)
-                    .ok_or_else(|| {
-                        Refusal::invalid(format!(
-                            "category {text:?} is not spot, linear or inverse"
-                        ))
-                    })?,
-            ),
-        };
-        let symbol = match Symbol::new(query.symbol) {
-            Ok(symbol) if symbol.as_str() == query.symbol => symbol,
-            Ok(symbol) => {
-                return Err(Refusal::invalid(format!(
-                    "symbol {:?} is not in its canonical form; write {:?}",
-                    query.symbol,
-                    symbol.as_str()
-                )));
-            }
-            Err(_) => return Err(Refusal::invalid("symbol is empty")),
-        };
-        let interval = Interval::from_str(query.interval).map_err(|_| {
-            Refusal::invalid(format!(
-                "interval {:?} is not one of QuantForge's intervals, such as 1m or 1h",
-                query.interval
-            ))
-        })?;
+        let (venue, category, symbol, interval) =
+            names(query.exchange, query.category, query.symbol, query.interval)?;
         for (name, value) in [
             ("start_open_ms", query.start_open_ms),
             ("end_open_ms", query.end_open_ms),
         ] {
-            if value.unsigned_abs() >= INTEGER_BOUND.unsigned_abs() {
-                return Err(Refusal::invalid(format!(
-                    "{name} {value} is not below 2^53 in magnitude"
-                )));
-            }
+            within_integer_bound(name, value)?;
         }
         let (start_open_ms, end_open_ms) = (query.start_open_ms, query.end_open_ms);
         if start_open_ms > end_open_ms {
@@ -181,6 +138,70 @@ impl Selection {
             listed(&held)
         )))
     }
+}
+
+/// A market's names as a request spells them, each read only in its one
+/// canonical form: the venue, the category where one is named, the symbol
+/// and the interval.
+pub(super) fn names(
+    exchange: &str,
+    category: Option<&str>,
+    symbol: &str,
+    interval: &str,
+) -> Result<(Venue, Option<Category>, Symbol, Interval), Refusal> {
+    let venue = Venue::ALL
+        .into_iter()
+        .find(|venue| venue.as_str() == exchange)
+        .ok_or_else(|| {
+            let names: Vec<&str> = Venue::ALL.iter().map(|venue| venue.as_str()).collect();
+            Refusal::invalid(format!(
+                "exchange {exchange:?} is not one QuantForge names; write one of {}",
+                names.join(", ")
+            ))
+        })?;
+    let category = match category {
+        None => None,
+        Some(text) => Some(
+            Category::ALL
+                .into_iter()
+                .find(|category| category.as_str() == text)
+                .ok_or_else(|| {
+                    Refusal::invalid(format!("category {text:?} is not spot, linear or inverse"))
+                })?,
+        ),
+    };
+    let symbol = match Symbol::new(symbol) {
+        Ok(canonical) if canonical.as_str() == symbol => canonical,
+        Ok(canonical) => {
+            return Err(Refusal::invalid(format!(
+                "symbol {symbol:?} is not in its canonical form; write {:?}",
+                canonical.as_str()
+            )));
+        }
+        Err(_) => return Err(Refusal::invalid("symbol is empty")),
+    };
+    // The model reads an interval with spaces around it; the protocol's
+    // spelling has none.
+    let interval = Interval::from_str(interval)
+        .ok()
+        .filter(|read| read.as_str() == interval)
+        .ok_or_else(|| {
+            Refusal::invalid(format!(
+                "interval {interval:?} is not one of QuantForge's intervals, such as 1m or 1h"
+            ))
+        })?;
+    Ok((venue, category, symbol, interval))
+}
+
+/// Refuses a time the protocol cannot carry: one not below 2^53 in
+/// magnitude.
+pub(super) fn within_integer_bound(name: &str, value: TimestampMs) -> Result<(), Refusal> {
+    if value.unsigned_abs() >= INTEGER_BOUND.unsigned_abs() {
+        return Err(Refusal::invalid(format!(
+            "{name} {value} is not below 2^53 in magnitude"
+        )));
+    }
+    Ok(())
 }
 
 /// A selection's values, from whichever body carried them.

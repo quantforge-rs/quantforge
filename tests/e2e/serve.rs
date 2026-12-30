@@ -479,6 +479,27 @@ mod signals {
     }
 
     #[test]
+    fn serve_run_tells_a_stream_session_that_it_is_going_away_as_it_stops() {
+        use quantforge::protocol::stream::CloseCode;
+
+        let bed = TestBed::new();
+        let mut served = Served::start(&bed);
+        let mut session = crate::live::Session::open(served.address);
+        served.signal("TERM");
+        assert_eq!(session.closed(), CloseCode::GoingAway);
+        let status = served.wait();
+        assert!(status.success(), "{status}");
+        assert_eq!(
+            served.rest_of_stdout(),
+            [
+                "shutdown: SIGTERM".to_string(),
+                "stopped: requests in progress finished".to_string()
+            ]
+        );
+        assert_eq!(served.stderr(), "");
+    }
+
+    #[test]
     fn serve_run_answers_a_request_in_progress_before_it_exits() {
         let bed = TestBed::new();
         let mut served = Served::start(&bed);

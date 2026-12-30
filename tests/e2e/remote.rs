@@ -18,7 +18,7 @@ use quantforge::protocol::bundle::Runtime;
 use quantforge::protocol::jobs::LogLevel;
 use quantforge::server::{
     self, BacktestOutput, Cancel, History, HistoryLimits, JobInput, JobLimits, JobLog, JobWorker,
-    Jobs, LogLimits, ServerStore, StoreLimits, WorkerOutcome,
+    Jobs, LiveBars, LiveLimits, LogLimits, ServerStore, StoreLimits, WorkerOutcome,
 };
 use quantforge::{
     BacktestConfig, BacktestEngine, BundleHash, Candle, CandleStore, ENGINE_VERSION, ExchangeId,
@@ -226,11 +226,13 @@ impl Remote {
                 .await
                 .expect("a listener");
             let address = listener.local_addr().expect("its address");
+            let live = LiveBars::new(store.clone(), LiveLimits::default());
             let history = History::new(store, HistoryLimits::default());
             tokio::spawn(server::serve(
                 listener,
                 history,
                 jobs.clone(),
+                live,
                 std::future::pending(),
             ));
             (jobs, address)

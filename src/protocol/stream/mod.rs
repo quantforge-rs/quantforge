@@ -2,8 +2,9 @@
 //!
 //! # Session
 //!
-//! 1. The client opens the WebSocket, at a URL that names no version, and
-//!    sends a [`Hello`] with the versions it speaks and its token.
+//! 1. The client opens the WebSocket at `/stream`, a URL that names no
+//!    version, and sends a [`Hello`] with the versions it speaks and its
+//!    token.
 //! 2. The server reads the hello's versions as [`HelloVersions`], which a
 //!    hello of any version decodes to, and answers with a [`Welcome`] naming
 //!    the version the session runs at. Or it refuses the session with an
@@ -17,18 +18,41 @@
 //!    which and why, so that a client never misses a bar without knowing.
 //! 5. Either side may send a [`Ping`], which the other answers with a
 //!    [`Pong`] carrying the same nonce. The server pings a session it has
-//!    nothing else to send to every [`SessionLimits::ping_interval_ms`], and
-//!    closes one it has heard nothing from for
-//!    [`SessionLimits::idle_timeout_ms`].
+//!    not heard from for [`SessionLimits::ping_interval_ms`], again each
+//!    time as long passes in silence, and closes one it has heard nothing
+//!    from for [`SessionLimits::idle_timeout_ms`]. So a client that answers
+//!    its pings is never taken for gone, however many bars it is sent
+//!    meanwhile; and a client that says nothing is sent a ping every
+//!    interval at the least, so that one that then hears nothing for longer
+//!    knows that the server has gone.
+//!
+//! # A client that falls behind
+//!
+//! The server keeps a bounded number of frames waiting for a session, and
+//! never more. A session that does not read as fast as its bars close is
+//! ended, not caught up: once its queue is full the server sends it no
+//! more bars, says in one [`GapNotice`] for each market which bars the
+//! session did not get, with the reason [`GapReason::SlowConsumer`], and
+//! closes. A new session takes them up with
+//! [`Subscribe::resume_from_open_ms`].
+//!
+//! # Closing
+//!
+//! The server ends a session with a WebSocket close whose status code is a
+//! [`CloseCode`]: why the session ended, for a program to branch on. A
+//! client ends one by closing the connection.
 //!
 //! # Frames
 //!
 //! A frame is one WebSocket text message holding a JSON object, and its
 //! `type` field names it. A client sends [`ClientFrame`]s and reads
 //! [`ServerFrame`]s. A frame whose type a side does not know reads as
-//! `Unrecognized`, and is ignored.
+//! `Unrecognized`, and is ignored. The server answers a message it cannot
+//! read as a frame, a binary one among them, with an `error` frame, and the
+//! session goes on.
 
 mod bars;
+mod close;
 mod handshake;
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +60,7 @@ use serde::{Deserialize, Serialize};
 use super::ErrorBody;
 
 pub use bars::{Bar, BarClosed, GapNotice, GapReason, Subscribe};
+pub use close::CloseCode;
 pub use handshake::{AuthToken, Hello, HelloVersions, SessionId, SessionLimits, Welcome};
 
 /// A frame the client sends.
@@ -160,8 +185,9 @@ mod tests {
                         volume: decimal("12.04510000"),
                         trades: Some(1_234),
                     },
+                    ingest_ms: Some(1_792_454_460_250),
                 }),
-                r#"{"type":"bar_closed","exchange":"binance","category":"spot","symbol":"BTCUSDT","interval":"1m","bar":{"open_time_ms":1792454400000,"close_time_ms":1792454459999,"open":"67012.34000000","high":"67020.00000000","low":"67001.10000000","close":"67015.50000000","volume":"12.04510000","trades":1234}}"#,
+                r#"{"type":"bar_closed","exchange":"binance","category":"spot","symbol":"BTCUSDT","interval":"1m","bar":{"open_time_ms":1792454400000,"close_time_ms":1792454459999,"open":"67012.34000000","high":"67020.00000000","low":"67001.10000000","close":"67015.50000000","volume":"12.04510000","trades":1234},"ingest_ms":1792454460250}"#,
             ),
             (
                 ServerFrame::GapNotice(GapNotice {

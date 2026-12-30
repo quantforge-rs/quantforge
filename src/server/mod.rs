@@ -1,13 +1,15 @@
 //! The server other QuantForge instances connect to: the HTTP routes it
-//! answers, the job queue behind them, and how it stops. `quantforge serve
-//! run` opens the store the settings select, binds the address, handles the
-//! shutdown signals, and hands the listener, the store's [`History`] and its
-//! [`Jobs`] to [`serve`].
+//! answers, the job queue behind them, the sessions that follow bars as
+//! they close, and how it stops. `quantforge serve run` opens the store the
+//! settings select, binds the address, handles the shutdown signals, and
+//! hands the listener, the store's [`History`], its [`Jobs`] and its
+//! [`LiveBars`] to [`serve`].
 //!
 //! | Route | Answer |
 //! | --- | --- |
 //! | `GET /healthz` | `200`, the plain text `ok`, while the server runs |
 //! | `GET /version` | `200`, a [`ServerVersion`]: this release and the protocol versions it speaks |
+//! | `GET /stream` | `101`, a WebSocket session that follows markets' bars as they close; asked as anything else, `400` |
 //! | `GET /v1/markets` | `200`, the markets the store holds candles of, and the open times each spans |
 //! | `GET /v1/candles` | `200`, one market's bars in a range: the segments that hold them, and the tip after them |
 //! | `GET /v1/segments/{hash}` | `200`, a segment's stored bytes, which any cache may keep for a year; or `304` |
@@ -26,9 +28,11 @@
 //! [`protocol::segments`](crate::protocol::segments) specifies the three
 //! history routes, [`protocol::jobs`](crate::protocol::jobs) the job routes
 //! and [`protocol::results`](crate::protocol::results) the files a job's
-//! result is: their parameters, their answers and their refusals. The
-//! first two paths name no protocol version: a client asks them before it
-//! knows which version to send its requests under (see
+//! result is: their parameters, their answers and their refusals;
+//! [`protocol::stream`](crate::protocol::stream) specifies a session of
+//! `/stream`. The first three paths name no protocol version: a client asks
+//! the first two before it knows which version to send its requests under,
+//! and a session agrees on its version in its first two frames (see
 //! [`protocol`](crate::protocol)). `HEAD` works wherever `GET` does. Any
 //! other path is answered `404 not_found`, a path under a version the server
 //! does not speak `400 unsupported_version`, and a known path asked with
@@ -56,6 +60,7 @@
 //! - `segment`: the segment route, its caching headers, and the check of
 //!   the bytes it sends.
 //! - `jobs`: the job routes, the queue, and what runs a job.
+//! - `live`: the stream route, its sessions, and the bars handed to them.
 //! - `results`: a job's result as its three files, and as the store keeps
 //!   them.
 //! - `workers`: the processes that run jobs, one per job, and their limits.
@@ -67,6 +72,7 @@
 
 mod history;
 mod jobs;
+mod live;
 mod refusal;
 mod results;
 mod segment;
@@ -79,12 +85,14 @@ mod workers;
 
 use std::fmt::Debug;
 use std::io;
+use std::net::SocketAddr;
 
 use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::routing::{get, post, put};
-use axum::serve::Listener;
+use axum::serve::{Listener, ListenerExt};
 use axum::{Json, Router};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tracing::debug;
 
 use crate::protocol::bundle::BundleLimits;
 use crate::protocol::{MIN_SUPPORTED, PROTO_VERSION, ProtoVersion, ServerVersion};
@@ -94,6 +102,7 @@ pub use jobs::{
     Cancel, DEFAULT_LOG_BYTES, DEFAULT_LOG_LINE_BYTES, DEFAULT_LOG_LINES, JobInput, JobLimits,
     JobLog, JobWorker, Jobs, LogLimits, NoRuntime, WorkerOutcome,
 };
+pub use live::{LiveBars, LiveLimits};
 pub use results::{BacktestOutput, ResultFile};
 pub use signal::{external_signal, read_signal, refusal_receipt};
 pub use store::{ServedStore, ServerStore, StoreLimits};
@@ -107,22 +116,40 @@ pub use workers::{
 };
 
 /// Answers every route on `listener` until `shutdown` resolves, the history
-/// routes from `history` and the job routes from `jobs`. Then it stops
-/// accepting connections at once, closes the idle ones, and returns once
-/// every request already in progress has been answered, however long that
-/// takes. A caller that cannot wait drops this future and ends the runtime,
-/// which cuts those requests off. The jobs keep running until
-/// [`Jobs::stop`].
+/// routes from `history`, the job routes from `jobs` and the stream from
+/// `live`. Then it stops accepting connections at once, closes the idle
+/// ones, and returns once every request already in progress has been
+/// answered, however long that takes. A caller that cannot wait drops this
+/// future and ends the runtime, which cuts those requests off. The jobs
+/// keep running until [`Jobs::stop`], and the stream's sessions stay open
+/// until [`LiveBars::stop`].
 pub async fn serve<F>(
     listener: TcpListener,
     history: History,
     jobs: Jobs,
+    live: LiveBars,
     shutdown: F,
 ) -> io::Result<()>
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    serve_on(listener, router(history, jobs), shutdown).await
+    serve_on(
+        without_delay(listener),
+        router(history, jobs, live),
+        shutdown,
+    )
+    .await
+}
+
+/// `listener`, each connection it accepts sent as it is written: a bar goes
+/// to its session when it closes, not once a packet is full or the frame
+/// before it was acknowledged.
+fn without_delay(listener: TcpListener) -> impl Listener<Io = TcpStream, Addr = SocketAddr> {
+    listener.tap_io(|connection| {
+        if let Err(failure) = connection.set_nodelay(true) {
+            debug!(%failure, "a connection keeps its send delay");
+        }
+    })
 }
 
 /// [`serve`] over any listener and router, so that a test can see the
@@ -138,13 +165,14 @@ where
         .await
 }
 
-/// What the routes read: the store, the history routes' limits, and the
-/// jobs.
+/// What the routes read: the store, the history routes' limits, the jobs,
+/// and the live plane.
 #[derive(Clone)]
 struct ServerState {
     store: ServerStore,
     history: History,
     jobs: Jobs,
+    live: LiveBars,
 }
 
 impl FromRef<ServerState> for ServerStore {
@@ -165,15 +193,22 @@ impl FromRef<ServerState> for Jobs {
     }
 }
 
+impl FromRef<ServerState> for LiveBars {
+    fn from_ref(state: &ServerState) -> Self {
+        state.live.clone()
+    }
+}
+
 /// Every route, the history and job ones under each protocol version the
 /// server speaks.
-fn router(history: History, jobs: Jobs) -> Router {
+fn router(history: History, jobs: Jobs, live: LiveBars) -> Router {
     // An upload larger than any bundle within the limits is refused unread.
     let upload_bytes =
         usize::try_from(BundleLimits::default().max_archive_bytes()).unwrap_or(usize::MAX);
     let mut router = Router::new()
         .route("/healthz", get(healthz))
-        .route("/version", get(version));
+        .route("/version", get(version))
+        .route("/stream", get(live::stream));
     for number in MIN_SUPPORTED.0..=PROTO_VERSION.0 {
         let version = ProtoVersion(number).path_segment();
         router = router
@@ -222,6 +257,7 @@ fn router(history: History, jobs: Jobs) -> Router {
         store: history.store().clone(),
         history,
         jobs,
+        live,
     };
     router
         .fallback(refusal::no_route)

@@ -178,8 +178,8 @@ impl fmt::Display for SessionId {
     }
 }
 
-/// What a session may do. These limits are provisional until the stream's
-/// server is built.
+/// What a session may do: each server states its own, and a client reads
+/// them from its [`Welcome`] instead of assuming any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionLimits {
     /// The most markets the session may subscribe to at once. The server
@@ -188,10 +188,12 @@ pub struct SessionLimits {
     /// The most stored bars one `subscribe` replays. Bars before those are
     /// reported in a [`GapNotice`](super::GapNotice) as `beyond_resume`.
     pub max_resume_bars: u32,
-    /// How often the server pings a session it has nothing else to send to.
+    /// How long the server goes without hearing from the client before it
+    /// pings it, and between its pings from then on.
     pub ping_interval_ms: u32,
-    /// How long the server waits for any frame from the client before it
-    /// closes the session.
+    /// How long the server goes without hearing from the client before it
+    /// closes the session: any message counts, a pong among them, and so
+    /// does a frame the server refuses.
     pub idle_timeout_ms: u32,
 }
 

@@ -65,9 +65,10 @@ async fn a_request_in_progress_is_answered_before_the_server_returns() {
     let (stop, stopping) = oneshot::channel::<()>();
     let history = Bed::new().history();
     let jobs = idle(&history);
+    let live = LiveBars::new(history.store().clone(), LiveLimits::default());
     let server = tokio::spawn(serve_on(
         listener,
-        router(history, jobs).route("/slow", get(slow)),
+        router(history, jobs, live).route("/slow", get(slow)),
         async move {
             let _ = stopping.await;
         },
