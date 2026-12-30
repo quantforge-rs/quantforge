@@ -23,9 +23,12 @@
 //! `tests/policy/`, which place them.
 
 use std::collections::BTreeMap;
+use std::fs::OpenOptions;
 use std::future::Future;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use quantforge::exchange::{ApiCredentials, FuturesGateway, Lane};
 use quantforge::model::futures::{OwnerTag, ProfileId, ProfileIdentity};
@@ -152,20 +155,45 @@ fn written(family: &str, what: &str, commit: Option<&str>, found: &Value) -> Opt
 /// Writes `text` to `path`, and answers whether it did. A file of a commit
 /// is one a record may link to: it is made, never replaced, and where it is
 /// there already nothing is written. It has its name only once it is
-/// whole: it is written beside the name first, and given the name only
-/// where no file has it, so a write that fails part-way leaves nothing a
-/// later run would take for evidence, and the next run writes it.
+/// whole: it is written beside the name first, under a name of this call's
+/// own, and given the name only where no file has it, so a write that
+/// fails part-way leaves nothing a later run would take for evidence, and
+/// the next run writes it.
 fn write_evidence(path: &Path, text: &str, of_a_commit: bool) -> std::io::Result<bool> {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
     if !of_a_commit {
         std::fs::write(path, text)?;
         return Ok(true);
     }
+    let moment = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
     let mut beside = path.as_os_str().to_owned();
-    beside.push(format!(".{}.part", std::process::id()));
-    let beside = PathBuf::from(beside);
+    beside.push(format!(
+        ".{}.{moment}.{}.part",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    ));
+    publish_whole(&PathBuf::from(beside), path, text)
+}
+
+/// Writes `text` to a new file at `beside`, gives it the name `path` where
+/// no file has that name, and removes `beside`. The file at `beside` is
+/// made anew and never opened where one is there: one that a run left as
+/// it stopped may still be a link to a file it published, and writing to
+/// it would write that file.
+fn publish_whole(beside: &Path, path: &Path, text: &str) -> std::io::Result<bool> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(beside)
+        .map_err(|error| std::io::Error::other(format!("{}: {error}", beside.display())))?;
     // A link is refused where the name is taken, and replaces nothing.
-    let made = std::fs::write(&beside, text).and_then(|()| std::fs::hard_link(&beside, path));
-    let _ = std::fs::remove_file(&beside);
+    let made = file
+        .write_all(text.as_bytes())
+        .and_then(|()| std::fs::hard_link(beside, path));
+    drop(file);
+    let _ = std::fs::remove_file(beside);
     match made {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
@@ -212,6 +240,24 @@ fn a_file_of_a_commit_is_written_whole_and_once_and_one_of_no_commit_is_replaced
     let held = std::fs::read_to_string(&later).expect("the file");
     assert_eq!(held, "the second run\n");
     std::fs::remove_dir_all(dir.path().join("later")).expect("removed");
+
+    // A run that stopped after it gave the file its name left the name it
+    // wrote under, still a link to that file. Nothing is ever written
+    // through it: a call that is handed the same name fails, and the file
+    // a record links to is as it was.
+    let left = dir.path().join(format!("{name}.left.part"));
+    std::fs::hard_link(&linked, &left).expect("a link left behind");
+    let other = dir
+        .path()
+        .join("binance-linear-demo-2026-12-29-0123456789ab.json");
+    assert!(publish_whole(&left, &other, "another run\n").is_err());
+    let held = std::fs::read_to_string(&linked).expect("the file");
+    assert_eq!(
+        held, "the first run\n",
+        "a name left behind was written through"
+    );
+    assert!(!other.exists());
+    std::fs::remove_file(&left).expect("removed");
 
     let loose = dir.path().join("binance-inverse-demo-2026-12-29.json");
     assert!(write_evidence(&loose, "the first run\n", false).expect("written"));
