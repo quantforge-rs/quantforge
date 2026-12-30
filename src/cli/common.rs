@@ -16,6 +16,7 @@ use rust_decimal::Decimal;
 /// `--symbol` for commands without an interval.
 #[derive(Args, Debug)]
 pub(crate) struct SymbolArgs {
+    /// Trading pair, such as BTCUSDT; letter case does not matter
     #[arg(long)]
     pub(crate) symbol: String,
 }
@@ -23,8 +24,11 @@ pub(crate) struct SymbolArgs {
 /// `--symbol` and `--interval` for market-scoped commands.
 #[derive(Args, Debug)]
 pub(crate) struct MarketArgs {
+    /// Trading pair, such as BTCUSDT; letter case does not matter
     #[arg(long)]
     pub(crate) symbol: String,
+    /// Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d,
+    /// 3d or 1w
     #[arg(long, default_value = "1m")]
     pub(crate) interval: String,
 }
@@ -50,9 +54,11 @@ impl From<CliCategory> for Category {
     }
 }
 
-/// `--yes` for commands that mutate exchange state.
+/// `--yes` for commands that mutate exchange state or the store's record. A
+/// live `trade run` may ask instead of previewing, so it declares its own.
 #[derive(Args, Debug)]
 pub(crate) struct ConfirmArgs {
+    /// Confirm the action; without it the command only previews it
     #[arg(long, default_value_t = false)]
     pub(crate) yes: bool,
 }
@@ -61,8 +67,10 @@ pub(crate) struct ConfirmArgs {
 /// its clap-level minimum of 1.
 #[derive(Args, Debug)]
 pub(crate) struct PollArgs {
+    /// Seconds to wait between polls; at least 1
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
     pub(crate) poll_secs: u64,
+    /// Stop after this many loop iterations; omitted, no limit
     #[arg(long)]
     pub(crate) max_loops: Option<usize>,
 }

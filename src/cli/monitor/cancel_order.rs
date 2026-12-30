@@ -18,8 +18,10 @@ use tracing::warn;
 pub(crate) struct MonitorCancelOrderArgs {
     #[command(flatten)]
     symbol: SymbolArgs,
+    /// The order's ID, as the exchange gave it; pass it or --client-order-id
     #[arg(long)]
     order_id: Option<String>,
+    /// The order's client ID; pass it or --order-id
     #[arg(long)]
     client_order_id: Option<String>,
     #[command(flatten)]

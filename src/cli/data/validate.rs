@@ -15,8 +15,12 @@ pub(crate) struct DataValidateArgs {
     /// Product line of the exchange: spot, or its linear or inverse futures.
     #[arg(long, value_enum, default_value_t = CliCategory::Spot)]
     category: CliCategory,
+    /// RFC3339 start of the window over stored candles; omitted, from the
+    /// first one
     #[arg(long)]
     start: Option<String>,
+    /// RFC3339 end of the window over stored candles; omitted, through the
+    /// last one
     #[arg(long)]
     end: Option<String>,
 }

@@ -40,6 +40,7 @@ pub(crate) struct DataSyncArgs {
     /// RFC3339 end time. Omit to keep syncing indefinitely.
     #[arg(long)]
     end: Option<String>,
+    /// Candles requested per call, capped at the exchange's page size
     #[arg(long, default_value_t = 1000)]
     limit: u16,
     /// When --end is set, keep polling until that end boundary is reached.

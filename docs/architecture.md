@@ -66,6 +66,7 @@ src/
 │   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── tests/                  the rest of its unit tests, beside it for the line budget
+│   │   ├── help.rs             every argument --help shows has a help text, and --interval's names each interval
 │   │   └── snapshot.rs         docs/cli.json, the command line as data, made from the parser and held to it
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch

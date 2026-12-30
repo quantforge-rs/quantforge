@@ -12,8 +12,11 @@ use quantforge::{ExecutionMode, RunIdentity, StoreControl};
 
 #[derive(Args, Debug)]
 pub(crate) struct StoreAdoptRunArgs {
+    /// Legacy run to adopt, as `store status` lists it
     #[arg(long)]
     run_id: String,
+    /// Execution mode of a legacy run that recorded none, as QuantForge 0.2.0
+    /// wrote them; refused for a run that recorded one
     #[arg(long, value_enum)]
     execution_mode: Option<CliExecutionMode>,
     #[command(flatten)]

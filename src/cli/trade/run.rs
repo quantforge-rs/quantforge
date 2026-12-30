@@ -8,9 +8,7 @@
 
 use std::path::PathBuf;
 
-use crate::cli::common::{
-    CliExecutionMode, ConfirmArgs, MarketArgs, parse_market, parse_positive_decimal,
-};
+use crate::cli::common::{CliExecutionMode, MarketArgs, parse_market, parse_positive_decimal};
 use crate::cli::context::{self, AppContext, display_url};
 use crate::cli::data_source::{self, DataSourceArgs};
 use crate::cli::signals;
@@ -39,24 +37,41 @@ const UNGUARDED: &str = "note: the strategy's worker is not sandboxed on this sy
 pub(crate) struct TradeRunArgs {
     #[command(flatten)]
     market: MarketArgs,
+    /// Quote amount spent per entry; a positive decimal, no less than the
+    /// market's minimum notional
     #[arg(long, default_value = "100")]
     quote_order_qty: String,
+    /// Execution mode: dry-run runs the strategy and sends no order, live
+    /// places real orders
     #[arg(long, value_enum, default_value_t = CliExecutionMode::DryRun)]
     mode: CliExecutionMode,
-    #[command(flatten)]
-    confirm: ConfirmArgs,
+    /// Confirm a live run; without it the command asks on an interactive
+    /// terminal, and anywhere else only previews the run
+    // Declared here, not by `ConfirmArgs`: its text promises a preview, and a
+    // live run on a terminal asks instead.
+    #[arg(long, default_value_t = false)]
+    yes: bool,
     // poll_secs/max_loops stay raw here: they are not adjacent in this
     // struct, and flattening PollArgs would reorder `trade run --help`.
+    /// Seconds to wait between polls; at least 1
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
     poll_secs: u64,
+    /// Closed candles loaded to warm up the strategy before the first poll
     #[arg(long, default_value_t = 300)]
     bootstrap_bars: usize,
+    /// Act on the warm-up signal in the first loop, which may place an order
+    /// immediately
     #[arg(long, default_value_t = false)]
     bootstrap_enter: bool,
+    /// Candles requested per call, capped at the exchange's page size
     #[arg(long, default_value_t = 1000)]
     limit: u16,
+    /// Run to resume, under the market, strategy bundle, mode, environment
+    /// and account it started with; omitted, a new run starts with a flat
+    /// position
     #[arg(long)]
     run_id: Option<String>,
+    /// Stop after this many loop iterations; omitted, no limit
     #[arg(long)]
     max_loops: Option<usize>,
     #[command(flatten)]
@@ -116,7 +131,7 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
     // Nothing of the strategy runs before both are passed, its worker's
     // start included.
     if live {
-        if !args.confirm.yes {
+        if !args.yes {
             // The name the run would be recorded under.
             let strategy_name = draft.entry();
             let url_note = if market_data.is_production() {

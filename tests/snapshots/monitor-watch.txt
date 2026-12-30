@@ -3,15 +3,15 @@ Poll status repeatedly
 Usage: quantforge monitor watch [OPTIONS] --symbol <SYMBOL>
 
 Options:
-      --symbol <SYMBOL>                
-      --interval <INTERVAL>            [default: 1m]
+      --symbol <SYMBOL>                Trading pair, such as BTCUSDT; letter case does not matter
+      --interval <INTERVAL>            Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w [default: 1m]
       --entry <ENTRY>                  Strategy whose latest run on the market is reported: its entry, as `trade run` prints it after `strategy:`. With neither --entry nor --run-id the report shows the account alone
       --run-id <RUN_ID>                Run to report
-      --recent-trades <RECENT_TRADES>  [default: 10]
+      --recent-trades <RECENT_TRADES>  Recent account trades to show [default: 10]
       --exchange <EXCHANGE>            Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
-      --poll-secs <POLL_SECS>          [default: 5]
+      --poll-secs <POLL_SECS>          Seconds to wait between polls; at least 1 [default: 5]
       --base-url <BASE_URL>            Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
-      --max-loops <MAX_LOOPS>          
+      --max-loops <MAX_LOOPS>          Stop after this many loop iterations; omitted, no limit
       --log-level <LOG_LEVEL>          Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
   -h, --help                           Print help
 

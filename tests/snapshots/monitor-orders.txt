@@ -3,7 +3,7 @@ List current open orders on the symbol
 Usage: quantforge monitor orders [OPTIONS] --symbol <SYMBOL>
 
 Options:
-      --symbol <SYMBOL>        
+      --symbol <SYMBOL>        Trading pair, such as BTCUSDT; letter case does not matter
       --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
       --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]

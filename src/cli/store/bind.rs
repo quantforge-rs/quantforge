@@ -11,6 +11,8 @@ use quantforge::{Environment, StoreControl};
 
 #[derive(Args, Debug)]
 pub(crate) struct StoreBindArgs {
+    /// Environment the store is bound to for life; must agree with the
+    /// endpoint --base-url reaches
     #[arg(long, value_enum)]
     environment: CliEnvironment,
     #[command(flatten)]

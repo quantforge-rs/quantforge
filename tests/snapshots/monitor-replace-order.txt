@@ -4,7 +4,7 @@ Usage: quantforge monitor replace-order [OPTIONS] --symbol <SYMBOL> --price <PRI
 
 Options:
       --symbol <SYMBOL>
-          
+          Trading pair, such as BTCUSDT; letter case does not matter
       --order-id <ORDER_ID>
           The resting order's ID, as the exchange gave it
       --client-order-id <CLIENT_ORDER_ID>
@@ -20,7 +20,7 @@ Options:
       --base-url <BASE_URL>
           Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
       --yes
-          
+          Confirm the action; without it the command only previews it
       --log-level <LOG_LEVEL>
           Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
   -h, --help

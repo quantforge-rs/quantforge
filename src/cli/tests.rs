@@ -4,6 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod help;
 mod snapshot;
 
 // clap's own consistency self-check, on the command `parse()` runs:
