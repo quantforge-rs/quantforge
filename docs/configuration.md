@@ -488,9 +488,10 @@ session is sent the stored bars it resumes from and none after them.
   market's ingester but the server's stop.
 - **`--ingest-transport`** is `data sync`'s `--transport`
   ([above](#following-a-market-by-its-stream)): `rest`, the default, reads
-  the pages again every `--ingest-poll-secs`, and stores a bar a second
-  after its close; `ws` takes each bar from the exchange's stream as it
-  closes.
+  the pages again every `--ingest-poll-secs`, and stores a bar once its
+  pages no longer change it, a second after its close on Spot and a minute
+  after it on a futures line; `ws` takes each bar from the exchange's
+  stream as it closes.
 - **`--ingest-category`** names the product line of every `--ingest`
   market. Spot is read from `--base-url`, and a store bound to an
   environment takes it in only from an endpoint of that environment, as a
@@ -508,8 +509,10 @@ session is sent the stored bars it resumes from and none after them.
 
 A `bar_closed` frame's `ingest_ms` is when the server took the bar in. The
 server also counts how long each bar it sent took, from that moment and
-from the moment the store answered for it, to the moment the bar was on
-the queue of every session that follows its market
+from the moment the store answered for it, to the moment the bar had been
+handed to every session that follows its market: put on the session's
+queue, or, for a session that had fallen behind and is being closed,
+counted among the bars it is told it lost
 (`server::LiveBars::latency`); no route serves the counts yet.
 
 Nearly all of that time is the store's commit, which is flushed before it

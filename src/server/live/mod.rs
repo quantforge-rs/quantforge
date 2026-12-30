@@ -192,8 +192,10 @@ impl LiveBars {
 
     /// How long the bars handed on so far took: from the moment the server
     /// took each in, and from the moment the store had it, to the moment it
-    /// was on the queue of every session that follows its market. A bar
-    /// that was passed over, as one handed on before, is not counted.
+    /// had been handed to every session that follows its market, on the
+    /// session's queue or, for one that had fallen behind, among the bars
+    /// it lost. A bar that was passed over, as one handed on before, is not
+    /// counted.
     pub fn latency(&self) -> PublishLatency {
         self.inner.latency.read()
     }

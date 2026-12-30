@@ -550,20 +550,26 @@ mod signals {
             thread::sleep(Duration::from_millis(20));
         }
 
+        // A request in progress holds the server in its shutdown: whatever
+        // stops meanwhile was stopped by the server, not by its exit.
+        let mut request = served.start_request();
         served.signal("TERM");
-        let status = served.wait();
-        assert!(status.success(), "{status}");
-        assert_eq!(
-            served.rest_of_stdout(),
-            [
-                "shutdown: SIGTERM".to_string(),
-                "stopped: requests in progress finished".to_string()
-            ]
-        );
-        assert_eq!(served.stderr(), "");
-        // The exchange goes on closing bars, and none is stored any more.
+        assert_eq!(served.next("shutdown"), "SIGTERM");
+        served.wait_until_refused();
+        // The bar it had in hand is stored by now, and no bar after it is,
+        // though the exchange goes on closing one every second.
+        thread::sleep(SETTLE);
         let stopped_at = newest();
         thread::sleep(Duration::from_millis(2_500));
+        assert_eq!(newest(), stopped_at, "a bar stored while the server stops");
+        let running = served.child.try_wait().expect("the process status");
+        assert_eq!(running, None, "the server exited before its request");
+
+        request.write_all(b"\r\n").expect("finish the request");
+        assert_eq!(response(request), (200, "ok".to_string()));
+        assert!(served.wait().success());
+        assert_eq!(served.next("stopped"), "requests in progress finished");
+        assert_eq!(served.stderr(), "");
         assert_eq!(newest(), stopped_at);
     }
 

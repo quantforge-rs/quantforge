@@ -1,9 +1,15 @@
 //! How long a bar takes on its way through the server: from the moment its
 //! ingester took it in, and from the moment the store answered for it, each
-//! to the moment the bar was on the queue of every session that follows its
+//! to the moment the bar had been handed to every session that follows its
 //! market. Both are counted in buckets as bars are handed on, without a
 //! lock, and read as a [`PublishLatency`], whose buckets a metrics route
 //! writes out as they are.
+//!
+//! Handed to a session means on its queue, or, for a session that has
+//! fallen behind, counted among the bars it is told it lost as it is
+//! closed: the hand-over is over either way, and a slow client takes no
+//! bar's time out of the count. The time a frame then waits in a queue, and
+//! on its way to the client, is not part of it.
 //!
 //! A time says nothing of where a bar went or came from: no market, no
 //! session and nothing of the store is kept with it.
@@ -76,13 +82,15 @@ impl Latency {
 /// [`LiveBars::latency`](super::LiveBars::latency).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishLatency {
-    /// From the moment the server took a bar in to the moment the bar was on
-    /// the queue of every session that follows its market. The store's
-    /// commit lies in between, and for a bar that came in a page, the
-    /// commit of the whole page.
+    /// From the moment the server took a bar in to the moment the bar had
+    /// been handed to every session that follows its market: on its queue,
+    /// or among what a session that fell behind lost. The store's commit
+    /// lies in between, and for a bar that came in a page, the commit of
+    /// the whole page.
     pub ingest_to_publish: LatencyHistogram,
     /// From the moment the store answered that it holds a bar to the moment
-    /// the bar was on those queues: what handing a bar on costs by itself.
+    /// the bar had been handed to those sessions: what handing a bar on
+    /// costs by itself.
     pub commit_to_publish: LatencyHistogram,
 }
 

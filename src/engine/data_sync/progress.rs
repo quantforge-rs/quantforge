@@ -20,7 +20,8 @@ pub(super) struct Progress {
     pub(super) last_effective_end_ms: i64,
     /// Where the last pass held back a candle that had not settled.
     pub(super) unsettled_from_ms: Option<i64>,
-    /// Whether the segments have been packed since a refresh last failed.
+    /// Whether the segments have been packed since candles were last
+    /// stored, and since a refresh last failed.
     pub(super) refreshed: bool,
 }
 
@@ -102,8 +103,9 @@ impl<'a> DataSyncEngine<'a> {
         let summary = &mut progress.summary;
         summary.last_open_time_ms = self.store.max_open_time_ms(&cfg.market)?;
 
+        // `keep` has marked the segments as due wherever candles were stored.
         if let Some(segments) = self.segments
-            && (written > 0 || !progress.refreshed)
+            && !progress.refreshed
         {
             match segments.refresh_segments(&cfg.market) {
                 Ok(refresh) => {
@@ -147,12 +149,20 @@ impl<'a> DataSyncEngine<'a> {
 }
 
 /// Counts what an iteration `stored`, and moves the sync past the last
-/// candle of it: the next one it takes opens after that one.
+/// candle of it: the next one it takes opens after that one. Whatever
+/// follows may fail, the fetch's next page or the read of the store's
+/// newest candle, so what was stored is taken in here in full: the summary
+/// says how far it reaches, and the segments are due for packing, which the
+/// next iteration that goes through sees to, though it stores nothing.
 fn keep(cfg: &DataSyncConfig, progress: &mut Progress, stored: Stored) {
     let summary = &mut progress.summary;
     summary.written += stored.written;
     if summary.first_synced_open_time_ms.is_none() {
         summary.first_synced_open_time_ms = stored.first_open_time_ms;
+    }
+    summary.last_open_time_ms = summary.last_open_time_ms.max(stored.last_open_time_ms);
+    if stored.written > 0 {
+        progress.refreshed = false;
     }
     if let Some(last_open_time_ms) = stored.last_open_time_ms {
         progress.next_start_time_ms = progress

@@ -133,6 +133,39 @@ async fn a_write_the_store_does_not_take_reaches_no_session_and_its_bars_do_once
     client.settled().await;
 }
 
+// A session whose queue is full is handed its bars as what it lost, which
+// it is told as it is closed. The hand-over of each bar is over all the
+// same, so a slow client takes no bar's time out of the count.
+#[tokio::test]
+async fn a_bar_that_a_session_which_fell_behind_lost_is_counted_like_any_other() {
+    let bed = Bed::new();
+    let history = History::new(40, 10);
+    let limits = LiveLimits {
+        queue_frames: 4,
+        ..LiveLimits::default()
+    };
+    let (address, live) = stream(&bed, limits).await;
+    let first = sync(&history, &bed.store, &live, (0, 0)).await;
+    first.expect("the first bar");
+    let mut client = Client::open(address).await;
+    client.say(&subscribe(&market(Category::Spot), None)).await;
+    client.settled().await;
+
+    // Twelve bars before the session takes one: four find room.
+    let summary = sync(&history, &bed.store, &live, (1, 12)).await;
+    assert_eq!(summary.expect("a sync").written, 12);
+    let latency = live.latency();
+    assert_eq!(latency.ingest_to_publish.count(), 13);
+    assert_eq!(latency.commit_to_publish.count(), 13);
+
+    // The session is sent none of them, told which it lost, and closed.
+    let lost = client.gap().await;
+    assert_eq!(lost.reason, GapReason::SlowConsumer);
+    assert_eq!((lost.first_open_ms, lost.last_open_ms), (open(1), open(12)));
+    let (code, _) = client.closed().await;
+    assert_eq!(code, CloseCode::SlowConsumer);
+}
+
 #[tokio::test]
 async fn a_bar_handed_on_is_counted_from_when_it_came_in_and_from_when_the_store_had_it() {
     let bed = Bed::new();
