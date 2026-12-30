@@ -651,7 +651,7 @@ src/
 │   ├── mod.rs                  what the module is for: a client that uses the protocol and nothing else of the crate, and a server's bars behind the engines' port
 │   ├── client/                 RemoteClient: a server's routes, as backtest --remote speaks them and as a server's bars are read
 │   │   ├── mod.rs              the version agreed, each route asked, a busy server asked again, a result checked before it is read
-│   │   ├── address.rs          server_url: a server's URL checked, shown without credentials, and whether it is this machine
+│   │   ├── address.rs          server_url: a server's URL checked, shown without credentials, whether it is this machine, and whether it would send its credentials in clear text
 │   │   ├── error.rs            ClientError: a token refused in clear text, unreachable, not QuantForge, incompatible, refused word for word, a session refused, damaged
 │   │   ├── result.rs           RemoteResult: a succeeded job's metrics, and its trades checked against the listed hash, then read
 │   │   ├── result/             its unit tests, beside it

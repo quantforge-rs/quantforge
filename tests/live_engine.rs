@@ -5264,30 +5264,41 @@ enum Page {
 }
 
 /// Market data whose requests for klines are answered in turn as scripted,
-/// and with an empty page once the script is spent, and counted.
+/// and with an empty page once the script is spent, each kept by the open
+/// time it asked from. An answer takes two milliseconds of the clock a run
+/// reads, so that no two polls begin in the same one.
 struct FlakyBars {
     pages: Mutex<VecDeque<Page>>,
-    asked: Mutex<usize>,
+    asked_from: Mutex<Vec<Option<TimestampMs>>>,
 }
 
 impl FlakyBars {
     fn new(pages: impl IntoIterator<Item = Page>) -> Self {
         Self {
             pages: Mutex::new(pages.into_iter().collect()),
-            asked: Mutex::new(0),
+            asked_from: Mutex::default(),
         }
     }
 
     /// How many pages of klines it was asked for.
     fn asked(&self) -> usize {
-        *self.asked.lock().expect("lock")
+        self.asked_from.lock().expect("lock").len()
+    }
+
+    /// The open time each of its pages was asked from, in turn.
+    fn asked_from(&self) -> Vec<Option<TimestampMs>> {
+        self.asked_from.lock().expect("lock").clone()
     }
 }
 
 #[async_trait::async_trait]
 impl MarketDataConnector for FlakyBars {
-    async fn fetch_klines(&self, _request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
-        *self.asked.lock().expect("lock") += 1;
+    async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        self.asked_from
+            .lock()
+            .expect("lock")
+            .push(request.start_time_ms);
+        std::thread::sleep(Duration::from_millis(2));
         match self.pages.lock().expect("lock").pop_front() {
             Some(Page::Bars(bars)) => Ok(bars),
             Some(Page::Fails(kind)) => Err(ExchangeError::api(kind, None, "the bars are away")),
@@ -5390,11 +5401,58 @@ async fn a_run_that_waits_its_bars_out_goes_on_through_polls_that_fail_and_decid
     // The bars it starts on, a page for each failed poll, the page with the
     // two bars and the empty one after it.
     assert_eq!(source.asked(), 7);
+    // Every poll asked from the bar after the last one the run had decided
+    // on, the newer of its warm-up's: no failed poll moved it on.
+    assert_eq!(
+        source.asked_from()[1..=5],
+        [Some(entry_bar.open_time_ms); 5]
+    );
     // A second after the first failure in a row and twice as long after
     // each one more, each wait cut to between half of that and all of it.
     assert!(
         (Duration::from_millis(7_500)..=Duration::from_secs(15)).contains(&waited),
         "waited {waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_has_decided_on_no_bar_yet_asks_again_from_where_its_first_failed_poll_began() {
+    let tempdir = tempdir().expect("tempdir");
+    // A store with no bar of the market: nothing to warm up on, and so no
+    // bar to ask on from.
+    let store = sqlite_store(&tempdir);
+    let (_anchor, _warmup, closed_meanwhile) = timeline(Decimal::from(12_500));
+    let cfg = LiveTradeConfig {
+        max_loops: Some(4),
+        ..engine_config(ExecutionMode::DryRun, "run-no-bar")
+    };
+    // Nothing as the run starts and nothing at its first poll, then two
+    // polls that fail, and a fourth that reads a bar.
+    let source = FlakyBars::new([
+        Page::Bars(Vec::new()),
+        Page::Bars(Vec::new()),
+        Page::Fails(ExchangeErrorKind::Transport),
+        Page::Fails(ExchangeErrorKind::Unavailable),
+        Page::Bars(vec![closed_meanwhile.clone()]),
+    ]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+
+    let summary = run(&engine, &cfg, enters()).await.expect("a run");
+
+    let asked_from = source.asked_from();
+    let [_, first, failed, again, read] = asked_from[..5] else {
+        panic!("five pages asked for: {asked_from:?}");
+    };
+    // With no bar to ask on from, a poll asks for the newest interval,
+    // which moves with the clock for as long as its polls are answered.
+    assert!(failed > first, "{asked_from:?}");
+    // After a poll that failed, every poll asks from where that one began,
+    // and so for whatever closed while the bars could not be read.
+    assert_eq!((again, read), (failed, failed), "{asked_from:?}");
+    assert_eq!(summary.processed_bars, 1);
+    assert_eq!(
+        summary.last_processed_open_time_ms,
+        Some(closed_meanwhile.open_time_ms)
     );
 }
 

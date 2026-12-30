@@ -6,10 +6,14 @@
 //! gates are passed.
 //!
 //! A server serves bars and nothing else of an exchange, and is sent no
-//! order and no credential: a run still reads its market's rules from the
-//! exchange `--base-url` names and trades there, with the credentials of
-//! its own command, and the store stays the command's own. No token goes to
-//! the server either: none checks one yet.
+//! order and no credential of the exchange's: a run still reads its
+//! market's rules from the exchange `--base-url` names and trades there,
+//! with the credentials of its own command, and the store stays the
+//! command's own. No token goes to the server either: none checks one yet.
+//! A user and a password in the URL itself are the server's own, as of a
+//! proxy before it, and go with every request as HTTP Basic
+//! authentication: a URL that would send them in clear text is refused
+//! with the others ([`DataSourceArgs::url`]).
 //!
 //! A server does not say which of an exchange's systems its bars came from,
 //! so a store bound to an environment cannot hold them to it. That they are
@@ -21,9 +25,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use clap::Args;
-use quantforge::net::client::{ClientError, RemoteClient, server_url};
+use quantforge::net::client::{ClientError, RemoteClient, credentials_in_clear, server_url};
 use quantforge::net::source::RemoteMarketDataSource;
 use quantforge::{ExchangeId, MarketDataConnector, MarketId};
 use tracing::warn;
@@ -69,12 +73,20 @@ impl DataSourceArgs {
     /// The server's URL, where one is named. One that is no server's URL
     /// is refused without being repeated, an empty one among them: a
     /// variable that is set and empty never leaves the exchange's own bars
-    /// in charge.
+    /// in charge. So is one whose user or password would go with every
+    /// request in clear text: over `http`, to another machine than this.
     pub(crate) fn url(&self) -> Result<Option<Url>> {
-        self.data_source
-            .as_deref()
-            .map(|text| server_url(text).map_err(|error| anyhow!("--data-source: {error}")))
-            .transpose()
+        let Some(text) = self.data_source.as_deref() else {
+            return Ok(None);
+        };
+        let url = server_url(text).map_err(|error| anyhow!("--data-source: {error}"))?;
+        if credentials_in_clear(&url) {
+            bail!(
+                "--data-source: a server's URL carries a user or a password only over https, or \
+                 over http to this machine: they would go with every request in clear text"
+            );
+        }
+        Ok(Some(url))
     }
 }
 
@@ -198,6 +210,34 @@ mod tests {
                 format!("--data-source: invalid server URL: {reason}"),
                 "for {text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_urls_user_and_password_go_only_over_https_or_to_this_machine() {
+        for text in [
+            "http://reader:hunter@qf.example",
+            "http://reader@qf.example:9600/lab",
+            "http://:hunter@10.0.0.5:9600",
+        ] {
+            let refusal = named(text).url().expect_err("credentials in clear text");
+            assert_eq!(
+                refusal.to_string(),
+                "--data-source: a server's URL carries a user or a password only over https, or \
+                 over http to this machine: they would go with every request in clear text",
+                "for {text:?}"
+            );
+        }
+        for text in [
+            "https://reader:hunter@qf.example",
+            "http://reader:hunter@127.0.0.1:9600",
+            "http://reader:hunter@localhost:9600/lab",
+            "http://reader:hunter@[::1]:9600",
+            "http://qf.example",
+            "http://10.0.0.5:9600",
+        ] {
+            let url = named(text).url().expect("a URL");
+            assert!(url.is_some(), "for {text:?}");
         }
     }
 

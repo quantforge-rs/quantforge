@@ -48,7 +48,7 @@ use crate::protocol::segments::MarketIndex;
 use crate::protocol::stream::AuthToken;
 use crate::protocol::{ErrorEnvelope, ProtoVersion, ServerVersion, VersionRange};
 
-pub use address::server_url;
+pub use address::{credentials_in_clear, server_url};
 use address::{loopback, shown};
 pub use bars::{BarEvent, BarSession};
 pub use error::ClientError;

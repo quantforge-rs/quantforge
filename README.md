@@ -878,8 +878,12 @@ data_source: http://127.0.0.1:9600/ (QuantForge 0.2.0, protocol v1)
 ```
 
 - The server is asked for bars and sent nothing else: no order, no
-  credential, nothing of the run. The store and the journal stay the
-  command's own, on SQLite or PostgreSQL whichever the server is on.
+  credential of the exchange's, nothing of the run. The store and the
+  journal stay the command's own, on SQLite or PostgreSQL whichever the
+  server is on.
+- A user and a password in the URL, as of a proxy before the server, go
+  only over `https` or to this machine: a URL that would send them in clear
+  text is refused.
 - A run still reads its market's rules from the exchange, and **a live run
   still trades there**, with its own credentials and behind the same gates;
   its preview names the server its bars come from.

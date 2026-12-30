@@ -103,7 +103,7 @@ Explanations belong in the Setting cell.
 | How a sync that follows learns of new candles: `rest` reads the exchange's pages again every `--poll-secs`; `ws` takes each candle from the exchange's stream as it closes, and reads from the pages what the stream did not bring; `ws` needs an exchange that pushes its candles, or a `--data-source`, whose stream it then follows; see [Following a market by its stream](#following-a-market-by-its-stream) | `--transport <transport>` | `QF_TRANSPORT` | `rest` | `data sync` |
 | Seconds to wait between polls; at least 1; `data sync --transport ws` does not poll, and leaves it unread; a `trade run --data-source` waits longer after a poll its server did not answer | `--poll-secs <seconds>` | — | `5` | `data sync`, `trade run`, `monitor watch` |
 | Stop after this many loop iterations; omitted, no limit; for `data sync --transport ws`, each pass over the pages and each candle taken from the stream is one | `--max-loops <count>` | — | none | `data sync`, `trade run`, `monitor watch` |
-| QuantForge server to read the market's bars from in the exchange's place: `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path. A sync then asks no exchange anything; a run still reads its market's rules from the exchange `--base-url` names, a live run still trades there, and a server that goes away under a run is waited for. A URL that is no server's is refused before anything is opened, without being repeated. See [Bars from another instance](#bars-from-another-instance) | `--data-source <url>` | `QF_DATA_SOURCE` | none | `data sync`, `trade run` |
+| QuantForge server to read the market's bars from in the exchange's place: `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path. A sync then asks no exchange anything; a run still reads its market's rules from the exchange `--base-url` names, a live run still trades there, and a server that goes away under a run is waited for. A URL that is no server's is refused before anything is opened, without being repeated, and so is one that would send a user or a password in clear text: those go only over `https`, or over `http` to this machine. See [Bars from another instance](#bars-from-another-instance) | `--data-source <url>` | `QF_DATA_SOURCE` | none | `data sync`, `trade run` |
 | SQLite database to copy into the selected PostgreSQL store, opened read-only and never changed; it must be at the schema this build writes | `--from <path>` | — | `required` | `data migrate` |
 | After copying, compare every row of the copy with the source; any difference is listed and exits with status 1 | `--verify` | — | `false` | `data migrate` |
 | Rows read and written at a time, at least 1; a batch holds at most 64 segments | `--batch-size <rows>` | — | `5000` | `data migrate` |
@@ -562,11 +562,16 @@ server is on: the bars are stored in it as an exchange's are, digit for
 digit, and a run's journal beside them.
 
 - **A server serves bars, and is sent nothing else.** No order and no
-  credential goes to it, and no token: `--remote-token` is no flag of these
-  commands, and `QF_REMOTE_TOKEN` is not read by them. The server is asked
-  for a market's bars in a range, and learns nothing of the run. The client
-  is given the server's URL and nothing of its store: not its backend, and
-  not its PostgreSQL URL.
+  credential of the exchange's goes to it, and no token: `--remote-token`
+  is no flag of these commands, and `QF_REMOTE_TOKEN` is not read by them.
+  The server is asked for a market's bars in a range, and learns nothing of
+  the run. The client is given the server's URL and nothing of its store:
+  not its backend, and not its PostgreSQL URL.
+- **A user and a password in the URL are the server's own,** as of a proxy
+  before it, and go with every request as HTTP Basic authentication. They
+  go only over `https`, or over `http` to this machine: a URL that would
+  send them to another machine in clear text is refused before anything is
+  opened, with exit status 1. A session of `/stream` is sent neither.
 - **The command says which server answered,** on its first line, as in
   `data_source: http://10.0.0.5:9600/ (QuantForge 0.3.0, protocol v1)`,
   without the user and password a URL can carry. A URL that is no server's,

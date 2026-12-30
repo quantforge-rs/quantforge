@@ -147,7 +147,10 @@ impl<'a> LiveTradeEngine<'a> {
     /// once it is read, each once and in the order they opened, and what
     /// the strategy answers on each is carried out then, as a resumed run
     /// carries out what it decides on the bars that closed while it was
-    /// stopped.
+    /// stopped. A run that has decided on no bar yet, as one that started
+    /// where its source held none, asks from where its first failed poll
+    /// began, until it has a bar to ask on from: it leaves out no bar of
+    /// the outage either.
     ///
     /// Nothing else is waited out. A poll that fails in any other way, as
     /// on an answer that cannot be read or a symbol the source does not
