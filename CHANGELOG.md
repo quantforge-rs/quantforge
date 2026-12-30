@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - the server keeps no more than 1,024 frames waiting for a session and never waits for a client: a session that does not read as fast as its bars close is sent no more bars, then a `gap_notice` with `slow_consumer` for each market, which says which bars it did not get, and is closed with the status code 4002; a new session takes them up with `resume_from_open_ms`
 - the server pings a session it has not heard from for 15 seconds, and again every 15 while it hears nothing, so a client answers each `ping` with a `pong`
 - the server closes a session it has not heard from for 45 seconds with the status code 4003, at that time even while a frame waits for a client that has stopped reading
+- no silence is judged while the store is read for a `subscribe`, when the client cannot be heard: an idle close that falls due meanwhile comes once the store has answered, later by no more than the read
 - a client's own `ping` is answered with a `pong` of its nonce
 - `protocol::stream::CloseCode` names the status codes the server ends a session with: 4000 `InvalidRequest`, 4001 `UnsupportedVersion`, 4002 `SlowConsumer`, 4003 `IdleTimeout`, and WebSocket's own 1001 `GoingAway`, which a stopping `serve run` closes every session with, and 1011 `Internal`
 - a `hello`'s token is read and neither checked nor logged: the stream asks for no credentials yet, as the server's other routes ask for none

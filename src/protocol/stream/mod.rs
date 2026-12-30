@@ -20,11 +20,17 @@
 //!    [`Pong`] carrying the same nonce. The server pings a session it has
 //!    not heard from for [`SessionLimits::ping_interval_ms`], again each
 //!    time as long passes in silence, and closes one it has heard nothing
-//!    from for [`SessionLimits::idle_timeout_ms`]. So a client that answers
-//!    its pings is never taken for gone, however many bars it is sent
-//!    meanwhile; and a client that says nothing is sent a ping every
-//!    interval at the least, so that one that then hears nothing for longer
-//!    knows that the server has gone.
+//!    from for [`SessionLimits::idle_timeout_ms`]. A ping is a frame like
+//!    any other, and goes out after the frames before it: a client that
+//!    reads what it is sent, and says nothing, gets one every interval at
+//!    the least, and one that does not read gets its pings as late as it
+//!    reads, and is closed once its silence has lasted. The server judges
+//!    no silence while it reads its store to answer a `subscribe`, when it
+//!    cannot hear the client: a close that falls due meanwhile comes once
+//!    the store has answered. So a client that reads and answers its pings
+//!    is never taken for gone, however many bars it is sent meanwhile, and
+//!    one that reads and hears nothing for longer than the interval knows
+//!    that the server has gone.
 //!
 //! # A client that falls behind
 //!

@@ -191,11 +191,13 @@ pub struct SessionLimits {
     /// reported in a [`GapNotice`](super::GapNotice) as `beyond_resume`.
     pub max_resume_bars: u32,
     /// How long the server goes without hearing from the client before it
-    /// pings it, and between its pings from then on.
+    /// pings it, and between its pings from then on. A ping waits its turn
+    /// behind the frames the client has yet to take.
     pub ping_interval_ms: u32,
     /// How long the server goes without hearing from the client before it
     /// closes the session: any message counts, a pong among them, and so
-    /// does a frame the server refuses.
+    /// does a frame the server refuses. The close waits for the store
+    /// where the time runs out while a `subscribe` is being answered.
     pub idle_timeout_ms: u32,
 }
 
