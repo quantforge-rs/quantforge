@@ -84,6 +84,8 @@ All notable changes to this project will be documented in this file.
 - no order, no credential of the exchange's and no token goes to the server of a data source
 - a `--data-source` whose URL carries a user or a password is refused before anything is opened, with exit status 1, unless it is `https` or names this machine: the two go with every request as HTTP Basic authentication, and would cross the network in clear text
 - `net::client::credentials_in_clear` says whether a request to a server's URL would send the user name or the password the URL carries in clear text
+- `net::client::RemoteClient` follows no redirect for a server whose URL carries a user or a password, as it follows none with a token, so the two go to the URL given alone
+- `net::client::RemoteClient` uses no proxy over `http` for a server whose URL carries a user or a password, as it uses none with a token
 - the preview and the question of a live run on a data source name the server after where its orders go, as in `on bars from the QuantForge server at http://127.0.0.1:9600/, which nothing checks against the exchange's`
 - a `trade run --data-source` goes on through a poll its server did not answer, where a run on the exchange's own bars fails: a server that could not be reached, was busy, failed or asked for a pause is waited for
 - a poll that a run on a data source waits out is logged as a warning, `the run could not read its bars`, with the failure and the wait
@@ -92,6 +94,7 @@ All notable changes to this project will be documented in this file.
 - once its server answers again, a run on a data source decides on every bar that closed meanwhile, each once and in the order they opened, as a resumed run decides on the bars that closed while it was stopped
 - a run on a data source logs `the run reads its bars again` at the first poll its server answers after one it did not
 - a run on a data source that has decided on no bar yet asks, after a poll its server did not answer, from where that poll began, so that no bar that closed meanwhile is left out
+- a run on a data source decides on no bar at a poll its server did not answer, so that no bar is decided on before an earlier one the poll did not bring, whatever another writer of its store stored meanwhile
 - a poll that fails counts toward the `--max-loops` of a run on a data source
 - a poll of a run on a data source that fails in any other way, as on an answer no QuantForge server gives, fails the run
 - a server that is away as a run on a data source reads the bars it starts on fails the run, before its strategy is started

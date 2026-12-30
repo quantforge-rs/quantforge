@@ -11,10 +11,10 @@
 //! was never handed, for the run to decide on as it starts again.
 //!
 //! A poll whose bars cannot be read fails the run, unless the run waits its
-//! bars out ([`LiveTradeEngine::waiting_out_bars`]): it then goes on to its
-//! next poll, which asks for the same bars again, from the one after the
-//! last it decided on, or, where it has decided on none yet, from where the
-//! poll that failed began.
+//! bars out ([`LiveTradeEngine::waiting_out_bars`]): it then decides on no
+//! bar at that poll, and goes on to its next, which asks for the same bars
+//! again, from the one after the last it decided on, or, where it has
+//! decided on none yet, from where the poll that failed began.
 
 use std::time::Duration;
 
@@ -153,6 +153,8 @@ impl<'a> LiveTradeEngine<'a> {
                 .unwrap_or_else(|| bars.unread_from(end_ms - cfg.market.interval.step_ms()));
 
             let mut wait = cfg.poll_interval;
+            // Whether the bars up to now were asked for, and answered.
+            let mut read = true;
             if start_ms <= end_ms {
                 let polled = sync_market_range(
                     self.market_data,
@@ -164,24 +166,34 @@ impl<'a> LiveTradeEngine<'a> {
                     &self.interrupts,
                 )
                 .await;
-                // What the pages stored before one of them failed is read
-                // below like any other bar.
                 match self.waited_out(polled.map(drop))? {
                     None => bars.read(run_state),
-                    Some(failure) => wait = bars.lost(run_state, &failure, wait, start_ms),
+                    Some(failure) => {
+                        wait = bars.lost(run_state, &failure, wait, start_ms);
+                        read = false;
+                    }
                 }
             }
 
-            let new_candles = self.candle_store.load_candles(
-                &cfg.market,
-                CandleQuery {
-                    start_time_ms: run_state
-                        .last_processed_open_time_ms
-                        .map(|value| value + cfg.market.interval.step_ms()),
-                    end_time_ms: None,
-                    limit: None,
-                },
-            )?;
+            // No bar is decided on at a poll that failed. The store may
+            // hold bars from after the one the poll did not bring, of the
+            // poll's own pages or of another writer of the store: decided
+            // on now, they would move the run past a bar it never decided
+            // on. Its next poll reads them all, in order.
+            let new_candles = if read {
+                self.candle_store.load_candles(
+                    &cfg.market,
+                    CandleQuery {
+                        start_time_ms: run_state
+                            .last_processed_open_time_ms
+                            .map(|value| value + cfg.market.interval.step_ms()),
+                        end_time_ms: None,
+                        limit: None,
+                    },
+                )?
+            } else {
+                Vec::new()
+            };
             let closed_new_candles = filter_closed_candles(new_candles);
 
             // At a poll with no new bar too: what came of an outage is said

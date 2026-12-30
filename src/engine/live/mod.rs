@@ -141,16 +141,19 @@ impl<'a> LiveTradeEngine<'a> {
     /// logged and counts as one, and the run waits before its next: a
     /// second after the first failure in a row, twice as long after each
     /// one more, up to a minute, each wait cut at random to between half of
-    /// that and all of it, and never less than `poll_interval`. The next
-    /// poll asks for the bars from the one after the last the run decided
-    /// on, so every bar that closed meanwhile is handed to the strategy
-    /// once it is read, each once and in the order they opened, and what
-    /// the strategy answers on each is carried out then, as a resumed run
-    /// carries out what it decides on the bars that closed while it was
-    /// stopped. A run that has decided on no bar yet, as one that started
-    /// where its source held none, asks from where its first failed poll
-    /// began, until it has a bar to ask on from: it leaves out no bar of
-    /// the outage either.
+    /// that and all of it, and never less than `poll_interval`.
+    ///
+    /// The run decides on no bar at a poll that failed, whatever its store
+    /// holds by then: a bar is decided on only once a poll has read the
+    /// bars up to it, so that none is decided on before an earlier one the
+    /// poll did not bring. The next poll asks from the bar after the last
+    /// the run decided on, so every bar that closed meanwhile is handed to
+    /// the strategy once it is read, each once and in the order they
+    /// opened, and what the strategy answers on each is carried out then,
+    /// as a resumed run carries out what it decides on the bars that closed
+    /// while it was stopped. A run that has decided on no bar yet, as one
+    /// that started where its source held none, asks from where its first
+    /// failed poll began, until it has a bar to ask on from.
     ///
     /// Nothing else is waited out. A poll that fails in any other way, as
     /// on an answer that cannot be read or a symbol the source does not

@@ -571,7 +571,9 @@ digit, and a run's journal beside them.
   before it, and go with every request as HTTP Basic authentication. They
   go only over `https`, or over `http` to this machine: a URL that would
   send them to another machine in clear text is refused before anything is
-  opened, with exit status 1. A session of `/stream` is sent neither.
+  opened, with exit status 1. They are kept on their way as a token is:
+  with either, no redirect is followed, and over `http` no proxy is used.
+  A session of `/stream` is sent neither.
 - **The command says which server answered,** on its first line, as in
   `data_source: http://10.0.0.5:9600/ (QuantForge 0.3.0, protocol v1)`,
   without the user and password a URL can carry. A URL that is no server's,
@@ -605,6 +607,10 @@ digit, and a run's journal beside them.
   closed while it was stopped: a dry run fills at each bar's close, and a
   live run sends each order when it decides. A poll that fails counts
   toward `--max-loops`.
+- **No bar is decided on at a poll that failed,** whatever the store holds
+  by then, of that poll's own pages or of a sync that writes the market
+  beside the run: a bar is decided on only once a poll has read the bars up
+  to it, so that none is decided on before an earlier one.
 - **Nothing else is waited for.** An answer no QuantForge server gives,
   such as a segment that is not the one listed or bars out of their order,
   fails the run, as does a server that is away as the run starts, before

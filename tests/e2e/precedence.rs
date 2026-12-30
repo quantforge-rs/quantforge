@@ -885,6 +885,22 @@ fn an_exported_but_empty_variable_never_falls_back_to_the_default() {
 /// a server that is not QuantForge: it answers `GET /version` with `404`,
 /// which ends the run.
 fn remote_authorization(configure: impl FnOnce(&mut Command)) -> Option<String> {
+    authorization_sent(|bed, address| {
+        let mut cmd = unpinned_cmd(bed);
+        cmd.args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
+            .args(["--remote", &format!("http://{address}")])
+            .args(["--strategy", stand_in::FILE, "--entry", stand_in::ENTRY]);
+        configure(&mut cmd);
+        cmd
+    })
+}
+
+/// The `Authorization` header of the one request the command `run` builds
+/// sends to the address it is given, where something that is not QuantForge
+/// listens: it answers `GET /version` with `404`, which ends the command.
+fn authorization_sent(
+    run: impl FnOnce(&TestBed, std::net::SocketAddr) -> Command,
+) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -913,16 +929,13 @@ fn remote_authorization(configure: impl FnOnce(&mut Command)) -> Option<String> 
         Some(authorization)
     });
     let bed = TestBed::new();
-    let mut cmd = unpinned_cmd(&bed);
-    cmd.args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
-        .args(["--remote", &format!("http://{address}")])
-        .args(["--strategy", stand_in::FILE, "--entry", stand_in::ENTRY]);
-    configure(&mut cmd);
-    cmd.assert()
+    run(&bed, address)
+        .assert()
         .code(1)
         .stderr(predicate::str::contains("is it a QuantForge server?"))
         .stderr(predicate::str::contains("flag-token").not())
-        .stderr(predicate::str::contains("env-token").not());
+        .stderr(predicate::str::contains("env-token").not())
+        .stderr(predicate::str::contains("hunter").not());
     recorder
         .join()
         .expect("the recorder")
@@ -962,6 +975,33 @@ fn a_remote_token_over_http_to_this_machine_never_goes_through_a_proxy() {
     });
     assert_eq!(authorization.as_deref(), Some("Bearer flag-token"));
     assert!(proxy.accept().is_err(), "the proxy was asked");
+}
+
+// A user and a password in a `--data-source` URL go with every request as
+// HTTP Basic authentication, and are kept on their way as a token is.
+#[test]
+fn a_data_sources_user_and_password_over_http_to_this_machine_never_go_through_a_proxy() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let proxied = format!("http://{}", proxy.local_addr().expect("its address"));
+    proxy.set_nonblocking(true).expect("nonblocking");
+    for command in BARS_FROM {
+        let authorization = authorization_sent(|bed, address| {
+            let mut cmd = data_source_cmd(bed, command);
+            cmd.args(["--data-source", &format!("http://reader:hunter@{address}")]);
+            for variable in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+                cmd.env(variable, &proxied);
+            }
+            cmd
+        });
+        // The server itself was asked, with the two as its own header.
+        assert!(
+            authorization
+                .as_deref()
+                .is_some_and(|sent| sent.starts_with("Basic ")),
+            "{command}: {authorization:?}"
+        );
+        assert!(proxy.accept().is_err(), "{command}: the proxy was asked");
+    }
 }
 
 #[test]

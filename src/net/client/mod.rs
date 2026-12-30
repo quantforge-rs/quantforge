@@ -48,8 +48,8 @@ use crate::protocol::segments::MarketIndex;
 use crate::protocol::stream::AuthToken;
 use crate::protocol::{ErrorEnvelope, ProtoVersion, ServerVersion, VersionRange};
 
+use address::{credentialed, loopback, shown};
 pub use address::{credentials_in_clear, server_url};
-use address::{loopback, shown};
 pub use bars::{BarEvent, BarSession};
 pub use error::ClientError;
 pub use logs::LogEvent;
@@ -110,6 +110,13 @@ impl RemoteClient {
     /// or over `http` to this machine, never through a proxy then; anywhere
     /// else it is refused before any request is sent. With a token, a
     /// redirect is never followed.
+    ///
+    /// A user name and a password in `url` go with every request too, as
+    /// HTTP Basic authentication, and are kept on their way as a token is:
+    /// with either, no redirect is followed, and over `http` no proxy is
+    /// used. Whether a URL that would send them in clear text is taken at
+    /// all is its caller's to say ([`credentials_in_clear`]): this refuses
+    /// none.
     pub async fn connect(url: Url, token: Option<AuthToken>) -> Result<Self, ClientError> {
         if token.is_some() && url.scheme() != "https" && !loopback(&url) {
             return Err(ClientError::CleartextToken { url: shown(&url) });
@@ -119,10 +126,11 @@ impl RemoteClient {
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .user_agent(concat!("quantforge/", env!("CARGO_PKG_VERSION")));
-        if bearer.is_some() {
+        if bearer.is_some() || credentialed(&url) {
             // A QuantForge server never redirects, and a redirect that only
             // drops `https` keeps the header, as a proxy over `http` would
-            // see it: a token goes to the URL given, directly, or nowhere.
+            // see it: a token goes to the URL given, directly, or nowhere,
+            // and so do the user and the password a URL carries.
             builder = builder.redirect(reqwest::redirect::Policy::none());
             if url.scheme() != "https" {
                 builder = builder.no_proxy();

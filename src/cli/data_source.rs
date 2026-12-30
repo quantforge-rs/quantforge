@@ -13,7 +13,8 @@
 //! A user and a password in the URL itself are the server's own, as of a
 //! proxy before it, and go with every request as HTTP Basic
 //! authentication: a URL that would send them in clear text is refused
-//! with the others ([`DataSourceArgs::url`]).
+//! with the others ([`DataSourceArgs::url`]), and the client follows no
+//! redirect with them, and uses no proxy over `http`.
 //!
 //! A server does not say which of an exchange's systems its bars came from,
 //! so a store bound to an environment cannot hold them to it. That they are

@@ -61,8 +61,13 @@ pub fn server_url(text: &str) -> Result<Url, ClientError> {
 /// # Ok::<(), quantforge::net::client::ClientError>(())
 /// ```
 pub fn credentials_in_clear(url: &Url) -> bool {
-    let carried = !url.username().is_empty() || url.password().is_some();
-    carried && url.scheme() != "https" && !loopback(url)
+    credentialed(url) && url.scheme() != "https" && !loopback(url)
+}
+
+/// Whether `url` carries a user name or a password, which a request to it
+/// sends as HTTP Basic authentication.
+pub(super) fn credentialed(url: &Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
 }
 
 /// The URL as it may be shown: without the user name and password it can

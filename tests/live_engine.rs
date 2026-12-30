@@ -127,7 +127,8 @@ test_exchange!(
     NoRules,
     ReadRules,
     SeenAtSubmit<'_>,
-    FlakyBars
+    FlakyBars,
+    BesideAWriter<'_>
 );
 
 /// The signed connectors a fake venue provides, both halves from one value.
@@ -5315,6 +5316,36 @@ impl MarketDataConnector for FlakyBars {
     }
 }
 
+/// [`FlakyBars`] beside another writer of the run's store, as a sync of the
+/// market that runs beside the run is: as the page of number `at` is asked
+/// for, counted from 1, `stores` is in the store.
+struct BesideAWriter<'a> {
+    bars: FlakyBars,
+    store: &'a SqliteStore,
+    at: usize,
+    stores: Candle,
+}
+
+#[async_trait::async_trait]
+impl MarketDataConnector for BesideAWriter<'_> {
+    async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        if self.bars.asked() + 1 == self.at {
+            self.store
+                .upsert_candles(&market(), std::slice::from_ref(&self.stores))
+                .expect("the other writer's bar");
+        }
+        self.bars.fetch_klines(request).await
+    }
+
+    async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        self.bars.fetch_symbol_rules(symbol).await
+    }
+
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        unreachable!("the trade engine never reads the server time")
+    }
+}
+
 /// The failures that pass by themselves, one of each kind.
 const PASSING: [ExchangeErrorKind; 4] = [
     ExchangeErrorKind::Transport,
@@ -5412,6 +5443,56 @@ async fn a_run_that_waits_its_bars_out_goes_on_through_polls_that_fail_and_decid
     assert!(
         (Duration::from_millis(7_500)..=Duration::from_secs(15)).contains(&waited),
         "waited {waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_poll_that_fails_decides_on_no_bar_another_writer_stored_past_the_one_it_did_not_bring() {
+    let tempdir = tempdir().expect("tempdir");
+    let (store, [entry_bar, exit_bar], cfg) = two_bars_to_come(&tempdir, "run-beside", 2);
+    // The first poll fails, and another writer has stored the later of the
+    // two bars by then: the store holds it, and not the one before it. The
+    // second poll reads both.
+    let source = BesideAWriter {
+        bars: FlakyBars::new([
+            Page::Bars(Vec::new()),
+            Page::Fails(ExchangeErrorKind::Transport),
+            Page::Bars(vec![entry_bar.clone(), exit_bar.clone()]),
+        ]),
+        store: &store,
+        at: 2,
+        stores: exit_bar.clone(),
+    };
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+    let mut strategy = Watched::new(&Interrupts::new(), None);
+
+    let summary = engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("a run that goes on");
+
+    // Each bar once and in the order they opened: the later one was not
+    // decided on while the one before it was missing.
+    let anchor = entry_bar.open_time_ms - 120_000;
+    assert_eq!(
+        strategy.asked,
+        [
+            "start".to_string(),
+            format!("bar {anchor}"),
+            format!("bar {}", anchor + 60_000),
+            format!("bar {}", entry_bar.open_time_ms),
+            format!("bar {}", exit_bar.open_time_ms),
+            "finish".to_string()
+        ]
+    );
+    assert_eq!(
+        (summary.processed_bars, summary.submitted_orders),
+        (2, 2),
+        "entered on the first and left on the second"
+    );
+    assert_eq!(
+        summary.last_processed_open_time_ms,
+        Some(exit_bar.open_time_ms)
     );
 }
 
