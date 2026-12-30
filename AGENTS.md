@@ -195,7 +195,7 @@ src/exchange/          the registry, the Binance adapter, the conformance contra
 src/storage/           sqlite/ and postgres/ behind the same ports; AnyStore and the factory
 src/model/, src/sdk/   domain types; the Strategy trait, indicators, the tests' double
 src/protocol/          wire types: imports nothing else from the crate
-src/net/client/        the client of a server's routes: uses protocol only
+src/net/               client/: a server's routes, protocol only; source/: its bars as a port
 src/server/            axum routes, jobs and their sandboxed workers
 quantforge-py/         the PyO3 extension and the Python package around it
 ```

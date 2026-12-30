@@ -36,6 +36,33 @@ All notable changes to this project will be documented in this file.
 - every connection `serve run` accepts has `TCP_NODELAY` set, so that a bar's frame is sent as it is written
 - `server::serve` takes the server's `LiveBars` beside its `History` and its `Jobs`, and `LiveBars::stop` closes its sessions
 - a `subscribe`, a `/v1/candles` query and a job's data name an interval in its exact spelling: one with spaces around it, which was read as the interval, is refused as `invalid_request`
+- `net::source::RemoteMarketDataSource` is a `MarketDataConnector` over another instance's server: an engine handed one in an exchange connector's place reads that server's bars and stores them in its own store, as it stores an exchange's; no command builds one yet
+- the source's `fetch_klines` reads a window from `/v1/candles`: the bars of the segments the range lists that open in it, then the range's tip, every decimal with its scale
+- each segment the source downloads is held to the market asked for, to the size and the hash the server listed, and to the bars the range said it holds, before a bar of it is handed on: one that is not the segment listed fails the read as an invalid response
+- a window is answered with its first bars, 10,000 at most, past any stretch the server holds none of, so only an empty page says that nothing is left
+- a request without a start reads the bars that open in the newest `limit` intervals up to its end, and no further back
+- the source's `stream_klines` opens a session of `/stream` and follows the market from the bar after the newest one the source has handed on, or from the next bar to close where it has handed on none
+- the bars a `gap_notice` names, those between a session's bar and the one before it where no notice names them, and those before a notice that starts later than the next bar, are read from `/v1/candles` and handed on in their place, so the stream is a market's bars in the order they opened, with none left out that the server holds
+- a bar the session sends that the server's history brought before is passed over, so the stream hands each bar on once
+- a session's bar that does not open after the one it sent before fails the stream as an invalid response
+- a range's bar that opens outside the range, or not after the bar before it, fails the read as an invalid response
+- a session's bar or `gap_notice` of another market than the one it follows fails the stream as an invalid response
+- a bar whose last millisecond is not its open time plus its interval, less one, or that opens off the grid of the bar before it, or of the newest bar the source handed on where it is a range's first, fails the read as an invalid response
+- no engine waits an invalid response out: a `DataSyncEngine` that is not left to itself ends on it, with the server and the bar named
+- a sync that follows a market by its stream on the source goes on through its server's outage, as it does through an exchange's: the lost session is waited out, a second after the first failure in a row and up to a minute after many, each wait cut at random, the bars that closed meanwhile are read from the server's history, and a new session is followed
+- a session the server closed as a slow consumer ends the stream in the ordinary way, with the bars its notice names read from the history first
+- a server that stops, fails or closes an idle session, and one that cannot be reached, fail the stream as a failure that passes
+- `RemoteMarketDataSource::beside` pairs the source with an exchange's own market data, which is then asked for what a server does not serve: a symbol's trading rules, the exchange's clock, and its best bid and ask
+- a source by itself refuses a symbol's trading rules, the exchange's clock and the best bid and ask, as its capabilities say beforehand
+- a source by itself is never a production endpoint, and a paired one is one where its exchange is
+- `net::client::RemoteClient::candles` asks a server for one market's bars in a range, and refuses an answer for another market or another range
+- `net::client::RemoteClient::segment` downloads a segment by its hash, and refuses bytes of another size than the range listed
+- `net::client::RemoteClient::bars` opens a session of a server's `/stream`, a `BarSession`: its hello states the versions this build speaks and the client's token, or an empty one
+- a server that speaks none of this build's versions fails the session as `ClientError::Incompatible`, and any other refusal of it as the new `ClientError::RefusedSession`
+- a `BarSession` answers each `ping` of the server with a `pong`
+- a `BarSession` reads each bar, gap notice, refused frame and close as a `BarEvent`
+- a read of a `BarSession` that is dropped before it answers loses nothing: the next call answers what it had read
+- a `BarSession` gives up a server that says nothing for ten seconds longer than its ping interval
 
 - `exchange::FuturesGateway` is a program's way to Binance's USDⓈ-M and COIN-M futures: it is told the venue, the environment and the category, never a URL, and binds each line to the REST, stream and order API endpoints that Binance documents for that environment, `mainnet` or `demo`; no command uses it yet
 - `FuturesGateway::at_stand_in` puts a server on this machine in the place of Binance's futures demo, for a program's tests: every endpoint keeps its documented path there, and a request goes to a loopback address alone and through no proxy that the environment names, so that no credential leaves the machine; `mainnet` is refused

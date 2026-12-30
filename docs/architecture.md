@@ -647,18 +647,38 @@ src/
 │       │   └── settle.rs       a lost answer reconciled, a replacement resumed, what is left placed once, and the balance check
 │       └── resume.rs           an unknown outcome asked of the venue before anything is sent again
 ├── net/                        asking other instances as a client, in the protocol's wire format
-│   ├── mod.rs                  what the module is for; it uses the protocol and nothing else of the crate
-│   └── client/                 RemoteClient: a server's routes, as backtest --remote speaks them
-│       ├── mod.rs              the version agreed, each route asked, a busy server asked again, a result checked before it is read
-│       ├── address.rs          server_url: a server's URL checked, shown without credentials, and whether it is this machine
-│       ├── error.rs            ClientError: a token refused in clear text, unreachable, not QuantForge, incompatible, refused word for word, damaged
-│       ├── result.rs           RemoteResult: a succeeded job's metrics, and its trades checked against the listed hash, then read
-│       ├── result/             its unit tests, beside it
-│       │   └── tests.rs        a result read only from the file it lists, a damaged one refused
-│       ├── logs.rs             a job's log followed: the WebSocket stream, and the pages where it fails or breaks off
-│       ├── logs/               its unit tests, beside it
-│       │   └── tests.rs        a log read a page at a time to its end, and a stream that breaks off taken up by the pages
-│       └── tests.rs            the client against servers of its own: what it sends, passes on, asks again and refuses
+│   ├── mod.rs                  what the module is for: a client that uses the protocol and nothing else of the crate, and a server's bars behind the engines' port
+│   ├── client/                 RemoteClient: a server's routes, as backtest --remote speaks them and as a server's bars are read
+│   │   ├── mod.rs              the version agreed, each route asked, a busy server asked again, a result checked before it is read
+│   │   ├── address.rs          server_url: a server's URL checked, shown without credentials, and whether it is this machine
+│   │   ├── error.rs            ClientError: a token refused in clear text, unreachable, not QuantForge, incompatible, refused word for word, a session refused, damaged
+│   │   ├── result.rs           RemoteResult: a succeeded job's metrics, and its trades checked against the listed hash, then read
+│   │   ├── result/             its unit tests, beside it
+│   │   │   └── tests.rs        a result read only from the file it lists, a damaged one refused
+│   │   ├── logs.rs             a job's log followed: the WebSocket stream, and the pages where it fails or breaks off
+│   │   ├── logs/               its unit tests, beside it
+│   │   │   └── tests.rs        a log read a page at a time to its end, and a stream that breaks off taken up by the pages
+│   │   ├── history.rs          a market's bars asked for as a range, held to the market and the range asked, and a segment downloaded and held to the size listed
+│   │   ├── history/            its unit tests, beside it
+│   │   │   └── tests.rs        the query a range is asked with, an answer for another market or range refused, a segment of another size refused
+│   │   ├── bars.rs             BarSession: a session of /stream opened by this build's hello, the server's pings answered, each bar, notice, refusal and close read in turn
+│   │   ├── bars/               its unit tests, beside it
+│   │   │   ├── tests.rs        a ping answered between bars, notices and refusals, a close, what a dropped read leaves for the next, a server that falls silent or breaks off
+│   │   │   └── tests/          the tests of how a session opens
+│   │   │       └── hello.rs    the hello and the welcome, a session refused or welcomed at a version never offered, a path that opens no WebSocket
+│   │   └── tests.rs            the client against servers of its own: what it sends, passes on, asks again and refuses; the servers its other tests are held to
+│   └── source/                 RemoteMarketDataSource: a server's bars behind the port the engines read market data through
+│       ├── mod.rs              the connector: bars from the server, the rules and the clock from the exchange it is paired with, a client's failures in the kinds the engines wait out or end on
+│       ├── history.rs          a window read from the history routes: each segment checked against its name and decoded, the tip, a stretch without bars read past
+│       ├── stream.rs           RemoteBars: a market followed on a session from the newest bar handed on, what the session does not send read from the history, the order of its bars held
+│       ├── tests.rs            what the tests share: the market and its bars, exact comparison, the frames and answers of servers played by hand, a stand-in for an exchange's own market data
+│       └── tests/              the tests, by what they hold the source to
+│           ├── served.rs       a server of this crate in process over a SQLite store, written as an ingester writes it, stopped and started again at its address
+│           ├── history.rs      a window exactly as the server stores it, paging, a stretch without bars, and what a source serves by itself and paired
+│           ├── stream.rs       a stream resumed after the pages, a replay's notice and a bar never sent filled from the history, a session that fell behind, a server that stops
+│           ├── hostile.rs      a session played by hand: bars out of order or of another market refused, a shortfall filled, an overlap passed over, a ping answered while the history is read
+│           ├── damaged.rs      a range answered by hand: a segment read once, and a bar or a segment that is not what was asked for refused
+│           └── engines.rs      a sync that catches up days of bars and tails, one whose server went away, one ended by a broken order, and a live run on a paired source
 └── server/                     the HTTP server other instances connect to
     ├── mod.rs                  serve: the routes, and the shutdown that finishes requests in progress
     ├── store.rs                ServerStore: the store the routes and the queue share, and the turns at it
@@ -897,6 +917,13 @@ change, such as how the storage ports reach PostgreSQL, are recorded in
 routes: it uses `protocol` and nothing else of the crate, agrees on a
 protocol version before it asks anything, and checks every result file it
 downloads against the hash the server listed before it reads it.
+`net::source` puts a server's bars behind `MarketDataConnector`, so that
+the engines read another instance's bars as they read an exchange's, and
+store them in their own store: it asks through the client, opens each
+segment with `storage::segments`, the code that packed it, and hands on the
+model's candles. A sync that follows a market by its stream catches up over
+the server's history routes and then tails a session of `/stream`, and the
+source reads from the history whatever a session says it does not send.
 `backtest --remote` builds its bundle with `protocol::bundle`, the code a
 server checks an upload with, and prints the report a local run prints; a
 Python strategy run on this machine is the same bundle, built by the same

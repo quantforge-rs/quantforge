@@ -826,6 +826,13 @@ listening: http://127.0.0.1:9600
   ([configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#what-a-server-takes-in)).
   Without `--ingest` a server takes nothing in, and a session is sent what
   it resumes from and nothing after.
+- Another instance reads those bars through the library's
+  [`net::source`](https://github.com/quantforge-rs/quantforge/blob/main/src/net/source/mod.rs),
+  a server's bars behind the port the engines read market data through: a
+  sync on it catches up over `/v1/candles`, follows a session of `/stream`,
+  reads from the history whatever the session did not send, and takes the
+  market up again after a server that went away. No command builds one
+  yet.
 - On Ctrl-C or SIGTERM the server finishes the requests in progress, tells
   the sessions of `/stream` that it is going away, stops taking its
   markets in, and fails the jobs that run, so that their clients submit

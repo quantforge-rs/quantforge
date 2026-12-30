@@ -1,11 +1,14 @@
 //! The client against servers of its own, in this process: what it agrees
 //! on, what it sends, what it passes on word for word, what it asks again
-//! and what it never does, and what it refuses to read.
+//! and what it never does, and what it refuses to read. The servers the
+//! tests of its other files are held to are made here, and those of
+//! whoever asks through it.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -13,11 +16,11 @@ use axum::routing::{get, post};
 use super::*;
 
 /// The headers of every request a fake server took, in order, by path.
-pub(super) type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 /// Serves `router` on a free loopback port, recording each request's path
 /// and `Authorization` header.
-pub(super) async fn serve(router: Router) -> (Url, Seen) {
+pub(crate) async fn serve(router: Router) -> (Url, Seen) {
     let seen: Seen = Arc::default();
     let recorder = seen.clone();
     let router = router.layer(axum::middleware::from_fn(
@@ -46,7 +49,7 @@ pub(super) async fn serve(router: Router) -> (Url, Seen) {
     (url, seen)
 }
 
-pub(super) fn json(status: StatusCode, body: &str) -> Response {
+pub(crate) fn json(status: StatusCode, body: &str) -> Response {
     (
         status,
         [(CONTENT_TYPE, "application/json")],
@@ -58,15 +61,63 @@ pub(super) fn json(status: StatusCode, body: &str) -> Response {
 const VERSION: &str = r#"{"version":"0.2.0","proto_version":1,"min_supported":1}"#;
 
 /// A server that speaks version 1 and answers `rest` as given.
-pub(super) fn speaking(rest: Router) -> Router {
+pub(crate) fn speaking(rest: Router) -> Router {
     rest.route("/version", get(|| async { json(StatusCode::OK, VERSION) }))
 }
 
-pub(super) fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
+pub(crate) fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     json(
         status,
         &format!(r#"{{"error":{{"code":"{code}","message":"{message}"}}}}"#),
     )
+}
+
+/// A server that speaks version 1, answers `rest`, and plays `session` on
+/// every WebSocket opened at `/stream`.
+pub(crate) fn streaming<S, F>(rest: Router, session: S) -> Router
+where
+    S: Fn(WebSocket) -> F + Clone + Send + Sync + 'static,
+    F: Future<Output = ()> + Send + 'static,
+{
+    let stream = move |upgrade: WebSocketUpgrade| {
+        let session = session.clone();
+        async move { upgrade.on_upgrade(session) }
+    };
+    speaking(rest).route("/stream", get(stream))
+}
+
+/// The welcome of a session at version 1, whose server pings a client it
+/// has not heard from for `ping_interval_ms`.
+pub(crate) fn welcome(ping_interval_ms: u32) -> String {
+    format!(
+        r#"{{"type":"welcome","negotiated_version":1,"session_id":"s-1","server_time_ms":1792454400123,"limits":{{"max_subscriptions":16,"max_resume_bars":1000,"ping_interval_ms":{ping_interval_ms},"idle_timeout_ms":45000}}}}"#
+    )
+}
+
+/// Sends a session's client one frame.
+pub(crate) async fn say(socket: &mut WebSocket, text: &str) {
+    socket
+        .send(Message::Text(text.into()))
+        .await
+        .expect("a frame sent");
+}
+
+/// The next frame a session's client sends, or `None` once it has gone.
+pub(crate) async fn heard(socket: &mut WebSocket) -> Option<String> {
+    loop {
+        match socket.recv().await {
+            Some(Ok(Message::Text(text))) => return Some(text.to_string()),
+            Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+            Some(Ok(_)) => {}
+        }
+    }
+}
+
+/// Reads a session's hello and welcomes it, as a server that pings every
+/// 15 seconds.
+pub(crate) async fn welcomed(socket: &mut WebSocket) {
+    heard(socket).await.expect("a hello");
+    say(socket, &welcome(15_000)).await;
 }
 
 #[test]

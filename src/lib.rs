@@ -83,7 +83,12 @@
 //!   [`server::read_signal`], which reads an alert's body into the model's
 //!   signal.
 //! - [`net`] — the client of a server's routes ([`net::client::RemoteClient`]),
-//!   which `quantforge backtest --remote` runs a bundle through.
+//!   which `quantforge backtest --remote` runs a bundle through; and a
+//!   server's bars behind [`MarketDataConnector`]
+//!   ([`net::source::RemoteMarketDataSource`]), which an engine is handed in
+//!   an exchange connector's place to read another instance's bars: a sync
+//!   catches up over the server's history and tails its stream. No command
+//!   builds one yet.
 //!
 //! # The command tree it answers to
 //!
@@ -150,7 +155,8 @@
 //! - it is the wire protocol, published for clients and servers written
 //!   outside this repository: [`protocol`] is used through its module, and
 //!   in the crate only [`server`] and [`net`] name it; [`net::client`], its
-//!   client, is used through its module too;
+//!   client, and [`net::source`], a server's bars as a connector, are used
+//!   through their modules too;
 //! - it is the futures contract, published ahead of the commands that will
 //!   use it: [`model::futures`], [`model::execution`] and [`ports::futures`]
 //!   are used through their modules, as are the gateway to a venue's futures
