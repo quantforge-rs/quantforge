@@ -6,7 +6,9 @@
 //!
 //! A session does one thing at a time, and looks at its client between any
 //! two: a replay goes out a bar at a time, so that however long it is the
-//! client is heard, pinged when it says nothing, and given up in time.
+//! client is heard, pinged when it says nothing, and given up in time. The
+//! one wait that is not the client's, for the store to answer a subscribe,
+//! pings the client as well.
 
 mod ending;
 mod hello;
@@ -19,7 +21,7 @@ use std::vec::IntoIter;
 use axum::extract::ws::{Message, WebSocket};
 use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::sync::watch;
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tracing::error;
 
 use super::LiveBars;
@@ -78,13 +80,19 @@ struct Session {
     queue: Receiver<Queued>,
     sender: Sender<Queued>,
     lag: Arc<Lag>,
+    /// Ticks once the client has not been heard for as long as a ping
+    /// waits, and at that pace from then on.
+    ping: Interval,
     /// The nonce of the last ping sent.
     nonce: u32,
 }
 
 /// Holds a session on `socket` from its hello to its end.
 pub(super) async fn run(socket: WebSocket, live: LiveBars) {
-    let (sender, queue) = mpsc::channel(live.limits().queue_frames);
+    let limits = live.limits();
+    let (sender, queue) = mpsc::channel(limits.queue_frames);
+    let mut ping = tokio::time::interval(Duration::from_millis(limits.ping_interval_ms.into()));
+    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut session = Session {
         socket,
         live,
@@ -93,6 +101,7 @@ pub(super) async fn run(socket: WebSocket, live: LiveBars) {
         queue,
         sender,
         lag: Arc::new(Lag::default()),
+        ping,
         nonce: 0,
     };
     let end = match session.open().await {
@@ -108,11 +117,10 @@ impl Session {
         let limits = self.live.limits();
         let idle = Duration::from_millis(limits.idle_timeout_ms.into());
         let mut stopping = self.live.stopping();
-        // Both count from when the client was last heard: a client that
-        // answers its pings is never taken for gone, however much it is sent.
-        let mut ping = tokio::time::interval(Duration::from_millis(limits.ping_interval_ms.into()));
-        ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        ping.reset();
+        // Both clocks count from when the client was last heard: a client
+        // that answers its pings is never taken for gone, however much it
+        // is sent.
+        self.ping.reset();
         let unheard = tokio::time::sleep(idle);
         tokio::pin!(unheard);
         loop {
@@ -131,17 +139,13 @@ impl Session {
                     Some(Ok(message)) => {
                         // Heard now, whatever the answer takes.
                         unheard.as_mut().reset(Instant::now() + idle);
-                        ping.reset();
+                        self.ping.reset();
                         self.hear(message).await
                     }
                     None | Some(Err(_)) => Err(End::Gone),
                 },
                 () = &mut unheard => Err(End::Idle),
-                _ = ping.tick() => {
-                    self.nonce = self.nonce.wrapping_add(1);
-                    let ping = ServerFrame::Ping(Ping { nonce: self.nonce });
-                    say(&mut self.socket, &ping).await
-                }
+                _ = self.ping.tick() => self.ping().await,
                 () = std::future::ready(()), if replaying => self.replay().await,
                 queued = self.queue.recv(), if !replaying => match queued {
                     Some(queued) => self.deliver(queued).await,
@@ -183,6 +187,13 @@ impl Session {
         }
     }
 
+    /// Pings the client, with the nonce after the last.
+    async fn ping(&mut self) -> Result<(), End> {
+        self.nonce = self.nonce.wrapping_add(1);
+        let ping = ServerFrame::Ping(Ping { nonce: self.nonce });
+        say(&mut self.socket, &ping).await
+    }
+
     /// Refuses one frame, after which the session goes on.
     async fn refuse(&mut self, refusal: Refusal) -> Result<(), End> {
         say(&mut self.socket, &ServerFrame::Error(body(refusal))).await
@@ -211,20 +222,32 @@ impl Session {
         }
         // Followed before the store is read: a bar that closes meanwhile
         // waits in the queue, and one the store holds as well goes once.
-        let hub = self.live.hub();
-        let id = hub.follow(&market, self.sender.clone(), Arc::clone(&self.lag));
-        let stored = {
-            let market = market.clone();
+        let (queue, lag) = (self.sender.clone(), Arc::clone(&self.lag));
+        let id = self.live.hub().follow(&market, queue, lag);
+        let read = {
+            let (store, market) = (self.live.store().clone(), market.clone());
             let max = limits.max_resume_bars;
-            self.live
-                .store()
-                .call(move |store| subscription::replay(store, &market, resume, max))
-                .await
+            async move {
+                store
+                    .call(move |store| subscription::replay(store, &market, resume, max))
+                    .await
+            }
+        };
+        tokio::pin!(read);
+        // The store takes the time its calls are given, which is not the
+        // client's: the client is pinged meanwhile as it would be, and what
+        // it answers is read before it is taken for gone.
+        let stored = loop {
+            tokio::select! {
+                biased;
+                stored = &mut read => break stored,
+                _ = self.ping.tick() => self.ping().await?,
+            }
         };
         let replay = match stored {
             Ok(replay) => replay,
             Err(refusal) => {
-                hub.unfollow(&market, id);
+                self.live.hub().unfollow(&market, id);
                 return self.refuse(refusal).await;
             }
         };

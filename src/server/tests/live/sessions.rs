@@ -3,6 +3,8 @@
 //! it cannot read refused and one it does not know passed over, a ping
 //! answered, and the session going on after each.
 
+use std::time::Instant;
+
 use super::*;
 
 /// The open time of the `1m` bar `minutes` after [`T`].
@@ -131,6 +133,68 @@ async fn a_store_that_cannot_answer_refuses_the_subscribe_and_keeps_no_subscript
         );
     }
     client.settled().await;
+}
+
+// The store's read is held back for longer than a session may be silent.
+// The wait is the server's own: it pings the client meanwhile, and reads
+// what the client answered before it takes it for gone.
+#[tokio::test]
+async fn a_client_is_pinged_while_the_store_is_read_and_is_not_taken_for_gone_meanwhile() {
+    const IDLE: Duration = Duration::from_millis(1_000);
+    let bed = Bed::new();
+    let btc = market(Category::Spot);
+    bed.store
+        .upsert_candles(&btc, &(0..3).map(bar).collect::<Vec<_>>())
+        .expect("stored bars");
+    let (began, begun) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let held = Faulty::stalling(bed.store.within(Duration::from_secs(2)), began, released);
+    let history = History::new(served(held), HistoryLimits::default());
+    let limits = LiveLimits {
+        ping_interval_ms: 50,
+        idle_timeout_ms: 1_000,
+        ..LiveLimits::default()
+    };
+    let live = LiveBars::new(history.store().clone(), limits);
+    let address = start_live(history.clone(), idle(&history), live).await;
+
+    let mut client = Client::open(address).await;
+    let asked = Instant::now();
+    client.say(&subscribe(&btc, Some(at(0)))).await;
+    tokio::task::spawn_blocking(move || {
+        begun
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the store's read began")
+    })
+    .await
+    .expect("the wait");
+
+    // Nothing but pings while the read is held, each answered, until the
+    // client's last frame the server has read is older than a session may
+    // be silent.
+    let mut nonce = None;
+    while asked.elapsed() < IDLE * 13 / 10 {
+        let ServerFrame::Ping(ping) = client.frame().await else {
+            panic!("the store's read is held, and something other than a ping came");
+        };
+        assert!(nonce.is_none_or(|last| ping.nonce == last + 1));
+        nonce = Some(ping.nonce);
+        client
+            .say(&format!(r#"{{"type":"pong","nonce":{}}}"#, ping.nonce))
+            .await;
+    }
+
+    // Let go, the read answers: the session is open, and the replay comes.
+    release.send(()).expect("the read waits to be let go");
+    let mut replayed = Vec::new();
+    while replayed.len() < 3 {
+        match client.frame().await {
+            ServerFrame::BarClosed(closed) => replayed.push(closed.bar.open_time_ms),
+            ServerFrame::Ping(_) => {}
+            other => panic!("neither a bar nor a ping: {other:?}"),
+        }
+    }
+    assert_eq!(replayed, [at(0), at(1), at(2)]);
 }
 
 #[tokio::test]
