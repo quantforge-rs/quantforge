@@ -344,7 +344,7 @@ its decimal, with every digit it was given.
   it.
 - **An upload may be sent again, and a submission never.** A server stores
   a bundle once, under the hash of its bytes, so the upload is asked again
-  while the server answers `503` with `Retry-After`, as a read is
+  while the server answers `503` or `429` with `Retry-After`, as a read is
   ([what is asked again](python-client.md#what-is-asked-again)). A
   submission is sent once: one the server took but could not answer for
   would run twice.

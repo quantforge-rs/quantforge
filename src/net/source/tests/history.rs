@@ -323,6 +323,7 @@ fn a_clients_failure_is_read_in_the_kinds_the_engines_wait_out_or_end_on() {
             code,
             message: "the server's own words".to_string(),
             supported: None,
+            limit: None,
         };
         // The same over HTTP and in a session's frame.
         for refusal in [

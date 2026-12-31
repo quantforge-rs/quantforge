@@ -1,7 +1,9 @@
 //! The history routes: the markets the store holds, and one market's bars
-//! in a range, read through the server's store and its turns.
+//! in a range, read through the server's store and its turns, as many
+//! requests a minute as the server answers (`rate`).
 
 use std::fmt;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::rejection::QueryRejection;
@@ -11,6 +13,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 
 use super::access::Caller;
+use super::rate::Rate;
 use super::refusal::Refusal;
 use super::selection::{Selection, named};
 use super::store::{ServedStore, ServerStore};
@@ -18,12 +21,12 @@ use crate::model::{
     Candle, MarketCoverage, MarketId, SegmentPlan, SegmentRef, TimestampMs, ms_to_rfc3339,
 };
 use crate::ports::{Access, CandleQuery};
-use crate::protocol::ContentHash;
 use crate::protocol::segments::{
     CandleRange, CandleRangeQuery, MarketEntry, MarketIndex, SEGMENT_FORMAT, SegmentEntry,
     SegmentRange,
 };
 use crate::protocol::stream::Bar;
+use crate::protocol::{ContentHash, Limit};
 
 /// The most bars one `/v1/candles` answer spans when nothing sets it: a
 /// leap year of `1m` bars, 366 segments.
@@ -36,7 +39,13 @@ pub const DEFAULT_MAX_SPAN_BARS: u64 = 527_040;
 /// from turning one answer into a hundred megabytes.
 pub const DEFAULT_MAX_TIP_BARS: u64 = 44_640;
 
-/// How much one `/v1/candles` answer may hold.
+/// The most requests the history routes answer in a minute when nothing
+/// sets it: a hundred a second, which a client that reads a market's
+/// segments one after another stays under.
+pub const DEFAULT_MAX_HISTORY_REQUESTS_PER_MIN: u64 = 6_000;
+
+/// How much one `/v1/candles` answer may hold, and how many requests the
+/// history routes answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HistoryLimits {
     /// The most bars one `/v1/candles` answer may span.
@@ -45,6 +54,10 @@ pub struct HistoryLimits {
     /// packed into segments yet. A range whose tip holds more is refused,
     /// never cut short.
     pub max_tip_bars: u64,
+    /// The most requests for markets, candles and segments the server
+    /// answers in a minute, at least 1: one more is refused as
+    /// `rate_limited`, with the seconds to wait.
+    pub max_requests_per_min: u64,
 }
 
 impl Default for HistoryLimits {
@@ -52,26 +65,47 @@ impl Default for HistoryLimits {
         Self {
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             max_tip_bars: DEFAULT_MAX_TIP_BARS,
+            max_requests_per_min: DEFAULT_MAX_HISTORY_REQUESTS_PER_MIN,
         }
     }
 }
 
-/// What the history routes read, and how much one answer may hold.
+/// What the history routes read, how much one answer may hold, and the
+/// turns their requests take.
 #[derive(Clone)]
 pub struct History {
     store: ServerStore,
     limits: HistoryLimits,
+    requests: Arc<Rate>,
 }
 
 impl History {
     /// The routes over the server's store.
     pub fn new(store: ServerStore, limits: HistoryLimits) -> Self {
-        Self { store, limits }
+        let requests = Rate::new(
+            Limit::MAX_HISTORY_REQUESTS_PER_MIN,
+            "requests for markets, candles and segments this server answers",
+            limits.max_requests_per_min,
+        );
+        Self {
+            store,
+            limits: HistoryLimits {
+                max_requests_per_min: requests.per_min(),
+                ..limits
+            },
+            requests: Arc::new(requests),
+        }
     }
 
     /// The server's store.
     pub(super) fn store(&self) -> &ServerStore {
         &self.store
+    }
+
+    /// Takes the turn of one request for markets, candles or a segment, or
+    /// refuses it as one more than the server answers in a minute.
+    pub(super) fn turn(&self) -> Result<(), Refusal> {
+        self.requests.turn()
     }
 }
 
@@ -94,6 +128,7 @@ pub(super) fn fresh<T: IntoResponse>(answer: T) -> Response {
 
 /// `GET /v1/markets`.
 pub(super) async fn markets(State(history): State<History>) -> Result<Response, Refusal> {
+    history.turn()?;
     let covered = history
         .store
         .call(|store| {
@@ -132,6 +167,7 @@ pub(super) async fn candles(
     caller: Caller,
     query: Result<Query<CandleRangeQuery>, QueryRejection>,
 ) -> Result<Response, Refusal> {
+    history.turn()?;
     let Query(query) = query.map_err(|rejection| {
         Refusal::invalid(format!(
             "the query string is not a /v1/candles query: {}",

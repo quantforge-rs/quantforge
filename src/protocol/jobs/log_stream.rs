@@ -91,6 +91,7 @@ mod tests {
                     code: ErrorCode::Unavailable,
                     message: "the server's store could not answer in time; retry later".to_string(),
                     supported: None,
+                    limit: None,
                 }),
                 r#"{"type":"error","code":"unavailable","message":"the server's store could not answer in time; retry later"}"#,
             ),

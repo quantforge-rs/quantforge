@@ -221,6 +221,9 @@ pub enum Step {
         limit: usize,
         expect: Vec<JobText>,
     },
+    QueuedJobs {
+        expect: u64,
+    },
     ClaimJob {
         at: i64,
         expect: Option<JobText>,

@@ -93,6 +93,7 @@ fn one_at_a_time(bed: &Bed) -> (ServerStore, Jobs) {
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     (store, jobs)
@@ -143,6 +144,7 @@ async fn a_job_whose_store_is_out_of_time_as_it_starts_waits_for_it() {
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     assert_eq!(jobs.start().await.expect("a started queue"), 0);
@@ -181,6 +183,7 @@ async fn a_jobs_log_is_in_the_store_before_its_end_is() {
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     assert_eq!(jobs.start().await.expect("a started queue"), 0);
@@ -215,6 +218,7 @@ async fn a_log_has_not_ended_for_its_readers_until_the_store_holds_it_and_the_jo
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     let address = start_with(bed.history(), jobs.clone()).await;
@@ -273,6 +277,7 @@ async fn a_job_whose_log_the_store_does_not_take_ends_all_the_same_without_one()
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     let address = start_with(bed.history(), jobs.clone()).await;

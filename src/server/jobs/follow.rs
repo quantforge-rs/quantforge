@@ -221,6 +221,7 @@ async fn follow(
                 code: refusal.code,
                 message: refusal.message,
                 supported: None,
+                limit: None,
             });
             close_with(&mut socket, Some(frame), close_code::ERROR, "").await
         }

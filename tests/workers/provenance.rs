@@ -76,6 +76,7 @@ pub(crate) async fn serve(store: ServerStore, pool: &Pool) -> (SocketAddr, Jobs)
             concurrency: 1,
             max_span_bars: server::DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     jobs.start().await.expect("a started queue");

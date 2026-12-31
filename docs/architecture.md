@@ -69,6 +69,7 @@ src/
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── tests/                  the rest of its unit tests, beside it for the line budget
 │   │   ├── help.rs             every argument --help shows has a help text, and --interval's names each interval
+│   │   ├── limits.rs           the table of limits in docs/configuration.md held to the protocol's names, and to serve run's flags and their defaults
 │   │   └── snapshot.rs         docs/cli.json, the command line as data, made from the parser and held to it
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch
@@ -105,6 +106,7 @@ src/
 │   │   ├── mod.rs              quantforge serve: subcommand enum and dispatch
 │   │   ├── run.rs              quantforge serve run: listen, answer, and stop on a signal
 │   │   ├── access.rs           whom serve run answers: --server-token, refused where it is empty or no client can send it, the access line, and the warning of a server that listens beyond this machine without one
+│   │   ├── limits.rs           what serve run holds its callers to: --max-queued-jobs, --max-submissions-per-min, --max-history-requests-per-min and --max-subscriptions, as the server's limits
 │   │   └── ingest.rs           what serve run takes in with --ingest: each market synced on a thread of its own, and its bars handed to the server's sessions once stored
 │   ├── store/                  the database's own record: environment, identity, legacy runs
 │   │   ├── mod.rs              quantforge store: subcommand enum and dispatch
@@ -674,7 +676,9 @@ src/
 │   │   │   ├── tests.rs        a ping answered between bars, notices and refusals, a close, what a dropped read leaves for the next, a server that falls silent or breaks off
 │   │   │   └── tests/          the tests of how a session opens
 │   │   │       └── hello.rs    the hello and the welcome, a session refused or welcomed at a version never offered, a path that opens no WebSocket
-│   │   └── tests.rs            the client against servers of its own: what it sends, passes on, asks again and refuses; the servers its other tests are held to
+│   │   ├── tests.rs            the client against servers of its own: what it sends, passes on, asks again and refuses; the servers its other tests are held to
+│   │   └── tests/              the rest of them, beside it for the line budget
+│   │       └── rates.rs        a server that answers 429: a read that waits out a rate, a limit no clock lifts raised at once, and a submission never sent twice
 │   └── source/                 RemoteMarketDataSource: a server's bars behind the port the engines read market data through
 │       ├── mod.rs              the connector: bars from the server, the rules and the clock from the exchange it is paired with, a client's failures in the kinds the engines wait out or end on
 │       ├── history.rs          a window read from the history routes: each segment checked against its name and decoded, the tip, a stretch without bars read past
@@ -692,7 +696,7 @@ src/
     ├── mod.rs                  serve: the routes, each behind the access policy but a probe and the stream's upgrade, and the shutdown that finishes requests in progress
     ├── access.rs               who may ask: the policy asked for every request and wherever one names a market, the token a request carries, and the refusal of a caller it does not let in
     ├── store.rs                ServerStore: the store the routes and the queue share, and the turns at it
-    ├── history.rs              History: the markets and candles routes
+    ├── history.rs              History: the markets and candles routes, and the turns the history requests take at their rate
     ├── selection.rs            a candles query or a job's data read into a market and a range, every value canonical
     ├── segment.rs              the segment route: stored bytes, cached for a year, checked before they go
     ├── results.rs              a job's result as its three files, and as the store keeps and returns them
@@ -736,7 +740,9 @@ src/
     │   ├── config.rs           what a pool starts with, and what a job's run on it answers
     │   ├── job.rs              one job's run: its bundle in scratch, its frames sent, its limits watched, what it says logged, and nothing its worker says trusted
     │   ├── job/                its unit tests, beside it for the line budget
-    │   │   └── tests.rs        a backtest's rows and a job's lines as they are taken, a failure's words cut short, and a frame no worker sends, or none of its kind
+    │   │   ├── tests.rs        a backtest's rows and a job's lines as they are taken, a failure's words cut short, and a frame no worker sends, or none of its kind
+    │   │   └── tests/          the rest of them, beside it for the line budget
+    │   │       └── limits.rs   a job stopped at its CPU time, its memory or its wall clock names the limit where the server set one, and a worker names none
     │   ├── process.rs          a worker's process: started bare, killed with its group, why it stopped
     │   ├── process/            its unit tests, beside it for the line budget
     │   │   └── tests.rs        how a worker's stop is read, and frames read only a few ahead of the server
@@ -761,7 +767,8 @@ src/
     │       ├── mod.rs          Posture and Guard: what held, and why not; whether a sandbox exists, known before a worker starts; the server closed to workers
     │       ├── unix.rs         rlimits: CPU time and address space, and no core dumps
     │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; not dumpable; and the kernel asked whether it has Landlock, with nothing restricted
-    ├── refusal.rs              every failed answer as an error envelope, and what a storage failure may say
+    ├── rate.rs                 Rate: how many requests of one kind pass in a minute, a minute's worth at once, and one too many refused with the seconds to wait
+    ├── refusal.rs              every failed answer as an error envelope, the limit a request ran into, and what a storage failure may say
     └── tests/                  the routes in process, over a real SQLite store
         ├── mod.rs              the fixtures, health, version, unknown paths and methods
         ├── shutdown.rs         the shutdown that finishes a request in progress
@@ -797,7 +804,10 @@ src/
         ├── store.rs            storage failures named to no client, and the turns at the store
         ├── jobs.rs             uploads stored once, and every upload refused before it is stored
         ├── hostile.rs          uploads made to leave a bundle or sent packed, refused and never stored, and paths that climb, which name no file
-        └── submissions.rs      submissions queued or refused, and statuses, the list and cancels
+        ├── submissions.rs      submissions queued or refused, and statuses, the list and cancels
+        ├── limits.rs           each limit exceeded and its refusal read whole: a span, a full queue, and one submission and one history request too many
+        └── limits/             whose requests take a turn at a rate
+            └── turns.rs        a caller the policy keeps out takes none, and a request it lets in and refuses for its market has taken its turn
 ```
 
 After `cli/` come the nine library modules: `protocol` first, which stands

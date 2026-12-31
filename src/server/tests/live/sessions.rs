@@ -94,6 +94,13 @@ async fn a_subscribe_the_server_cannot_serve_is_refused_and_the_session_goes_on(
              session for more"
         )
     );
+    // The limit by its name, and the value the session's welcome stated.
+    assert_eq!(body.limit, Some(Limit::new(Limit::MAX_SUBSCRIPTIONS, 2)));
+    let written = serde_json::to_value(ServerFrame::Error(body)).expect("the frame");
+    assert_eq!(
+        written["limit"],
+        serde_json::json!({"name": "max_subscriptions", "value": 2})
+    );
     client.settled().await;
 
     // None of it ended the session, or its two subscriptions.

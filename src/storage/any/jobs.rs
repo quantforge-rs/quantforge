@@ -33,6 +33,10 @@ impl JobStore for AnyStore {
         delegate!(self, store => store.jobs(limit))
     }
 
+    fn queued_jobs(&self) -> Result<u64, StorageError> {
+        delegate!(self, store => store.queued_jobs())
+    }
+
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError> {
         delegate!(self, store => store.claim_job(started_at_ms))
     }

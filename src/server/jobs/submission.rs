@@ -1,9 +1,11 @@
 //! What an upload and a submission must pass, in the order the protocol
 //! states it: a bundle's name, its strict reading, the spec and admission;
 //! a submission's market and range in their canonical forms, its settings,
-//! whether its caller may run a job on them, the bundle, and the candles
-//! that must cover the whole range. Nothing is stored until everything
-//! passed.
+//! whether its caller may run a job on them, the bundle, the candles that
+//! must cover the whole range, and room in the queue. Nothing is stored
+//! until everything passed.
+
+use std::sync::PoisonError;
 
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
@@ -13,9 +15,9 @@ use crate::model::{
     BundleHash, Category, JobId, JobRecord, MarketId, NewJob, ms_to_rfc3339, now_utc_ms,
 };
 use crate::ports::{Access, JobKind};
-use crate::protocol::ContentHash;
 use crate::protocol::bundle::Bundle;
 use crate::protocol::jobs::{BacktestSettings, JobSubmission};
+use crate::protocol::{ContentHash, Limit};
 use crate::server::access::Caller;
 use crate::server::history::stored_span;
 use crate::server::refusal::Refusal;
@@ -108,12 +110,15 @@ pub(super) async fn submit(
 ) -> Result<JobRecord, Refusal> {
     let selection = Selection::read_data(&submission.data)?;
     if let Some(beyond) = beyond_span(jobs, &selection) {
-        return Err(Refusal::invalid(format!(
-            "{beyond}; ask for a shorter range"
-        )));
+        let most = jobs.inner.job_limits.max_span_bars;
+        return Err(
+            Refusal::invalid(format!("{beyond}; ask for a shorter range"))
+                .naming(Limit::MAX_SPAN_BARS, most),
+        );
     }
     settings(&submission.backtest)?;
     let (limits, runtime) = (jobs.inner.limits, jobs.inner.worker.runtime());
+    let queue = jobs.clone();
     let record = jobs
         .inner
         .store
@@ -151,6 +156,12 @@ pub(super) async fn submit(
                     .map_err(|failure| Refusal::internal(failure.to_string()))?,
                 submitted_at_ms: now_utc_ms(),
             };
+            // Last, once the job is one the server would run: the queue is
+            // counted and joined in one step here, so that its last place
+            // goes to one submission.
+            let admission = queue.inner.admission.lock();
+            let _admission = admission.unwrap_or_else(PoisonError::into_inner);
+            room(store, queue.inner.job_limits.max_queued)?;
             store
                 .submit_job(&job)
                 .map_err(|failure| Refusal::storage("queuing a job", failure))?;
@@ -162,6 +173,25 @@ pub(super) async fn submit(
         .await?;
     jobs.inner.wake.notify_one();
     Ok(record)
+}
+
+/// Refuses a submission that finds `most` jobs waiting to run, or more:
+/// the queue has room again once one of them starts or is cancelled.
+fn room(store: &dyn ServedStore, most: u64) -> Result<(), Refusal> {
+    let queued = store
+        .queued_jobs()
+        .map_err(|failure| Refusal::storage("counting the queued jobs", failure))?;
+    if queued < most {
+        return Ok(());
+    }
+    Err(Refusal::limit_exceeded(
+        format!(
+            "{queued} jobs wait to run, and this server queues no more than {most}; submit \
+             again once one has started, or cancel one"
+        ),
+        Limit::MAX_QUEUED_JOBS,
+        most,
+    ))
 }
 
 /// The settings a backtest runs with: cash above zero, fees zero or more.

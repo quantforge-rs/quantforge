@@ -40,7 +40,7 @@ use crate::protocol::jobs::{
     self, DataSelection, JobSubmission, ProvenanceInputs, ProvenanceRuntime, RerunReport,
     RerunVerdict, ResultComparison,
 };
-use crate::protocol::{ContentHash, ErrorBody, ErrorCode};
+use crate::protocol::{ContentHash, ErrorBody, ErrorCode, Limit};
 use crate::server::access::Caller;
 use crate::server::history::fresh;
 use crate::server::refusal::Refusal;
@@ -53,6 +53,8 @@ pub(in crate::server) async fn rerun(
     caller: Caller,
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Response, Refusal> {
+    // A rerun asks for a job as a submission does, and takes its turn.
+    jobs.turn()?;
     let Path(text) = id.map_err(|rejection| Refusal::invalid(rejection.body_text()))?;
     let job_id = job_named(text)?;
     let lookup = job_id.clone();
@@ -88,9 +90,11 @@ pub(in crate::server) async fn rerun(
     })?;
     permitted(&caller, &selection, category)?;
     if let Some(beyond) = beyond_span(&jobs, &selection) {
+        let most = jobs.inner.job_limits.max_span_bars;
         return Err(Refusal::conflict(format!(
             "job {job_id} cannot be rerun on this server: {beyond}"
-        )));
+        ))
+        .naming(Limit::MAX_SPAN_BARS, most));
     }
 
     // Nothing more is read before a slot is free, as a job reads nothing

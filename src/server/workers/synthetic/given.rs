@@ -45,6 +45,7 @@ pub(super) fn expect(candles: &[Candle], expected: &str) -> Finished {
                 candles.len()
             ),
             supported: None,
+            limit: None,
         },
     }
 }

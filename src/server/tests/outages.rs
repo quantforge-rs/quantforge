@@ -142,6 +142,7 @@ fn one_at_a_time<S: ServedStore + 'static>(store: S, worker: Counted) -> Jobs {
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     )
 }

@@ -35,8 +35,10 @@
 //! | --- | --- |
 //! | 401 `unauthorized` | The server takes a token, and the request carries none, or one the server does not know ([access](super#access)) |
 //! | 403 `forbidden` | The token may not run a job on the market a submission names, or on that range of it; nor run such a job again; nor read a provenance whose segments hold bars of a market, or of a range of it, that the token may not read |
-//! | 400 `invalid_request` | A log query whose `after` or `limit` is not a number, or whose `limit` is not from 1 to 1,000; a WebSocket request for a log that is not a well-formed upgrade. An upload not sent as `application/x-tar`, larger than any bundle within the server's limits, whose bytes hash to another name, that is not exactly a canonical tar, breaks the [bundle spec], or cannot run on this server: from the third on, the message is the bundle's refusal, each problem's message verbatim. A submission that is not in its canonical form, whose settings are out of range, whose market without `category` is ambiguous, whose range spans more bars than the server runs one job on, that names a bundle the server does not hold or cannot run, or whose range is not within the bars the server stores, from the first to the last |
+//! | 400 `invalid_request` | A log query whose `after` or `limit` is not a number, or whose `limit` is not from 1 to 1,000; a WebSocket request for a log that is not a well-formed upgrade. An upload not sent as `application/x-tar`, larger than any bundle within the server's limits, whose bytes hash to another name, that is not exactly a canonical tar, breaks the [bundle spec], or cannot run on this server: from the third on, the message is the bundle's refusal, each problem's message verbatim. A submission that is not in its canonical form, whose settings are out of range, whose market without `category` is ambiguous, whose range spans more bars than the server runs one job on, which names the limit `max_span_bars`, that names a bundle the server does not hold or cannot run, or whose range is not within the bars the server stores, from the first to the last |
 //! | 404 `not_found` | No job of that ID; a result file of another name |
+//! | 429 `limit_exceeded` | A submission that finds as many jobs waiting to run as the server queues; [`ErrorBody::limit`](super::ErrorBody::limit) names `max_queued_jobs` and its value. It passes once a queued job starts or is cancelled, which no `Retry-After` says ([limits](super#limits)) |
+//! | 429 `rate_limited` | One submission or rerun more than the server takes in a minute, refused before anything of it is read; the limit is `max_submissions_per_min`, and `Retry-After` says how many seconds to wait |
 //! | 409 `conflict` | Cancelling a job that has finished; asking for the result of a job that has not succeeded, which the message says is queued, running, failed or cancelled; asking for the provenance of a job that has recorded none; rerunning a job that has not succeeded or has no provenance, whose range spans more bars than the server runs one job on, whose segments or bundle the server no longer holds as recorded, or whose bundle the server's runtime no longer admits, the message listing every difference |
 //! | 503 `unavailable` | The server's store could not answer in time; `Retry-After` says how many seconds to wait. A rerun asked of a server that runs no bundles, or that stopped before the rerun had run |
 //! | 500 `internal` | The server failed: its store refused, its copy of a result does not match the result's hash, or its copy of a provenance does not match its identity; a rerun that failed for the server's own reasons |
@@ -47,8 +49,8 @@
 //!    the bundle, admits it against its runtime, and stores it once.
 //! 2. It checks a submission before it queues it: the market and range in
 //!    their canonical forms, the settings, whether its caller may run a
-//!    job on them, the bundle, and the candles, which must cover the whole
-//!    range.
+//!    job on them, the bundle, the candles, which must cover the whole
+//!    range, and last the queue, which must have room.
 //! 3. Jobs start in the order they were submitted, as many at once as the
 //!    server runs, each on the candles the server read for it as it
 //!    started.
@@ -59,8 +61,11 @@
 //!    fails them as it starts again. Queued jobs wait for it either way.
 //! 6. A job runs within the server's limits on its CPU time, its memory and
 //!    its wall-clock time. A job past one fails with `invalid_request`, its
-//!    message naming the limit; a job whose worker stops before the job
-//!    finishes fails with `internal`, its message saying how it stopped.
+//!    message naming the limit, and its failure's
+//!    [`limit`](super::ErrorBody::limit) too, as `job_cpu_secs`,
+//!    `job_memory_mib` or `job_wall_secs`; a job whose worker stops before
+//!    the job finishes fails with `internal`, its message saying how it
+//!    stopped.
 //!
 //! A server without a worker runtime fails every job as it starts, with
 //! `unavailable`, and says so at `GET /v1/runtime`, where a server with one

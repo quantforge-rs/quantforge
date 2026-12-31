@@ -320,6 +320,7 @@ async fn jobs_keeping<B: Backend, W: JobWorker + 'static>(
             concurrency,
             max_span_bars: server::DEFAULT_MAX_SPAN_BARS,
             log,
+            ..JobLimits::default()
         },
     );
     jobs.start().await.expect("a started queue");
@@ -434,6 +435,7 @@ fn failure(code: ErrorCode, message: &str) -> WorkerOutcome {
         code,
         message: message.to_string(),
         supported: None,
+        limit: None,
     })
 }
 
@@ -898,6 +900,7 @@ async fn a_restart_fails_the_jobs_that_ran_and_runs_the_queued_ones<B: Backend>(
             concurrency: 1,
             max_span_bars: server::DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     assert_eq!(jobs.start().await.expect("a started queue"), 1);

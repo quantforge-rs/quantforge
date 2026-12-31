@@ -51,6 +51,7 @@ fn queued_keeping(dir: &TempDir, log: LogLimits) -> (Jobs, JobId) {
         concurrency: 1,
         max_span_bars: 1,
         log,
+        ..JobLimits::default()
     };
     let store = ServerStore::new(store, StoreLimits::default());
     (Jobs::new(store, NoRuntime, limits), job_id)

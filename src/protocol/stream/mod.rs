@@ -225,6 +225,7 @@ mod tests {
                     code: ErrorCode::UnsupportedVersion,
                     message: "this server speaks protocol versions 1 to 1".to_string(),
                     supported: Some(VersionRange::SUPPORTED),
+                    limit: None,
                 }),
                 r#"{"type":"error","code":"unsupported_version","message":"this server speaks protocol versions 1 to 1","supported":{"min_supported":1,"proto_version":1}}"#,
             ),

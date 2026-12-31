@@ -46,11 +46,14 @@
 //! `missing_credentials_name_both_the_flags_and_the_env_vars`.
 
 use crate::harness::{TestBed, unpinned_cmd};
+use crate::history::fetch;
+use crate::live::Session;
 use crate::serve::{Served, get};
 use crate::stand_in;
 use crate::streams::StandIn;
 use assert_cmd::Command;
 use predicates::prelude::*;
+use quantforge::protocol::stream::ServerFrame;
 use quantforge::{
     CandleStore, ExchangeId, Interval, MarketId, Symbol, exchange, ms_to_rfc3339, now_utc_ms,
 };
@@ -584,6 +587,107 @@ fn max_span_bars_flag_beats_its_variable_and_the_variable_beats_the_default() {
     }
 }
 
+/// The flags of the limits on what callers ask, each with its variable.
+const REQUEST_LIMITS: [(&str, &str); 4] = [
+    ("--max-queued-jobs", "QF_MAX_QUEUED_JOBS"),
+    ("--max-submissions-per-min", "QF_MAX_SUBMISSIONS_PER_MIN"),
+    (
+        "--max-history-requests-per-min",
+        "QF_MAX_HISTORY_REQUESTS_PER_MIN",
+    ),
+    ("--max-subscriptions", "QF_MAX_SUBSCRIPTIONS"),
+];
+
+#[test]
+fn history_rate_flag_beats_its_variable_and_the_refusal_names_the_one_that_won() {
+    for (flag, env, expected) in [
+        (Some("2"), Some("3"), 2_u64),
+        (None, Some("3"), 3),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (Some("2"), Some("nonsense"), 2),
+    ] {
+        let bed = TestBed::new();
+        let served = Served::start_with(&bed, |cmd| {
+            if let Some(env) = env {
+                cmd.env("QF_MAX_HISTORY_REQUESTS_PER_MIN", env);
+            }
+            if let Some(flag) = flag {
+                cmd.args(["--max-history-requests-per-min", flag]);
+            }
+        });
+        // A minute's worth pass at once, and the next is one too many.
+        for turn in 1..=expected {
+            let (status, body) = get(served.address, "/v1/markets");
+            assert_eq!(
+                status, 200,
+                "turn {turn}, flag {flag:?}, variable {env:?}: {body}"
+            );
+        }
+        let refused = fetch(served.address, "/v1/markets", &[]);
+        assert_eq!(refused.status, 429, "{}", refused.text());
+        let envelope: serde_json::Value = refused.json();
+        assert_eq!(envelope["error"]["code"], "rate_limited");
+        assert_eq!(
+            envelope["error"]["limit"],
+            serde_json::json!({"name": "max_history_requests_per_min", "value": expected}),
+            "flag {flag:?}, variable {env:?}"
+        );
+        // Whole seconds, at most one request's share of the minute.
+        let wait: u64 = refused
+            .header("retry-after")
+            .and_then(|seconds| seconds.parse().ok())
+            .unwrap_or_else(|| panic!("no seconds to wait: {}", refused.text()));
+        assert!((1..=60 / expected).contains(&wait), "{wait} s");
+        // What is no history request is answered all the same.
+        assert_eq!(get(served.address, "/healthz").0, 200);
+        assert_eq!(get(served.address, "/v1/runtime").0, 200);
+    }
+}
+
+#[test]
+fn max_subscriptions_flag_beats_its_variable_and_a_session_reads_it_in_its_welcome() {
+    for (flag, env, expected) in [
+        (Some("2"), Some("5"), 2_u32),
+        (None, Some("5"), 5),
+        (None, None, 16),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (Some("2"), Some("nonsense"), 2),
+    ] {
+        let bed = TestBed::new();
+        let served = Served::start_with(&bed, |cmd| {
+            if let Some(env) = env {
+                cmd.env("QF_MAX_SUBSCRIPTIONS", env);
+            }
+            if let Some(flag) = flag {
+                cmd.args(["--max-subscriptions", flag]);
+            }
+        });
+        let mut session = Session::greeting(served.address, "test-token");
+        let ServerFrame::Welcome(welcome) = session.frame() else {
+            panic!("no welcome, flag {flag:?}, variable {env:?}");
+        };
+        assert_eq!(
+            welcome.limits.max_subscriptions, expected,
+            "flag {flag:?}, variable {env:?}"
+        );
+    }
+}
+
+#[test]
+fn a_request_limit_of_none_is_refused_before_anything_is_opened() {
+    for (flag, _) in REQUEST_LIMITS {
+        let bed = TestBed::new();
+        let mut cmd = serve_cmd(&bed);
+        cmd.args(SERVE_RUN).args([flag, "0"]);
+        cmd.assert()
+            .code(2)
+            .stderr(predicate::str::contains(format!(
+                "invalid value '0' for '{flag} <COUNT>'"
+            )));
+        assert!(!bed.db_path().exists(), "{flag} 0 created a database");
+    }
+}
+
 #[test]
 fn job_concurrency_flag_beats_its_variable_and_the_variable_beats_the_default() {
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
@@ -832,6 +936,24 @@ fn an_exported_but_empty_variable_never_falls_back_to_the_default() {
             .code(2)
             .stderr(predicate::str::contains(format!(
                 "invalid value '' for '{flag} <{placeholder}>'"
+            )));
+        assert!(
+            !bed.db_path().exists(),
+            "an empty {variable} created a database"
+        );
+    }
+
+    for (flag, variable) in REQUEST_LIMITS {
+        let bed = TestBed::new();
+        let held = held_port();
+        let mut cmd = serve_cmd(&bed);
+        cmd.env(variable, "")
+            .args(SERVE_RUN)
+            .args(["--listen", &address_of(&held)]);
+        cmd.assert()
+            .code(2)
+            .stderr(predicate::str::contains(format!(
+                "invalid value '' for '{flag} <COUNT>'"
             )));
         assert!(
             !bed.db_path().exists(),

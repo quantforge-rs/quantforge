@@ -26,8 +26,9 @@
 //! | --- | --- |
 //! | 401 `unauthorized` | The server takes a token, and the request carries none, or one the server does not know ([access](super#access)) |
 //! | 403 `forbidden` | The token may not read the market a `GET /v1/candles` names, or that range of it |
-//! | 400 `invalid_request` | A parameter is missing, repeated, or not in its canonical form; a range starts after it ends, or spans more bars than the server serves in one answer, which the message names; a range's tip holds more bars than the server sends in one answer, which a shorter range avoids; an integer is 2^53 or more in magnitude; a market without `category` is ambiguous; a hash is not in its written form |
+//! | 400 `invalid_request` | A parameter is missing, repeated, or not in its canonical form; a range starts after it ends, or spans more bars than the server serves in one answer, which the message names, and [`ErrorBody::limit`](super::ErrorBody::limit) as `max_span_bars`; a range's tip holds more bars than the server sends in one answer, which a shorter range avoids; an integer is 2^53 or more in magnitude; a market without `category` is ambiguous; a hash is not in its written form |
 //! | 404 `not_found` | The server holds no segment of that hash |
+//! | 429 `rate_limited` | One request more than the server answers on these three routes in a minute, refused before anything of it is read; [`ErrorBody::limit`](super::ErrorBody::limit) names `max_history_requests_per_min` and its value, and `Retry-After` says how many seconds to wait ([limits](super#limits)) |
 //! | 405 `method_not_allowed` | A method other than `GET` or `HEAD`; `Allow` lists those two |
 //! | 503 `unavailable` | The server's store could not answer in time; `Retry-After` says how many seconds to wait |
 //! | 500 `internal` | The server failed: its store refused, or its copy of a segment does not match the hash |

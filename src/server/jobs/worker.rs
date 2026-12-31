@@ -122,6 +122,7 @@ impl JobWorker for NoRuntime {
             code: ErrorCode::Unavailable,
             message: NO_RUNTIME.to_string(),
             supported: None,
+            limit: None,
         })
     }
 }

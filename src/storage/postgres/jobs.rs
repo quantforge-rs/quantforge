@@ -33,6 +33,8 @@ const STORE_BUNDLE: &str = concat!(
 
 const LOAD_BUNDLE: &str = "SELECT data FROM bundles WHERE code_hash = $1";
 
+const QUEUED: &str = "SELECT COUNT(*) FROM jobs WHERE state = $1";
+
 const SUBMIT: &str = concat!(
     r#"
     INSERT INTO jobs(job_id, state, bundle_hash, request_json, submitted_at_ms)
@@ -203,6 +205,12 @@ impl JobStore for PostgresStore {
             })
         })?;
         rows.into_iter().map(JobRow::record).collect()
+    }
+
+    fn queued_jobs(&self) -> Result<u64, StorageError> {
+        // A count is one row, whatever it counts.
+        let queued: Option<i64> = self.keyed(QUEUED, JobPhase::Queued.as_str().to_string())?;
+        Ok(queued.unwrap_or_default().unsigned_abs())
     }
 
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError> {

@@ -492,34 +492,48 @@ jobs are listed before it is submitted again.
 
 ## What is asked again
 
-**A request is sent again while the server answers `503` with
-`Retry-After`,** a few times, waiting as long as the server asks: the
-server's own answer where its store could not answer in time, and a
-proxy's. A read may be, which changes nothing; a cancel, which changes
-nothing more the second time; and the upload of a bundle, which a server
-stores once, under the hash of its bytes.
+**A request is sent again while the server answers `503` or `429` with
+`Retry-After`,** a few times, waiting the seconds the server names, five
+at the most, before each: the server's own answer where its store could
+not answer in time (`unavailable`), or where the request is one more than
+it takes in a minute (`rate_limited`), and a proxy's. A rate that names a
+longer wait is asked again after five seconds all the same, and is raised
+once the tries are spent. A read may be, which changes
+nothing; a cancel, which changes nothing more the second time; and the
+upload of a bundle, which a server stores once, under the hash of its
+bytes.
 
 **A submission is never sent again.** One the server took but could not
 answer for would run twice: its `503` is raised at once, whatever it says
 of waiting, and a submission that fails as a `ServerUnavailable` may have
 been taken all the same
 ([what is checked, and when](python-bundles.md#what-is-checked-and-when)).
+Its `429` is raised at once too. A `rate_limited` submission was not
+taken, and the client does not send it again: the caller submits it
+again, once the seconds its message names have passed.
 
 <!-- begin: limits -->
 | What | Limit |
 | --- | --- |
 | Opening a connection, TLS included | 10 seconds |
 | The server's silence while it answers | 60 seconds |
-| Tries of one request while the server answers `503` with `Retry-After` | 5 |
+| Tries of one request while the server answers `503` or `429` with `Retry-After` | 5 |
 | One wait between two tries | The seconds `Retry-After` names, 5 at most |
 | An answer's body | 64 MiB |
 | What frames an answer's body: its status line, its headers, the sizes of its chunks and its trailers | 1 MiB |
 <!-- end: limits -->
 
-- **A `503` that names no whole number of seconds is raised at once,** and
-  so is every other refusal.
-- **After the last try the `503` is raised,** as the `ServerUnavailable` it
-  is.
+- **A `503` or a `429` that names no whole number of seconds is raised at
+  once,** and so is every other refusal. A server's `limit_exceeded`, such
+  as a queue that is full, is a `429` that names none: no clock says when
+  there is room again.
+- **After the last try the refusal is raised:** a `503` as the
+  `ServerUnavailable` it is, and a `rate_limited` as a `RemoteError` with
+  that code.
+- **A refusal for a limit says which in its message,** and in the
+  envelope's `limit`, the limit's name and the server's value of it, which
+  the exception does not carry yet
+  ([what a server limits](configuration.md#what-a-server-limits)).
 - **A call can take as long as its tries and its waits together.** None of
   these is an argument yet.
 - **The 60 seconds are the longest silence, not the longest answer.** A

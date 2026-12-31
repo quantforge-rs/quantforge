@@ -365,6 +365,9 @@ class Model:
     def listed_jobs(self, limit):
         return [dict(job) for job in reversed(self.jobs)][:limit]
 
+    def queued_jobs(self):
+        return sum(1 for job in self.jobs if job["phase"] == "queued")
+
     def claim_job(self, at):
         for job in self.jobs:
             if job["phase"] == "queued":
@@ -886,6 +889,9 @@ class Scenario:
 
     def jobs(self, limit):
         self.step("jobs", limit=limit, expect=self.model.listed_jobs(limit))
+
+    def queued_jobs(self):
+        self.step("queued_jobs", expect=self.model.queued_jobs())
 
     def claim_job(self, at):
         self.step("claim_job", at=at, expect=self.model.claim_job(at))
@@ -2396,6 +2402,34 @@ def jobs_scenarios():
     s.cancel_job(job_id(3), T + 300)
     s.claim_job(T + 400)
     s.jobs(10)
+    out.append(s)
+
+    s = Scenario("jobs.queued_counted", "the queued jobs are counted: a submission adds one, and a claim or a cancel of a queued job takes one away; a refused submission, an end, a cancel of a running job and a failure on restart change nothing, and a store opened again counts the same")
+    s.queued_jobs()
+    s.store_bundle(BUNDLE_A)
+    s.queued_jobs()
+    for n in (1, 2, 3, 4):
+        s.submit_job(new_job(n, BUNDLE_A))
+    s.queued_jobs()
+    s.submit_job(new_job(1, BUNDLE_A))
+    s.submit_job(new_job(5, BUNDLE_B))
+    s.queued_jobs()
+    s.claim_job(T + 100)
+    s.queued_jobs()
+    s.cancel_job(job_id(3), T + 200)
+    s.queued_jobs()
+    s.cancel_job(job_id(3), T + 250)
+    s.finish_job(job_id(1), FAILED, T + 300)
+    s.queued_jobs()
+    s.claim_job(T + 400)
+    s.cancel_job(job_id(2), T + 500)
+    s.queued_jobs()
+    s.reopen()
+    s.queued_jobs()
+    s.claim_job(T + 600)
+    s.fail_running_jobs(RESTARTED, T + 700)
+    s.queued_jobs()
+    s.claim_job(T + 800)
     out.append(s)
 
     s = Scenario("jobs.finished_only_from_running", "a running job ends once, succeeded with its results or failed with why; a queued or ended job is left as it is")

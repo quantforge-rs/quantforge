@@ -52,6 +52,11 @@ impl<S: JobStore> JobStore for Faulty<S> {
         self.inner.jobs(limit)
     }
 
+    fn queued_jobs(&self) -> Result<u64, StorageError> {
+        self.fault()?;
+        self.inner.queued_jobs()
+    }
+
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError> {
         self.held("claim_job");
         self.fault()?;

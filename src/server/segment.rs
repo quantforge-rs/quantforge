@@ -15,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use tracing::error;
 
 use super::access::Caller;
+use super::history::History;
 use super::refusal::Refusal;
 use super::store::ServerStore;
 use crate::model::SegmentHash;
@@ -27,10 +28,13 @@ use crate::storage::segments;
 /// `GET /v1/segments/{hash}`.
 pub(super) async fn segment(
     State(store): State<ServerStore>,
+    State(history): State<History>,
     caller: Caller,
     hash: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<Response, Refusal> {
+    // A segment is a history request like a range's, and takes its turn.
+    history.turn()?;
     let Path(text) = hash.map_err(|rejection| Refusal::invalid(rejection.body_text()))?;
     let hash: ContentHash = text
         .parse()

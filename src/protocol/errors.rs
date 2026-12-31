@@ -22,10 +22,11 @@ pub struct ErrorEnvelope {
     pub error: ErrorBody,
 }
 
-/// What went wrong: a code to branch on, a message for people, and the
-/// versions the server speaks when the version was the problem. The stream
-/// sends the same fields as its `error` frame. Its shape is the same in every
-/// version.
+/// What went wrong: a code to branch on, a message for people, the versions
+/// the server speaks when the version was the problem, and the limit the
+/// request ran into when one was. The stream sends the same fields as its
+/// `error` frame, and a job that failed holds them as its failure. Its shape
+/// is the same in every version.
 ///
 /// ```
 /// use quantforge::protocol::{ErrorBody, ErrorCode, ProtoVersion, VersionRange};
@@ -51,6 +52,94 @@ pub struct ErrorBody {
     /// so that the client can try one of them. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supported: Option<VersionRange>,
+    /// The limit of the server that the request ran into, where one was the
+    /// problem: with [`ErrorCode::LimitExceeded`] and
+    /// [`ErrorCode::RateLimited`] always, and with any other code whose
+    /// refusal is a limit's, such as the [`ErrorCode::InvalidRequest`] of a
+    /// range longer than the server serves. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<Limit>,
+}
+
+/// A limit of the server that a request ran into: which one, and the value
+/// the server holds it to, so that a program reads the number and never the
+/// message. Each server states its own values, and a client assumes none.
+///
+/// | Name | What its value is | Refused as |
+/// | --- | --- | --- |
+/// | `max_span_bars` | The most bars one `/v1/candles` range, or one job's range, may span | `invalid_request`; a rerun's, `conflict` |
+/// | `max_queued_jobs` | The most jobs that wait to run at once | `limit_exceeded` |
+/// | `max_submissions_per_min` | The most jobs asked for in a minute, by a submission or a rerun | `rate_limited` |
+/// | `max_history_requests_per_min` | The most requests for markets, candles and segments in a minute | `rate_limited` |
+/// | `max_subscriptions` | The most markets one session of the stream follows at once | `limit_exceeded`, in an `error` frame |
+/// | `job_cpu_secs` | The seconds of CPU time one job may use | A job's failure, `invalid_request` |
+/// | `job_memory_mib` | The MiB of memory one job may use | A job's failure, `invalid_request` |
+/// | `job_wall_secs` | The seconds one job may run | A job's failure, `invalid_request` |
+///
+/// A name this table does not hold is one a later revision adds, or a
+/// server's own: a client shows it, and branches on the code.
+///
+/// ```
+/// use quantforge::protocol::{ErrorCode, ErrorEnvelope, Limit};
+///
+/// let json = r#"{"error":{"code":"limit_exceeded","message":"1000 jobs wait to run, as many as this server queues","limit":{"name":"max_queued_jobs","value":1000}}}"#;
+/// let envelope: ErrorEnvelope = serde_json::from_str(json)?;
+/// assert_eq!(envelope.error.code, ErrorCode::LimitExceeded);
+/// assert_eq!(envelope.error.limit, Some(Limit::new(Limit::MAX_QUEUED_JOBS, 1000)));
+/// assert_eq!(serde_json::to_string(&envelope)?, json);
+/// # Ok::<(), serde_json::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limit {
+    /// Which limit, in `snake_case`.
+    pub name: String,
+    /// What the server holds the limit to, in the unit its name states:
+    /// below 2^53, like every integer.
+    pub value: u64,
+}
+
+impl Limit {
+    /// The most bars one `/v1/candles` range, or one job's range, may span.
+    pub const MAX_SPAN_BARS: &'static str = "max_span_bars";
+    /// The most jobs that wait to run at once.
+    pub const MAX_QUEUED_JOBS: &'static str = "max_queued_jobs";
+    /// The most jobs asked for in a minute, by a submission or a rerun.
+    pub const MAX_SUBMISSIONS_PER_MIN: &'static str = "max_submissions_per_min";
+    /// The most requests for markets, candles and segments in a minute.
+    pub const MAX_HISTORY_REQUESTS_PER_MIN: &'static str = "max_history_requests_per_min";
+    /// The most markets one session of the stream follows at once.
+    pub const MAX_SUBSCRIPTIONS: &'static str = "max_subscriptions";
+    /// The seconds of CPU time one job may use.
+    pub const JOB_CPU_SECS: &'static str = "job_cpu_secs";
+    /// The MiB of memory one job may use.
+    pub const JOB_MEMORY_MIB: &'static str = "job_memory_mib";
+    /// The seconds one job may run.
+    pub const JOB_WALL_SECS: &'static str = "job_wall_secs";
+
+    /// Every limit the protocol names, in the order of its table.
+    pub const NAMES: [&'static str; 8] = [
+        Self::MAX_SPAN_BARS,
+        Self::MAX_QUEUED_JOBS,
+        Self::MAX_SUBMISSIONS_PER_MIN,
+        Self::MAX_HISTORY_REQUESTS_PER_MIN,
+        Self::MAX_SUBSCRIPTIONS,
+        Self::JOB_CPU_SECS,
+        Self::JOB_MEMORY_MIB,
+        Self::JOB_WALL_SECS,
+    ];
+
+    /// The most a value is written as: the protocol carries no integer of
+    /// 2^53 or more.
+    const MOST: u64 = (1 << 53) - 1;
+
+    /// The limit `name`, held to `value`. A value the protocol cannot carry
+    /// is written as the most it can, which no request reaches either.
+    pub fn new(name: impl Into<String>, value: u64) -> Self {
+        Self {
+            name: name.into(),
+            value: value.min(Self::MOST),
+        }
+    }
 }
 
 /// What went wrong, as a program branches on it.
@@ -87,11 +176,15 @@ pub enum ErrorCode {
     /// The server speaks none of the versions the request offers;
     /// [`ErrorBody::supported`] lists the ones it does. HTTP 400.
     UnsupportedVersion,
-    /// The request would take the account or session past a limit, such as
-    /// its number of queued jobs or of subscriptions. It can succeed once
-    /// usage drops. HTTP 429.
+    /// The request would take the server or a session past a limit on what
+    /// it holds at once, such as its number of queued jobs or of
+    /// subscriptions; [`ErrorBody::limit`] names it. It can succeed once
+    /// usage drops, which no clock says, so the answer carries no
+    /// `Retry-After`. HTTP 429.
     LimitExceeded,
-    /// Too many requests in too short a time; wait, then retry. HTTP 429.
+    /// Too many requests in a minute; [`ErrorBody::limit`] names the rate,
+    /// and `Retry-After` says how many seconds to wait before the same
+    /// request can pass. HTTP 429.
     RateLimited,
     /// The server cannot serve the request right now; retry later. HTTP 503.
     Unavailable,
@@ -191,6 +284,7 @@ mod tests {
                 code: ErrorCode::Unrecognized,
                 message: "too many bundles".to_string(),
                 supported: None,
+                limit: None,
             }
         );
     }
@@ -202,8 +296,55 @@ mod tests {
             code: ErrorCode::Unrecognized,
             message: "m".to_string(),
             supported: None,
+            limit: None,
         };
         assert!(serde_json::to_string(&ErrorEnvelope { error: body }).is_err());
+    }
+
+    #[test]
+    fn a_limit_is_left_out_unless_the_request_ran_into_one() {
+        let body = ErrorBody {
+            code: ErrorCode::RateLimited,
+            message: "too many".to_string(),
+            supported: None,
+            limit: Some(Limit::new(Limit::MAX_SUBMISSIONS_PER_MIN, 60)),
+        };
+        let json = r#"{"code":"rate_limited","message":"too many","limit":{"name":"max_submissions_per_min","value":60}}"#;
+        assert_eq!(serde_json::to_string(&body).expect("serialize"), json);
+        assert_eq!(serde_json::from_str::<ErrorBody>(json).expect("body"), body);
+        let without = r#"{"code":"rate_limited","message":"too many","limit":null}"#;
+        assert_eq!(
+            serde_json::from_str::<ErrorBody>(without)
+                .expect("body")
+                .limit,
+            None
+        );
+    }
+
+    // A client shows a limit it does not know, and loses nothing of it.
+    #[test]
+    fn a_limit_this_build_does_not_know_keeps_its_name_and_value() {
+        let json = r#"{"code":"limit_exceeded","message":"m","limit":{"name":"max_bots","value":3,"plan":"free"}}"#;
+        let body: ErrorBody = serde_json::from_str(json).expect("body");
+        assert_eq!(body.limit, Some(Limit::new("max_bots", 3)));
+    }
+
+    #[test]
+    fn every_named_limit_is_written_in_snake_case_and_once() {
+        let distinct: HashSet<&str> = Limit::NAMES.into_iter().collect();
+        assert_eq!(distinct.len(), Limit::NAMES.len());
+        for name in Limit::NAMES {
+            let snake = |byte: u8| byte.is_ascii_lowercase() || byte == b'_';
+            assert!(name.bytes().all(snake), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_limits_value_stays_below_what_the_protocol_carries() {
+        assert_eq!(Limit::new("n", 7).value, 7);
+        assert_eq!(Limit::new("n", (1 << 53) - 1).value, (1 << 53) - 1);
+        assert_eq!(Limit::new("n", 1 << 53).value, (1 << 53) - 1);
+        assert_eq!(Limit::new("n", u64::MAX).value, (1 << 53) - 1);
     }
 
     #[test]
@@ -212,6 +353,7 @@ mod tests {
             code: ErrorCode::NotFound,
             message: "no such job".to_string(),
             supported: None,
+            limit: None,
         };
         let json = r#"{"code":"not_found","message":"no such job"}"#;
         assert_eq!(serde_json::to_string(&body).expect("serialize"), json);

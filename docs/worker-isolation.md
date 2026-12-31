@@ -184,6 +184,12 @@ guard; the server still kills a worker past its wall-clock time.
 | It was cancelled | `cancelled` | | |
 | The server stopped while it ran | `failed` | `internal` | `the server stopped while the job ran; submit it again` |
 
+A job stopped at one of the three limits names it in its failure, beside
+the message: `"limit":{"name":"job_cpu_secs","value":600}`, or
+`job_memory_mib` or `job_wall_secs`, each with the value the server was
+started with, for a program to read
+([configuration.md](configuration.md#what-a-server-limits)).
+
 ## Not covered yet
 
 The process profile is the default, and it is not airtight. What it leaves

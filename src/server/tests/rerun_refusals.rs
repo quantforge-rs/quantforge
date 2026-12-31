@@ -247,6 +247,12 @@ async fn a_rerun_whose_range_spans_more_bars_than_the_server_runs_is_refused_bef
             )
         )
     );
+    // The refusal names the limit it is, and this server's value of it.
+    let envelope: Value = rerun(fewer, &job).await.json().await.expect("an envelope");
+    assert_eq!(
+        envelope["error"]["limit"],
+        serde_json::json!({"name": "max_span_bars", "value": 3480})
+    );
 
     // Put back, it is rerun by a server that runs exactly as many.
     connection

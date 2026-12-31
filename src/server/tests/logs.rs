@@ -304,7 +304,7 @@ async fn a_stream_waits_out_a_store_too_busy_to_say_where_its_job_stands() {
         JobLimits {
             concurrency: 1,
             max_span_bars: 100,
-            log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     let address = start_with(bed.history(), jobs).await;

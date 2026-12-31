@@ -350,6 +350,7 @@ fn unavailable(message: &str) -> WorkerOutcome {
         code: ErrorCode::Unavailable,
         message: message.to_string(),
         supported: None,
+        limit: None,
     })
 }
 

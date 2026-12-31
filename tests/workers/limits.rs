@@ -6,10 +6,12 @@
 
 use std::time::{Duration, Instant};
 
-use quantforge::protocol::ErrorCode;
+use quantforge::protocol::{ErrorCode, Limit};
 use quantforge::server::{Cancel, WorkerLimits, WorkerOutcome};
 
-use crate::support::{Pool, candles, digest, failure, input, kill, report, roomy, unread};
+use crate::support::{
+    Pool, candles, digest, failure, input, kill, named_limit, report, roomy, unread,
+};
 
 /// How long a job that runs into a limit may take beyond it to end, however
 /// busy the machine.
@@ -38,6 +40,7 @@ fn a_job_that_uses_up_its_cpu_time_is_stopped_and_named() {
             "the job used the 1 s of CPU time it may use, and was stopped".to_string()
         )
     );
+    assert_eq!(named_limit(&ran), Some(Limit::new(Limit::JOB_CPU_SECS, 1)));
     assert!(began.elapsed() < SLACK, "{:?}", began.elapsed());
 }
 
@@ -67,6 +70,10 @@ fn a_job_that_takes_more_memory_than_it_may_is_stopped_and_named() {
                 .to_string()
         )
     );
+    assert_eq!(
+        named_limit(&ran),
+        Some(Limit::new(Limit::JOB_MEMORY_MIB, 512))
+    );
 }
 
 #[test]
@@ -88,6 +95,7 @@ fn a_job_past_its_wall_clock_time_is_killed_and_named() {
             "the job ran for the 1 s of wall-clock time it may run, and was stopped".to_string()
         )
     );
+    assert_eq!(named_limit(&ran), Some(Limit::new(Limit::JOB_WALL_SECS, 1)));
     assert!(took >= Duration::from_secs(1) && took < SLACK, "{took:?}");
     assert!(pool.pool.running().is_empty());
 }
@@ -113,6 +121,8 @@ fn a_job_that_crashes_its_worker_fails_and_the_next_job_runs() {
     let ran = pool.run(input(r#"workload = "crash""#, candles(10)));
     let (code, message) = failure(&ran);
     assert_eq!(code, ErrorCode::Internal);
+    // A crash is no limit's doing, and names none.
+    assert_eq!(named_limit(&ran), None);
     #[cfg(unix)]
     assert_eq!(
         message,

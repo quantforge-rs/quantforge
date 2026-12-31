@@ -409,13 +409,19 @@ with the server. Nothing here addresses what timing can tell one job of
 another.
 
 **The store's growth.** Bundles and results are never deleted, and nothing
-limits how many a client uploads or how many jobs it submits. Each is
-bounded: a bundle by 8 MiB, a job's log by 1 MiB, its result by its bars.
-Their number is not: a token says who may ask, and nothing of how much.
+limits how many bundles a client uploads. Each is bounded: a bundle by
+8 MiB, a job's log by 1 MiB, its result by its bars. Their number is not.
+A server holds how fast jobs come, `--max-submissions-per-min`, and how
+many wait at once, `--max-queued-jobs`, and neither how many its store
+ends up holding: a client that keeps to the rate adds a job a second for
+as long as it likes
+([what a server limits](../configuration.md#what-a-server-limits)).
 
 **Held connections.** A client that opens connections and sends nothing
-holds them, and their descriptors, for as long as it likes; nothing limits
-requests by rate. *A proxy in front limits both.*
+holds them, and their descriptors, for as long as it likes. A server
+limits by rate its submissions and its requests for markets, candles and
+segments, and no other request: an upload, a status, a log or a result is
+answered as often as it is asked. *A proxy in front limits both.*
 
 **What a result means.** A job's result is what its code said. A bundle
 that speaks in its worker's place can report any trades and any equity

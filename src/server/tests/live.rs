@@ -21,7 +21,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::*;
 use crate::protocol::stream::{BarClosed, CloseCode, GapNotice, GapReason, ServerFrame};
-use crate::protocol::{ErrorBody, ErrorCode};
+use crate::protocol::{ErrorBody, ErrorCode, Limit};
 
 /// A hello of a client that speaks version 1 alone.
 const HELLO: &str = r#"{"type":"hello","proto_version":1,"min_supported":1,"token":"test-token","capabilities":[]}"#;

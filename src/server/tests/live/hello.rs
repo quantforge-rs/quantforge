@@ -100,6 +100,7 @@ async fn a_hello_of_versions_the_server_does_not_speak_is_refused_with_the_ones_
                 code: ErrorCode::UnsupportedVersion,
                 message: said,
                 supported: Some(speaking),
+                limit: None,
             },
             "{hello}"
         );

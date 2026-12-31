@@ -29,6 +29,7 @@ fn frames_read_back_as_written_and_the_input_ends_cleanly_between_them() {
                 code: ErrorCode::InvalidRequest,
                 message: "the job failed".to_string(),
                 supported: None,
+                limit: None,
             },
         },
     });

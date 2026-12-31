@@ -371,6 +371,10 @@ log or a provenance, is the server's.
   most as many as asked for
 - `jobs.claimed_in_submission_order`: a claim takes the job submitted first of
   those queued and starts it; with none queued it takes nothing
+- `jobs.queued_counted`: the queued jobs are counted: a submission adds one,
+  and a claim or a cancel of a queued job takes one away; a refused
+  submission, an end, a cancel of a running job and a failure on restart
+  change nothing, and a store opened again counts the same
 - `jobs.finished_only_from_running`: a running job ends once, succeeded with
   its results or failed with why; a queued or ended job is left as it is
 - `jobs.cancelled_queued_or_running`: a queued or running job is cancelled,

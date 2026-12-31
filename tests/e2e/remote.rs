@@ -219,6 +219,7 @@ impl Remote {
                     concurrency: 1,
                     max_span_bars,
                     log: LogLimits::default(),
+                    ..JobLimits::default()
                 },
             );
             jobs.start().await.expect("a started queue");

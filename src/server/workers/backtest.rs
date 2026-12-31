@@ -141,6 +141,7 @@ fn failure(code: ErrorCode, message: impl Into<String>) -> ErrorBody {
         code,
         message: message.into(),
         supported: None,
+        limit: None,
     }
 }
 

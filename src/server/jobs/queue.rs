@@ -315,6 +315,7 @@ pub(super) fn failed(code: ErrorCode, message: impl Into<String>) -> JobOutcome 
         code,
         message: message.into(),
         supported: None,
+        limit: None,
     })
 }
 

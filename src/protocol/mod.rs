@@ -127,6 +127,44 @@
 //! a space, since it travels in a header. A client sends one only where no
 //! one between can read it, over TLS or to its own machine.
 //!
+//! # Limits
+//!
+//! A server holds what its callers ask of it to limits, each with a value
+//! of the server's own, and refuses a request past one with the error
+//! every surface answers with. Its [`ErrorBody::limit`] is then a
+//! [`Limit`]: the limit's name and the value the server holds it to, for a
+//! program to read, as the message says the same to a person. The code
+//! says what lifts the refusal:
+//!
+//! | Code | Over HTTP | When | What lifts it |
+//! | --- | --- | --- | --- |
+//! | [`ErrorCode::InvalidRequest`] | `400` | One request asks for more than the server gives in one, such as a range of more bars than it serves | Nothing: sent again, it is refused again. Ask for less |
+//! | [`ErrorCode::LimitExceeded`] | `429`, without `Retry-After` | The request would have the server, or a session, hold more at once than it does, such as queued jobs or subscriptions | Usage that drops, which no clock says: a job that starts, a market no longer followed |
+//! | [`ErrorCode::RateLimited`] | `429`, with `Retry-After` | One request more than the server takes of its kind in a minute | Time: the same request can pass after the seconds `Retry-After` names |
+//!
+//! [`Limit`] lists every limit by its name, with what its value counts and
+//! the code it is refused under. A rate lets a minute's worth of requests
+//! through at once, and then one more each time a minute's share of one
+//! has gone by; a request the rate refuses takes no turn. A request takes
+//! its turn before anything of it is read, so one the server then refuses
+//! for what it asks, `forbidden` for its market among them, has taken it,
+//! and one past the rate is told of the rate alone. `Retry-After` is whole
+//! seconds, 1 at the least. A client sends again, after that wait, only
+//! what changes nothing, or nothing more the second time: a `429` whose
+//! answer names no seconds is not asked again by itself.
+//!
+//! The stream states a session's limits before anything is refused, in its
+//! [`stream::Welcome`], as [`stream::SessionLimits`]: a client reads them
+//! there and assumes none. A `subscribe` past
+//! [`max_subscriptions`](stream::SessionLimits::max_subscriptions) is
+//! refused in an `error` frame, with the same [`Limit`], and the session
+//! goes on. A job that ran into one of the server's limits on each job
+//! names it in the failure its status shows.
+//!
+//! Whose requests a limit counts is the server's to say: QuantForge's own
+//! counts each over every caller it answers. A caller is told of no limit
+//! before it is let in: [access](#access) comes first.
+//!
 //! # Compatibility
 //!
 //! Within a version, a sender may add an optional field, a frame type, an
@@ -178,7 +216,7 @@ use thiserror::Error;
 
 pub use decimal::ExactDecimal;
 pub use discovery::ServerVersion;
-pub use errors::{ErrorBody, ErrorCode, ErrorEnvelope};
+pub use errors::{ErrorBody, ErrorCode, ErrorEnvelope, Limit};
 pub use hash::ContentHash;
 pub use version::{MIN_SUPPORTED, PROTO_VERSION, ProtoVersion, VersionRange};
 

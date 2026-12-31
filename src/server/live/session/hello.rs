@@ -129,6 +129,7 @@ fn unsupported(speaking: VersionRange, offered: VersionRange) -> End {
         code: ErrorCode::UnsupportedVersion,
         message,
         supported: Some(speaking),
+        limit: None,
     };
     End::Refused(body, CloseCode::UnsupportedVersion)
 }

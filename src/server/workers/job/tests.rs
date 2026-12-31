@@ -3,7 +3,10 @@
 //! files here, and what the job says, which goes into its log; a frame no
 //! worker of this build sends ends the job, and so does one that only a
 //! worker of another kind sends. A bundle runs in its worker's process, so
-//! it can write any of these frames itself.
+//! it can write any of these frames itself. A job stopped at a limit is in
+//! `limits`.
+
+mod limits;
 
 use super::*;
 use crate::protocol::bundle::Runtime;
@@ -171,6 +174,7 @@ fn kept_of(code: ErrorCode, message: String) -> Result<(ErrorCode, String), Stri
         code,
         message,
         supported: None,
+        limit: None,
     };
     said(error).map(|outcome| match outcome {
         WorkerOutcome::Failed(error) => (error.code, error.message),
@@ -246,6 +250,7 @@ fn a_failure_no_job_fails_as_is_refused() {
             code: ErrorCode::InvalidRequest,
             message: "m".to_string(),
             supported: None,
+            limit: None,
         }))
     );
 }

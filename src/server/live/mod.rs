@@ -97,6 +97,9 @@ const SESSIONS_PATIENCE: Duration = Duration::from_secs(5);
 /// and its token fit many times over.
 const MOST_FROM_CLIENT: usize = 16 << 10;
 
+/// The most markets one session follows at once when nothing sets it.
+pub const DEFAULT_MAX_SUBSCRIPTIONS: u32 = 16;
+
 /// What a session may do, and how much the server keeps for one. A session
 /// reads the first four from its welcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +126,7 @@ impl Default for LiveLimits {
     /// 16 markets, or a minute of their `1s` bars.
     fn default() -> Self {
         Self {
-            max_subscriptions: 16,
+            max_subscriptions: DEFAULT_MAX_SUBSCRIPTIONS,
             max_resume_bars: 1_000,
             ping_interval_ms: 15_000,
             idle_timeout_ms: 45_000,
