@@ -103,11 +103,13 @@ pub enum Access<'a> {
         /// The market the session asks to follow.
         market: &'a MarketId,
     },
-    /// One market's stored bars in a range: `GET /v1/candles`. The range is
-    /// the one its answer lets the caller read, which is the one asked for
-    /// or wider: an answer names the segments that hold the range's bars,
-    /// each is fetched whole, and the first and the last of them can hold
-    /// bars outside it.
+    /// One market's stored bars in a range: `GET /v1/candles`, and
+    /// `GET /v1/backtests/{job_id}/provenance`, which names the segments a
+    /// job's bars came from. The range is the one the answer lets the
+    /// caller read, which is the one asked for, or the job's, or wider: an
+    /// answer names the segments that hold the range's bars, each is
+    /// fetched whole, and the first and the last of them can hold bars
+    /// outside it.
     History {
         /// The market whose bars are asked for.
         market: &'a MarketId,

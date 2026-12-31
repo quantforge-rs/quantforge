@@ -3,11 +3,13 @@
 //! them it checks them against their name, so that no cache keeps a damaged
 //! copy for that long. Bytes answered to a request that carried a token are
 //! its sender's to keep and no shared cache's: one would answer with them
-//! a request that carries no token, which the server itself refuses.
+//! a request that carries no token, which the server itself refuses. And
+//! every answer varies by `Authorization`, so a cache hands a copy only to
+//! a request that carries what the copy's own request carried.
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use tracing::error;
@@ -61,7 +63,13 @@ pub(super) async fn segment(
     } else {
         SEGMENT_CACHE_CONTROL
     };
-    let headers = [(ETAG, tag), (CACHE_CONTROL, kept_by.to_string())];
+    // A copy answers only a request that carries what its own carried: a
+    // cache asks the server again for another token, or for none.
+    let headers = [
+        (ETAG, tag),
+        (CACHE_CONTROL, kept_by.to_string()),
+        (VARY, AUTHORIZATION.to_string()),
+    ];
     if cached {
         return Ok((StatusCode::NOT_MODIFIED, headers).into_response());
     }

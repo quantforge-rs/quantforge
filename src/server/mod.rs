@@ -44,13 +44,13 @@
 //! whose session says who it is in its hello: a caller the policy does not
 //! know is answered `401 unauthorized` whatever it asked for, a path no
 //! route answers among them. Where a request names a market, a range of
-//! `/v1/candles`, a job's submission or its rerun, or a session's
-//! `subscribe`, the policy is asked again, with the market and the range,
-//! and a caller it knows and refuses is answered `403 forbidden`
-//! (`access`). The policy is the one [`serve`] is handed, and no route
-//! names another: [`AllowAll`](crate::ports::AllowAll) of a server that
-//! takes no token, [`StaticToken`](crate::ports::StaticToken) of one that
-//! takes one, or a policy written outside the crate.
+//! `/v1/candles`, a job's submission, its rerun or its provenance, or a
+//! session's `subscribe`, the policy is asked again, with the market and
+//! the range, and a caller it knows and refuses is answered `403
+//! forbidden` (`access`). The policy is the one [`serve`] is handed, and
+//! no route names another: [`AllowAll`](crate::ports::AllowAll) of a
+//! server that takes no token, [`StaticToken`](crate::ports::StaticToken)
+//! of one that takes one, or a policy written outside the crate.
 //!
 //! The routes and the queue read and write the store through the storage
 //! ports, as a [`ServedStore`] behind one [`ServerStore`], and never open

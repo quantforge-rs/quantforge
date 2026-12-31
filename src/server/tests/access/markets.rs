@@ -136,6 +136,12 @@ async fn a_job_is_run_again_only_by_who_may_run_it_now() {
     assert_eq!(handed.lock().expect("the runs").len(), 1, "it ran again");
     let stands = ask(address, &Method::GET, &format!("/v1/backtests/{job}"), None).await;
     assert_eq!(stands.status(), 200);
+    // Nor is the caller told what the job ran on, which names the
+    // segments that hold the symbol's bars.
+    let path = format!("/v1/backtests/{job}/provenance");
+    let (status, code, message) = refusal(ask(address, &Method::GET, &path, None).await).await;
+    assert_eq!((status, code.as_str()), (403, "forbidden"));
+    assert_eq!(message, policy.reason());
 
     policy.keeps(false);
     assert_eq!(reran(address, &job).await.verdict, RerunVerdict::Verified);

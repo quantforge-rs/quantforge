@@ -24,6 +24,8 @@ All notable changes to this project will be documented in this file.
 - an `Access` says what is asked: `Server` for every request but one to `/healthz` or the one that opens `/stream`, and for a session's `hello`, `Subscribe` with the market of a `subscribe`, `History` with the market and the range of a `/v1/candles` query, and `Job` with the kind, the market and the range of a job's submission
 - a `/v1/candles` query asks the policy for the range its answer lets the caller read: the one asked for, widened to the bars of the first and the last segment the answer names, since a segment is fetched whole
 - a segment answered to a request that carried a token is served `Cache-Control: private, max-age=31536000, immutable` (`protocol::segments::SEGMENT_PRIVATE_CACHE_CONTROL`), so that no shared cache answers with it a request that carries none; a request without a token is answered `public` as before
+- a job's provenance, which names the segments its bars came from, is answered only to a caller the policy lets read the job's market from the first bar of those segments to the last, as a `/v1/candles` answer is
+- a segment is answered with `Vary: Authorization`, so a cache hands a copy only to a request that carries what the copy's own request carried
 - a rerun asks the policy as a submission does, with the market and the range its job ran on, so a job is run again only by who may run it now
 - a caller the policy knows and refuses is answered the protocol's new code `forbidden`, `403` over HTTP, with the policy's reason word for word
 - a `subscribe` the policy refuses is answered with an `error` frame, after which the session goes on, and a `hello` it refuses as `forbidden` closes the session with the status code 4005

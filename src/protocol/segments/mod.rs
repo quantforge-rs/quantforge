@@ -71,7 +71,12 @@
 //! [`SEGMENT_PRIVATE_CACHE_CONTROL`] in the place of
 //! [`SEGMENT_CACHE_CONTROL`]: the client's own cache keeps it for the
 //! year, and no cache that is shared keeps it at all, so none answers a
-//! request without the token from a copy it kept of one with it.
+//! request without the token from a copy it kept of one with it. Either
+//! way a segment is answered with `Vary: Authorization`: a cache hands a
+//! copy only to a request that carries what the copy's own request
+//! carried, and asks the server for any other. What a client has fetched
+//! it keeps: a token that is revoked, or allowed less from then on, takes
+//! back no segment its holder already read.
 //!
 //! # A market without `category`
 //!

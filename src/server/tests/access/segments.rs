@@ -1,13 +1,15 @@
-//! What a segment gives away, held to the policy: a range is asked for as
-//! far as the segments of its answer reach, since each is fetched whole, so
-//! a caller that may read from one bar on is not named a segment that
-//! holds the bars before it; and a segment answered to a request that
-//! carried a token is its sender's to keep, and no shared cache's.
+//! What a segment gives away, held to the policy. A segment is fetched
+//! whole, by a name that a range's answer and a job's provenance give out:
+//! so a range is asked for as far as the segments of its answer reach, a
+//! provenance for every bar its segments hold, and a caller that may read
+//! from one bar on is named no segment that holds the bars before it. And
+//! a segment answered to a request that carried a token is its sender's to
+//! keep, no shared cache's, and no other token's.
 
 use reqwest::Method;
-use reqwest::header::{ETAG, IF_NONE_MATCH};
+use reqwest::header::{ETAG, IF_NONE_MATCH, VARY};
 
-use super::super::backtesting::days;
+use super::super::backtesting::{Backtesting, END, Later, START, days, ran, stored};
 use super::super::*;
 use super::{Recording, TOKEN, ask, behind, token_only};
 use crate::ports::{Access, AccessDenied, AccessPolicy};
@@ -171,6 +173,8 @@ async fn a_segment_answered_to_a_token_is_its_senders_to_keep_and_no_shared_cach
         let whole = ask(address, &Method::GET, &path, sent).await;
         assert_eq!(whole.status(), 200, "{sent:?}");
         assert_eq!(header(&whole, CACHE_CONTROL), Some(kept_by), "{sent:?}");
+        // A copy is for a request that carries what this one carried.
+        assert_eq!(header(&whole, VARY), Some("authorization"), "{sent:?}");
         let tag = header(&whole, ETAG).expect("an entity tag").to_string();
         // And the answer that says the client's copy still stands.
         let mut again = client()
@@ -182,9 +186,76 @@ async fn a_segment_answered_to_a_token_is_its_senders_to_keep_and_no_shared_cach
         let unchanged = again.send().await.expect("a response");
         assert_eq!(unchanged.status(), 304, "{sent:?}");
         assert_eq!(header(&unchanged, CACHE_CONTROL), Some(kept_by), "{sent:?}");
+        assert_eq!(header(&unchanged, VARY), Some("authorization"), "{sent:?}");
     }
     // Without its token the guarded server sends no segment at all.
     let refused = ask(guarded, &Method::GET, &path, None).await;
     let (status, code, _) = refusal(refused).await;
     assert_eq!((status, code.as_str()), (401, "unauthorized"));
+}
+
+// The store of `stored`: its first day is a segment, and a job packs the
+// rest of its range for itself. The job's range starts a hundred minutes
+// into that first day.
+#[tokio::test]
+async fn a_provenance_is_answered_to_who_may_read_every_bar_its_segments_hold() {
+    for (bound, readable) in [(T, true), (START, false)] {
+        let bed = Bed::new();
+        stored(&bed);
+        // The job itself is the caller's to run: its range starts at the
+        // bound or after it, and the server reads its bars.
+        let worker = Backtesting::new(Later::Same);
+        let (address, jobs) = behind(&bed, worker, Arc::new(Since(bound))).await;
+        assert_eq!(jobs.start().await.expect("a started queue"), 0);
+        let (job, status) = ran(address).await;
+        assert_eq!(status["state"]["kind"], "succeeded", "{status}");
+
+        // Its provenance names the first day's segment, which holds the
+        // hundred bars before the range too.
+        let path = format!("/v1/backtests/{job}/provenance");
+        let answered = ask(address, &Method::GET, &path, None).await;
+        if readable {
+            assert_eq!(answered.status(), 200);
+            let provenance: Value = answered.json().await.expect("a provenance");
+            let first = &provenance["inputs"]["data"]["segments"][0];
+            assert_eq!(first["first_open_ms"], T);
+            assert!(first["hash"].is_string());
+        } else {
+            let (status, code, message) = refusal(answered).await;
+            assert_eq!((status, code.as_str()), (403, "forbidden"));
+            assert_eq!(message, TOO_OLD);
+            // What names no segment is answered as before.
+            for rest in ["", "/result", "/logs"] {
+                let path = format!("/v1/backtests/{job}{rest}");
+                let answered = ask(address, &Method::GET, &path, None).await;
+                assert_eq!(answered.status(), 200, "{path}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_policy_is_asked_for_a_provenance_as_for_the_range_its_segments_hold() {
+    let bed = Bed::new();
+    stored(&bed);
+    let policy = Arc::new(Recording::default());
+    let worker = Backtesting::new(Later::Same);
+    let (address, jobs) = behind(&bed, worker, policy.clone()).await;
+    assert_eq!(jobs.start().await.expect("a started queue"), 0);
+    let (job, status) = ran(address).await;
+    assert_eq!(status["state"]["kind"], "succeeded", "{status}");
+    policy.taken();
+
+    let path = format!("/v1/backtests/{job}/provenance");
+    assert_eq!(ask(address, &Method::GET, &path, None).await.status(), 200);
+    let market = named(&market(Category::Spot));
+    // From the first bar of the first day's segment, before the job's
+    // range, to the range's end, which a segment packed for the job holds.
+    assert_eq!(
+        policy.taken(),
+        [
+            (None, "server".to_string()),
+            (None, format!("history {market} {T} {END}"))
+        ]
+    );
 }

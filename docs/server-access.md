@@ -132,7 +132,7 @@ none, or an empty one. `access` is one of four:
 | --- | --- | --- |
 | `Server` | Every HTTP request, before anything of it is read, but one to `/healthz` and the one that opens `/stream`; and a session's `hello` | Nothing: whether the policy knows the token |
 | `Subscribe` | A session's `subscribe` | The market |
-| `History` | `GET /v1/candles` | The market, and the open times of the first and the last bar the answer lets the caller read: those asked for, or those of its first and its last segment where one reaches further |
+| `History` | `GET /v1/candles`, and `GET /v1/backtests/{job_id}/provenance` | The market, and the open times of the first and the last bar the answer lets the caller read: those asked for, or the job's, or those of the answer's first and last segment where one reaches further |
 | `Job` | `POST /v1/backtests`, and `POST /v1/backtests/{job_id}/rerun` | The kind of job, the market, and the open times of the first and the last bar it reads |
 <!-- end: accesses -->
 
@@ -155,12 +155,17 @@ none, or an empty one. `access` is one of four:
   that means to give the whole day of its bound compares the day. A job is
   asked for the range it was submitted with, bar for bar: the server reads
   a job's bars itself, and gives the caller none of them.
+- **A job's provenance is asked for as a range is.** It names the segments
+  the job's bars came from, the first and the last of which can hold bars
+  outside the job's range, so it is answered to a caller that may read the
+  job's market from the first of those bars to the last, whoever submitted
+  the job. These two answers are the only ones that name a segment.
 - **A job has a kind,** `JobKind`, of which there is one, `Backtest`. A
   policy that sells data without compute refuses it.
-- **Each request asks `Server` first, then what it names.** A range asks
-  `Server` and `History`; a submission `Server` and `Job`; a hello
-  `Server`; a `subscribe` `Subscribe` alone, with the token its session's
-  hello carried.
+- **Each request asks `Server` first, then what it names.** A range and a
+  provenance ask `Server` and `History`; a submission `Server` and `Job`;
+  a hello `Server`; a `subscribe` `Subscribe` alone, with the token its
+  session's hello carried.
 - **A rerun asks as a submission does,** with the market and the range the
   job ran on: a job is run again only by who may run it now.
 - **A session is asked once for a market,** as it subscribes, and not
@@ -249,9 +254,9 @@ else it would refuse:
 | --- | --- |
 | `GET /version`, `GET /v1/runtime` | What a client needs before it can ask anything else |
 | `GET /v1/markets` | It lists the markets the store holds and the span of each, and no bar of any |
-| `GET /v1/segments/{hash}` | A segment is named by its hash alone, which only a `/v1/candles` answer gives out, and that answer the policy decides, as far as its segments reach. A segment answered to a request with a token is served `Cache-Control: private`, so that no shared cache answers with it a request that has none; one answered to a caller the policy let in without a token is `public`, as on a server that answers anyone |
+| `GET /v1/segments/{hash}` | A segment is named by its hash alone, which two answers give out, a range's and a job's provenance, and the policy decides both, as far as their segments reach. A segment answered to a request with a token is served `Cache-Control: private`, so that no shared cache answers with it a request that has none; one answered to a caller the policy let in without a token is `public`, as on a server that answers anyone. Either is served with `Vary: Authorization`, so a cache hands a copy to no other token. What a client has fetched it keeps, for a year by that header and for good if it likes: a token that is revoked, or allowed less from then on, takes back no segment its holder already read, nor a name it was already given |
 | `PUT /v1/bundles/{code_hash}` | A bundle runs only as a job, which the policy decides |
-| `GET /v1/backtests`, a job's status, log, result and provenance, and its cancel | Jobs are the server's, not a token's: whoever is let in reads and cancels any |
+| `GET /v1/backtests`, a job's status, log and result, and its cancel | Jobs are the server's, not a token's: whoever is let in reads and cancels any. A job's result is its trades and its equity, and no bar; its provenance, which names segments, the policy decides |
 
 So the command line's server has no tenants: its one token is its
 operator's and their own clients'. A layer that serves strangers decides
