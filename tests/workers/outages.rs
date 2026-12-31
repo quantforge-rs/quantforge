@@ -88,6 +88,7 @@ impl Served {
             history,
             jobs.clone(),
             live,
+            std::sync::Arc::new(quantforge::AllowAll),
             async {
                 let _ = stopped.await;
             },

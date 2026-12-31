@@ -1,6 +1,7 @@
 //! How a session opens: the client's first frame read as a hello of any
-//! version, the version both sides speak agreed, and the welcome; or the
-//! refusal that ends a session before it opens.
+//! version, the version both sides speak agreed, the policy asked whether
+//! whoever sent the hello's token may open a session, and the welcome; or
+//! the refusal that ends a session before it opens.
 
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 use super::{End, Session, body, not_text, say, stopped};
 use crate::model::now_utc_ms;
+use crate::ports::Access;
 use crate::protocol::stream::{
     ClientFrame, CloseCode, HelloVersions, ServerFrame, SessionId, SessionLimits, Welcome,
 };
@@ -67,11 +69,13 @@ impl Session {
             other => refused(Refusal::invalid(other.to_string())),
         })?;
         match serde_json::from_str::<ClientFrame>(&first) {
-            // No token is checked yet: this server issues none.
-            Ok(ClientFrame::Hello(_)) => {}
+            Ok(ClientFrame::Hello(hello)) => self.caller.present(hello.token),
             Ok(_) => return Err(refused(not_a_hello())),
             Err(why) => return Err(refused(no_hello(why))),
         }
+        // After the versions: a token is read as the version agreed on
+        // writes it.
+        self.caller.may(Access::Server).map_err(kept_out)?;
         let session_id = SessionId::new(Uuid::new_v4().to_string()).map_err(|failure| {
             error!(%failure, "a session's id cannot be made");
             End::Failed
@@ -99,6 +103,16 @@ fn not_a_hello() -> Refusal {
 /// A session that never opens, since its first frame was no hello.
 fn refused(refusal: Refusal) -> End {
     End::Refused(body(refusal), CloseCode::InvalidRequest)
+}
+
+/// A session that never opens, since the policy does not let its caller
+/// in: one it does not know, or one it knows and refuses.
+fn kept_out(refusal: Refusal) -> End {
+    let code = match refusal.code {
+        ErrorCode::Forbidden => CloseCode::Forbidden,
+        _ => CloseCode::Unauthorized,
+    };
+    End::Refused(body(refusal), code)
 }
 
 /// A session that never opens, since the server speaks none of the versions

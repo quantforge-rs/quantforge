@@ -67,8 +67,14 @@ pub enum ErrorCode {
     /// not in its canonical form, or a bundle that cannot run. Sending it
     /// again unchanged fails again. HTTP 400.
     InvalidRequest,
-    /// The credentials are missing, unknown, or expired. HTTP 401.
+    /// The server takes a token, and the request carries none, or one the
+    /// server does not know: mistyped, expired, or revoked. Another token
+    /// may pass. HTTP 401.
     Unauthorized,
+    /// The server knows the token, and the token may not do what the request
+    /// asks, such as read that market or run that job. The same token fails
+    /// again; asking for something else may pass. HTTP 403.
+    Forbidden,
     /// The job, segment, bundle, or market the request names does not exist,
     /// or the server answers no such path. HTTP 404.
     NotFound,
@@ -104,6 +110,7 @@ impl ErrorCode {
         match self {
             Self::InvalidRequest | Self::UnsupportedVersion => Some(400),
             Self::Unauthorized => Some(401),
+            Self::Forbidden => Some(403),
             Self::NotFound => Some(404),
             Self::MethodNotAllowed => Some(405),
             Self::Conflict => Some(409),
@@ -121,9 +128,10 @@ mod tests {
     use std::collections::HashSet;
 
     /// Every code a server sends, with its wire name and HTTP status.
-    const CODES: [(ErrorCode, &str, u16); 10] = [
+    const CODES: [(ErrorCode, &str, u16); 11] = [
         (ErrorCode::InvalidRequest, "invalid_request", 400),
         (ErrorCode::Unauthorized, "unauthorized", 401),
+        (ErrorCode::Forbidden, "forbidden", 403),
         (ErrorCode::NotFound, "not_found", 404),
         (ErrorCode::MethodNotAllowed, "method_not_allowed", 405),
         (ErrorCode::Conflict, "conflict", 409),
@@ -142,6 +150,7 @@ mod tests {
             match code {
                 ErrorCode::InvalidRequest
                 | ErrorCode::Unauthorized
+                | ErrorCode::Forbidden
                 | ErrorCode::NotFound
                 | ErrorCode::MethodNotAllowed
                 | ErrorCode::Conflict

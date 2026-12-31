@@ -21,9 +21,9 @@
 //! would run twice.
 //!
 //! A token is sent with every request, as `Authorization: Bearer`, and in a
-//! session's hello, and never shown: no server checks one yet. It goes only
-//! over `https`, or over `http` to this machine, and the client refuses to
-//! start otherwise.
+//! session's hello, and never shown: a server started with one answers no
+//! one else. It goes only over `https`, or over `http` to this machine, and
+//! the client refuses to start otherwise.
 
 mod address;
 mod bars;
@@ -46,10 +46,10 @@ use crate::protocol::bundle::{BUNDLE_MEDIA_TYPE, Bundle, Runtime};
 use crate::protocol::jobs::{BundleReceipt, JobId, JobRuntime, JobStatus, JobSubmission, LogPage};
 use crate::protocol::segments::MarketIndex;
 use crate::protocol::stream::AuthToken;
-use crate::protocol::{ErrorEnvelope, ProtoVersion, ServerVersion, VersionRange};
+use crate::protocol::{ErrorCode, ErrorEnvelope, ProtoVersion, ServerVersion, VersionRange};
 
-use address::{credentialed, loopback, shown};
-pub use address::{credentials_in_clear, server_url};
+use address::{credentialed, shown};
+pub use address::{credentials_in_clear, server_url, token_goes};
 pub use bars::{BarEvent, BarSession};
 pub use error::ClientError;
 pub use logs::LogEvent;
@@ -118,10 +118,10 @@ impl RemoteClient {
     /// all is its caller's to say ([`credentials_in_clear`]): this refuses
     /// none.
     pub async fn connect(url: Url, token: Option<AuthToken>) -> Result<Self, ClientError> {
-        if token.is_some() && url.scheme() != "https" && !loopback(&url) {
-            return Err(ClientError::CleartextToken { url: shown(&url) });
-        }
-        let bearer = token.as_ref().map(bearer).transpose()?;
+        let bearer = match &token {
+            Some(token) => Some(token_goes(&url, token).and_then(|()| bearer(token))?),
+            None => None,
+        };
         let mut builder = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
@@ -154,6 +154,12 @@ impl RemoteClient {
             .patiently(|| client.http.get(address.clone()))
             .await
             .map_err(|error| match error {
+                // A server that does not let the client in says so itself.
+                ClientError::Refused { ref body, .. }
+                    if matches!(body.code, ErrorCode::Unauthorized | ErrorCode::Forbidden) =>
+                {
+                    error
+                }
                 ClientError::Refused { status, .. } => ClientError::NotQuantForge {
                     url: client.shown.clone(),
                     what: format!("answered GET /version with {status}"),
@@ -355,12 +361,8 @@ impl RemoteClient {
 /// The header a token is sent in. A token that cannot be a header's value
 /// is refused, without being shown.
 fn bearer(token: &AuthToken) -> Result<HeaderValue, ClientError> {
-    let text = token.expose();
-    let printable = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic());
-    let mut value = printable
-        .then(|| HeaderValue::from_str(&format!("Bearer {text}")).ok())
-        .flatten()
-        .ok_or(ClientError::InvalidToken)?;
+    let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
+        .map_err(|_| ClientError::InvalidToken)?;
     value.set_sensitive(true);
     Ok(value)
 }

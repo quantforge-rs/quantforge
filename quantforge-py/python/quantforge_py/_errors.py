@@ -43,9 +43,12 @@ class RemoteError(Exception):
 
 @_published
 class AuthError(RemoteError):
-    """The server refused the request's credentials: the token is missing,
-    unknown or expired. The protocol's `unauthorized`, HTTP 401; and a 401 or
-    a 403 that something in front of the server answered in its place."""
+    """The server refused whoever asked. It takes a token, and the request
+    carried none, or one it does not know: the protocol's `unauthorized`,
+    HTTP 401. Or it knows the token, which may not do what was asked: the
+    protocol's `forbidden`, HTTP 403, and `code` tells the two apart. And a
+    401 or a 403 that something in front of the server answered in its
+    place."""
 
 
 @_published
@@ -99,6 +102,7 @@ class VersionMismatch(RemoteError):
 _RAISED = {
     "invalid_request": ValidationError,
     "unauthorized": AuthError,
+    "forbidden": AuthError,
     "not_found": NotFound,
     "conflict": Conflict,
     "unsupported_version": VersionMismatch,

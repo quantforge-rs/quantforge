@@ -693,6 +693,7 @@ job_concurrency: 4
 job_limits: cpu 600 s, memory 4096 MiB, wall clock 1800 s
 worker_isolation: cpu rlimit, memory rlimit, network seccomp, files landlock
 job_runtime: none
+access: open
 listening: http://127.0.0.1:9600
 ```
 
@@ -789,9 +790,21 @@ listening: http://127.0.0.1:9600
 | `GET /v1/backtests/{job_id}/provenance` | what a job ran on, recorded before it ran: its bundle's code hash, every segment holding its bars, its settings and runtime, and their identity |
 | `POST /v1/backtests/{job_id}/rerun` | runs a succeeded job again from its provenance and says whether its result came out the same, or where it first did not |
 
-- The routes need no credentials yet, and the default address takes
-  connections from this machine only. Leave it there: with `--job-python`,
-  whoever reaches the server can run code on it.
+- A server answers whoever reaches it, and the default address takes
+  connections from this machine only. Leave it there, or give the server a
+  token with `--server-token`, better with `QF_SERVER_TOKEN`: with
+  `--job-python`, whoever a server answers can run code on it. With a
+  token, a request carries it as `Authorization: Bearer` and a session of
+  `/stream` in its hello, a caller without it is answered `401
+  unauthorized` whatever it asks, and only `/healthz` needs none
+  ([server-access.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/server-access.md)).
+  A server without one that listens beyond this machine says so as it
+  starts.
+- Who a server answers is a port of the library, `AccessPolicy`, asked for
+  every request and again with the market and the range wherever a request
+  names them: a program built on the crate hands `server::serve` a policy
+  of its own, such as one that gives each token its own markets, and no
+  route changes.
 - Jobs run `--job-concurrency` at a time, half the CPU cores unless set,
   each in a worker process of its own, held to `--job-cpu-secs`,
   `--job-memory-mib` and `--job-wall-secs`; on Linux a worker reaches no
@@ -869,16 +882,19 @@ cargo run -- --db data/bot.sqlite trade run --symbol BTCUSDT --interval 1m \
 cargo run -- --db data/mirror.sqlite data sync --symbol BTCUSDT --interval 1m \
   --data-source http://127.0.0.1:9600 --transport ws
 
-# or names the server once per shell
+# or names the server once per shell, and the token of one that takes a token
 export QF_DATA_SOURCE=http://127.0.0.1:9600
+export QF_DATA_SOURCE_TOKEN=my-token
 ```
 
 ```text
 data_source: http://127.0.0.1:9600/ (QuantForge 0.2.0, protocol v1)
 ```
 
-- The server is asked for bars and sent nothing else: no order, no
-  credential of the exchange's, nothing of the run. The store and the
+- The server is asked for bars, and sent its own token where it takes one
+  (`--data-source-token`, a token of its own and never `--remote-token`'s)
+  and nothing else: no order, no credential of the exchange's, nothing of
+  the run. The store and the
   journal stay the command's own, on SQLite or PostgreSQL whichever the
   server is on.
 - A user and a password in the URL, as of a proxy before the server, go
@@ -923,7 +939,7 @@ cargo run -- backtest --symbol BTCUSDT --remote http://127.0.0.1:9600 \
 cargo run -- backtest jobs status 57917a9825f44d75ad4a2e6329d00ec7 \
   --remote http://127.0.0.1:9600 --follow
 
-# a token goes with every request; no server checks one yet
+# the token of a server started with --server-token goes with every request
 export QF_REMOTE_TOKEN=my-token
 ```
 
@@ -965,8 +981,8 @@ has the details.
 ### 🔧 Configuration
 
 Every setting is a flag. The global ones, those of `serve run`,
-`--remote-token`, `--python`, `--transport` and `--data-source` also read a
-`QF_*` variable; a flag wins over its variable, which wins over the
+`--remote-token`, `--python`, `--transport`, `--data-source` and
+`--data-source-token` also read a `QF_*` variable; a flag wins over its variable, which wins over the
 default.
 
 | Flag | Variable | Default |

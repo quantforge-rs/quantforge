@@ -19,12 +19,13 @@
 //! | `GET /v1/candles` | A [`CandleRange`]: one market's bars in a range, as the segments that hold them and the tip after them; its query string is a [`CandleRangeQuery`] |
 //! | `GET /v1/segments/{hash}` | One segment's bytes as the server stores them: one zstd frame, as [`SEGMENT_MEDIA_TYPE`] |
 //!
-//! `HEAD` works wherever `GET` does, and no route needs credentials. A
-//! failed request is answered with an [`ErrorEnvelope`](super::ErrorEnvelope)
-//! whose code says what to do:
+//! `HEAD` works wherever `GET` does. A failed request is answered with an
+//! [`ErrorEnvelope`](super::ErrorEnvelope) whose code says what to do:
 //!
 //! | Status and code | When |
 //! | --- | --- |
+//! | 401 `unauthorized` | The server takes a token, and the request carries none, or one the server does not know ([access](super#access)) |
+//! | 403 `forbidden` | The token may not read the market a `GET /v1/candles` names, or that range of it |
 //! | 400 `invalid_request` | A parameter is missing, repeated, or not in its canonical form; a range starts after it ends, or spans more bars than the server serves in one answer, which the message names; a range's tip holds more bars than the server sends in one answer, which a shorter range avoids; an integer is 2^53 or more in magnitude; a market without `category` is ambiguous; a hash is not in its written form |
 //! | 404 `not_found` | The server holds no segment of that hash |
 //! | 405 `method_not_allowed` | A method other than `GET` or `HEAD`; `Allow` lists those two |
@@ -59,6 +60,12 @@
 //! it sends them, so that no cache keeps a damaged copy for a year. The
 //! other two routes answer what the server stores at the time, which grows,
 //! so they carry `Cache-Control: no-cache`, and a refusal `no-store`.
+//!
+//! A server that takes a token asks for it on all three routes, and asks
+//! whether the token may read a market and a range where a request names
+//! them, on `GET /v1/candles`. A segment is named by its hash alone, which
+//! only such an answer gives out, and a cache that is shared answers
+//! whoever names one it keeps, token or none.
 //!
 //! # A market without `category`
 //!

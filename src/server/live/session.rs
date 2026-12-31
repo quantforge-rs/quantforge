@@ -1,7 +1,8 @@
 //! One session: the frames its client sends, each answered in turn, the
 //! bars of the markets it follows taken from its queue, the pings of a
 //! client that says nothing, and its last words, whichever way it ends.
-//! `hello` opens it, the client's first frame and the version agreed, and
+//! `hello` opens it, the client's first frame, the version agreed and the
+//! token it carries, `subscribe` takes up a market it asks to follow, and
 //! `ending` closes it.
 //!
 //! A session does one thing at a time, and looks at its client between any
@@ -12,6 +13,7 @@
 
 mod ending;
 mod hello;
+mod subscribe;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -26,14 +28,12 @@ use tracing::error;
 
 use super::LiveBars;
 use super::hub::{BarFrame, Lag, Queued};
-use super::subscription::{self, Subscription, Turn};
+use super::subscription::{Subscription, Turn};
 use crate::model::Candle;
 use crate::protocol::ErrorBody;
-use crate::protocol::stream::{
-    ClientFrame, CloseCode, GapReason, Ping, Pong, ServerFrame, Subscribe,
-};
+use crate::protocol::stream::{ClientFrame, CloseCode, GapReason, Ping, Pong, ServerFrame};
+use crate::server::access::Caller;
 use crate::server::refusal::Refusal;
-use crate::server::selection::named;
 
 /// How long a client may take to accept one frame before the session gives
 /// it up.
@@ -71,6 +71,9 @@ struct Replaying {
 struct Session {
     socket: WebSocket,
     live: LiveBars,
+    /// Who the client is: the token its hello carried, and the policy that
+    /// says what it may follow.
+    caller: Caller,
     subscriptions: Vec<Subscription>,
     /// The replays still to send, the first asked for first. Nothing is
     /// taken from the queue meanwhile: a market's stored bars go before the
@@ -90,8 +93,9 @@ struct Session {
     nonce: u32,
 }
 
-/// Holds a session on `socket` from its hello to its end.
-pub(super) async fn run(socket: WebSocket, live: LiveBars) {
+/// Holds a session on `socket` from its hello to its end, `caller` its
+/// client, who has yet to say who it is.
+pub(super) async fn run(socket: WebSocket, live: LiveBars, caller: Caller) {
     let limits = live.limits();
     let (sender, queue) = mpsc::channel(limits.queue_frames);
     let mut ping = tokio::time::interval(Duration::from_millis(limits.ping_interval_ms.into()));
@@ -99,6 +103,7 @@ pub(super) async fn run(socket: WebSocket, live: LiveBars) {
     let mut session = Session {
         socket,
         live,
+        caller,
         subscriptions: Vec::new(),
         replays: VecDeque::new(),
         queue,
@@ -211,77 +216,6 @@ impl Session {
             &ServerFrame::Error(body(refusal)),
         )
         .await
-    }
-
-    /// Follows the market a `subscribe` names, and takes up what it asks of
-    /// the stored bars to replay, or refuses the frame.
-    async fn subscribe(&mut self, asked: Subscribe) -> Result<(), End> {
-        let limits = self.live.limits();
-        let (market, resume) = match subscription::read(&asked) {
-            Ok(read) => read,
-            Err(refusal) => return self.refuse(refusal).await,
-        };
-        if self.subscriptions.iter().any(|held| held.market == market) {
-            let why = format!("the session follows {} already", named(&market));
-            return self.refuse(Refusal::conflict(why)).await;
-        }
-        let most = usize::try_from(limits.max_subscriptions).unwrap_or(usize::MAX);
-        if self.subscriptions.len() >= most {
-            let why = format!(
-                "the session follows {} markets, as many as this server lets one follow; open \
-                 another session for more",
-                self.subscriptions.len()
-            );
-            return self.refuse(Refusal::limit_exceeded(why)).await;
-        }
-        // Followed before the store is read: a bar that closes meanwhile
-        // waits in the queue, and one the store holds as well goes once.
-        let (queue, lag) = (self.sender.clone(), Arc::clone(&self.lag));
-        let id = self.live.hub().follow(&market, queue, lag);
-        let read = {
-            let (store, market) = (self.live.store().clone(), market.clone());
-            let max = limits.max_resume_bars;
-            async move {
-                store
-                    .call(move |store| subscription::replay(store, &market, resume, max))
-                    .await
-            }
-        };
-        tokio::pin!(read);
-        // The store takes the time its calls are given, which is not the
-        // client's: the client is pinged meanwhile as it would be, and what
-        // it answers is read before it is taken for gone. Its silence is
-        // not counted through a wait in which it cannot be heard.
-        let stored = loop {
-            tokio::select! {
-                biased;
-                stored = &mut read => break stored,
-                _ = self.ping.tick() => self.ping(Instant::now() + SEND_PATIENCE).await?,
-            }
-        };
-        let replay = match stored {
-            Ok(replay) => replay,
-            Err(refusal) => {
-                self.live.hub().unfollow(&market, id);
-                return self.refuse(refusal).await;
-            }
-        };
-        let mut subscription = Subscription::new(id, market, resume);
-        let beyond = replay
-            .beyond_open_ms
-            .and_then(|last_open_ms| subscription.beyond_resume(last_open_ms));
-        self.subscriptions.push(subscription);
-        if !replay.candles.is_empty() {
-            self.replays.push_back(Replaying {
-                subscription: id,
-                candles: replay.candles.into_iter(),
-                frame: None,
-            });
-        }
-        match beyond {
-            Some(notice) => say(&mut self.socket, self.silent_at, &notice).await,
-            None => Ok(()),
-        }
     }
 
     /// Sends the next stored bar of the replay that is under way.

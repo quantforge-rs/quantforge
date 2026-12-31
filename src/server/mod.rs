@@ -2,8 +2,8 @@
 //! answers, the job queue behind them, the sessions that follow bars as
 //! they close, and how it stops. `quantforge serve run` opens the store the
 //! settings select, binds the address, handles the shutdown signals, and
-//! hands the listener, the store's [`History`], its [`Jobs`] and its
-//! [`LiveBars`] to [`serve`].
+//! hands the listener, the store's [`History`], its [`Jobs`], its
+//! [`LiveBars`] and the policy that says who may ask to [`serve`].
 //!
 //! | Route | Answer |
 //! | --- | --- |
@@ -39,6 +39,19 @@
 //! another method `405 method_not_allowed`, each as the protocol's error
 //! envelope.
 //!
+//! Before any of that the server asks its [`AccessPolicy`] who is calling,
+//! for every request but `GET /healthz` and the one that opens `/stream`,
+//! whose session says who it is in its hello: a caller the policy does not
+//! know is answered `401 unauthorized` whatever it asked for, a path no
+//! route answers among them. Where a request names a market, a range of
+//! `/v1/candles`, a job's submission or its rerun, or a session's
+//! `subscribe`, the policy is asked again, with the market and the range,
+//! and a caller it knows and refuses is answered `403 forbidden`
+//! (`access`). The policy is the one [`serve`] is handed, and no route
+//! names another: [`AllowAll`](crate::ports::AllowAll) of a server that
+//! takes no token, [`StaticToken`](crate::ports::StaticToken) of one that
+//! takes one, or a policy written outside the crate.
+//!
 //! The routes and the queue read and write the store through the storage
 //! ports, as a [`ServedStore`] behind one [`ServerStore`], and never open
 //! one, so the server uses the store the operator selected and nothing
@@ -53,6 +66,8 @@
 //! in a worker process of its own, from a [`WorkerPool`], within the limits
 //! of [`WorkerLimits`].
 //!
+//! - `access`: the policy asked, the token a request carries, and the
+//!   refusal of a caller it does not let in.
 //! - `store`: the store and the turns at it.
 //! - `history`: the markets and candles routes.
 //! - `selection`: a candles query or a job's data read into a market and a
@@ -70,6 +85,7 @@
 //! - `refusal`: every failed answer, and what a storage failure tells a
 //!   client.
 
+mod access;
 mod history;
 mod jobs;
 mod live;
@@ -86,14 +102,16 @@ mod workers;
 use std::fmt::Debug;
 use std::io;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use axum::extract::{DefaultBodyLimit, FromRef};
 use axum::routing::{get, post, put};
 use axum::serve::{Listener, ListenerExt};
-use axum::{Json, Router};
+use axum::{Json, Router, middleware};
 use tokio::net::{TcpListener, TcpStream};
 use tracing::debug;
 
+use crate::ports::AccessPolicy;
 use crate::protocol::bundle::BundleLimits;
 use crate::protocol::{MIN_SUPPORTED, PROTO_VERSION, ProtoVersion, ServerVersion};
 
@@ -117,7 +135,9 @@ pub use workers::{
 
 /// Answers every route on `listener` until `shutdown` resolves, the history
 /// routes from `history`, the job routes from `jobs` and the stream from
-/// `live`. Then it stops accepting connections at once, closes the idle
+/// `live`, each to the callers `access` lets in, which with
+/// [`AllowAll`](crate::ports::AllowAll) is whoever reaches the listener.
+/// Then it stops accepting connections at once, closes the idle
 /// ones, and returns once every request already in progress has been
 /// answered, however long that takes. A caller that cannot wait drops this
 /// future and ends the runtime, which cuts those requests off. The jobs
@@ -128,6 +148,7 @@ pub async fn serve<F>(
     history: History,
     jobs: Jobs,
     live: LiveBars,
+    access: Arc<dyn AccessPolicy>,
     shutdown: F,
 ) -> io::Result<()>
 where
@@ -135,7 +156,7 @@ where
 {
     serve_on(
         without_delay(listener),
-        router(history, jobs, live),
+        router(history, jobs, live, access),
         shutdown,
     )
     .await
@@ -166,13 +187,20 @@ where
 }
 
 /// What the routes read: the store, the history routes' limits, the jobs,
-/// and the live plane.
+/// the live plane, and the policy that says who may ask.
 #[derive(Clone)]
 struct ServerState {
     store: ServerStore,
     history: History,
     jobs: Jobs,
     live: LiveBars,
+    gate: access::Gate,
+}
+
+impl FromRef<ServerState> for access::Gate {
+    fn from_ref(state: &ServerState) -> Self {
+        state.gate.clone()
+    }
 }
 
 impl FromRef<ServerState> for ServerStore {
@@ -200,15 +228,25 @@ impl FromRef<ServerState> for LiveBars {
 }
 
 /// Every route, the history and job ones under each protocol version the
-/// server speaks.
-fn router(history: History, jobs: Jobs, live: LiveBars) -> Router {
+/// server speaks, each behind `access` but the two that take no token.
+fn router(history: History, jobs: Jobs, live: LiveBars, access: Arc<dyn AccessPolicy>) -> Router {
     // An upload larger than any bundle within the limits is refused unread.
     let upload_bytes =
         usize::try_from(BundleLimits::default().max_archive_bytes()).unwrap_or(usize::MAX);
-    let mut router = Router::new()
+    let state = ServerState {
+        store: history.store().clone(),
+        history,
+        jobs,
+        live,
+        gate: access::Gate::new(access),
+    };
+    // What a caller is asked no token for: a probe says nothing of the
+    // server but that it runs, and a session says who it is in its hello.
+    let open = Router::new()
         .route("/healthz", get(healthz))
-        .route("/version", get(version))
-        .route("/stream", get(live::stream));
+        .route("/stream", get(live::stream))
+        .method_not_allowed_fallback(refusal::wrong_method);
+    let mut router = Router::new().route("/version", get(version));
     for number in MIN_SUPPORTED.0..=PROTO_VERSION.0 {
         let version = ProtoVersion(number).path_segment();
         router = router
@@ -253,16 +291,14 @@ fn router(history: History, jobs: Jobs, live: LiveBars) -> Router {
                 post(jobs::rerun),
             );
     }
-    let state = ServerState {
-        store: history.store().clone(),
-        history,
-        jobs,
-        live,
-    };
-    router
+    // Everything else, a path no route answers among it, once the policy
+    // lets the caller in.
+    let admitted = middleware::from_fn_with_state(state.clone(), access::admit);
+    let behind = router
         .fallback(refusal::no_route)
         .method_not_allowed_fallback(refusal::wrong_method)
-        .with_state(state)
+        .layer(admitted);
+    open.merge(behind).with_state(state)
 }
 
 async fn healthz() -> &'static str {

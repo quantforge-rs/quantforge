@@ -10,11 +10,12 @@ use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 
+use super::access::Caller;
 use super::refusal::Refusal;
 use super::selection::{Selection, named};
 use super::store::{ServedStore, ServerStore};
 use crate::model::{Candle, MarketCoverage, MarketId, SegmentRef, TimestampMs, ms_to_rfc3339};
-use crate::ports::CandleQuery;
+use crate::ports::{Access, CandleQuery};
 use crate::protocol::ContentHash;
 use crate::protocol::segments::{
     CandleRange, CandleRangeQuery, MarketEntry, MarketIndex, SEGMENT_FORMAT, SegmentEntry,
@@ -126,6 +127,7 @@ fn market_entry(covered: &MarketCoverage) -> MarketEntry {
 /// `GET /v1/candles`.
 pub(super) async fn candles(
     State(history): State<History>,
+    caller: Caller,
     query: Result<Query<CandleRangeQuery>, QueryRejection>,
 ) -> Result<Response, Refusal> {
     let Query(query) = query.map_err(|rejection| {
@@ -138,21 +140,28 @@ pub(super) async fn candles(
     let max_tip_bars = history.limits.max_tip_bars;
     let answer = history
         .store
-        .call(move |store| answer(store, &selection, max_tip_bars))
+        .call(move |store| answer(store, &caller, &selection, max_tip_bars))
         .await?;
     Ok(fresh(Json(answer)))
 }
 
-/// The range's segments and tip, as the store holds them, or a refusal of a
-/// tip longer than `max_tip_bars`.
+/// The range's segments and tip, as the store holds them, or a refusal: of
+/// a caller that may not read the market or the range, asked as soon as
+/// the market is known, or of a tip longer than `max_tip_bars`.
 fn answer(
     store: &dyn ServedStore,
+    caller: &Caller,
     selection: &Selection,
     max_tip_bars: u64,
 ) -> Result<CandleRange, Refusal> {
     let category = selection.category(store)?;
     let market = selection.market(category);
     let (start, end) = (selection.start_open_ms, selection.end_open_ms);
+    caller.may(Access::History {
+        market: &market,
+        start_open_ms: start,
+        end_open_ms: end,
+    })?;
     let plan = store
         .resolve_segments(&market, start, end)
         .map_err(|failure| Refusal::storage("planning a range", failure))?;

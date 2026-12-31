@@ -885,7 +885,7 @@ They hold the installed package to the checkout they are in:
   network to; the protocol version agreed on at the first use and once;
   every code the protocol has, read from the crate, raised as its exception
   with the server's message word for word; a server that checks its token,
-  which no QuantForge server does yet, refusing a missing and a wrong one
+  as one given a token does, refusing a missing and a wrong one
   as an `AuthError`; a request sent again while the server is busy, five
   tries in all at most; a server that is not there, a connection that
   breaks, an answer cut short, a redirect and what is not HTTP, each named
@@ -903,7 +903,9 @@ They hold the installed package to the checkout they are in:
   running one, is refused for one that has ended, for a job the server
   does not hold and for a limit it does not take, each in the server's
   words, and reaches the next server on the same store after the first
-  stopped. And every table and example of
+  stopped; and a server given a token answers the client that sends it,
+  its jobs, a result and a log's stream, and refuses any other. And every
+  table and example of
   [python-client.md](python-client.md), the examples against such a
   server.
 - **Bundles and submission** (`test_bundles.py`, `test_source.py`,

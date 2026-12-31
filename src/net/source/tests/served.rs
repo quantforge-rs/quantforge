@@ -1,9 +1,11 @@
 //! A server of this crate on a loopback port, in this process, over a
 //! SQLite store in a directory of its own, which a test writes as whoever
 //! takes bars in does: stored alone, or stored and then published. A test
-//! stops it and starts it again at its address, over the store it left.
+//! stops it and starts it again at its address, over the store it left. It
+//! answers whoever asks, unless a test hands it a policy.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
@@ -13,7 +15,8 @@ use tokio::task::JoinHandle;
 
 use super::*;
 use crate::net::client::server_url;
-use crate::ports::{Arrival, CommittedBar, Publisher, SegmentStore};
+use crate::ports::{AccessPolicy, AllowAll, Arrival, CommittedBar, Publisher, SegmentStore};
+use crate::protocol::stream::AuthToken;
 use crate::server::{
     DEFAULT_MAX_SPAN_BARS, History, JobLimits, Jobs, LiveBars, LogLimits, NoRuntime, ServerStore,
     StoreLimits, serve,
@@ -25,6 +28,7 @@ pub(super) struct Server {
     _dir: TempDir,
     pub(super) store: SqliteStore,
     limits: (LiveLimits, HistoryLimits),
+    access: Arc<dyn AccessPolicy>,
     address: SocketAddr,
     pub(super) live: LiveBars,
     running: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
@@ -37,15 +41,25 @@ impl Server {
     }
 
     pub(super) async fn within(live: LiveLimits, history: HistoryLimits) -> Self {
+        Self::serving((live, history), Arc::new(AllowAll)).await
+    }
+
+    /// A server that answers the callers `access` lets in.
+    pub(super) async fn behind(access: Arc<dyn AccessPolicy>) -> Self {
+        let limits = (LiveLimits::default(), HistoryLimits::default());
+        Self::serving(limits, access).await
+    }
+
+    async fn serving(limits: (LiveLimits, HistoryLimits), access: Arc<dyn AccessPolicy>) -> Self {
         let (dir, store) = store();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
         let address = listener.local_addr().expect("its address");
-        let limits = (live, history);
-        let (live, running) = serving(&store, listener, limits);
+        let (live, running) = serving(&store, listener, limits, Arc::clone(&access));
         Self {
             _dir: dir,
             store,
             limits,
+            access,
             address,
             live,
             running: Some(running),
@@ -69,7 +83,8 @@ impl Server {
         let listener = TcpListener::bind(self.address)
             .await
             .expect("the address again");
-        let (live, running) = serving(&self.store, listener, self.limits);
+        let access = Arc::clone(&self.access);
+        let (live, running) = serving(&self.store, listener, self.limits, access);
         self.live = live;
         self.running = Some(running);
     }
@@ -80,10 +95,19 @@ impl Server {
 
     /// A source of the tests' line at this server.
     pub(super) async fn source(&self) -> RemoteMarketDataSource {
-        let client = RemoteClient::connect(self.url(), None)
-            .await
-            .expect("connected");
+        self.source_of(None).await
+    }
+
+    /// A source of the tests' line at this server, of a client that sends
+    /// `token`.
+    pub(super) async fn source_of(&self, token: Option<&str>) -> RemoteMarketDataSource {
+        let client = self.client(token).await.expect("connected");
         RemoteMarketDataSource::new(client, EXCHANGE)
+    }
+
+    /// A client of this server that sends `token`, or why it has none.
+    pub(super) async fn client(&self, token: Option<&str>) -> Result<RemoteClient, ClientError> {
+        RemoteClient::connect(self.url(), token.map(AuthToken::new)).await
     }
 
     /// Stores the bars of `minutes`, and tells no session: as a sync beside
@@ -132,11 +156,13 @@ impl Server {
     }
 }
 
-/// Serves `store` on `listener` within `limits` until told to stop.
+/// Serves `store` on `listener` within `limits`, to the callers `access`
+/// lets in, until told to stop.
 fn serving(
     store: &SqliteStore,
     listener: TcpListener,
     (live, history): (LiveLimits, HistoryLimits),
+    access: Arc<dyn AccessPolicy>,
 ) -> (LiveBars, (oneshot::Sender<()>, JoinHandle<()>)) {
     let served = ServerStore::new(store.within(Duration::from_secs(2)), StoreLimits::default());
     let history = History::new(served.clone(), history);
@@ -151,7 +177,7 @@ fn serving(
     );
     let live = LiveBars::new(served, live);
     let (stop, stopped) = oneshot::channel::<()>();
-    let serving = serve(listener, history, jobs, live.clone(), async move {
+    let serving = serve(listener, history, jobs, live.clone(), access, async move {
         let _ = stopped.await;
     });
     let served = tokio::spawn(async move { serving.await.expect("the server") });

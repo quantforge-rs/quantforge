@@ -21,7 +21,9 @@
 //! and how it stops on a signal. Loopback only, always runs; the signal
 //! tests run on unix. [`history`] reads its history routes back against
 //! the store, and [`jobs`] submits jobs to it, each on each backend as
-//! [`backends`] does.
+//! [`backends`] does. [`access`] gives it a token, which every surface
+//! then asks for, and has it say so where it listens beyond this machine
+//! without one.
 //!
 //! [`stand_in`] is the Python of these tests, which have none that holds
 //! `quantforge-py`: a program of the crate's own that `--python` names,
@@ -116,6 +118,7 @@
 
 use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPosition};
 
+mod access;
 mod account_stream;
 mod backends;
 mod data_source;

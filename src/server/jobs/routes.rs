@@ -16,6 +16,7 @@ use crate::model::{JobId, JobPhase, now_utc_ms};
 use crate::protocol::bundle::BUNDLE_MEDIA_TYPE;
 use crate::protocol::jobs::{self, BundleReceipt, JobList, JobRuntime, JobSubmission};
 use crate::protocol::{ContentHash, ProtocolError};
+use crate::server::access::Caller;
 use crate::server::history::fresh;
 use crate::server::refusal::Refusal;
 
@@ -84,6 +85,7 @@ pub(in crate::server) async fn upload(
 /// `POST /v1/backtests`.
 pub(in crate::server) async fn submit(
     State(jobs): State<Jobs>,
+    caller: Caller,
     uri: Uri,
     body: Result<Json<JobSubmission>, JsonRejection>,
 ) -> Result<Response, Refusal> {
@@ -93,7 +95,7 @@ pub(in crate::server) async fn submit(
             rejection.body_text()
         ))
     })?;
-    let record = submission::submit(&jobs, submission).await?;
+    let record = submission::submit(&jobs, caller, submission).await?;
     let status = status(&record)?;
     let location = format!("{}/{}", uri.path().trim_end_matches('/'), status.job_id);
     Ok(fresh((

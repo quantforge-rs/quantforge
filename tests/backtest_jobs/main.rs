@@ -337,6 +337,7 @@ async fn serve(store: ServerStore, jobs: Jobs) -> SocketAddr {
         history,
         jobs,
         live,
+        std::sync::Arc::new(quantforge::AllowAll),
         std::future::pending(),
     ));
     address

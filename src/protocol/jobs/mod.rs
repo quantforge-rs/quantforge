@@ -28,11 +28,13 @@
 //! | `GET /v1/backtests/{job_id}/provenance` | | `200` and the job's [`Provenance`]: everything it ran on, as the server recorded it before the job ran, the identity of its inputs and, once it has succeeded, its result files |
 //! | `POST /v1/backtests/{job_id}/rerun` | | `200` and a [`RerunReport`]: the job run again from its provenance, and whether its result came out the same, or where it first did not |
 //!
-//! None of the routes needs credentials yet. A refused request is answered
-//! with an [`ErrorEnvelope`](super::ErrorEnvelope):
+//! A refused request is answered with an
+//! [`ErrorEnvelope`](super::ErrorEnvelope):
 //!
 //! | Status and code | When |
 //! | --- | --- |
+//! | 401 `unauthorized` | The server takes a token, and the request carries none, or one the server does not know ([access](super#access)) |
+//! | 403 `forbidden` | The token may not run a job on the market a submission names, or on that range of it; nor run such a job again |
 //! | 400 `invalid_request` | A log query whose `after` or `limit` is not a number, or whose `limit` is not from 1 to 1,000; a WebSocket request for a log that is not a well-formed upgrade. An upload not sent as `application/x-tar`, larger than any bundle within the server's limits, whose bytes hash to another name, that is not exactly a canonical tar, breaks the [bundle spec], or cannot run on this server: from the third on, the message is the bundle's refusal, each problem's message verbatim. A submission that is not in its canonical form, whose settings are out of range, whose market without `category` is ambiguous, whose range spans more bars than the server runs one job on, that names a bundle the server does not hold or cannot run, or whose range is not within the bars the server stores, from the first to the last |
 //! | 404 `not_found` | No job of that ID; a result file of another name |
 //! | 409 `conflict` | Cancelling a job that has finished; asking for the result of a job that has not succeeded, which the message says is queued, running, failed or cancelled; asking for the provenance of a job that has recorded none; rerunning a job that has not succeeded or has no provenance, whose range spans more bars than the server runs one job on, whose segments or bundle the server no longer holds as recorded, or whose bundle the server's runtime no longer admits, the message listing every difference |
@@ -44,8 +46,9 @@
 //! 1. The server takes an upload's SHA-256, reads it back strictly, checks
 //!    the bundle, admits it against its runtime, and stores it once.
 //! 2. It checks a submission before it queues it: the market and range in
-//!    their canonical forms, the settings, the bundle, and the candles,
-//!    which must cover the whole range.
+//!    their canonical forms, the settings, whether its caller may run a
+//!    job on them, the bundle, and the candles, which must cover the whole
+//!    range.
 //! 3. Jobs start in the order they were submitted, as many at once as the
 //!    server runs, each on the candles the server read for it as it
 //!    started.

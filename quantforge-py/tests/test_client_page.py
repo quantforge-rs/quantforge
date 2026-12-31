@@ -383,13 +383,18 @@ def test_the_page_writes_a_job_and_a_client_as_python_writes_them(page, session)
     assert repr(qf.Client(f"http://{SHOWN}")) == f"<Client http://{SHOWN}/>"
 
 
-def test_what_the_page_leaves_to_later_stories_is_the_servers_own(page, quoted):
-    left = dict(row for row in table(page(PAGE), "## What is left"))
-    assert sorted(left.values()) == ["QUA-345"]
+def test_the_page_leaves_nothing_to_a_later_story_and_names_the_servers_own_page(page, quoted):
+    # A server checks the token it is sent: the page says so, points at the
+    # page of a server's access, and has nothing left to list.
+    read = page(PAGE)
+    assert "## What is left" not in read.lines
+    assert "QUA-345" not in read.text
+    said = " ".join(read.text.split())
+    assert "**A server given a token answers no one else.**" in said
+    assert "([server-access.md](server-access.md))" in said
+    # Nor is anything of the client left of the package.
     package = dict(row for row in table(page(PACKAGE_PAGE), "## What is left"))
-    # Nothing of the client is left of the package: what is, is the
-    # server's, which the package's page does not list.
-    assert not set(left.values()) & set(package.values())
+    assert sorted(package.values()) == ["QUA-471", "QUA-476"]
 
 
 def table(read, heading: str) -> list[list[str]]:

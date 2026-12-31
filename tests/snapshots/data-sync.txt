@@ -3,21 +3,22 @@ Sync candles from the exchange into the selected store
 Usage: quantforge data sync [OPTIONS] --symbol <SYMBOL>
 
 Options:
-      --symbol <SYMBOL>        Trading pair, such as BTCUSDT; letter case does not matter
-      --interval <INTERVAL>    Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w [default: 1m]
-      --category <CATEGORY>    Product line of the exchange: spot, or its linear or inverse futures, read from the hosts of the environment the store is bound to [default: spot] [possible values: spot, linear, inverse]
-      --start <START>          RFC3339 start time. Omit to begin syncing from the current time
-      --end <END>              RFC3339 end time. Omit to keep syncing indefinitely
-      --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
-      --limit <LIMIT>          Candles requested per call, capped at the exchange's page size [default: 1000]
-      --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
-      --follow                 When --end is set, keep polling until that end boundary is reached
-      --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
-      --transport <TRANSPORT>  How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes [env: QF_TRANSPORT=] [default: rest] [possible values: rest, ws]
-      --poll-secs <POLL_SECS>  Seconds to wait between polls; at least 1 [default: 5]
-      --max-loops <MAX_LOOPS>  Stop after this many loop iterations; omitted, no limit
-      --data-source <URL>      QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange [env: QF_DATA_SOURCE]
-  -h, --help                   Print help
+      --symbol <SYMBOL>            Trading pair, such as BTCUSDT; letter case does not matter
+      --interval <INTERVAL>        Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w [default: 1m]
+      --category <CATEGORY>        Product line of the exchange: spot, or its linear or inverse futures, read from the hosts of the environment the store is bound to [default: spot] [possible values: spot, linear, inverse]
+      --start <START>              RFC3339 start time. Omit to begin syncing from the current time
+      --end <END>                  RFC3339 end time. Omit to keep syncing indefinitely
+      --exchange <EXCHANGE>        Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
+      --limit <LIMIT>              Candles requested per call, capped at the exchange's page size [default: 1000]
+      --base-url <BASE_URL>        Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
+      --follow                     When --end is set, keep polling until that end boundary is reached
+      --log-level <LOG_LEVEL>      Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]
+      --transport <TRANSPORT>      How a sync that follows learns of new candles: rest reads the pages again every --poll-secs, ws takes each from the exchange's stream as it closes [env: QF_TRANSPORT=] [default: rest] [possible values: rest, ws]
+      --poll-secs <POLL_SECS>      Seconds to wait between polls; at least 1 [default: 5]
+      --max-loops <MAX_LOOPS>      Stop after this many loop iterations; omitted, no limit
+      --data-source <URL>          QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange [env: QF_DATA_SOURCE]
+      --data-source-token <TOKEN>  Token sent to the --data-source server with every request, as `Authorization: Bearer`, and in the hello of a session of its stream, only over https or to this machine; unread without --data-source. Prefer QF_DATA_SOURCE_TOKEN: command-line values can land in shell history and process listings [env: QF_DATA_SOURCE_TOKEN]
+  -h, --help                       Print help
 
 Storage:
       --db <DB>

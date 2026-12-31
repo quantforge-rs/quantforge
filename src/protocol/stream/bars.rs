@@ -9,8 +9,9 @@ use super::super::ExactDecimal;
 ///
 /// The server refuses one with an `error` frame, and the session goes on:
 /// `invalid_request` for a market not in its canonical form or a resume
-/// point not below 2^53 in magnitude, `not_found` for a market it stores no
-/// bars of, `conflict` for a market the session already follows, and
+/// point not below 2^53 in magnitude, `forbidden` for a market the session's
+/// token may not follow, `not_found` for a market it stores no bars of,
+/// `conflict` for a market the session already follows, and
 /// `limit_exceeded` beyond
 /// [`SessionLimits::max_subscriptions`](super::SessionLimits::max_subscriptions).
 /// A market stays subscribed until the session ends.

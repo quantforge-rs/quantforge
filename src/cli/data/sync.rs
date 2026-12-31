@@ -83,7 +83,7 @@ impl DataSyncArgs {
     }
 
     /// Refuses, before anything is opened, a sync whose `--data-source` is
-    /// no server's URL.
+    /// no server's URL, or whose token may not go to it.
     pub(crate) fn check(&self) -> Result<()> {
         self.source.url().map(drop)
     }
@@ -143,7 +143,7 @@ pub(crate) async fn handle_data_sync(ctx: &AppContext, args: DataSyncArgs) -> Re
     }
     let server = match bars_from {
         Some(server) => {
-            let client = data_source::connect(server, &market).await?;
+            let client = data_source::connect(server, args.source.token(), &market).await?;
             Some(RemoteMarketDataSource::new(client, line))
         }
         None => None,

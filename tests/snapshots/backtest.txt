@@ -27,7 +27,7 @@ Python strategy:
 
 Remote:
       --remote <REMOTE>              QuantForge server to run the backtest on, such as http://127.0.0.1:9600: it runs the --strategy bundle on the candles it stores, and the report prints here
-      --remote-token <REMOTE_TOKEN>  Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings [env: QF_REMOTE_TOKEN]
+      --remote-token <REMOTE_TOKEN>  Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine: the one its `serve run --server-token` was given. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings [env: QF_REMOTE_TOKEN]
       --no-wait                      Print the job's ID once the server has queued it, and leave; `backtest jobs status` reports it later
 
 Storage:

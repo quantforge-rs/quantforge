@@ -5,10 +5,10 @@ server and when, what it raises for each way a server refuses a request,
 what it asks again, and what it reads of an answer and refuses to.
 
 A stand-in here answers what a test tells it to and records what it was
-asked, so each test says exactly what a server said. No QuantForge server
-checks a token yet: a stand-in that does is how a refused token is shown
-to raise `AuthError`. What the client does with a real `serve run` and its
-jobs is in `test_client_jobs.py`.
+asked, so each test says exactly what a server said. One that checks a
+token, as a server given one does, is how a refused token is shown to raise
+`AuthError`. What the client does with a real `serve run`, its jobs and its
+token, is in `test_client_jobs.py`.
 """
 
 import collections
@@ -891,6 +891,7 @@ def test_an_answer_to_a_request_sent_after_the_refusal_is_the_servers_latest_and
 RAISED = {
     "invalid_request": qf.ValidationError,
     "unauthorized": qf.AuthError,
+    "forbidden": qf.AuthError,
     "not_found": qf.NotFound,
     "method_not_allowed": qf.RemoteError,
     "conflict": qf.Conflict,
@@ -923,17 +924,18 @@ def test_every_code_of_the_protocol_is_raised_as_its_exception_with_the_servers_
     # Each was asked once, as none of them asks to be asked again; and the
     # server was asked for its versions again once it had refused the one
     # agreed on.
-    asked = ["GET /v1/backtests"] * 6
-    assert list(codes)[5] == "unsupported_version"
-    assert server.routes == ["GET /version", *asked, "GET /version", *asked]
+    asked = ["GET /v1/backtests"]
+    assert list(codes)[6] == "unsupported_version"
+    assert server.routes == ["GET /version", *asked * 7, "GET /version", *asked * 6]
     # A code is what a refusal is raised by, and never its status.
     server.says("GET", "/v1/backtests", refusal(500, "not_found", message))
     assert raised(qf.NotFound, client.backtest.list).status == 500
 
 
 class Checking(StandIn):
-    """A stand-in that checks the token of every request, as a server will:
-    one that is missing or is not `expects` is refused, `unauthorized`."""
+    """A stand-in that checks the token of every request, as a server given
+    one does: one that is missing or is not `expects` is refused,
+    `unauthorized`, in the server's words."""
 
     def __init__(self, expects: str):
         super().__init__()
@@ -950,7 +952,7 @@ class Checking(StandIn):
             said = (
                 "this server takes a token, and the request carries none"
                 if given is None
-                else "the token is unknown or has expired"
+                else "the token is unknown to this server or has expired"
             )
             body = json.dumps({"error": {"code": "unauthorized", "message": said}}).encode()
             self.send_response(401)
@@ -971,10 +973,10 @@ def test_a_refused_token_is_an_auth_error_that_says_what_the_server_said(monkeyp
         without = raised(qf.AuthError, qf.Client(server.url).backtest.list)
         assert str(without) == "this server takes a token, and the request carries none"
         wrong = raised(qf.AuthError, qf.Client(server.url, token="not-the-token").backtest.list)
-        assert str(wrong) == "the token is unknown or has expired"
+        assert str(wrong) == "the token is unknown to this server or has expired"
         monkeypatch.setenv(REMOTE_TOKEN, "not-the-token-either")
         exported = raised(qf.AuthError, qf.Client(server.url).handshake)
-        assert str(exported) == "the token is unknown or has expired"
+        assert str(exported) == "the token is unknown to this server or has expired"
         for error in (without, wrong, exported):
             assert (error.code, error.status) == ("unauthorized", 401)
         # Each was refused at its first request, and nothing was agreed.
@@ -986,7 +988,7 @@ def test_a_refused_token_is_an_auth_error_that_says_what_the_server_said(monkeyp
         # And once it is no longer the server's, the client's next request
         # says so.
         server.expects = "another"
-        assert str(raised(qf.AuthError, job.refresh)) == "the token is unknown or has expired"
+        assert str(raised(qf.AuthError, job.refresh)) == "the token is unknown to this server or has expired"
 
 
 @pytest.mark.parametrize(

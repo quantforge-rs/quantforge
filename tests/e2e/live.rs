@@ -29,6 +29,12 @@ pub(crate) struct Session(WebSocket<MaybeTlsStream<TcpStream>>);
 impl Session {
     /// Opens a session with the server at `address`, and reads its welcome.
     pub(crate) fn open(address: SocketAddr) -> Self {
+        Self::open_as(address, "test-token")
+    }
+
+    /// Opens the stream of the server at `address`, and says a hello that
+    /// carries `token`: what the server answers is yet to be read.
+    pub(crate) fn greeting(address: SocketAddr, token: &str) -> Self {
         let (mut socket, response) =
             tungstenite::connect(format!("ws://{address}/stream")).expect("a stream");
         assert_eq!(response.status(), 101);
@@ -38,9 +44,15 @@ impl Session {
         }
         let mut session = Self(socket);
         session.say(&format!(
-            r#"{{"type":"hello","proto_version":{},"min_supported":{},"token":"test-token","capabilities":[]}}"#,
+            r#"{{"type":"hello","proto_version":{},"min_supported":{},"token":"{token}","capabilities":[]}}"#,
             PROTO_VERSION.0, MIN_SUPPORTED.0
         ));
+        session
+    }
+
+    /// Opens a session whose hello carries `token`, and reads its welcome.
+    pub(crate) fn open_as(address: SocketAddr, token: &str) -> Self {
+        let mut session = Self::greeting(address, token);
         match session.frame() {
             ServerFrame::Welcome(welcome) => {
                 assert_eq!(welcome.negotiated_version, PROTO_VERSION);

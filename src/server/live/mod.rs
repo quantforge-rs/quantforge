@@ -52,8 +52,11 @@
 //! [`CloseCode::SlowConsumer`](crate::protocol::stream::CloseCode::SlowConsumer).
 //! It takes them up in a new session.
 //!
-//! No token is checked yet: a hello's is read and never looked at, as the
-//! history routes ask for none.
+//! The request that opens the WebSocket is asked no token: a session says
+//! who it is in its hello, and the server's policy is asked then whether
+//! it may open, and at each `subscribe` whether it may follow that market
+//! (`server::access`). A session is not asked again for a market it
+//! follows.
 //!
 //! - `hub`: who follows which market, and a bar handed to each of them.
 //! - `latency`: how long the bars handed on took, counted in buckets.
@@ -80,6 +83,7 @@ pub use self::latency::{LatencyHistogram, PublishLatency};
 
 use self::hub::Hub;
 use self::latency::Latency;
+use super::access::Gate;
 use super::refusal::Refusal;
 use super::store::ServerStore;
 use crate::ports::{CommittedBar, PublishError, Publisher};
@@ -281,6 +285,7 @@ impl Drop for OpenSession {
 /// `GET /stream`.
 pub(super) async fn stream(
     State(live): State<LiveBars>,
+    State(gate): State<Gate>,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Result<Response, Refusal> {
     let upgrade = upgrade.map_err(|rejection| {
@@ -295,7 +300,7 @@ pub(super) async fn stream(
         .max_frame_size(MOST_FROM_CLIENT)
         .on_upgrade(move |socket| async move {
             let _open = open;
-            session::run(socket, live).await;
+            session::run(socket, live, gate.of_session()).await;
         }))
 }
 

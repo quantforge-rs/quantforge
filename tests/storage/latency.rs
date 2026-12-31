@@ -266,8 +266,11 @@ where
         .await
         .expect("a listener");
     let address = listener.local_addr().expect("its address");
-    let pending = std::future::pending();
-    tokio::spawn(serve(listener, history, jobs, live.clone(), pending));
+    let (open, pending) = (
+        std::sync::Arc::new(quantforge::AllowAll),
+        std::future::pending(),
+    );
+    tokio::spawn(serve(listener, history, jobs, live.clone(), open, pending));
 
     let (following, mut followed) = tokio::sync::mpsc::channel(SESSIONS);
     let sessions: Vec<_> = (0..SESSIONS)

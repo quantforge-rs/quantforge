@@ -17,7 +17,8 @@ use super::routes::{job_named, no_job};
 use crate::model::{JobId, JobPhase, JobRecord};
 use crate::protocol::ContentHash;
 use crate::protocol::jobs::{
-    self, PROVENANCE_FORMAT, Provenance, ProvenanceInputs, ProvenanceRecorded, ProvenanceStrategy,
+    self, PROVENANCE_FORMAT, Provenance, ProvenanceInputs, ProvenanceRecorded, ProvenanceRuntime,
+    ProvenanceStrategy,
 };
 use crate::server::history::fresh;
 use crate::server::refusal::Refusal;
@@ -31,6 +32,22 @@ pub(super) struct StoredProvenance {
     pub(super) format: u32,
     pub(super) inputs: ProvenanceInputs,
     pub(super) strategy: ProvenanceStrategy,
+}
+
+/// What a job ran on, as a refusal names it: `engine 0.2.0, Python 3.11,
+/// numpy 2.4.6`.
+pub(super) fn described(runtime: &ProvenanceRuntime) -> String {
+    let mut parts = vec![
+        format!("engine {}", runtime.engine),
+        format!("Python {}", runtime.python),
+    ];
+    parts.extend(
+        runtime
+            .deps
+            .iter()
+            .map(|(name, version)| format!("{} {}", name.as_str(), version.as_str())),
+    );
+    parts.join(", ")
 }
 
 /// A job's record and its provenance, checked against the identity it was

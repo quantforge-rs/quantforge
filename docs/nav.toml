@@ -93,6 +93,7 @@ pages = [
   { heading = "🌐 HTTP server", audience = "operators" },
   { heading = "📡 Bars from another instance", audience = "operators" },
   { heading = "🛰️ Remote backtests", audience = "users" },
+  { file = "docs/server-access.md", audience = "operators" },
   { file = "docs/python-worker.md", audience = "operators" },
   { file = "docs/worker-isolation.md", audience = "operators" },
   { file = "docs/security/remote-execution.md", audience = "operators" },

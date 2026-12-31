@@ -39,6 +39,8 @@ fn quantforge() -> Command {
         "QF_REMOTE_TOKEN",
         "QF_TRANSPORT",
         "QF_DATA_SOURCE",
+        "QF_DATA_SOURCE_TOKEN",
+        "QF_SERVER_TOKEN",
     ] {
         cmd.env_remove(variable);
     }
@@ -259,6 +261,75 @@ fn a_data_source_that_is_no_servers_url_is_refused_before_any_database_or_networ
             assert!(!db_path.exists(), "{command:?} created a database");
         }
     }
+}
+
+#[test]
+fn a_data_sources_token_that_may_not_go_to_it_is_refused_before_any_database_or_network() {
+    // One that would go to another machine in clear text, and one that no
+    // header carries, from the flag and from its variable.
+    for (server, token, said) in [
+        (
+            "http://qf.example/lab",
+            "kept-to-itself",
+            "--data-source-token: a token goes only over https, or over http to this machine, \
+             and the server at http://qf.example/lab/ is neither; nothing was sent",
+        ),
+        (
+            "https://qf.example/lab",
+            "kept to itself",
+            "--data-source-token: the token is empty or holds a character other than printable \
+             ASCII without spaces",
+        ),
+    ] {
+        for command in [
+            vec!["data", "sync", "--symbol", "BTCUSDT"],
+            vec!["trade", "run", "--symbol", "BTCUSDT"],
+            vec!["trade", "run", "--symbol", "BTCUSDT", "--mode", "live"],
+        ] {
+            for by_flag in [true, false] {
+                let tempdir = tempdir().expect("tempdir");
+                let db_path = tempdir.path().join("market.sqlite");
+
+                let mut cmd = quantforge();
+                cmd.arg("--db")
+                    .arg(&db_path)
+                    .args(["--log-level", "error", "--base-url", "http://127.0.0.1:9/"])
+                    .args(&command)
+                    .args(["--data-source", server]);
+                if by_flag {
+                    cmd.args(["--data-source-token", token]);
+                } else {
+                    cmd.env("QF_DATA_SOURCE_TOKEN", token);
+                }
+                if command[0] == "trade" {
+                    cmd.args(stand_in::strategy(&[3], &[4]));
+                }
+                cmd.assert()
+                    .code(1)
+                    .stdout("")
+                    .stderr(predicate::str::contains(said))
+                    .stderr(predicate::str::contains("kept").not());
+                assert!(!db_path.exists(), "{command:?} created a database");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_data_sources_token_is_left_unread_by_a_command_that_names_no_server() {
+    // Exported for the commands that name one: this one asks its exchange,
+    // which is not there, and never says a word of the token.
+    let tempdir = tempdir().expect("tempdir");
+    let mut cmd = quantforge();
+    cmd.arg("--db")
+        .arg(tempdir.path().join("market.sqlite"))
+        .args(["--log-level", "error", "--base-url", "http://127.0.0.1:9/"])
+        .args(["data", "sync", "--symbol", "BTCUSDT", "--max-loops", "1"])
+        .env("QF_DATA_SOURCE_TOKEN", "kept to itself");
+    cmd.assert()
+        .code(1)
+        .stderr(predicate::str::contains("transport error"))
+        .stderr(predicate::str::contains("--data-source-token").not());
 }
 
 #[test]

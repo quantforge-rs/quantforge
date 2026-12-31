@@ -391,7 +391,7 @@ the logic lives in both engines and in `trade close`.
 - `docs/configuration.md` is the tested matrix of every flag, variable,
   default and scope: a change to any of them updates it in the same change.
   Only the global flags, `serve run`'s, `--remote-token`, `--python`,
-  `--transport` and `--data-source` have `QF_*` fallbacks. `src/` reads
+  `--transport`, `--data-source` and its token read `QF_*`. `src/` reads
   no environment variable itself: clap does.
 - Help output is locked by `tests/snapshots/`. After an intended change, run
   `UPDATE_SNAPSHOTS=1 cargo test --bins --test e2e snapshot::` and review the

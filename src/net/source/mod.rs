@@ -324,12 +324,13 @@ fn exchange_error(error: ClientError) -> ExchangeError {
 }
 
 /// A server's refusal, in the kinds every exchange's failures share, its
-/// message word for word. A market the server stores no bars of is an
-/// unknown symbol, and a server that failed has an outcome no one knows,
-/// which a read asks again.
+/// message word for word. A token the server does not know, or one that may
+/// not read the market, is unauthorized, a market the server stores no bars
+/// of is an unknown symbol, and a server that failed has an outcome no one
+/// knows, which a read asks again.
 fn refused(code: ErrorCode, message: String) -> ExchangeError {
     let kind = match code {
-        ErrorCode::Unauthorized => ExchangeErrorKind::Unauthorized,
+        ErrorCode::Unauthorized | ErrorCode::Forbidden => ExchangeErrorKind::Unauthorized,
         ErrorCode::NotFound => ExchangeErrorKind::UnknownSymbol,
         ErrorCode::RateLimited => ExchangeErrorKind::RateLimited,
         ErrorCode::Unavailable => ExchangeErrorKind::Unavailable,

@@ -13,7 +13,10 @@
 //! `--job-cpu-secs`, `--job-memory-mib` and `--job-wall-secs`. The workers
 //! are the Python interpreter `--job-python` names, which runs each job's
 //! bundle; without it they have no runtime, and each job fails as it starts.
+//! With `--server-token` the server answers only a caller that sends the
+//! token, and without it whoever reaches it (`access`).
 
+use super::access::AccessArgs;
 use super::ingest::IngestArgs;
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
@@ -106,6 +109,9 @@ pub(crate) struct ServeRunArgs {
     job_python: Option<PathBuf>,
 
     #[command(flatten)]
+    access: AccessArgs,
+
+    #[command(flatten)]
     ingest: IngestArgs,
 }
 
@@ -115,9 +121,11 @@ impl ServeRunArgs {
         !self.ingest.is_empty() && self.ingest.is_spot()
     }
 
-    /// Refuses, before anything is opened, an interpreter that is no file,
-    /// and a market to take in that cannot be read or is named twice.
+    /// Refuses, before anything is opened, a token that is empty or that
+    /// no client can send, an interpreter that is no file, and a market to
+    /// take in that cannot be read or is named twice.
     pub(crate) fn check(&self) -> Result<()> {
+        self.access.access()?;
         self.ingest.check()?;
         match &self.job_python {
             Some(python) if !python.is_file() => bail!(
@@ -132,7 +140,9 @@ impl ServeRunArgs {
 }
 
 pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Result<()> {
-    // Before anything starts: what the server takes in, and from where.
+    // Before anything starts: whom the server answers, what it takes in,
+    // and from where.
+    let access = args.access.access()?;
     let ingest = args.ingest.plan(ctx)?;
     let job_concurrency = match args.job_concurrency {
         Some(count) => usize::try_from(count).unwrap_or(usize::MAX),
@@ -236,6 +246,8 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     println!("job_limits: {limits}");
     println!("worker_isolation: {posture}");
     println!("job_runtime: {runtime}");
+    println!("access: {access}");
+    access.warn_if_exposed(address);
     // The markets go on being taken in until the server stops: each bar is
     // stored, and then handed to the sessions that follow its market.
     let mut ingestion = ingest.start(&ctx.store, &live)?;
@@ -247,6 +259,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
         history,
         jobs.clone(),
         live.clone(),
+        access.policy(),
         async move {
             // A dropped sender begins the shutdown as well.
             let _ = shutdown_begun.await;

@@ -9,10 +9,12 @@
 //!    hello of any version decodes to, and answers with a [`Welcome`] naming
 //!    the version the session runs at. Or it refuses the session with an
 //!    `error` frame, such as `unsupported_version` with the versions it
-//!    speaks, or `unauthorized`, and closes the connection.
+//!    speaks, or `unauthorized` for a token it does not know, and closes
+//!    the connection. The versions come first: a hello that offers none the
+//!    server speaks is refused for that, whatever its token.
 //! 3. The client sends a [`Subscribe`] for each market it wants. The server
-//!    refuses one it cannot serve with an `error` frame, and the session goes
-//!    on.
+//!    refuses one it cannot serve with an `error` frame, `forbidden` for a
+//!    market the session's token may not follow, and the session goes on.
 //! 4. For each market, [`BarClosed`] frames follow in open-time order, one
 //!    per bar: each opens after the one before it, and none comes twice. A
 //!    bar is sent only once the server's store holds it, so the history

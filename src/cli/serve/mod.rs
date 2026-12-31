@@ -4,6 +4,7 @@ use super::context::AppContext;
 use anyhow::Result;
 use clap::Subcommand;
 
+mod access;
 mod ingest;
 mod run;
 
