@@ -779,6 +779,7 @@ All notable changes to this project will be documented in this file.
 - ci, codeql, and gitleaks status badges in `README.md`
 - `docs/nav.toml` gives the documentation its order: sections and their pages, each a file or a heading of `README.md` and marked for users, operators or contributors, and the pages under `docs/` that are left out, each with the reason; a test fails on a page it does not account for, on one it names that is not there, and on one it lists twice
 - `docs/cli.json` describes the command line as data, for a program to read: each command with its path, summary and usage, and each argument with its names, value name, variable, default, possible values and help text, and whether it is required, global, or may be given again, with what parts several values given at once; it is generated from the parser, a test fails where the two differ, and `docs/configuration.md` states its format
+- `docs/coding-agents.md` says how a coding agent reads the documentation at `docs.quantforge.rs`: the commands that add its MCP server to Claude Code and Codex, the `.mcp.json` of a project, the server's three tools and its limit, and the addresses of each version's `llms.txt`, `llms-full.txt` and pages as Markdown
 
 ### Changed
 
