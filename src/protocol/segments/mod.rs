@@ -63,20 +63,21 @@
 //!
 //! A server that takes a token asks for it on all three routes, and asks
 //! whether the token may read a market and a range where a request names
-//! them, on `GET /v1/candles`. A segment is named by its hash alone, which
-//! only such an answer gives out, and it is fetched whole: so the range a
-//! token must be allowed is the one asked for, widened to the bars of the
-//! first and the last segment the answer names. A segment answered to a
-//! request that carried a token is answered with
+//! them, on `GET /v1/candles`. A segment is named by its hash alone, and is
+//! fetched whole. Two answers give a hash out, such an answer and a job's
+//! provenance ([`jobs`](super::jobs)), and a token must be allowed every
+//! bar of the segments either names: of a range, the one asked for, widened
+//! to the bars of the first and the last segment its answer names. A
+//! segment answered to a request that carried a token is answered with
 //! [`SEGMENT_PRIVATE_CACHE_CONTROL`] in the place of
-//! [`SEGMENT_CACHE_CONTROL`]: the client's own cache keeps it for the
-//! year, and no cache that is shared keeps it at all, so none answers a
-//! request without the token from a copy it kept of one with it. Either
-//! way a segment is answered with `Vary: Authorization`: a cache hands a
-//! copy only to a request that carries what the copy's own request
-//! carried, and asks the server for any other. What a client has fetched
-//! it keeps: a token that is revoked, or allowed less from then on, takes
-//! back no segment its holder already read.
+//! [`SEGMENT_CACHE_CONTROL`]: the client's own cache keeps it for the year,
+//! and no cache that is shared keeps it at all, so none answers a request
+//! without the token from a copy it kept of one with it. Either way a
+//! segment is answered with `Vary: Authorization`: a cache hands a copy
+//! only to a request that carries what the copy's own request carried, and
+//! asks the server for any other. What a client has fetched it keeps: a
+//! token that is revoked, or allowed less from then on, takes back no
+//! segment its holder already read.
 //!
 //! # A market without `category`
 //!
