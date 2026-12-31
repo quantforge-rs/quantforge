@@ -1249,6 +1249,7 @@ annotates every source file and maps each command to its file.
 | --- | --- |
 | Every flag, variable and default | [configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md) |
 | Every command and flag as data, for a program to read | [cli.json](https://github.com/quantforge-rs/quantforge/blob/main/docs/cli.json), [its format](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#the-command-line-as-data) |
+| Reading these docs with a coding agent | [coding-agents.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/coding-agents.md) |
 | The source tree, command by command | [architecture.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/architecture.md) |
 | Upgrading a database | [upgrading.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/upgrading.md) |
 | Moving a store to PostgreSQL | [storage-migration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-migration.md) |

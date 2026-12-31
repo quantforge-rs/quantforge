@@ -33,6 +33,7 @@ format = 1
 title = "Get started"
 pages = [
   { heading = "🚀 Quickstart", audience = "users" },
+  { file = "docs/coding-agents.md", audience = "users" },
 ]
 
 [[sections]]
