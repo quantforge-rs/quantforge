@@ -35,6 +35,9 @@ library too.
 [Library](#-use-it-as-a-library) ·
 [Documentation](#-documentation)
 
+All of the documentation, for each release and for what is on `main`, is at
+**[docs.quantforge.rs](https://docs.quantforge.rs)**.
+
 ## 🚀 Quickstart
 
 You need Rust 1.89 or newer, and Python 3.11 or newer for the strategies.
@@ -1269,28 +1272,35 @@ annotates every source file and maps each command to its file.
 
 ## 📖 Documentation
 
+[docs.quantforge.rs](https://docs.quantforge.rs) opens on the latest release,
+each release keeps a version of its own there, and
+[`next`](https://docs.quantforge.rs/next) is what is on `main`. This file
+follows `main`, so the table leads to `next`. The API of the library is on
+[docs.rs](https://docs.rs/quantforge).
+
 | Topic | Read |
 | --- | --- |
-| Every flag, variable and default | [configuration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md) |
-| Every command and flag as data, for a program to read | [cli.json](https://github.com/quantforge-rs/quantforge/blob/main/docs/cli.json), [its format](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#the-command-line-as-data) |
-| Reading these docs with a coding agent | [coding-agents.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/coding-agents.md) |
-| The source tree, command by command | [architecture.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/architecture.md) |
-| Upgrading a database | [upgrading.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/upgrading.md) |
-| Moving a store to PostgreSQL | [storage-migration.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-migration.md) |
-| Where a live run and its exchange differ, and what settles it | [reconciliation.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/reconciliation.md) |
-| What a commit survives | [storage-durability.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-durability.md) |
-| Tables and migrations | [storage-schema.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/storage-schema.md) |
-| Candle segments | [segment-spec.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/segment-spec.md) |
-| Strategy bundles and job results | [bundle-spec.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/bundle-spec.md), [result-spec.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/result-spec.md) |
-| What a job's worker may do, and how it runs a Python bundle | [worker-isolation.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/worker-isolation.md), [python-worker.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-worker.md) |
-| Who a server that runs uploaded code is defended against, and what nothing stops | [security/remote-execution.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/security/remote-execution.md), [SECURITY.md](https://github.com/quantforge-rs/quantforge/blob/main/SECURITY.md) |
-| Exchanges: what each supports, adding one | [exchange-feature-matrix.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/exchange-feature-matrix.md), [adding-an-exchange.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/adding-an-exchange.md) |
-| Decimals and float64 | [decimal-float-policy.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/decimal-float-policy.md) |
-| The Python package, not released yet: the types it holds, the strategy a class implements, how a backtest is run, a batch of candles as NumPy arrays, candles and results as pandas DataFrames, the reader of the candles a store holds, and the client of a server's backtest jobs | [python-package.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-package.md), [python-types.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-types.md), [python-numpy.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-numpy.md), [python-pandas.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-pandas.md), [python-reader.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-reader.md), [python-client.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/python-client.md) |
-| The goldens: one frozen backtest a strategy written in Python has to reproduce digit for digit | [golden-parity.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/golden-parity.md) |
-| Futures automation: decisions, sizing, policies, alert payloads, the execution store | [ADR 0002](https://github.com/quantforge-rs/quantforge/blob/main/docs/adr/0002-automation-architecture.md), [risk-sizing.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/risk-sizing.md), [automation-policy.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/automation-policy.md), [signal-payload.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/signal-payload.md), [execution-store.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/execution-store.md) |
-| Contributing and CI | [CONTRIBUTING.md](https://github.com/quantforge-rs/quantforge/blob/main/CONTRIBUTING.md), [ci.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/ci.md) |
-| What changed | [CHANGELOG.md](https://github.com/quantforge-rs/quantforge/blob/main/CHANGELOG.md) |
+| Every command, with its flags | [CLI reference](https://docs.quantforge.rs/next/cli) |
+| Every flag, variable and default | [Configuration](https://docs.quantforge.rs/next/configuration) |
+| Every command and flag as data, for a program to read | [cli.json](https://github.com/quantforge-rs/quantforge/blob/main/docs/cli.json), [its format](https://docs.quantforge.rs/next/configuration#the-command-line-as-data) |
+| Reading these docs with a coding agent | [Coding agents](https://docs.quantforge.rs/next/coding-agents) |
+| The source tree, command by command | [Architecture](https://docs.quantforge.rs/next/architecture) |
+| Upgrading a database | [Upgrading](https://docs.quantforge.rs/next/upgrading) |
+| Moving a store to PostgreSQL | [Storage migration](https://docs.quantforge.rs/next/storage-migration) |
+| Where a live run and its exchange differ, and what settles it | [Reconciliation](https://docs.quantforge.rs/next/reconciliation) |
+| What a commit survives | [Storage durability](https://docs.quantforge.rs/next/storage-durability) |
+| Tables and migrations | [The storage schema](https://docs.quantforge.rs/next/storage-schema) |
+| Candle segments | [Segment spec](https://docs.quantforge.rs/next/segment-spec) |
+| Strategy bundles and job results | [Bundle spec](https://docs.quantforge.rs/next/bundle-spec), [Result spec](https://docs.quantforge.rs/next/result-spec) |
+| What a job's worker may do, and how it runs a Python bundle | [Worker isolation](https://docs.quantforge.rs/next/worker-isolation), [The Python worker](https://docs.quantforge.rs/next/python-worker) |
+| Who a server that runs uploaded code is defended against, and what nothing stops | [The threat model](https://docs.quantforge.rs/next/security/remote-execution), [Security policy](https://docs.quantforge.rs/next/security) |
+| Exchanges: what each supports, adding one | [Feature matrix](https://docs.quantforge.rs/next/exchange-feature-matrix), [Adding an exchange](https://docs.quantforge.rs/next/adding-an-exchange) |
+| Decimals and float64 | [Decimal and float64](https://docs.quantforge.rs/next/decimal-float-policy) |
+| The Python package, not released yet: the types it holds, the strategy a class implements, how a backtest is run, a batch of candles as NumPy arrays, candles and results as pandas DataFrames, the reader of the candles a store holds, and the client of a server's backtest jobs | [The package](https://docs.quantforge.rs/next/python-package), [Types](https://docs.quantforge.rs/next/python-types), [NumPy](https://docs.quantforge.rs/next/python-numpy), [pandas](https://docs.quantforge.rs/next/python-pandas), [Candle reader](https://docs.quantforge.rs/next/python-reader), [Client](https://docs.quantforge.rs/next/python-client) |
+| The goldens: one frozen backtest a strategy written in Python has to reproduce digit for digit | [The goldens](https://docs.quantforge.rs/next/golden-parity) |
+| Futures automation: decisions, sizing, policies, alert payloads, the execution store | [ADR 0002](https://docs.quantforge.rs/next/adr/0002-automation-architecture), [Risk sizing](https://docs.quantforge.rs/next/risk-sizing), [Policies](https://docs.quantforge.rs/next/automation-policy), [Alert payloads](https://docs.quantforge.rs/next/signal-payload), [Execution store](https://docs.quantforge.rs/next/execution-store) |
+| Contributing and CI | [Contributing](https://docs.quantforge.rs/next/contributing), [CI](https://docs.quantforge.rs/next/ci) |
+| What changed | [Changelog](https://docs.quantforge.rs/next/changelog) |
 
 ## ⏫ Upgrading
 

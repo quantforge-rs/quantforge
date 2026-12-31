@@ -2,7 +2,8 @@
 //! pages it names: every Markdown page under `docs/` is listed or excluded
 //! with a reason, every file and `README.md` heading it names is there, and
 //! none is named twice. The file's own comment states its format, which the
-//! docs site reads.
+//! docs site reads. The links of `README.md` to the site's pages of `main` are
+//! held to the pages it lists.
 
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -11,6 +12,8 @@ use std::path::Path;
 const MANIFEST: &str = "docs/nav.toml";
 const FORMAT: u32 = 1;
 const AUDIENCES: [&str; 3] = ["users", "operators", "contributors"];
+/// Where the docs site has the pages of `main`.
+const NEXT: &str = "https://docs.quantforge.rs/next/";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,6 +137,41 @@ fn headings(page: &str) -> Vec<String> {
     found
 }
 
+/// The address the docs site gives a listed file, after the version's: its path
+/// without `docs/`, its ending and a last `README`, in lower case.
+fn route(file: &str) -> String {
+    let path = file.strip_prefix("docs/").unwrap_or(file);
+    let path = path.rsplit_once('.').map_or(path, |(path, _)| path);
+    path.strip_suffix("/README").unwrap_or(path).to_lowercase()
+}
+
+/// Every page of `main` on the docs site that `text` links to, without the
+/// heading a link names.
+fn linked_routes(text: &str) -> BTreeSet<&str> {
+    text.split(NEXT)
+        .skip(1)
+        .filter_map(|rest| rest.split([')', '#', '>', '"', ' ', '\n']).next())
+        .collect()
+}
+
+/// The pages `text` links to that `nav`, a manifest's text, lists no file for.
+/// The page of a `README.md` heading counts as none: a link within the file
+/// does for it.
+fn dead_links<'a>(text: &'a str, nav: &str) -> Vec<&'a str> {
+    let manifest: Manifest = toml::from_str(nav).expect("a manifest");
+    let routes: BTreeSet<String> = manifest
+        .sections
+        .iter()
+        .flat_map(|section| &section.pages)
+        .filter_map(|page| page.file.as_deref())
+        .map(route)
+        .collect();
+    linked_routes(text)
+        .into_iter()
+        .filter(|linked| !routes.contains(*linked))
+        .collect()
+}
+
 /// Everything `nav`, a manifest's text, has wrong, each in a line that says
 /// what to do about it.
 fn problems(nav: &str, sources: &Sources) -> Vec<String> {
@@ -253,6 +291,48 @@ fn the_manifest_accounts_for_every_page_under_docs_and_names_nothing_that_is_not
         "{MANIFEST}\n  {}",
         problems.join("\n  ")
     );
+}
+
+#[test]
+fn the_readme_links_to_no_page_of_main_that_the_docs_site_does_not_have() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = std::fs::read_to_string(root.join("README.md")).expect("read README.md");
+    let nav = std::fs::read_to_string(root.join(MANIFEST)).expect("read docs/nav.toml");
+    assert!(
+        linked_routes(&readme).contains("configuration"),
+        "expected README.md to link to pages under {NEXT}"
+    );
+    assert_eq!(
+        dead_links(&readme, &nav),
+        Vec::<&str>::new(),
+        "README.md links to these pages under {NEXT}, and {MANIFEST} lists no file for them"
+    );
+}
+
+#[test]
+fn a_link_to_a_page_the_manifest_lists_no_file_for_is_named() {
+    let page = "[a](https://docs.quantforge.rs/next/a), <https://docs.quantforge.rs/next/changelog>\n\
+                [a](https://docs.quantforge.rs/next/a#part), [next](https://docs.quantforge.rs/next)\n\
+                [b](https://docs.quantforge.rs/next/adr/b), [B](https://docs.quantforge.rs/next/A#part)\n\
+                [start](https://docs.quantforge.rs/next/guide/start)\n";
+    // `docs/adr/b.md` is excluded, and an address is in lower case
+    assert_eq!(dead_links(page, SOUND), ["A", "adr/b", "guide/start"]);
+}
+
+#[test]
+fn a_files_address_is_its_path_in_lower_case_without_docs_readme_or_an_ending() {
+    let routes = [
+        ("CHANGELOG.md", "changelog"),
+        ("docs/cli.json", "cli"),
+        ("docs/adr/README.md", "adr"),
+        (
+            "docs/security/remote-execution.md",
+            "security/remote-execution",
+        ),
+    ];
+    for (file, address) in routes {
+        assert_eq!(route(file), address, "{file}");
+    }
 }
 
 /// The repository of the cases below: two pages, one of them in a directory,
