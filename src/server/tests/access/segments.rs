@@ -196,26 +196,39 @@ async fn a_segment_answered_to_a_token_is_its_senders_to_keep_and_no_shared_cach
 
 // A token closes the server and no cache in front of it: what a request
 // without one was answered, a shared cache hands on for as long as the
-// header of the test above lets it. The page says so with that header, and
-// how an operator takes the copies back: each time such a server is given a
-// token, and after the token and the last answer without one, since a purge
-// before either is undone.
+// header of the test above lets it. The access page says so with that
+// header, and it and the configuration page say in the same words how an
+// operator takes the copies back: each time such a server is given a token,
+// and after the token, the last instance without one and the last answer of
+// one, since a purge before any of them is undone.
 #[test]
-fn the_page_says_what_a_shared_cache_keeps_of_a_server_that_took_no_token_and_how_it_is_purged() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/server-access.md");
-    let page = std::fs::read_to_string(&path).expect("the page");
-    let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+fn the_pages_say_what_a_shared_cache_keeps_of_a_server_that_took_no_token_and_when_it_is_purged() {
+    let read = |page: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(page);
+        let text = std::fs::read_to_string(&path).expect("the page");
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let access = read("docs/server-access.md");
+    let configuration = read("docs/configuration.md");
+    for said in [
+        "each time a server that answered requests without a token is given one",
+        "the first time or again after a run without one",
+        "purge `/v1/segments/` from every cache in front of it",
+        "only once it runs with the token, no instance without one still answers",
+        "no answer of such an instance is still on its way to a cache",
+    ] {
+        assert!(access.contains(said), "docs/server-access.md: {said}");
+        assert!(
+            configuration.contains(said),
+            "docs/configuration.md: {said}"
+        );
+    }
     for said in [
         format!("without a token goes out as `Cache-Control: {SEGMENT_CACHE_CONTROL}`"),
-        "each time a server that answered requests without a token is given one".to_string(),
-        "the first time or again after a run without one".to_string(),
-        "purge `/v1/segments/` from every cache in front of it".to_string(),
-        "only once it runs with the token, no instance without one still answers".to_string(),
-        "no answer of such an instance is still on its way to a cache".to_string(),
         "a purge made earlier is undone by the next such answer to reach a cache".to_string(),
         "A copy that is left stays readable until its year ends".to_string(),
     ] {
-        assert!(page.contains(&said), "{said}");
+        assert!(access.contains(&said), "docs/server-access.md: {said}");
     }
 }
 

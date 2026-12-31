@@ -595,11 +595,13 @@ quantforge serve run --listen 0.0.0.0:9600 --ingest BTCUSDT:1m
 - **A token takes back nothing a cache already holds.** A segment answered
   to a request without one is `public` for a year, so a shared cache in
   front of a server that answered anyone goes on handing its copies to a
-  request without the token. Each time such a server is given a token,
-  the first time or again, purge `/v1/segments/` from that cache once the
-  server runs with the token and no answer to a request without one is
-  still on its way to the cache, and not before, or the copies stay
-  readable until their year ends.
+  request without the token. So each time a server that answered requests
+  without a token is given one, the first time or again after a run
+  without one, purge `/v1/segments/` from every cache in front of it, and
+  only once it runs with the token, no instance without one still
+  answers, and no answer of such an instance is still on its way to a
+  cache: purged before that, the copies come back, and stay readable
+  until their year ends.
 - **The clients:** `backtest --remote` sends `--remote-token`, a `data
   sync` or a `trade run` with `--data-source` sends `--data-source-token`,
   and the Python package's client its `token`. A command the server
