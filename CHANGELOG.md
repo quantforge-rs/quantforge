@@ -874,6 +874,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `README.md` names the documentation site, `docs.quantforge.rs`, and its table of the documentation leads to the site's `next`, the documentation of `main`, instead of to the files on GitHub; a test fails on a link there to a page the site does not make
+- the crate's `documentation` is `https://docs.quantforge.rs`, so the Documentation link of its crates.io page opens the documentation site; the library's API stays on docs.rs
 - `backtest --remote`, and a `data sync` or a `trade run` with `--data-source`, send a request again while the server answers `429` with `Retry-After`, as they do for a `503`: five tries in all, waiting the seconds named and five at most between two, so a backfill from a server that limits its history requests slows down and goes on; a submission is still never sent twice
 - the Python package's client waits out a `429` that names its seconds the same way, where it raised it at once: a read, a cancel and an upload, and never a submission
 - a `429` that names no seconds, such as a `limit_exceeded`, is raised at once by every client, as before
