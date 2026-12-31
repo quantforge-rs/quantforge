@@ -1,15 +1,17 @@
 //! What a server limits, each limit exceeded and its refusal read whole:
 //! the code, the limit's name and value in the envelope, and the seconds to
 //! wait where a clock says when. A range and a job longer than the span, a
-//! queue that is full, one submission and one history request more than a
-//! minute takes, and whose requests take a turn at a rate. A session's
-//! subscriptions are in `live::sessions`, and a job's CPU time, memory and
-//! wall-clock time in `tests/workers/limits.rs`, where real workers run.
+//! queue that is full, and one submission and one history request more
+//! than a minute takes; whose requests take a turn at a rate is in `turns`.
+//! A session's subscriptions are in `live::sessions`, and a job's CPU time,
+//! memory and wall-clock time in `tests/workers/limits.rs`, where real
+//! workers run.
 
-use reqwest::header::{AUTHORIZATION, RETRY_AFTER};
+use reqwest::header::RETRY_AFTER;
 use serde_json::json;
 
-use super::access::{TOKEN, token_only};
+mod turns;
+
 use super::jobs::{Admitting, bundle, data, queued, runtime, submission, submit, upload};
 use super::*;
 use crate::model::now_utc_ms;
@@ -338,41 +340,4 @@ async fn one_history_request_more_than_a_minute_answers_is_refused_on_each_histo
     for path in ["/healthz", "/version", "/v1/runtime", "/v1/backtests"] {
         assert_eq!(get(address, path).await.status(), 200, "{path}");
     }
-}
-
-#[tokio::test]
-async fn a_caller_the_policy_keeps_out_takes_no_turn_at_a_rate() {
-    let bed = hour();
-    let limits = HistoryLimits {
-        max_requests_per_min: 1,
-        ..HistoryLimits::default()
-    };
-    let history = bed.history_with(limits);
-    let (jobs, live) = (
-        idle(&history),
-        LiveBars::new(history.store().clone(), LiveLimits::default()),
-    );
-    let address = start_behind(history, jobs, live, token_only()).await;
-    let markets = format!("http://{address}/v1/markets");
-    for _ in 0..3 {
-        let kept_out = client().get(&markets).send().await.expect("a response");
-        assert_eq!(kept_out.status(), 401);
-    }
-    let let_in = || {
-        client()
-            .get(&markets)
-            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
-    };
-    assert_eq!(let_in().send().await.expect("a response").status(), 200);
-    let refused = limited(let_in().send().await.expect("a response")).await;
-    assert_eq!(
-        (refused.status, refused.code.as_str()),
-        (429, "rate_limited")
-    );
-    // Told of the limit only once let in.
-    let kept_out = limited(client().get(&markets).send().await.expect("a response")).await;
-    assert_eq!(
-        (kept_out.status, kept_out.limit, kept_out.retry_after),
-        (401, Value::Null, None)
-    );
 }

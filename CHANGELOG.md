@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - a `rate_limited` answer carries `Retry-After`, the whole seconds after which the same request can pass, 1 at the least
 - a rate lets a minute's worth of requests through at once, and then one more each time a minute's share of one has gone by, so a client that keeps to it is never refused
 - a request a rate refuses takes no turn at it, so asking early delays nothing
+- a request takes its turn at a rate before anything of it is read: one the server then refuses for what it asks, as `invalid_request`, `not_found` or a policy's `forbidden` for its market, has taken it, and one past the rate is answered `rate_limited` whatever it asks
 - a `limit_exceeded` answer carries no `Retry-After`: it passes once usage drops, which no clock says
 - a caller a server's token keeps out takes no turn at a rate and is told of no limit: its `401` comes first
 - `serve run --max-subscriptions <count>`, or `QF_MAX_SUBSCRIPTIONS`, sets how many markets one session of `/stream` follows at once, which was 16 and is 16 unless it is set; a session reads it in its welcome, as before

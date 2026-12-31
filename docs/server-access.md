@@ -280,4 +280,8 @@ Nor does a policy limit how much a caller asks: a number of jobs, of
 subscriptions or of requests is a limit of the server, set by `serve run`'s
 flags and counted over every caller the policy lets in
 ([configuration.md](configuration.md#what-a-server-limits)). A caller the
-policy keeps out takes no turn at a rate, and is told of no limit.
+policy does not let in at `Server` takes no turn at a rate, and is told of
+no limit. One it lets in has taken its turn by the time the policy is
+asked for a market: a request refused `forbidden` for its market counts
+like any other, and once the minute's turns are taken it is told of the
+rate, and nothing of the market.

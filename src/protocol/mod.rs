@@ -145,7 +145,10 @@
 //! [`Limit`] lists every limit by its name, with what its value counts and
 //! the code it is refused under. A rate lets a minute's worth of requests
 //! through at once, and then one more each time a minute's share of one
-//! has gone by; a refused request takes no turn. `Retry-After` is whole
+//! has gone by; a request the rate refuses takes no turn. A request takes
+//! its turn before anything of it is read, so one the server then refuses
+//! for what it asks, `forbidden` for its market among them, has taken it,
+//! and one past the rate is told of the rate alone. `Retry-After` is whole
 //! seconds, 1 at the least. A client sends again, after that wait, only
 //! what changes nothing, or nothing more the second time: a `429` whose
 //! answer names no seconds is not asked again by itself.

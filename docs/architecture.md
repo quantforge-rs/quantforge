@@ -805,7 +805,9 @@ src/
         ├── jobs.rs             uploads stored once, and every upload refused before it is stored
         ├── hostile.rs          uploads made to leave a bundle or sent packed, refused and never stored, and paths that climb, which name no file
         ├── submissions.rs      submissions queued or refused, and statuses, the list and cancels
-        └── limits.rs           each limit exceeded and its refusal read whole: a span, a full queue, one submission and one history request too many, and who takes a turn at a rate
+        ├── limits.rs           each limit exceeded and its refusal read whole: a span, a full queue, and one submission and one history request too many
+        └── limits/             whose requests take a turn at a rate
+            └── turns.rs        a caller the policy keeps out takes none, and a request it lets in and refuses for its market has taken its turn
 ```
 
 After `cli/` come the nine library modules: `protocol` first, which stands

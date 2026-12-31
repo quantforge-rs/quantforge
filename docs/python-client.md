@@ -493,10 +493,12 @@ jobs are listed before it is submitted again.
 ## What is asked again
 
 **A request is sent again while the server answers `503` or `429` with
-`Retry-After`,** a few times, waiting as long as the server asks: the
-server's own answer where its store could not answer in time
-(`unavailable`), or where the request is one more than it takes in a
-minute (`rate_limited`), and a proxy's. A read may be, which changes
+`Retry-After`,** a few times, waiting the seconds the server names, five
+at the most, before each: the server's own answer where its store could
+not answer in time (`unavailable`), or where the request is one more than
+it takes in a minute (`rate_limited`), and a proxy's. A rate that names a
+longer wait is asked again after five seconds all the same, and is raised
+once the tries are spent. A read may be, which changes
 nothing; a cancel, which changes nothing more the second time; and the
 upload of a bundle, which a server stores once, under the hash of its
 bytes.
@@ -506,8 +508,9 @@ answer for would run twice: its `503` is raised at once, whatever it says
 of waiting, and a submission that fails as a `ServerUnavailable` may have
 been taken all the same
 ([what is checked, and when](python-bundles.md#what-is-checked-and-when)).
-Its `429` is raised at once too: a `rate_limited` one was not taken, and
-is submitted again after the seconds its message names.
+Its `429` is raised at once too. A `rate_limited` submission was not
+taken, and the client does not send it again: the caller submits it
+again, once the seconds its message names have passed.
 
 <!-- begin: limits -->
 | What | Limit |

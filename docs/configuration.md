@@ -661,7 +661,12 @@ server holds it to, for a program to read:
 - **Submissions and reruns share one rate,** since each asks for a job;
   an upload, a status, a log, a result and a cancel take no turn.
   Requests for markets, candles and segments share the other, a `HEAD`
-  as a `GET`, whatever they are answered.
+  as a `GET`.
+- **A request takes its turn before anything of it is read,** whatever it
+  is then answered: one refused for what it asks, as `invalid_request`,
+  `not_found`, or `forbidden` for its market, has taken its turn like one
+  that is answered, and a request past the rate is told of the rate and
+  of nothing else.
 - **A limit is the server's, counted over every caller it answers.** The
   command line's server knows one token at most, so its limits are that
   token's. A caller without the token takes no turn and is told of no
