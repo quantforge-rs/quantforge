@@ -198,7 +198,8 @@ async fn a_segment_answered_to_a_token_is_its_senders_to_keep_and_no_shared_cach
 // without one was answered, a shared cache hands on for as long as the
 // header of the test above lets it. The page says so with that header, and
 // how an operator takes the copies back: each time such a server is given a
-// token, and after the token, since a purge before it is undone.
+// token, and after the token and the last answer without one, since a purge
+// before either is undone.
 #[test]
 fn the_page_says_what_a_shared_cache_keeps_of_a_server_that_took_no_token_and_how_it_is_purged() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/server-access.md");
@@ -209,8 +210,9 @@ fn the_page_says_what_a_shared_cache_keeps_of_a_server_that_took_no_token_and_ho
         "each time a server that answered requests without a token is given one".to_string(),
         "the first time or again after a run without one".to_string(),
         "purge `/v1/segments/` from every cache in front of it".to_string(),
-        "only once it runs with the token and no instance without one still answers".to_string(),
-        "a purge made earlier is undone by the next request without a token".to_string(),
+        "only once it runs with the token, no instance without one still answers".to_string(),
+        "no answer of such an instance is still on its way to a cache".to_string(),
+        "a purge made earlier is undone by the next such answer to reach a cache".to_string(),
         "A copy that is left stays readable until its year ends".to_string(),
     ] {
         assert!(page.contains(&said), "{said}");

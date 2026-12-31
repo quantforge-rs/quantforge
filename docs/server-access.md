@@ -67,12 +67,13 @@ listening: http://0.0.0.0:9600
   asking the server. So each time a server that answered requests without
   a token is given one, the first time or again after a run without one,
   purge `/v1/segments/` from every cache in front of it, and only once it
-  runs with the token and no instance without one still answers: a purge
-  made earlier is undone by the next request without a token, whose copy
-  a cache keeps for a year of its own. A copy that is left stays readable
-  until its year ends. From then on the server gives a hash to no request
-  without the token, so such a copy is read by who already knows its
-  name, and by no one else.
+  runs with the token, no instance without one still answers, and no
+  answer of such an instance is still on its way to a cache through a
+  proxy that held it: a purge made earlier is undone by the next such
+  answer to reach a cache, which keeps it for a year of its own. A copy
+  that is left stays readable until its year ends. From then on the
+  server gives a hash to no request without the token, so such a copy is
+  read by who already knows its name, and by no one else.
 
 ## What a client sends
 
