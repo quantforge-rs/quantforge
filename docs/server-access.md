@@ -64,11 +64,15 @@ listening: http://0.0.0.0:9600
   `Cache-Control: public, max-age=31536000, immutable`, and a shared cache
   that kept it, a proxy's or a CDN's, hands its copy to a request without
   a token that names the hash, for a year from the answer and without
-  asking the server. So where a server that answered anyone is given its
-  first token, purge `/v1/segments/` from every cache in front of it: a
-  copy that is left stays readable until its year ends. From then on the
-  server gives a hash to no request without the token, so such a copy is
-  read by who already knows its name, and by no one else.
+  asking the server. So each time a server that answered requests without
+  a token is given one, the first time or again after a run without one,
+  purge `/v1/segments/` from every cache in front of it, and only once it
+  runs with the token and no instance without one still answers: a purge
+  made earlier is undone by the next request without a token, whose copy
+  a cache keeps for a year of its own. A copy that is left stays readable
+  until its year ends. From then on the server gives a hash to no request
+  without the token, so such a copy is read by who already knows its
+  name, and by no one else.
 
 ## What a client sends
 
