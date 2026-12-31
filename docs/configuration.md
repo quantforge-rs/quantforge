@@ -592,6 +592,12 @@ quantforge serve run --listen 0.0.0.0:9600 --ingest BTCUSDT:1m
   goes through something that ends TLS in front of the server: the
   commands and the Python package send a token only over `https`, or over
   `http` to this machine.
+- **A token takes back nothing a cache already holds.** A segment answered
+  to a request without one is `public` for a year, so a shared cache in
+  front of a server that answered anyone goes on handing its copies to a
+  request without the token: purge `/v1/segments/` from it where the
+  server is given its first token, or they stay readable until their year
+  ends.
 - **The clients:** `backtest --remote` sends `--remote-token`, a `data
   sync` or a `trade run` with `--data-source` sends `--data-source-token`,
   and the Python package's client its `token`. A command the server

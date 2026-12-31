@@ -194,6 +194,24 @@ async fn a_segment_answered_to_a_token_is_its_senders_to_keep_and_no_shared_cach
     assert_eq!((status, code.as_str()), (401, "unauthorized"));
 }
 
+// A token closes the server and no cache in front of it: what a request
+// without one was answered, a shared cache hands on for as long as the
+// header of the test above lets it. The page says so with that header, and
+// how an operator takes the copies back.
+#[test]
+fn the_page_says_what_a_shared_cache_keeps_of_a_server_that_took_no_token_and_how_it_is_purged() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/server-access.md");
+    let page = std::fs::read_to_string(&path).expect("the page");
+    let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    for said in [
+        format!("without a token goes out as `Cache-Control: {SEGMENT_CACHE_CONTROL}`"),
+        "purge `/v1/segments/` from every cache in front of it".to_string(),
+        "a copy that is left stays readable until its year ends".to_string(),
+    ] {
+        assert!(page.contains(&said), "{said}");
+    }
+}
+
 // The store of `stored`: its first day is a segment, and a job packs the
 // rest of its range for itself. The job's range starts a hundred minutes
 // into that first day.

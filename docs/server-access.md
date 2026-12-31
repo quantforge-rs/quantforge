@@ -59,6 +59,16 @@ listening: http://0.0.0.0:9600
   through something that ends TLS in front of the server, and
   QuantForge's own clients send one nowhere else: only over `https`, or
   over `http` to this machine.
+- **A token takes back nothing a cache already holds.** A segment answered
+  to a request without a token goes out as
+  `Cache-Control: public, max-age=31536000, immutable`, and a shared cache
+  that kept it, a proxy's or a CDN's, hands its copy to a request without
+  a token that names the hash, for a year from the answer and without
+  asking the server. So where a server that answered anyone is given its
+  first token, purge `/v1/segments/` from every cache in front of it: a
+  copy that is left stays readable until its year ends. From then on the
+  server gives a hash to no request without the token, so such a copy is
+  read by who already knows its name, and by no one else.
 
 ## What a client sends
 
