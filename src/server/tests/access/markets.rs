@@ -166,7 +166,8 @@ async fn a_policy_is_asked_for_the_server_first_and_then_for_the_market_and_rang
         assert_eq!(policy.taken(), [server(&None)], "{path}");
     }
 
-    // A range: the market its category was found for, and both its ends.
+    // A range: the market its category was found for, from the first bar
+    // of the segment that holds its start, to its end, which is in the tip.
     let range = client()
         .get(format!("http://{address}/v1/candles"))
         .query(&query(VENUE, None, "BTCUSDT", START, END))
@@ -179,7 +180,7 @@ async fn a_policy_is_asked_for_the_server_first_and_then_for_the_market_and_rang
         policy.taken(),
         [
             server(&theirs),
-            (theirs.clone(), format!("history {named} {START} {END}"))
+            (theirs.clone(), format!("history {named} {T} {END}"))
         ]
     );
 

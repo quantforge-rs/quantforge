@@ -86,7 +86,7 @@ pub trait AccessPolicy: Send + Sync {
 
 /// What a caller asks of a server. Every market is the one the server would
 /// read, its category resolved, and every range is of bar open times, both
-/// ends included.
+/// ends included, and holds every bar the caller is given or can fetch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Access<'a> {
@@ -103,13 +103,19 @@ pub enum Access<'a> {
         /// The market the session asks to follow.
         market: &'a MarketId,
     },
-    /// One market's stored bars in a range: `GET /v1/candles`.
+    /// One market's stored bars in a range: `GET /v1/candles`. The range is
+    /// the one its answer lets the caller read, which is the one asked for
+    /// or wider: an answer names the segments that hold the range's bars,
+    /// each is fetched whole, and the first and the last of them can hold
+    /// bars outside it.
     History {
         /// The market whose bars are asked for.
         market: &'a MarketId,
-        /// The open time of the first bar asked for.
+        /// The open time of the first bar the answer lets the caller read:
+        /// the first asked for, or the first of the segment that holds it.
         start_open_ms: TimestampMs,
-        /// The open time of the last bar asked for.
+        /// The open time of the last bar the answer lets the caller read:
+        /// the last asked for, or the last of the segment that holds it.
         end_open_ms: TimestampMs,
     },
     /// A job over one market's stored bars in a range: `POST /v1/backtests`,

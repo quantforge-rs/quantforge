@@ -78,6 +78,11 @@ impl Caller {
         self.token = Some(token).filter(|token| !token.expose().is_empty());
     }
 
+    /// Whether a token came with the request, or with the session's hello.
+    pub(super) fn sent_a_token(&self) -> bool {
+        self.token.is_some()
+    }
+
     /// Asks the policy whether the caller may do `access`, and answers its
     /// refusal as the protocol's.
     pub(super) fn may(&self, access: Access<'_>) -> Result<(), Refusal> {

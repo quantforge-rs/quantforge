@@ -767,7 +767,8 @@ src/
         ├── shutdown.rs         the shutdown that finishes a request in progress
         ├── access.rs           a server with a token refusing every request without it, a probe answered to anyone, a policy's refusal in its words, and the policies the tests hand a server
         ├── access/             a policy handed to a server whose routes know nothing of it
-        │   └── markets.rs      one symbol kept from its callers: its range, its job and its rerun refused and every other answered; and what a policy is asked, in order
+        │   ├── markets.rs      one symbol kept from its callers: its range, its job and its rerun refused and every other answered; and what a policy is asked, in order
+        │   └── segments.rs     a range refused where a segment of its answer holds bars its caller may not read, the range a policy is asked for, and a segment answered to a token kept by its sender alone
         ├── faulty.rs           a store that fails, stalls, runs out of time or holds a log or a call back on demand
         ├── faulty/             the job store of that store
         │   └── jobs.rs         reads, claims and cancels held back, reads out of time, a log held back or lost, and writes that lapse

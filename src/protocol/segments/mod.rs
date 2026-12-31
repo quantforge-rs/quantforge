@@ -64,8 +64,14 @@
 //! A server that takes a token asks for it on all three routes, and asks
 //! whether the token may read a market and a range where a request names
 //! them, on `GET /v1/candles`. A segment is named by its hash alone, which
-//! only such an answer gives out, and a cache that is shared answers
-//! whoever names one it keeps, token or none.
+//! only such an answer gives out, and it is fetched whole: so the range a
+//! token must be allowed is the one asked for, widened to the bars of the
+//! first and the last segment the answer names. A segment answered to a
+//! request that carried a token is answered with
+//! [`SEGMENT_PRIVATE_CACHE_CONTROL`] in the place of
+//! [`SEGMENT_CACHE_CONTROL`]: the client's own cache keeps it for the
+//! year, and no cache that is shared keeps it at all, so none answers a
+//! request without the token from a copy it kept of one with it.
 //!
 //! # A market without `category`
 //!
@@ -107,6 +113,11 @@ pub const SEGMENT_MEDIA_TYPE: &str = "application/zstd";
 /// The `Cache-Control` of a segment: any cache may keep it for a year,
 /// 31,536,000 seconds, and need never ask whether it changed.
 pub const SEGMENT_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+
+/// The `Cache-Control` of a segment answered to a request that carried a
+/// token: the client's own cache may keep it for a year, and a cache that
+/// others share keeps it not at all.
+pub const SEGMENT_PRIVATE_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
 
 /// One segment: which bars it holds, and the name to fetch them by.
 ///
@@ -197,6 +208,10 @@ mod tests {
     fn a_segment_is_served_as_one_zstd_frame_cached_for_a_year() {
         assert_eq!(SEGMENT_MEDIA_TYPE, "application/zstd");
         assert_eq!(SEGMENT_CACHE_CONTROL, "public, max-age=31536000, immutable");
+        assert_eq!(
+            SEGMENT_PRIVATE_CACHE_CONTROL,
+            SEGMENT_CACHE_CONTROL.replace("public", "private")
+        );
         assert_eq!(365 * 24 * 60 * 60, 31_536_000);
     }
 

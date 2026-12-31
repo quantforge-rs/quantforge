@@ -8,7 +8,7 @@
 //! from, a flag or its variable, in [`precedence`](crate::precedence).
 
 use std::io::{BufRead, BufReader};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -173,6 +173,17 @@ fn a_remote_command_is_let_in_with_the_servers_token_and_told_where_to_give_it_w
     }
 }
 
+/// A process that is killed, and waited for, when this is dropped: however
+/// the test that started it leaves.
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// What `serve run` prints, at the level that shows its warnings, up to the
 /// line that says where it listens: on `listen`, with `token` where one is
 /// given. The server is then killed.
@@ -193,8 +204,8 @@ fn start_lines(listen: &str, token: Option<&str>) -> Vec<String> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = cmd.spawn().expect("serve run starts");
-    let stdout = child.stdout.take().expect("its stdout");
+    let mut child = Killed(cmd.spawn().expect("serve run starts"));
+    let stdout = child.0.stdout.take().expect("its stdout");
     let (sender, lines) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
@@ -215,8 +226,7 @@ fn start_lines(listen: &str, token: Option<&str>) -> Vec<String> {
             break;
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child);
     printed
 }
 

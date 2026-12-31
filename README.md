@@ -779,7 +779,7 @@ listening: http://127.0.0.1:9600
 | `GET /stream` | a WebSocket session that follows markets' bars as they close, from the stored bars it asks to resume from |
 | `GET /v1/markets` | every market held, with the span of its candles |
 | `GET /v1/candles` | the segments that hold a range, and its newest candles inline |
-| `GET /v1/segments/{hash}` | one segment; it never changes, so any cache may keep it for a year |
+| `GET /v1/segments/{hash}` | one segment; it never changes, so any cache may keep it for a year, or the client's own alone where the request carried a token |
 | `GET /v1/runtime` | what the workers run bundles on: the engine, Python and packages, or none |
 | `PUT /v1/bundles/{code_hash}` | takes a strategy bundle as its canonical tar |
 | `POST /v1/backtests` | queues a backtest job on candles the store holds |

@@ -3,10 +3,13 @@
 //! handed a policy that knows a token and refuses it answers `forbidden`
 //! in the policy's words. The policies written for these tests are here:
 //! `markets` hands a server one that keeps a symbol's bars from its
-//! callers, and holds what a policy is asked to the port's words, and
-//! `live::access` has the stream's sessions.
+//! callers, and holds what a policy is asked to the port's words,
+//! `segments` holds a range to the segments its answer names and a
+//! segment's answer to who may keep it, and `live::access` has the
+//! stream's sessions.
 
 mod markets;
+mod segments;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};

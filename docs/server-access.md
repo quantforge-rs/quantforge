@@ -101,10 +101,9 @@ A caller is refused in one of two ways, the same on every surface:
 - **The token is asked for before the request is read.** A request without
   it is `unauthorized` whatever else is wrong with it: a query that cannot
   be read, a path no route answers, a version the server does not speak.
-- **A market is asked for as soon as it is known,** and before anything of
-  it is told: a range is refused before its segments are planned, a job
-  before its bundle is looked for, a `subscribe` before the session follows
-  the market.
+- **A market is asked for before anything of it is told:** a range before
+  its answer names a segment, a job before its bundle is looked for, a
+  `subscribe` before the session follows the market.
 - **A refused hello ends the session before it opens; a refused
   `subscribe` is one frame refused,** and the session goes on with the
   markets it follows. A hello is refused for its versions before its
@@ -133,7 +132,7 @@ none, or an empty one. `access` is one of four:
 | --- | --- | --- |
 | `Server` | Every HTTP request, before anything of it is read, but one to `/healthz` and the one that opens `/stream`; and a session's `hello` | Nothing: whether the policy knows the token |
 | `Subscribe` | A session's `subscribe` | The market |
-| `History` | `GET /v1/candles` | The market, and the open times of the first and the last bar asked for |
+| `History` | `GET /v1/candles` | The market, and the open times of the first and the last bar the answer lets the caller read: those asked for, or those of its first and its last segment where one reaches further |
 | `Job` | `POST /v1/backtests`, and `POST /v1/backtests/{job_id}/rerun` | The kind of job, the market, and the open times of the first and the last bar it reads |
 <!-- end: accesses -->
 
@@ -146,6 +145,16 @@ none, or an empty one. `access` is one of four:
   milliseconds: what a policy that sells a year of history, or none older
   than a month, compares. `Access::range()` gives it. A `subscribe` has
   none: its bars have no end.
+- **A range holds every bar its caller can then fetch.** A candles answer
+  names the segments that hold the range's bars, and a segment is fetched
+  whole: 1,440 bars, a UTC day of `1m` ones
+  ([segment-spec.md](segment-spec.md#windows)). So the policy is asked for
+  the range as far as those segments reach, and a caller it refuses there
+  is named no segment. A policy that lets a caller read from one bar on
+  therefore refuses a range that starts in the middle of a segment: one
+  that means to give the whole day of its bound compares the day. A job is
+  asked for the range it was submitted with, bar for bar: the server reads
+  a job's bars itself, and gives the caller none of them.
 - **A job has a kind,** `JobKind`, of which there is one, `Backtest`. A
   policy that sells data without compute refuses it.
 - **Each request asks `Server` first, then what it names.** A range asks
@@ -240,7 +249,7 @@ else it would refuse:
 | --- | --- |
 | `GET /version`, `GET /v1/runtime` | What a client needs before it can ask anything else |
 | `GET /v1/markets` | It lists the markets the store holds and the span of each, and no bar of any |
-| `GET /v1/segments/{hash}` | A segment is named by its hash alone, which only a `/v1/candles` answer gives out, and that answer the policy decides. A segment is served with `Cache-Control: public`, so a cache that is shared answers whoever names one it keeps, token or none |
+| `GET /v1/segments/{hash}` | A segment is named by its hash alone, which only a `/v1/candles` answer gives out, and that answer the policy decides, as far as its segments reach. A segment answered to a request with a token is served `Cache-Control: private`, so that no shared cache answers with it a request that has none; one answered to a caller the policy let in without a token is `public`, as on a server that answers anyone |
 | `PUT /v1/bundles/{code_hash}` | A bundle runs only as a job, which the policy decides |
 | `GET /v1/backtests`, a job's status, log, result and provenance, and its cancel | Jobs are the server's, not a token's: whoever is let in reads and cancels any |
 
