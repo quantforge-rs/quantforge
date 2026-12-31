@@ -44,6 +44,10 @@ pub trait JobStore: Send + Sync {
     /// Up to `limit` jobs, the last submitted first.
     fn jobs(&self, limit: usize) -> Result<Vec<JobRecord>, StorageError>;
 
+    /// How many jobs are queued: submitted, and neither claimed nor
+    /// cancelled since. What a server holds its queue's length to.
+    fn queued_jobs(&self) -> Result<u64, StorageError>;
+
     /// The job submitted first of those still queued, now running since
     /// `started_at_ms`, or since its submission when that is later, or
     /// `None` when none is queued. Stores claiming at once each get a job

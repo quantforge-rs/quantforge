@@ -1105,10 +1105,64 @@ def test_a_wait_is_five_seconds_at_most_and_a_proxys_503_is_waited_for_too(serve
     assert client.backtest.list() == []
     assert no_waiting == [5, 5]
     # Any other refusal is raised at once, whatever it says of waiting.
-    limited = refusal(429, "rate_limited", "too many requests", {"Retry-After": "1"})
-    server.says("GET", "/v1/backtests", limited)
-    raised(qf.RemoteError, client.backtest.list)
+    held = refusal(409, "conflict", "the job has finished", {"Retry-After": "1"})
+    server.says("GET", "/v1/backtests", held)
+    raised(qf.Conflict, client.backtest.list)
     assert no_waiting == [5, 5]
+
+
+# One request more than a server's rate lets through.
+
+
+def limited(retry_after="1"):
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    said = (
+        "this request is one more than the 6000 requests for markets, candles and segments "
+        "this server answers in a minute; ask again in 1 s"
+    )
+    limit = {"name": "max_history_requests_per_min", "value": 6000}
+    return refusal(429, "rate_limited", said, headers, limit=limit)
+
+
+def test_a_request_waits_out_a_servers_rate_as_it_waits_out_a_busy_store(server, no_waiting):
+    client = qf.Client(server.url)
+    client.handshake()
+    # A read and a cancel, each once the rate let it through.
+    server.says("GET", "/v1/backtests", limited("1"), limited("2"), (200, {"jobs": [written()]}))
+    (job,) = client.backtest.list()
+    cancelled = written(state={"kind": "cancelled", "finished_at_ms": 9})
+    server.says("POST", f"/v1/backtests/{JOB}/cancel", limited("9"), (200, cancelled))
+    assert job.cancel().state == "cancelled"
+    assert server.routes == (
+        ["GET /version"] + ["GET /v1/backtests"] * 3 + [f"POST /v1/backtests/{JOB}/cancel"] * 2
+    )
+    # As long as it was asked to, and five seconds at most.
+    assert no_waiting == [1, 2, 5]
+
+
+def test_a_rate_that_lets_nothing_through_is_raised_after_five_tries(server, no_waiting):
+    client = qf.Client(server.url)
+    client.handshake()
+    server.says("GET", "/v1/backtests", *[limited("1")] * 8, (200, {"jobs": []}))
+    error = raised(qf.RemoteError, client.backtest.list)
+    assert type(error) is qf.RemoteError
+    assert str(error).endswith("this server answers in a minute; ask again in 1 s")
+    assert (error.code, error.status) == ("rate_limited", 429)
+    assert server.routes == ["GET /version"] + ["GET /v1/backtests"] * 5
+    assert no_waiting == [1, 1, 1, 1]
+
+
+def test_a_limit_that_no_clock_lifts_names_no_seconds_and_is_raised_at_once(server, no_waiting):
+    client = qf.Client(server.url)
+    client.handshake()
+    said = "1000 jobs wait to run, and this server queues no more than 1000"
+    full = refusal(429, "limit_exceeded", said, limit={"name": "max_queued_jobs", "value": 1000})
+    server.says("GET", "/v1/backtests", full, limited(None))
+    for code in ("limit_exceeded", "rate_limited"):
+        error = raised(qf.RemoteError, client.backtest.list)
+        assert (error.code, error.status) == (code, 429)
+    assert server.routes == ["GET /version"] + ["GET /v1/backtests"] * 2
+    assert no_waiting == []
 
 
 def test_a_wait_written_in_more_digits_than_python_reads_is_five_seconds_too(server, no_waiting):

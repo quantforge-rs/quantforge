@@ -8,6 +8,7 @@ use std::str::FromStr;
 use super::refusal::Refusal;
 use super::store::ServedStore;
 use crate::model::{Category, ExchangeId, Interval, MarketId, Symbol, TimestampMs, Venue};
+use crate::protocol::Limit;
 use crate::protocol::jobs::DataSelection;
 use crate::protocol::segments::CandleRangeQuery;
 
@@ -46,7 +47,8 @@ impl Selection {
                 "the range spans {bars} bars of {}, more than the {max_span_bars} this server \
                  serves in one answer; ask for a shorter range",
                 selection.interval.as_str()
-            )));
+            ))
+            .naming(Limit::MAX_SPAN_BARS, max_span_bars));
         }
         Ok(selection)
     }

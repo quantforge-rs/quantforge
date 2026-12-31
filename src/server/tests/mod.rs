@@ -12,8 +12,9 @@
 //! `reruns` and its refusals in `rerun_refusals`, over the store and worker
 //! of `backtesting`, storage failures and the turns at the store in
 //! `store`, over the store of `faulty`, requests made to do harm in
-//! `hostile`, the stream's sessions in `live`, and whom a server answers,
-//! by its token or by a policy handed to it, in `access`.
+//! `hostile`, the stream's sessions in `live`, whom a server answers, by
+//! its token or by a policy handed to it, in `access`, and each of its
+//! limits exceeded in `limits`.
 //! Literal venue names live in this file only: `tests/exchange_boundary.rs`
 //! reads the others as code.
 
@@ -23,6 +24,7 @@ mod faulty;
 mod history;
 mod hostile;
 mod jobs;
+mod limits;
 mod live;
 mod logs;
 mod markets;
@@ -122,6 +124,7 @@ fn idle(history: &History) -> Jobs {
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     )
 }

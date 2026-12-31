@@ -160,6 +160,13 @@ pub fn step<S: JobStore + ?Sized>(raw: &dyn Raw, store: &S, step: &Step) -> bool
                 .collect();
             assert_eq!(&listed, expect, "jobs {limit}");
         }
+        Step::QueuedJobs { expect } => {
+            assert_eq!(
+                &store.queued_jobs().expect("a count"),
+                expect,
+                "queued jobs"
+            );
+        }
         Step::ClaimJob { at, expect } => {
             let claimed = store.claim_job(*at).expect("claim");
             assert_eq!(&claimed.as_ref().map(JobText::of), expect, "claim at {at}");

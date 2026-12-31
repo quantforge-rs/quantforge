@@ -138,6 +138,7 @@ mod tests {
             code: ErrorCode::InvalidRequest,
             message: "the strategy raised ValueError".to_string(),
             supported: None,
+            limit: None,
         };
         vec![
             (JobState::Queued, r#"{"kind":"queued"}"#.to_string()),

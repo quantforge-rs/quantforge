@@ -9,6 +9,7 @@ use tokio::time::Instant;
 
 use super::{End, Replaying, SEND_PATIENCE, Session, say};
 use crate::ports::Access;
+use crate::protocol::Limit;
 use crate::protocol::stream::Subscribe;
 use crate::server::live::subscription::{self, Subscription};
 use crate::server::refusal::Refusal;
@@ -39,7 +40,9 @@ impl Session {
                  another session for more",
                 self.subscriptions.len()
             );
-            return self.refuse(Refusal::limit_exceeded(why)).await;
+            let most = limits.max_subscriptions.into();
+            let refusal = Refusal::limit_exceeded(why, Limit::MAX_SUBSCRIPTIONS, most);
+            return self.refuse(refusal).await;
         }
         // Followed before the store is read: a bar that closes meanwhile
         // waits in the queue, and one the store holds as well goes once.

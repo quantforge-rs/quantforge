@@ -1,8 +1,9 @@
 //! The client against servers of its own, in this process: what it agrees
-//! on, what it sends, what it passes on word for word, what it asks again
-//! and what it never does, and what it refuses to read. The servers the
-//! tests of its other files are held to are made here, and those of
-//! whoever asks through it.
+//! on, sends, passes on word for word, asks again and never does, and
+//! refuses to read; a server that answers `429` is in `rates`. The servers
+//! its other files' tests are held to, and whoever asks through it, are here.
+
+mod rates;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};

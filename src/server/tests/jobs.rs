@@ -57,6 +57,7 @@ pub(super) fn jobs_of<W: JobWorker + 'static>(bed: &Bed, worker: W, max_span_bar
             concurrency: 1,
             max_span_bars,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     )
 }

@@ -1,5 +1,6 @@
 //! The backtest job routes and the queue behind them. A submission is
-//! checked and queued in the store; a dispatcher claims queued jobs in the
+//! checked and queued in the store, as many a minute as the server takes
+//! and while the queue has room; a dispatcher claims queued jobs in the
 //! order they were submitted, as many at once as the server runs, reads
 //! each one's input from the store, and hands it to the worker on a thread
 //! of its own. The store holds every job's state, so a client, or this
@@ -49,10 +50,11 @@ use std::time::Duration;
 use tokio::sync::{Notify, Semaphore, watch};
 use tracing::warn;
 
+use super::rate::Rate;
 use super::store::ServerStore;
 use crate::model::{JobId, now_utc_ms};
 use crate::protocol::bundle::BundleLimits;
-use crate::protocol::{ErrorBody, ErrorCode};
+use crate::protocol::{ErrorBody, ErrorCode, Limit};
 
 pub(super) use follow::logs;
 pub(in crate::server) use log::start_of;
@@ -68,8 +70,15 @@ pub use worker::{Cancel, JobInput, JobWorker, NoRuntime, WorkerOutcome};
 /// their last and close.
 const STREAMS_PATIENCE: Duration = Duration::from_secs(5);
 
-/// How many jobs one server runs at once, how long a job's range may be,
-/// and how much of a job's log it keeps.
+/// The most jobs that wait to run at once when nothing sets it.
+pub const DEFAULT_MAX_QUEUED_JOBS: u64 = 1_000;
+
+/// The most jobs asked for in a minute when nothing sets it: one a second.
+pub const DEFAULT_MAX_SUBMISSIONS_PER_MIN: u64 = 60;
+
+/// How many jobs one server runs at once, how many wait and how many it
+/// takes in a minute, how long a job's range may be, and how much of a
+/// job's log it keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JobLimits {
     /// How many jobs run at once; the others wait in the queue.
@@ -80,6 +89,27 @@ pub struct JobLimits {
     /// How much of each job's log is kept: what a job writes beyond it is
     /// dropped, oldest first, and counted.
     pub log: LogLimits,
+    /// The most jobs that wait to run at once, at least 1: a submission
+    /// that finds as many queued is refused as `limit_exceeded`.
+    pub max_queued: u64,
+    /// The most jobs asked for in a minute, by a submission or a rerun, at
+    /// least 1: one more is refused as `rate_limited`, with the seconds to
+    /// wait.
+    pub max_submissions_per_min: u64,
+}
+
+/// One job at a time, and every other limit as a server has it when
+/// nothing sets it.
+impl Default for JobLimits {
+    fn default() -> Self {
+        Self {
+            concurrency: 1,
+            max_span_bars: crate::server::DEFAULT_MAX_SPAN_BARS,
+            log: LogLimits::default(),
+            max_queued: DEFAULT_MAX_QUEUED_JOBS,
+            max_submissions_per_min: DEFAULT_MAX_SUBMISSIONS_PER_MIN,
+        }
+    }
 }
 
 /// A job running here: the signal that stops it, and its log.
@@ -101,6 +131,11 @@ struct Inner {
     /// The bundle spec's default limits: every upload is read against them.
     limits: BundleLimits,
     job_limits: JobLimits,
+    /// The turns that submissions and reruns take.
+    submissions: Rate,
+    /// Held while a submission counts the queue and joins it, so that two
+    /// submissions never both take its last place.
+    admission: Mutex<()>,
     /// One for each job that can run now.
     slots: Arc<Semaphore>,
     /// Told when a job is queued, so that the dispatcher looks at once.
@@ -124,6 +159,11 @@ impl Jobs {
         // A stop waits for every slot at once, in one u32 of permits.
         let most = Semaphore::MAX_PERMITS.min(u32::MAX as usize);
         let concurrency = limits.concurrency.clamp(1, most);
+        let submissions = Rate::new(
+            Limit::MAX_SUBMISSIONS_PER_MIN,
+            "submissions and reruns this server takes",
+            limits.max_submissions_per_min,
+        );
         Self {
             inner: Arc::new(Inner {
                 store,
@@ -131,8 +171,12 @@ impl Jobs {
                 limits: BundleLimits::default(),
                 job_limits: JobLimits {
                     concurrency,
+                    max_queued: limits.max_queued.max(1),
+                    max_submissions_per_min: submissions.per_min(),
                     ..limits
                 },
+                submissions,
+                admission: Mutex::new(()),
                 slots: Arc::new(Semaphore::new(concurrency)),
                 wake: Notify::new(),
                 running: Mutex::new(HashMap::new()),
@@ -152,6 +196,7 @@ impl Jobs {
             code: ErrorCode::Internal,
             message: queue::STOPPED.to_string(),
             supported: None,
+            limit: None,
         })
         .map_err(io::Error::other)?;
         let failed = self
@@ -207,6 +252,13 @@ impl Jobs {
     /// How many jobs run at once.
     pub fn concurrency(&self) -> usize {
         self.inner.job_limits.concurrency
+    }
+
+    /// Takes the turn of one request that asks for a job, a submission or
+    /// a rerun, or refuses it as one more than the server takes in a
+    /// minute.
+    fn turn(&self) -> Result<(), super::refusal::Refusal> {
+        self.inner.submissions.turn()
     }
 
     fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Running>> {

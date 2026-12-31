@@ -128,6 +128,7 @@ impl JobWorker for Backtesting {
                     code: ErrorCode::InvalidRequest,
                     message: "the strategy raised on the rerun".to_string(),
                     supported: None,
+                    limit: None,
                 });
             }
             Later::Quitting if !first => return WorkerOutcome::Cancelled,

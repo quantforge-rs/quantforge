@@ -20,6 +20,7 @@ pub fn read_signal(body: &[u8]) -> Result<ExternalSignal, ErrorEnvelope> {
             code: ErrorCode::InvalidRequest,
             message,
             supported: None,
+            limit: None,
         },
     };
     let signal = Signal::read(body).map_err(|problems| refuse(problems.to_string()))?;

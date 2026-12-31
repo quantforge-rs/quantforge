@@ -14,18 +14,19 @@
 //! are the Python interpreter `--job-python` names, which runs each job's
 //! bundle; without it they have no runtime, and each job fails as it starts.
 //! With `--server-token` the server answers only a caller that sends the
-//! token, and without it whoever reaches it (`access`).
+//! token, and without it whoever reaches it (`access`). What its callers
+//! ask at once and in a minute is held to the limits of `limits`.
 
 use super::access::AccessArgs;
 use super::ingest::IngestArgs;
+use super::limits::LimitArgs;
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use quantforge::server::{
-    self, Guard, History, HistoryLimits, JobLimits, JobWorker, Jobs, LiveBars, LiveLimits,
-    LogLimits, PoolConfig, ServerStore, StoreLimits, WorkerLimits, WorkerMode, WorkerPool,
-    WorkerProgram,
+    self, Guard, History, JobWorker, Jobs, LiveBars, PoolConfig, ServerStore, StoreLimits,
+    WorkerLimits, WorkerMode, WorkerPool, WorkerProgram,
 };
 use quantforge::{StorageSettings, StoreOwner};
 use std::net::SocketAddr;
@@ -109,6 +110,9 @@ pub(crate) struct ServeRunArgs {
     job_python: Option<PathBuf>,
 
     #[command(flatten)]
+    limits: LimitArgs,
+
+    #[command(flatten)]
     access: AccessArgs,
 
     #[command(flatten)]
@@ -163,14 +167,8 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
             wait: budget,
         },
     );
-    let history = History::new(
-        store.clone(),
-        HistoryLimits {
-            max_span_bars: args.max_span_bars,
-            ..HistoryLimits::default()
-        },
-    );
-    let live = LiveBars::new(store.clone(), LiveLimits::default());
+    let history = History::new(store.clone(), args.limits.history(args.max_span_bars));
+    let live = LiveBars::new(store.clone(), args.limits.live());
     let limits = WorkerLimits {
         cpu_secs: Some(args.job_cpu_secs),
         memory_mib: Some(args.job_memory_mib),
@@ -222,11 +220,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     let jobs = Jobs::new(
         store,
         pool.clone(),
-        JobLimits {
-            concurrency: job_concurrency,
-            max_span_bars: args.max_span_bars,
-            log: LogLimits::default(),
-        },
+        args.limits.jobs(job_concurrency, args.max_span_bars),
     );
     // Installed before the address is printed: a signal sent as soon as it
     // appears must reach this handler, not the default action, which ends

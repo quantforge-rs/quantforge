@@ -16,9 +16,9 @@
 //!
 //! A refusal is the server's [`ErrorBody`](crate::protocol::ErrorBody), its
 //! message word for word. A request that changes nothing is sent again
-//! while the server answers `503` with `Retry-After`, a few times; a
-//! submission never is, since one the server took but could not answer for
-//! would run twice.
+//! while the server answers `503` or `429` with `Retry-After`, a few times,
+//! as a rate asks of it; a submission never is, since one the server took
+//! but could not answer for would run twice.
 //!
 //! A token is sent with every request, as `Authorization: Bearer`, and in a
 //! session's hello, and never shown: a server started with one answers no
@@ -62,7 +62,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How many times a request that changes nothing is sent while the server
-/// answers `503`.
+/// answers `503` or `429` with the seconds to wait.
 const ATTEMPTS: u32 = 5;
 
 /// The longest a `Retry-After` is waited for.
@@ -287,8 +287,8 @@ impl RemoteClient {
     }
 
     /// Sends the request `build` makes, again while the server answers
-    /// `503` with `Retry-After`, a few times: only for a request that
-    /// changes nothing, or nothing more the second time.
+    /// `503` or `429` with `Retry-After`, a few times: only for a request
+    /// that changes nothing, or nothing more the second time.
     async fn send_patiently(
         &self,
         build: impl Fn() -> RequestBuilder,
@@ -296,7 +296,8 @@ impl RemoteClient {
         let mut attempt = 1;
         loop {
             let response = self.send(build()).await?;
-            if response.status() != StatusCode::SERVICE_UNAVAILABLE || attempt >= ATTEMPTS {
+            let asked_to_wait = matches!(response.status().as_u16(), 429 | 503);
+            if !asked_to_wait || attempt >= ATTEMPTS {
                 return Ok(response);
             }
             let Some(wait) = retry_after(&response) else {
@@ -367,7 +368,7 @@ fn bearer(token: &AuthToken) -> Result<HeaderValue, ClientError> {
     Ok(value)
 }
 
-/// How long a `503`'s `Retry-After` asks to wait, at most
+/// How long an answer's `Retry-After` asks to wait, at most
 /// [`MOST_RETRY_WAIT`]; `None` without one, which says not to ask again.
 fn retry_after(response: &Response) -> Option<Duration> {
     let seconds: u64 = response

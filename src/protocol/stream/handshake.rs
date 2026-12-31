@@ -186,7 +186,8 @@ impl fmt::Display for SessionId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionLimits {
     /// The most markets the session may subscribe to at once. The server
-    /// refuses a `subscribe` beyond it as `limit_exceeded`.
+    /// refuses a `subscribe` beyond it as `limit_exceeded`, naming the
+    /// limit `max_subscriptions` with this value.
     pub max_subscriptions: u32,
     /// The most stored bars one `subscribe` replays. Bars before those are
     /// reported in a [`GapNotice`](super::GapNotice) as `beyond_resume`.

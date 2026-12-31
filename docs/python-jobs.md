@@ -682,7 +682,7 @@ it. Beside those:
   log is read a page at a time.
 - **The limits of a request hold for each page and each file too:** how
   long a connection may take to open, a server's longest silence, and how
-  often a request is asked again while the server answers `503`
+  often a request is asked again while the server answers `503` or `429`
   ([what is asked again](python-client.md#what-is-asked-again)).
 - **None of these is an argument yet.**
 

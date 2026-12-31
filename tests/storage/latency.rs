@@ -259,6 +259,7 @@ where
         concurrency: 1,
         max_span_bars: DEFAULT_MAX_SPAN_BARS,
         log: LogLimits::default(),
+        ..JobLimits::default()
     };
     let jobs = Jobs::new(served.clone(), NoRuntime, limits);
     let live = LiveBars::new(served, LiveLimits::default());

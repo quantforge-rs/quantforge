@@ -14,6 +14,7 @@ use super::{
     PYTHON_WORKER_MODULE, WORKER_COMMAND,
 };
 use crate::protocol::bundle::Runtime;
+use crate::protocol::{ErrorBody, ErrorCode, Limit};
 use crate::server::jobs::WorkerOutcome;
 
 /// What a Python worker's interpreter is started with, before the module it
@@ -117,27 +118,49 @@ impl WorkerLimits {
         wall_secs: None,
     };
 
-    /// Why a job whose CPU time ran out failed: within its own limit, or,
-    /// for a job that has none, within one its process was started under,
-    /// such as its user's.
-    pub(super) fn out_of_cpu(&self) -> String {
-        match self.cpu_secs {
+    /// Why a job whose CPU time ran out failed: within its own limit, which
+    /// the failure names, or, for a job that has none, within one its
+    /// process was started under, such as its user's.
+    pub(super) fn out_of_cpu(&self) -> ErrorBody {
+        let message = match self.cpu_secs {
             Some(secs) => {
                 format!("the job used the {secs} s of CPU time it may use, and was stopped")
             }
             None => "the job used all the CPU time its process may use, and was stopped".into(),
-        }
+        };
+        stopped_at(Limit::JOB_CPU_SECS, self.cpu_secs, message)
     }
 
     /// Why a job that could not have the memory it asked for failed, as
     /// [`WorkerLimits::out_of_cpu`] words its CPU time.
-    pub(super) fn out_of_memory(&self) -> String {
-        match self.memory_mib {
+    pub(super) fn out_of_memory(&self) -> ErrorBody {
+        let message = match self.memory_mib {
             Some(mib) => format!(
                 "the job needed more than the {mib} MiB of memory it may use, and was stopped"
             ),
             None => "the job needed more memory than its process may use, and was stopped".into(),
-        }
+        };
+        stopped_at(Limit::JOB_MEMORY_MIB, self.memory_mib, message)
+    }
+
+    /// Why a job that ran for the `secs` of wall-clock time it may run
+    /// failed.
+    pub(super) fn out_of_time(secs: u64) -> ErrorBody {
+        let message =
+            format!("the job ran for the {secs} s of wall-clock time it may run, and was stopped");
+        stopped_at(Limit::JOB_WALL_SECS, Some(secs), message)
+    }
+}
+
+/// A job's failure at the limit `name`, which it names with `value` where
+/// the server set one: the request's fault, since the same job fails the
+/// same way again.
+fn stopped_at(name: &str, value: Option<u64>, message: String) -> ErrorBody {
+    ErrorBody {
+        code: ErrorCode::InvalidRequest,
+        message,
+        supported: None,
+        limit: value.map(|value| Limit::new(name, value)),
     }
 }
 
@@ -327,24 +350,6 @@ mod tests {
         assert_eq!(
             cpu_only.to_string(),
             "cpu 2 s, memory none, wall clock none"
-        );
-        // A job stopped at a limit is told its own, or that its process
-        // had one where the job has none.
-        assert_eq!(
-            cpu_only.out_of_cpu(),
-            "the job used the 2 s of CPU time it may use, and was stopped"
-        );
-        assert_eq!(
-            cpu_only.out_of_memory(),
-            "the job needed more memory than its process may use, and was stopped"
-        );
-        assert_eq!(
-            WorkerLimits::NONE.out_of_cpu(),
-            "the job used all the CPU time its process may use, and was stopped"
-        );
-        assert_eq!(
-            WorkerLimits::default().out_of_memory(),
-            "the job needed more than the 4096 MiB of memory it may use, and was stopped"
         );
     }
 

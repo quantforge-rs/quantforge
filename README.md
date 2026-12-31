@@ -740,6 +740,14 @@ Another address, a smaller range limit and two jobs at a time:
 cargo run -- serve run --listen 127.0.0.1:8080 --max-span-bars 100000 --job-concurrency 2
 ```
 
+A server holds what its callers ask of it to limits, each with a flag and a
+default: a range's span, the jobs that wait to run, the submissions and the
+history requests it takes in a minute, the markets one session follows, and
+each job's CPU time, memory and wall-clock time. A request past one is
+refused naming the limit and the server's value of it, and one too many in
+a minute is told how many seconds to wait:
+[what a server limits](https://github.com/quantforge-rs/quantforge/blob/main/docs/configuration.md#what-a-server-limits).
+
 Backtest jobs run their strategy bundles in the Python `--job-python`
 names, whose environment holds `quantforge-py` of the same release and the
 packages bundles may import, NumPy and pandas; without it, `job_runtime:

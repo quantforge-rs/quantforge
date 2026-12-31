@@ -89,6 +89,9 @@ pub(in crate::server) async fn submit(
     uri: Uri,
     body: Result<Json<JobSubmission>, JsonRejection>,
 ) -> Result<Response, Refusal> {
+    // Before anything of the submission is looked at: one refused here was
+    // not taken, whatever it holds.
+    jobs.turn()?;
     let Json(submission) = body.map_err(|rejection| {
         Refusal::invalid(format!(
             "the body is not a job submission: {}",

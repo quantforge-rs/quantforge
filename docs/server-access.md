@@ -277,4 +277,7 @@ So the command line's server has no tenants: its one token is its
 operator's and their own clients'. A layer that serves strangers decides
 more than this port asks, and puts it in front of these routes itself.
 Nor does a policy limit how much a caller asks: a number of jobs, of
-sessions or of requests is a quota, which is not this port's.
+subscriptions or of requests is a limit of the server, set by `serve run`'s
+flags and counted over every caller the policy lets in
+([configuration.md](configuration.md#what-a-server-limits)). A caller the
+policy keeps out takes no turn at a rate, and is told of no limit.

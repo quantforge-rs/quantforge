@@ -571,6 +571,24 @@ def test_an_upload_is_sent_again_while_the_server_is_busy_and_a_submission_never
         assert len(server.sent("PUT")) - before == 5 and len(server.sent("POST")) == 2
 
 
+def test_a_submission_a_servers_rate_refuses_is_raised_at_once_and_never_sent_again(
+    strategy, no_waiting
+):
+    said = (
+        "this request is one more than the 60 submissions and reruns this server takes in a "
+        "minute; ask again in 1 s"
+    )
+    limit = {"name": "max_submissions_per_min", "value": 60}
+    limited = refusal(429, "rate_limited", said, {"Retry-After": "1"}, limit=limit)
+    with Serving() as server:
+        # The rate's seconds are for whoever submits again: the client does
+        # not, since it sends no submission twice.
+        server.says("POST", "/v1/backtests", limited)
+        error = raised(qf.RemoteError, lambda: submit(server, strategy))
+        assert (str(error), error.code, error.status) == (said, "rate_limited", 429)
+        assert len(server.sent("POST")) == 1 and no_waiting == []
+
+
 def test_an_upload_the_server_refuses_is_raised_in_its_words_and_nothing_is_submitted(strategy):
     with Serving() as server:
         tar = jobs.canonical_tar({"quantforge.toml": manifest(), "strategy.py": HOLD})

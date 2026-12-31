@@ -169,6 +169,7 @@ fn a_server_that_does_not_know_the_token_is_answered_with_where_to_give_it() {
             code: ErrorCode::Unauthorized,
             message: said.to_string(),
             supported: None,
+            limit: None,
         },
     });
     assert_eq!(
@@ -182,6 +183,7 @@ fn a_server_that_does_not_know_the_token_is_answered_with_where_to_give_it() {
             code: ErrorCode::Forbidden,
             message: "this token may not read ETHUSDT".to_string(),
             supported: None,
+            limit: None,
         },
     });
     assert_eq!(forbidden.to_string(), "this token may not read ETHUSDT");

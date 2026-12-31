@@ -6,6 +6,7 @@ use clap::Subcommand;
 
 mod access;
 mod ingest;
+mod limits;
 mod run;
 
 use run::{ServeRunArgs, handle_serve_run};

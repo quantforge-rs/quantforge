@@ -300,11 +300,7 @@ fn not_text() -> Refusal {
 
 /// A refusal as an `error` frame's body.
 fn body(refusal: Refusal) -> ErrorBody {
-    ErrorBody {
-        code: refusal.code,
-        message: refusal.message,
-        supported: None,
-    }
+    refusal.into_body()
 }
 
 /// Sends one frame, as [`send`] sends a message.

@@ -22,11 +22,11 @@ library alone:
   request: an answer says where it ends as HTTP writes that, or it is
   refused, and its body and what frames it are each held to a limit.
 - **A request that changes nothing, or nothing more the second time, is
-  sent again,** a few times, while the server answers `503` with
-  `Retry-After`: a read, a cancel, and the upload of a bundle, which a
-  server stores once under the hash of its bytes. **A submission is never
-  sent twice:** one the server took but could not answer for would run
-  twice.
+  sent again,** a few times, while the server answers `503` or `429` with
+  `Retry-After`, a busy store's answer and a rate's: a read, a cancel, and
+  the upload of a bundle, which a server stores once under the hash of its
+  bytes. **A submission is never sent twice:** one the server took but
+  could not answer for would run twice.
 - **What a request carries is bytes the caller made,** a bundle's canonical
   tar or a submission's JSON, sent with the media type the caller names and
   the length it has, a piece at a time: the server's longest silence is
@@ -69,10 +69,14 @@ _PROTO_VERSION = 1
 _CONNECT_SECONDS = 10
 _READ_SECONDS = 60
 
-# How many times a request is sent while the server answers `503` with
-# `Retry-After`, and the longest one such wait, in seconds.
+# How many times a request is sent while the server answers `503` or `429`
+# with `Retry-After`, and the longest one such wait, in seconds.
 _ATTEMPTS = 5
 _MOST_RETRY_SECONDS = 5
+
+# The statuses whose `Retry-After` is waited for: a store that could not
+# answer in time, and one request more than a rate lets through.
+_WAITED_FOR = (429, 503)
 
 # How much of a value that is refused is quoted.
 _QUOTED = 80
@@ -249,9 +253,9 @@ class _Answer:
 
 
 def _retry_after(text):
-    """How long a `503`'s `Retry-After` asks to wait, in seconds, at most
+    """How long an answer's `Retry-After` asks to wait, in seconds, at most
     `_MOST_RETRY_SECONDS`; `None` without one, which says not to ask
-    again."""
+    again, as a `429` for a limit that no clock lifts does."""
     if text is None:
         return None
     text = text.strip()
@@ -513,12 +517,12 @@ class _Wire:
 
     def _answered(self, method, target, body=None, media_type=None, again=True, file=None):
         """A request's answer, the request sent again while the server
-        answers `503` with `Retry-After`, a few times: unless `again` says
-        that it is one a server must not be sent twice."""
+        answers `503` or `429` with `Retry-After`, a few times: unless
+        `again` says that it is one a server must not be sent twice."""
         attempt = 1
         while True:
             answer = self._once(method, target, body, media_type, file)
-            if answer.status != 503 or attempt >= _ATTEMPTS or not again:
+            if answer.status not in _WAITED_FOR or attempt >= _ATTEMPTS or not again:
                 return answer
             wait = _retry_after(answer.retry_after)
             if wait is None:

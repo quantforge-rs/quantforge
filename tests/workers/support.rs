@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use quantforge::protocol::bundle::{Bundle, BundleLimits, Runtime};
 use quantforge::protocol::jobs::{self, JobSubmission};
-use quantforge::protocol::{ErrorBody, ErrorCode};
+use quantforge::protocol::{ErrorBody, ErrorCode, Limit};
 use quantforge::server::{
     Cancel, Execution, Guard, JobInput, JobLog, LogLimits, PoolConfig, WORKER_COMMAND,
     WorkerLimits, WorkerMode, WorkerOutcome, WorkerPool, WorkerProgram,
@@ -259,6 +259,14 @@ pub(crate) fn report(execution: &Execution) -> Value {
 pub(crate) fn failure(execution: &Execution) -> (ErrorCode, String) {
     match &execution.outcome {
         WorkerOutcome::Failed(ErrorBody { code, message, .. }) => (*code, message.clone()),
+        other => panic!("a failed job, not {other:?}"),
+    }
+}
+
+/// The limit a failed job's failure names, or `None` where it names none.
+pub(crate) fn named_limit(execution: &Execution) -> Option<Limit> {
+    match &execution.outcome {
+        WorkerOutcome::Failed(error) => error.limit.clone(),
         other => panic!("a failed job, not {other:?}"),
     }
 }

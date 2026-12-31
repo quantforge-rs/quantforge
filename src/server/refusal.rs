@@ -1,8 +1,8 @@
 //! Every failed answer, as the protocol's error envelope: what a request
-//! got wrong, what the server does not answer, and what a storage failure
-//! may tell a client. A client learns whether to retry, never the store's
-//! own words, which can name its host and database; the operator reads
-//! those in the log.
+//! got wrong, what the server does not answer, which of its limits a
+//! request ran into, and what a storage failure may tell a client. A client
+//! learns whether to retry, never the store's own words, which can name its
+//! host and database; the operator reads those in the log.
 
 use std::error::Error;
 
@@ -13,10 +13,11 @@ use axum::response::{IntoResponse, Response};
 use tracing::{error, warn};
 
 use crate::ports::{StorageError, StorageErrorKind};
-use crate::protocol::{ErrorBody, ErrorCode, ErrorEnvelope, ProtoVersion, VersionRange};
+use crate::protocol::{ErrorBody, ErrorCode, ErrorEnvelope, Limit, ProtoVersion, VersionRange};
 
-/// How many seconds a client told to retry waits first.
-const RETRY_AFTER_SECONDS: &str = "1";
+/// How many seconds a client waits before it asks a store again that could
+/// not answer in time.
+const RETRY_AFTER_SECONDS: u64 = 1;
 
 /// A failed answer: a code to branch on and a message for people.
 #[derive(Debug)]
@@ -24,6 +25,11 @@ pub(super) struct Refusal {
     pub(super) code: ErrorCode,
     pub(super) message: String,
     supported: Option<VersionRange>,
+    /// The server's limit the request ran into, where one was the problem.
+    limit: Option<Limit>,
+    /// How many seconds to wait before the same request can pass, where a
+    /// clock says: sent as `Retry-After`.
+    retry_after_secs: Option<u64>,
     /// Whether a write's outcome is unknown: it may have landed.
     outcome_unknown: bool,
 }
@@ -34,7 +40,28 @@ impl Refusal {
             code,
             message: message.into(),
             supported: None,
+            limit: None,
+            retry_after_secs: None,
             outcome_unknown: false,
+        }
+    }
+
+    /// The same refusal, naming the limit `name` that the server holds to
+    /// `value`: a program reads the number there, and not in the message.
+    pub(super) fn naming(self, name: &str, value: u64) -> Self {
+        Self {
+            limit: Some(Limit::new(name, value)),
+            ..self
+        }
+    }
+
+    /// The refusal as an `error` frame's body, or a job's failure.
+    pub(super) fn into_body(self) -> ErrorBody {
+        ErrorBody {
+            code: self.code,
+            message: self.message,
+            supported: self.supported,
+            limit: self.limit,
         }
     }
 
@@ -71,14 +98,33 @@ impl Refusal {
         Self::new(ErrorCode::Conflict, message)
     }
 
-    /// The request would take a session past one of its limits.
-    pub(super) fn limit_exceeded(message: impl Into<String>) -> Self {
-        Self::new(ErrorCode::LimitExceeded, message)
+    /// The request would take the server or a session past the limit
+    /// `name` on what it holds at once, which is `value`. No clock says
+    /// when there is room again.
+    pub(super) fn limit_exceeded(message: impl Into<String>, name: &str, value: u64) -> Self {
+        Self::new(ErrorCode::LimitExceeded, message).naming(name, value)
+    }
+
+    /// One request more than the rate `name` lets through, which is `value`
+    /// a minute: the same request can pass in `retry_after_secs`.
+    pub(super) fn rate_limited(
+        message: impl Into<String>,
+        name: &str,
+        value: u64,
+        retry_after_secs: u64,
+    ) -> Self {
+        Self {
+            retry_after_secs: Some(retry_after_secs),
+            ..Self::new(ErrorCode::RateLimited, message).naming(name, value)
+        }
     }
 
     /// The server cannot answer now, and a retry can succeed.
     pub(super) fn unavailable(message: impl Into<String>) -> Self {
-        Self::new(ErrorCode::Unavailable, message)
+        Self {
+            retry_after_secs: Some(RETRY_AFTER_SECONDS),
+            ..Self::new(ErrorCode::Unavailable, message)
+        }
     }
 
     /// The server failed.
@@ -129,14 +175,10 @@ impl IntoResponse for Refusal {
             .http_status()
             .and_then(|status| StatusCode::from_u16(status).ok())
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        let retry = self.code == ErrorCode::Unavailable;
+        let retry_after_secs = self.retry_after_secs;
         let challenge = self.code == ErrorCode::Unauthorized;
         let envelope = ErrorEnvelope {
-            error: ErrorBody {
-                code: self.code,
-                message: self.message,
-                supported: self.supported,
-            },
+            error: self.into_body(),
         };
         // A refusal says how things stood at the time: no cache keeps it.
         let mut response = (
@@ -145,10 +187,10 @@ impl IntoResponse for Refusal {
             Json(envelope),
         )
             .into_response();
-        if retry {
+        if let Some(seconds) = retry_after_secs {
             response
                 .headers_mut()
-                .insert(RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_SECONDS));
+                .insert(RETRY_AFTER, HeaderValue::from(seconds));
         }
         if challenge {
             // How a caller is to say who it is, which a 401 always states.

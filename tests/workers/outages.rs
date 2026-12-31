@@ -75,6 +75,7 @@ impl Served {
                 concurrency: 1,
                 max_span_bars: DEFAULT_MAX_SPAN_BARS,
                 log: LogLimits::default(),
+                ..JobLimits::default()
             },
         );
         jobs.start().await.expect("a started queue");

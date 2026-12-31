@@ -153,6 +153,7 @@ fn workload(job: &JobFrame, candles: &[Candle], seen: &Seen, posture: &Posture) 
                 code: ErrorCode::InvalidRequest,
                 message: text("message").unwrap_or("the job failed").to_string(),
                 supported: None,
+                limit: None,
             },
         },
         other => Finished::Failed {
@@ -160,6 +161,7 @@ fn workload(job: &JobFrame, candles: &[Candle], seen: &Seen, posture: &Posture) 
                 code: ErrorCode::InvalidRequest,
                 message: format!("no synthetic workload is named {other:?}"),
                 supported: None,
+                limit: None,
             },
         },
     }

@@ -1,7 +1,7 @@
 # Configuration
 
 Every QuantForge setting is a command-line flag. The ten global settings, the
-twelve settings of `serve run`, two of `backtest`, the token of a `--remote`
+sixteen settings of `serve run`, two of `backtest`, the token of a `--remote`
 run and the Python interpreter of a local one, which `trade run` reads too,
 the transport of `data sync`, and the data source of `data sync` and `trade
 run` with its token also read a `QF_*` environment variable as a fallback;
@@ -49,8 +49,9 @@ the default:
 - without its flag, `QF_LISTEN=` is a usage error (exit status 2, reported
   against `--listen`), and so are `QF_MAX_SPAN_BARS=`,
   `QF_JOB_CONCURRENCY=`, `QF_JOB_CPU_SECS=`, `QF_JOB_MEMORY_MIB=`,
-  `QF_JOB_WALL_SECS=` and `QF_JOB_PYTHON=` (each reported against its
-  flag);
+  `QF_JOB_WALL_SECS=`, `QF_JOB_PYTHON=`, `QF_MAX_QUEUED_JOBS=`,
+  `QF_MAX_SUBMISSIONS_PER_MIN=`, `QF_MAX_HISTORY_REQUESTS_PER_MIN=` and
+  `QF_MAX_SUBSCRIPTIONS=` (each reported against its flag);
 - an empty or whitespace-only API key or secret counts as missing, so commands
   that need credentials fail with the missing-credentials error;
 - an empty or whitespace-only `--remote-token` or `QF_REMOTE_TOKEN` counts as
@@ -157,12 +158,16 @@ Explanations belong in the Setting cell.
 | Exchange order id of the order to look up, as the exchange spells it; pass it, `--client-order-id`, or both | `--order-id <id>` | — | none | `monitor order-history` |
 | Client order id of the order to look up, which the order journal's rows are found by; pass it, `--order-id`, or both. An order the exchange no longer knows is shown by it alone, from the journal | `--client-order-id <id>` | — | none | `monitor order-history` |
 | Address to listen on: an IP address and a port, such as `0.0.0.0:9600` for every interface; a host name is refused; the default accepts connections from this machine only, and port 0 picks a free port, which the `listening:` line shows | `--listen <addr>` | `QF_LISTEN` | `127.0.0.1:9600` | `serve run` |
-| Most bars one `/v1/candles` answer or one backtest job may span, counted at the range's interval; at least 1, and a longer range is refused as `invalid_request`. The default is a leap year of `1m` bars | `--max-span-bars <count>` | `QF_MAX_SPAN_BARS` | `527040` | `serve run` |
+| Most bars one `/v1/candles` answer or one backtest job may span, counted at the range's interval; at least 1, and a longer range is refused as `invalid_request`, which names the limit `max_span_bars`. The default is a leap year of `1m` bars; see [What a server limits](#what-a-server-limits) | `--max-span-bars <count>` | `QF_MAX_SPAN_BARS` | `527040` | `serve run` |
 | Backtest jobs that run at once; the others wait in the queue, the first submitted first. At least 1; omitted, half the machine's CPU cores, at least 1, which the `job_concurrency:` line shows. The server keeps a worker process started for each | `--job-concurrency <count>` | `QF_JOB_CONCURRENCY` | none | `serve run` |
 | CPU time one backtest job may use, in seconds, at least 1; a job that uses it all is stopped and fails as `invalid_request`, saying so. Enforced on Linux and macOS. A job that ignores the limit's signal is killed on Linux once it has used one more second of CPU time; on macOS it runs on to its wall-clock time; see [worker-isolation.md](worker-isolation.md) | `--job-cpu-secs <secs>` | `QF_JOB_CPU_SECS` | `600` | `serve run` |
 | Memory one backtest job may use, in MiB of address space, at least 1; a job that needs more is stopped and fails as `invalid_request`, saying so. Enforced on Linux only | `--job-memory-mib <mib>` | `QF_JOB_MEMORY_MIB` | `4096` | `serve run` |
 | Wall-clock time one backtest job may run, in seconds, at least 1; the server then kills its worker, and the job fails as `invalid_request`, saying so. The `job_limits:` line shows all three | `--job-wall-secs <secs>` | `QF_JOB_WALL_SECS` | `1800` | `serve run` |
 | Python interpreter that runs each job's bundle: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages bundles may import (NumPy, pandas) installed beside it; a path that is no file is refused before anything is opened. Omitted, the server runs no bundle, and each job fails as it starts, `unavailable`. The `job_runtime:` line shows what its workers offer; see [python-worker.md](python-worker.md) | `--job-python <path>` | `QF_JOB_PYTHON` | none | `serve run` |
+| Most backtest jobs that wait to run at once, at least 1: a submission that finds as many queued is refused with `429` as `limit_exceeded`, which names the limit `max_queued_jobs`, until one of them starts or is cancelled. A job that runs is not counted | `--max-queued-jobs <count>` | `QF_MAX_QUEUED_JOBS` | `1000` | `serve run` |
+| Most backtest submissions and reruns the server takes in a minute, at least 1: a minute's worth pass at once, and one more is refused with `429` as `rate_limited`, which names the limit `max_submissions_per_min`, and with the seconds to wait in `Retry-After`. The default is one a second | `--max-submissions-per-min <count>` | `QF_MAX_SUBMISSIONS_PER_MIN` | `60` | `serve run` |
+| Most requests for markets, candles and segments the server answers in a minute, at least 1: a minute's worth pass at once, and one more is refused with `429` as `rate_limited`, which names the limit `max_history_requests_per_min`, and with the seconds to wait in `Retry-After`. The default is a hundred a second | `--max-history-requests-per-min <count>` | `QF_MAX_HISTORY_REQUESTS_PER_MIN` | `6000` | `serve run` |
+| Most markets one session of `/stream` follows at once, at least 1, which the session reads in its welcome: a `subscribe` beyond it is refused in an `error` frame as `limit_exceeded`, which names the limit `max_subscriptions`, and the session goes on | `--max-subscriptions <count>` | `QF_MAX_SUBSCRIPTIONS` | `16` | `serve run` |
 | Token a caller of the server must send: with every request, as `Authorization: Bearer`, and in the hello of a session of `/stream`. With one, the server answers no request without it but `GET /healthz`; omitted, it answers whoever reaches it, and says so where it listens beyond this machine. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value. 1 or more printable ASCII characters, none of them a space; one that is set and empty is refused before anything is opened, never read as none. The `access:` line shows `token` or `open`; see [Who a server answers](#who-a-server-answers) | `--server-token <token>` | `QF_SERVER_TOKEN` | none | `serve run` |
 | Market the server takes in from the exchange itself, as `SYMBOL:INTERVAL`, such as `BTCUSDT:1m`: its bars are stored from the one after the last the store holds, or from the next bar to open where it holds none, and each is sent to the sessions of `/stream` that follow the market once the store has it. Repeat the flag, or separate markets with commas, as the variable does; one named twice, or that is no symbol and interval, is refused before anything is opened. Omitted, the server takes nothing in, and asks no exchange anything. Each market taken in has an `ingest:` line; see [what a server takes in](#what-a-server-takes-in) | `--ingest <symbol:interval>` | `QF_INGEST` | none | `serve run` |
 | Product line of `--exchange` that every `--ingest` market trades on: `spot`, read from `--base-url`, or `linear` or `inverse`, the exchange's futures, read from the hosts of the environment the store is bound to, as `data sync --category` reads them | `--ingest-category <category>` | `QF_INGEST_CATEGORY` | `spot` | `serve run` |
@@ -611,6 +616,72 @@ quantforge serve run --listen 0.0.0.0:9600 --ingest BTCUSDT:1m
 is, what a server asks of the policy that decides, and how a program built
 on the library hands a server a policy of its own, such as one that gives
 each token its own markets.
+
+## What a server limits
+
+`serve run` holds what its callers ask of it to limits. Each is set by a
+flag or its variable and has a default, so a server started with none of
+them set is limited all the same. A request past one is refused with the
+protocol's error envelope, whose `limit` names the limit and the value this
+server holds it to, for a program to read:
+
+```json
+{"error":{"code":"limit_exceeded","message":"1000 jobs wait to run, and this server queues no more than 1000; submit again once one has started, or cancel one","limit":{"name":"max_queued_jobs","value":1000}}}
+```
+
+<!-- begin: limits -->
+| `limit.name` | Flag | Default | Past it |
+| --- | --- | --- | --- |
+| `max_span_bars` | `--max-span-bars` | `527040` | A `/v1/candles` range, or a job's, is refused: `400`, `invalid_request`; a rerun's, `409`, `conflict` |
+| `max_queued_jobs` | `--max-queued-jobs` | `1000` | A submission is refused: `429`, `limit_exceeded` |
+| `max_submissions_per_min` | `--max-submissions-per-min` | `60` | A submission or a rerun is refused: `429`, `rate_limited`, with `Retry-After` |
+| `max_history_requests_per_min` | `--max-history-requests-per-min` | `6000` | A request for markets, candles or a segment is refused: `429`, `rate_limited`, with `Retry-After` |
+| `max_subscriptions` | `--max-subscriptions` | `16` | A session's `subscribe` is refused in an `error` frame, `limit_exceeded`, and the session goes on |
+| `job_cpu_secs` | `--job-cpu-secs` | `600` | The job is stopped, and fails as `invalid_request` |
+| `job_memory_mib` | `--job-memory-mib` | `4096` | The job is stopped, and fails as `invalid_request` |
+| `job_wall_secs` | `--job-wall-secs` | `1800` | The job is stopped, and fails as `invalid_request` |
+<!-- end: limits -->
+
+- **Three codes, by what lifts the refusal.** `invalid_request` is of one
+  request that asks for too much: sent again it fails again, so ask for
+  less. `limit_exceeded` is of too much held at once: it passes once
+  usage drops, which no clock says, so its answer carries no
+  `Retry-After`. `rate_limited` is of too many requests in a minute: it
+  passes after the seconds its `Retry-After` names.
+- **`--job-concurrency` refuses no one.** It is how many jobs run at once;
+  the jobs beyond it wait in the queue, and the queue is what
+  `--max-queued-jobs` holds. A job counts as queued from its submission
+  until it starts or is cancelled, in the store, so a restart forgets
+  none.
+- **A rate lets a minute's worth through at once,** and from then on one
+  more each time a minute's share has gone by: at `60`, sixty at once and
+  then one a second. A client that keeps to the rate is never refused,
+  and a refused request takes no turn, so asking early costs nothing but
+  the answer.
+- **Submissions and reruns share one rate,** since each asks for a job;
+  an upload, a status, a log, a result and a cancel take no turn.
+  Requests for markets, candles and segments share the other, a `HEAD`
+  as a `GET`, whatever they are answered.
+- **A limit is the server's, counted over every caller it answers.** The
+  command line's server knows one token at most, so its limits are that
+  token's. A caller without the token takes no turn and is told of no
+  limit: its `401` comes first.
+- **A session reads its own in its welcome:** `max_subscriptions`, with
+  how many stored bars one `subscribe` replays and how long the server
+  waits before it pings and closes a silent session, which no flag sets.
+- **A job past its CPU time, its memory or its wall-clock time names the
+  limit in its failure,** which a job's status shows:
+  [worker-isolation.md](worker-isolation.md) says how each is enforced,
+  and where.
+- **QuantForge's clients wait out a rate.** `backtest --remote`, a `data
+  sync` or a `trade run` with `--data-source`, and the Python package's
+  client send a request again after the seconds `Retry-After` names, five
+  at most, five tries in all, as they do for a busy store's `503`: a
+  read, a cancel and an upload, and never a submission, which is refused
+  at once in the server's words.
+
+The wire's side of it is the protocol's (`quantforge::protocol`,
+"Limits"), where each name is listed with what its value counts.
 
 ## Bars from another instance
 

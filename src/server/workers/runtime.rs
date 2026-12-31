@@ -217,6 +217,7 @@ impl JobEnd {
                 code,
                 message: message.into(),
                 supported: None,
+                limit: None,
             },
         }))
     }

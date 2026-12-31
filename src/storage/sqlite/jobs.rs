@@ -171,6 +171,15 @@ impl JobStore for SqliteStore {
         records(rows)
     }
 
+    fn queued_jobs(&self) -> Result<u64, StorageError> {
+        let sql = "SELECT COUNT(*) FROM jobs WHERE state = ?1";
+        let queued: i64 = self
+            .open()?
+            .query_row(sql, [JobPhase::Queued.as_str()], |row| row.get(0))
+            .map_err(failed)?;
+        Ok(queued.unsigned_abs())
+    }
+
     fn claim_job(&self, started_at_ms: TimestampMs) -> Result<Option<JobRecord>, StorageError> {
         let connection = self.open()?;
         // One statement: SQLite's write lock makes it the only claim at its

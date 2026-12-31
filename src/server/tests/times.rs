@@ -84,6 +84,7 @@ async fn holding<W: JobWorker + 'static>(bed: &Bed, call: &'static str, worker: 
             concurrency: 1,
             max_span_bars: DEFAULT_MAX_SPAN_BARS,
             log: LogLimits::default(),
+            ..JobLimits::default()
         },
     );
     let address = start_with(bed.history(), jobs.clone()).await;

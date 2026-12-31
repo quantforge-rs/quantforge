@@ -15,7 +15,7 @@
 //! | `GET /v1/segments/{hash}` | `200`, a segment's stored bytes, which any cache may keep for a year; or `304` |
 //! | `GET /v1/runtime` | `200`, what the job workers run bundles on, or none |
 //! | `PUT /v1/bundles/{code_hash}` | `201` or `200`, a bundle stored under its code hash |
-//! | `POST /v1/backtests` | `201`, a backtest job, queued |
+//! | `POST /v1/backtests` | `201`, a backtest job, queued; or `429`, where the queue is full or the minute's submissions are taken |
 //! | `GET /v1/backtests/{job_id}` | `200`, where a job stands |
 //! | `GET /v1/backtests` | `200`, the jobs, the last submitted first |
 //! | `POST /v1/backtests/{job_id}/cancel` | `200`, a job, cancelled |
@@ -52,6 +52,17 @@
 //! server that takes no token, [`StaticToken`](crate::ports::StaticToken)
 //! of one that takes one, or a policy written outside the crate.
 //!
+//! What its callers ask is held to limits, each the server's own and
+//! counted over every caller it answers: a range's and a job's span
+//! ([`HistoryLimits`], [`JobLimits`]), the jobs that wait to run, the
+//! submissions and the history requests it takes in a minute (`rate`), the
+//! markets a session follows ([`LiveLimits`]), and each job's CPU time,
+//! memory and wall-clock time ([`WorkerLimits`]). A request past one is
+//! refused naming the limit and its value
+//! ([`protocol`](crate::protocol#limits)): `429 limit_exceeded` where
+//! usage has to drop, `429 rate_limited` with `Retry-After` where a clock
+//! says when.
+//!
 //! The routes and the queue read and write the store through the storage
 //! ports, as a [`ServedStore`] behind one [`ServerStore`], and never open
 //! one, so the server uses the store the operator selected and nothing
@@ -82,13 +93,16 @@
 //! - `signal`: a TradingView alert's body read into the model's signal, and
 //!   a refused signal's receipt ([`read_signal`], [`refusal_receipt`]). No
 //!   route answers alerts yet: the webhook route has a story of its own.
-//! - `refusal`: every failed answer, and what a storage failure tells a
-//!   client.
+//! - `rate`: how many requests of one kind pass in a minute, and the turn
+//!   each takes.
+//! - `refusal`: every failed answer, the limit one names, and what a
+//!   storage failure tells a client.
 
 mod access;
 mod history;
 mod jobs;
 mod live;
+mod rate;
 mod refusal;
 mod results;
 mod segment;
@@ -115,12 +129,16 @@ use crate::ports::AccessPolicy;
 use crate::protocol::bundle::BundleLimits;
 use crate::protocol::{MIN_SUPPORTED, PROTO_VERSION, ProtoVersion, ServerVersion};
 
-pub use history::{DEFAULT_MAX_SPAN_BARS, DEFAULT_MAX_TIP_BARS, History, HistoryLimits};
-pub use jobs::{
-    Cancel, DEFAULT_LOG_BYTES, DEFAULT_LOG_LINE_BYTES, DEFAULT_LOG_LINES, JobInput, JobLimits,
-    JobLog, JobWorker, Jobs, LogLimits, NoRuntime, WorkerOutcome,
+pub use history::{
+    DEFAULT_MAX_HISTORY_REQUESTS_PER_MIN, DEFAULT_MAX_SPAN_BARS, DEFAULT_MAX_TIP_BARS, History,
+    HistoryLimits,
 };
-pub use live::{LatencyHistogram, LiveBars, LiveLimits, PublishLatency};
+pub use jobs::{
+    Cancel, DEFAULT_LOG_BYTES, DEFAULT_LOG_LINE_BYTES, DEFAULT_LOG_LINES, DEFAULT_MAX_QUEUED_JOBS,
+    DEFAULT_MAX_SUBMISSIONS_PER_MIN, JobInput, JobLimits, JobLog, JobWorker, Jobs, LogLimits,
+    NoRuntime, WorkerOutcome,
+};
+pub use live::{DEFAULT_MAX_SUBSCRIPTIONS, LatencyHistogram, LiveBars, LiveLimits, PublishLatency};
 pub use results::{BacktestOutput, ResultFile};
 pub use signal::{external_signal, read_signal, refusal_receipt};
 pub use store::{ServedStore, ServerStore, StoreLimits};

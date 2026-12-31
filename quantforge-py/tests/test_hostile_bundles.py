@@ -633,19 +633,23 @@ class Hostile(Quiet):
 """
 
 def stopped_for_cpu(server):
-    """How a job that used up its CPU time on `server` fails."""
+    """How a job that used up its CPU time on `server` fails: in words, and
+    naming the limit with the server's value of it."""
     return {
         "code": "invalid_request",
         "message": f"the job used the {server.cpu_secs} s of CPU time it may use, and was stopped",
+        "limit": {"name": "job_cpu_secs", "value": server.cpu_secs},
     }
 
 
 def stopped_for_time(server):
-    """How a job that ran past its wall clock on `server` fails."""
+    """How a job that ran past its wall clock on `server` fails, as one
+    that used up its CPU time does."""
     return {
         "code": "invalid_request",
         "message": f"the job ran for the {server.wall_secs} s of wall-clock time it may run, and "
         "was stopped",
+        "limit": {"name": "job_wall_secs", "value": server.wall_secs},
     }
 
 

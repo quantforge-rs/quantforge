@@ -89,10 +89,7 @@ pub(super) fn run(
             said(error).unwrap_or_else(|why| garbled(&job, &why))
         }
         Watched::Cancelled => WorkerOutcome::Cancelled,
-        Watched::OutOfTime { secs } => failed(
-            ErrorCode::InvalidRequest,
-            format!("the job ran for the {secs} s of wall-clock time it may run, and was stopped"),
-        ),
+        Watched::OutOfTime { secs } => WorkerOutcome::Failed(WorkerLimits::out_of_time(secs)),
         Watched::Garbled(why) => garbled(&job, &why),
         Watched::Stopped => stopped(process, limits, &job),
     };
@@ -280,8 +277,8 @@ fn stopped(process: &mut Process, limits: &WorkerLimits, job: &str) -> WorkerOut
     };
     let said = process.said(LAST_WORDS);
     match process::why(status, &said) {
-        Stop::Cpu => failed(ErrorCode::InvalidRequest, limits.out_of_cpu()),
-        Stop::Memory => failed(ErrorCode::InvalidRequest, limits.out_of_memory()),
+        Stop::Cpu => WorkerOutcome::Failed(limits.out_of_cpu()),
+        Stop::Memory => WorkerOutcome::Failed(limits.out_of_memory()),
         Stop::Crash(how) => {
             warn!(job, %status, said = said.trim(), "a worker stopped before its job finished");
             failed(
@@ -388,6 +385,7 @@ fn failed(code: ErrorCode, message: impl Into<String>) -> WorkerOutcome {
         code,
         message: message.into(),
         supported: None,
+        limit: None,
     })
 }
 

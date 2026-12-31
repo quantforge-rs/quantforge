@@ -6,6 +6,27 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `serve run --max-queued-jobs <count>`, or `QF_MAX_QUEUED_JOBS`, holds the backtest jobs that wait to run to 1,000 unless it is set: a submission that finds as many queued is refused with `429`, the protocol's `limit_exceeded`, until one of them starts or is cancelled; a sweep that queued more at once submits the rest as jobs start, or raises the flag
+- `serve run --max-submissions-per-min <count>`, or `QF_MAX_SUBMISSIONS_PER_MIN`, holds the submissions and reruns a server takes in a minute to 60 unless it is set: one more is refused with `429`, the protocol's `rate_limited`, before anything of it is read; a script that submits faster than one a second for more than a minute's worth waits the seconds named, or raises the flag
+- `serve run --max-history-requests-per-min <count>`, or `QF_MAX_HISTORY_REQUESTS_PER_MIN`, holds the requests for markets, candles and segments a server answers in a minute to 6,000 unless it is set: one more is refused with `429`, `rate_limited`, before its query is read
+- a `rate_limited` answer carries `Retry-After`, the whole seconds after which the same request can pass, 1 at the least
+- a rate lets a minute's worth of requests through at once, and then one more each time a minute's share of one has gone by, so a client that keeps to it is never refused
+- a request a rate refuses takes no turn at it, so asking early delays nothing
+- a `limit_exceeded` answer carries no `Retry-After`: it passes once usage drops, which no clock says
+- a caller a server's token keeps out takes no turn at a rate and is told of no limit: its `401` comes first
+- `serve run --max-subscriptions <count>`, or `QF_MAX_SUBSCRIPTIONS`, sets how many markets one session of `/stream` follows at once, which was 16 and is 16 unless it is set; a session reads it in its welcome, as before
+- the protocol's error body has `limit`, the name of the server's limit a request ran into and the value the server holds it to, as `"limit":{"name":"max_queued_jobs","value":1000}`, for a program to read what the message says to a person; `protocol::Limit` lists the names
+- a `/v1/candles` range and a job's range that span more bars than `--max-span-bars` are refused `invalid_request` as before, and the refusal now names the limit `max_span_bars` with the server's value
+- a rerun of a job whose range spans more bars than the server runs is refused `conflict` as before, and names the limit `max_span_bars` too
+- a `subscribe` past a session's subscriptions is refused `limit_exceeded` as before, and its `error` frame now names the limit `max_subscriptions` with the value the session's welcome stated
+- a job stopped at its CPU time, its memory or its wall-clock time fails `invalid_request` as before, and its failure now names the limit, `job_cpu_secs`, `job_memory_mib` or `job_wall_secs`, with the value the server was started with
+- a submission is checked for room in the queue last, once it is one the server would run: one that is wrong is told what is wrong with it whether the queue is full or not
+- each limit of a server is counted over every caller it answers; `docs/configuration.md` lists them under "What a server limits", with the flag and the default of each and what a request past it is answered
+- `server::JobLimits` has `max_queued` and `max_submissions_per_min`, and a `Default`: a program that builds one by naming every field names these two as well, or ends it with `..JobLimits::default()`
+- `server::HistoryLimits` has `max_requests_per_min`
+- `ports::JobStore::queued_jobs` counts the jobs that wait to run, which a server holds its queue to: a job store written outside the crate implements it
+- the storage conformance suite holds a backend to that count, as `jobs.queued_counted`
+- `protocol::ErrorBody` has the field `limit`: a program that builds one names it, as `limit: None` where no limit is the reason
 - `serve run --server-token <token>`, or `QF_SERVER_TOKEN`, gives a server a token, and the server then answers only a caller that sends it; without one a server answers whoever reaches it, as before
 - a request carries a server's token as `Authorization: Bearer <token>`, on every route but `GET /healthz`, which answers a probe without one
 - a request without the server's token is answered `401`, the protocol's `unauthorized` and `WWW-Authenticate: Bearer`, before its path, its query or its body is read, a path no route answers and a version the server does not speak among them
@@ -815,6 +836,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `backtest --remote`, and a `data sync` or a `trade run` with `--data-source`, send a request again while the server answers `429` with `Retry-After`, as they do for a `503`: five tries in all, waiting the seconds named and five at most between two, so a backfill from a server that limits its history requests slows down and goes on; a submission is still never sent twice
+- the Python package's client waits out a `429` that names its seconds the same way, where it raised it at once: a read, a cancel and an upload, and never a submission
+- a `429` that names no seconds, such as a `limit_exceeded`, is raised at once by every client, as before
 - `scripts/python-package-check.sh` runs its lints and builds side by side, and then its seven runs of the tests, where `QUANTFORGE_PY_CHECK_SIDE_BY_SIDE` is `1`, as ci's `python` job now does on a runner of sixteen vCPUs: it prints what each printed once they have ended and names each that failed; unset, it does one thing after another and stops at the first that fails, as before
 - `scripts/python-package-check.sh` builds in `target/lints`, `target/msrv` and `target/extension` beside `target/debug`, so its first run after this change builds the dependencies again and takes more disk
 - `scripts/python-package-check.sh` and `scripts/python-wheel-check.sh` run the Python package's tests on several processes at once, with pytest-xdist, which the `test` dependency group now asks for: twice as many as the machine has CPUs and eight at most, or as many as `QUANTFORGE_PY_TEST_WORKERS` says, shared between the Pythons a wheel is tested on side by side, where `0` runs one test at a time on each, as `pytest` alone still does

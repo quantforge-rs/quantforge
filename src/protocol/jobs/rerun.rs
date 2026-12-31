@@ -142,6 +142,7 @@ mod tests {
             code: ErrorCode::InvalidRequest,
             message: "the strategy raised".to_string(),
             supported: None,
+            limit: None,
         });
         let json = serde_json::to_string(&failed).expect("serialize");
         assert!(
