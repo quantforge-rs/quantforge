@@ -2159,6 +2159,65 @@
           "help": "Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start"
         },
         {
+          "long": "--worker-profile",
+          "short": null,
+          "value_name": "PROFILE",
+          "env": "QF_WORKER_PROFILE",
+          "default": "process",
+          "possible_values": [
+            "process",
+            "container"
+          ],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Job workers",
+          "help": "How each job's worker is started: a process of the server's user, or a container of its own with no network and a read-only root"
+        },
+        {
+          "long": "--worker-image",
+          "short": null,
+          "value_name": "IMAGE",
+          "env": "QF_WORKER_IMAGE",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Job workers",
+          "help": "Image the container profile runs each worker in, which holds this build's quantforge and, for bundles, quantforge-py; never pulled"
+        },
+        {
+          "long": "--worker-engine",
+          "short": null,
+          "value_name": "PROGRAM",
+          "env": "QF_WORKER_ENGINE",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Job workers",
+          "help": "Container engine the container profile starts workers with, by name or path; omitted, docker"
+        },
+        {
+          "long": "--worker-runtime",
+          "short": null,
+          "value_name": "NAME",
+          "env": "QF_WORKER_RUNTIME",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Job workers",
+          "help": "OCI runtime the engine runs the workers' containers with, such as runsc; omitted, the engine's own"
+        },
+        {
           "long": "--max-queued-jobs",
           "short": null,
           "value_name": "COUNT",

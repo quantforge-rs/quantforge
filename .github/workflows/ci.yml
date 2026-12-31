@@ -311,6 +311,49 @@ jobs:
           # uncontained on a system without a sandbox
           QUANTFORGE_TEST_SANDBOX_REQUIRED: "1"
 
+  # the job workers' tests and the hostile bundles once more, with every
+  # worker in a container of its own, as `serve run --worker-profile
+  # container` starts one (docs/ci.md, "The workers' sandbox"): the binary,
+  # the wheel and from the two the worker image of deploy/Containerfile.
+  # scripts/container-profile-check.sh is the whole of it, here and locally
+  container:
+    # on a runs-on runner whose root volume has room for the builds and the
+    # image, and a fork's pull request on github's (docs/ci.md, "Moving a job
+    # to RunsOn"). docker is on both
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || format('runs-on={0}-container/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb', github.run_id) }}
+    timeout-minutes: 45
+    # no debug information, as in checks
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      # no job holds an exchange's keys, as in checks
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the oldest python the package supports: it builds the wheel, the
+      # image holds the same version, and the bundles name it
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      # the entry cache.yml saves on main, as in checks
+      - uses: runs-on/action@v2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: container-${{ runner.environment }}
+      # the version the other jobs install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.154
+          fallback: none
+      - name: check
+        run: ./scripts/container-profile-check.sh python3.11
+        env:
+          # the workers' own sandbox has to hold in their containers too: a
+          # guard a worker does not put on itself there fails its test
+          QUANTFORGE_TEST_SANDBOX_REQUIRED: "1"
+
   # the python package's wheel for linux (docs/ci.md, the wheels), as
   # macos.yml and windows.yml have it for theirs: built for release as it
   # would be published, then installed and tested on the platform it is for,

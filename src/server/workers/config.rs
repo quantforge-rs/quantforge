@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::profile::WorkerProfile;
 use super::{
     DEFAULT_JOB_CPU_SECS, DEFAULT_JOB_MEMORY_MIB, DEFAULT_JOB_WALL_SECS, JOB_PACKAGES,
     PYTHON_WORKER_MODULE, WORKER_COMMAND,
@@ -35,6 +36,9 @@ const PYTHON_VARIABLES: [(&str, &str); 4] = [
     ("OMP_NUM_THREADS", "1"),
     ("MKL_NUM_THREADS", "1"),
 ];
+
+/// The name a container's image has this binary under, on its path.
+const IMAGE_BINARY: &str = "quantforge";
 
 /// The program a worker runs: this binary, as `quantforge worker`, or a
 /// Python interpreter running the worker of the `quantforge_py` installed
@@ -67,18 +71,38 @@ impl WorkerProgram {
     /// resolved: a virtualenv's interpreter is a link that finds its
     /// environment by where the link is.
     pub fn python(python: &Path) -> io::Result<Self> {
+        let mut program = Self::python_in_image(python);
+        program.path = std::path::absolute(python)?;
+        program.env.extend(system_root());
+        Ok(program)
+    }
+
+    /// The Python interpreter at `python` in a container's image, running
+    /// the worker of the `quantforge_py` installed there, with the same
+    /// flags and variables. The path is the image's, and is taken as it is
+    /// written: nothing on this machine is looked at.
+    pub fn python_in_image(python: &Path) -> Self {
         let mut args: Vec<OsString> = PYTHON_FLAGS.iter().map(OsString::from).collect();
         args.extend(["-m", PYTHON_WORKER_MODULE].map(OsString::from));
         let env = PYTHON_VARIABLES
             .iter()
             .map(|(name, value)| (OsString::from(name), OsString::from(value)))
-            .chain(system_root())
             .collect();
-        Ok(Self {
-            path: std::path::absolute(python)?,
+        Self {
+            path: python.to_path_buf(),
             args,
             env,
-        })
+        }
+    }
+
+    /// The `quantforge` of a container's image, as `quantforge worker`:
+    /// found on the image's own path.
+    pub fn binary_in_image() -> Self {
+        Self {
+            path: PathBuf::from(IMAGE_BINARY),
+            args: vec![OsString::from(WORKER_COMMAND)],
+            env: Vec::new(),
+        }
     }
 }
 
@@ -244,6 +268,8 @@ impl WorkerMode {
 pub struct PoolConfig {
     /// What its workers run.
     pub program: WorkerProgram,
+    /// How each worker is started: a process, or a container of its own.
+    pub profile: WorkerProfile,
     /// How many workers it keeps, as many as the server runs jobs at once;
     /// at least 1.
     pub size: usize,

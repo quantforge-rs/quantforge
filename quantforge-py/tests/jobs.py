@@ -24,6 +24,15 @@ Arrow files of a result read back as text (docs/python-worker.md).
 - **A job in each state** a job can be put in and left is what the client's
   tests list, get and cancel (`OneOfEach`): one that succeeded, one that
   failed, one that runs until it is cancelled, and one queued behind it.
+- **The workers are containers** where `QUANTFORGE_TEST_WORKER_PROFILE` is
+  `container`: the server is then started with `--worker-profile
+  container`, on the image `QUANTFORGE_TEST_WORKER_IMAGE` names, which
+  holds the package under test for the Python the tests run on, at
+  `/opt/venv/bin/python` unless `QUANTFORGE_TEST_WORKER_PYTHON` names
+  another path in it; by the engine `QUANTFORGE_TEST_WORKER_ENGINE` names,
+  `docker` unless it names one, on the runtime
+  `QUANTFORGE_TEST_WORKER_RUNTIME` names where it names one.
+  `scripts/container-profile-check.sh` builds the image and sets them.
 """
 
 import contextlib
@@ -55,6 +64,45 @@ EXAMPLE_ENTRY = "crossover.py:Crossover"
 
 # How long a step may take before a test fails instead of waiting for good.
 PATIENCE = 60
+
+# The profile the tests' servers start their workers in: `container`, or
+# unset or empty for processes of this interpreter.
+WORKER_PROFILE = "QUANTFORGE_TEST_WORKER_PROFILE"
+# The image the container profile's workers run in, the engine that starts
+# them, the runtime that runs them, and the interpreter in the image.
+WORKER_IMAGE = "QUANTFORGE_TEST_WORKER_IMAGE"
+WORKER_ENGINE = "QUANTFORGE_TEST_WORKER_ENGINE"
+WORKER_RUNTIME = "QUANTFORGE_TEST_WORKER_RUNTIME"
+WORKER_PYTHON = "QUANTFORGE_TEST_WORKER_PYTHON"
+
+# What a container engine's client finds its engine by, which a server
+# whose workers are containers is started with beside its own environment.
+OF_AN_ENGINE = ("HOME", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST", "PODMAN_USERNS")
+
+
+def in_containers() -> bool:
+    """Whether the tests' servers start their workers in containers."""
+    profile = os.environ.get(WORKER_PROFILE, "")
+    assert profile in ("", "process", "container"), (
+        f"{WORKER_PROFILE} is {profile!r}: `container`, or unset"
+    )
+    return profile == "container"
+
+
+def worker_arguments(python) -> list[str]:
+    """What tells `serve run` which workers run its jobs: this interpreter,
+    or `python`; or, in the container profile, the image's own."""
+    if python is not None or not in_containers():
+        return ["--job-python", str(python or sys.executable)]
+    image = os.environ.get(WORKER_IMAGE)
+    assert image, f"{WORKER_PROFILE} is container, and {WORKER_IMAGE} names no image"
+    arguments = ["--worker-profile", "container", "--worker-image", image]
+    named = (("--worker-engine", WORKER_ENGINE), ("--worker-runtime", WORKER_RUNTIME))
+    for flag, variable in named:
+        if os.environ.get(variable):
+            arguments += [flag, os.environ[variable]]
+    return [*arguments, "--job-python", os.environ.get(WORKER_PYTHON) or "/opt/venv/bin/python"]
+
 
 # The market every job here runs on, as the protocol writes one.
 MARKET = {"exchange": "binance", "category": "spot", "symbol": "BTCUSDT", "interval": "1m"}
@@ -298,9 +346,8 @@ class Served:
 
     def __init__(self, place, scratch: pathlib.Path, *arguments, python=None, variables=None):
         self.place = place
-        environment = {
-            name: os.environ[name] for name in ("PATH", "SYSTEMROOT") if name in os.environ
-        }
+        kept = ("PATH", "SYSTEMROOT", *(OF_AN_ENGINE if in_containers() else ()))
+        environment = {name: os.environ[name] for name in kept if name in os.environ}
         environment.update(place.variables)
         environment.update(variables or {})
         for variable in ("TMPDIR", "TMP", "TEMP"):
@@ -317,7 +364,7 @@ class Served:
             "1",
         ]
         if python is not False:
-            command += ["--job-python", str(python or sys.executable)]
+            command += worker_arguments(python)
         self.process = subprocess.Popen(
             [*command, *arguments],
             cwd=place.directory,

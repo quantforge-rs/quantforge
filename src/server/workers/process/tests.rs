@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::protocol::jobs::LogLevel;
-use crate::server::WorkerMode;
+use crate::server::{WorkerMode, WorkerProgram};
 
 fn signalled(signal: rustix::process::Signal) -> ExitStatus {
     ExitStatus::from_raw(signal.as_raw())
@@ -146,7 +146,8 @@ fn a_worker_gone_before_it_is_written_to_is_said_to_have_stopped_as_it_started()
         cpu_secs: None,
         memory_bytes: None,
     };
-    let error = start(&program, &setup, scratch.clone(), Duration::from_secs(30))
+    let launch = Launch::process(&program);
+    let error = start(&launch, &setup, scratch.clone(), Duration::from_secs(30))
         .expect_err("a worker that is none");
     assert_eq!(
         error.to_string(),

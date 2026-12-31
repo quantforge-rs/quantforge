@@ -46,6 +46,12 @@
 //! [`offline`]'s and [`backends`]', and with a real interpreter the Python
 //! package's suite's too.
 //!
+//! [`profile`] holds `serve run`'s `--worker-profile` and the settings of
+//! its container profile: what is refused before the store is opened, an
+//! engine that is not there, and, on unix, what the server asks an engine
+//! for and that it stops every worker by its container's name, with a
+//! stand-in for one. No engine is needed, and it always runs.
+//!
 //! [`outages`] runs the binary while its store goes away: a live run the
 //! operator stops while its store cannot take an order's fill, and `serve
 //! run` on PostgreSQL crashing under it, on the server the tests may
@@ -146,6 +152,7 @@ mod mock_binance;
 mod offline;
 mod outages;
 mod precedence;
+mod profile;
 mod python_run;
 mod reconciliation;
 mod remote;

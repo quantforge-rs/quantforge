@@ -627,7 +627,7 @@ async fn a_job_through_the_queue_sees_nothing_of_the_store_that_keeps_its_result
         if cfg!(unix) {
             assert_eq!(seen["descriptors"], json!([0, 1, 2]));
         }
-        workers.push(seen["pid"].clone());
+        workers.push(crate::support::worker_id(&seen));
     }
     assert_ne!(workers[0], workers[1]);
 }

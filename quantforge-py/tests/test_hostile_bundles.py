@@ -21,7 +21,14 @@ a listener of the test's own, and writes into directories the test made.
 `QUANTFORGE_TEST_SANDBOX_REQUIRED=1` says that the sandbox has to hold where
 the tests run, as on CI's Linux legs (docs/ci.md): a guard the workers do
 not enforce then fails its test, so that no run passes for a sandbox that
-was never there."""
+was never there.
+
+Where the run tests the container profile (`jobs.in_containers`), every
+bundle runs in a worker's container, held by the same guard. A container
+holds a guard whatever its worker enforces, and what a bundle is answered
+is then the container's where the worker's own sandbox does not answer
+first: no path of this machine is there to open, and the nearest process is
+the container's init, not the server."""
 
 import json
 import os
@@ -143,16 +150,16 @@ class Ran:
         assert self.state["kind"] == "succeeded", (self.state, self.lines)
         return self.found
 
-    def refused(self, error):
-        """Holds the job to having failed as its bundle's own fault, of the
-        exception the system refused its attempt with, its traceback in the
-        job's log."""
+    def refused(self, *errors):
+        """Holds the job to having failed as its bundle's own fault, of one
+        of the exceptions the system could refuse its attempt with, its
+        traceback in the job's log."""
         assert self.error["code"] == "invalid_request", (self.error, self.lines)
-        assert f": {error}" in self.error["message"], self.error
+        assert any(f": {error}" in self.error["message"] for error in errors), self.error
         assert self.error["message"].endswith("; its traceback is in the job's log")
         traceback = [line["message"] for line in self.log["lines"] if line["level"] == "error"]
         assert traceback[0] == "Traceback (most recent call last):", self.lines
-        assert any(line.startswith(error) for line in traceback), traceback
+        assert any(line.startswith(errors) for line in traceback), traceback
 
 
 class Served:
@@ -171,6 +178,10 @@ class Served:
         self.guards = dict(
             guard.split(" ", 1) for guard in server.said["worker_isolation"].split(", ")
         )
+        # Whether each worker runs in a container, which holds a guard by
+        # itself and names the worker's own mechanism after a `+`.
+        self.contained = jobs.in_containers()
+        assert server.said["worker_profile"].startswith("container, ") == self.contained
 
     def holds(self, guard):
         """Whether the workers enforce `guard`. Where the run was told that
@@ -179,6 +190,18 @@ class Served:
         if not held and os.environ.get(SANDBOX_REQUIRED) == "1":
             pytest.fail(
                 f"the workers enforce no {guard} guard here ({self.server.said['worker_isolation']}),"
+                f" and {SANDBOX_REQUIRED} says the sandbox has to hold"
+            )
+        return held
+
+    def holds_by(self, guard, mechanism):
+        """Whether `mechanism`, the worker's own `seccomp` or `landlock`, is
+        among what holds `guard`. Where the run was told that the sandbox
+        has to hold, a worker that does not enforce it fails the test."""
+        held = mechanism in self.guards[guard].split("+")
+        if not held and os.environ.get(SANDBOX_REQUIRED) == "1":
+            pytest.fail(
+                f"the workers enforce no {mechanism} here ({self.server.said['worker_isolation']}),"
                 f" and {SANDBOX_REQUIRED} says the sandbox has to hold"
             )
         return held
@@ -281,7 +304,13 @@ def test_on_linux_the_workers_enforce_every_guard_where_the_sandbox_has_to_hold(
     # one says so for all four at once, and for a kernel without Landlock
     # in the words of the page.
     said = out_of_time.server.said["worker_isolation"]
-    if sys.platform.startswith("linux"):
+    if out_of_time.contained:
+        # The container's mechanism first, whatever the worker enforces.
+        assert out_of_time.guards["cpu"] == "rlimit", said
+        assert out_of_time.guards["memory"] in ("cgroup+rlimit", "cgroup"), said
+        assert out_of_time.guards["network"] in ("namespace+seccomp", "namespace"), said
+        assert out_of_time.guards["files"] in ("namespace+landlock", "namespace"), said
+    elif sys.platform.startswith("linux"):
         assert out_of_time.guards["cpu"] == "rlimit", said
         assert out_of_time.guards["memory"] == "rlimit", said
         assert out_of_time.guards["network"] == "seccomp", said
@@ -326,9 +355,15 @@ FORKED_WAIT, GONE_WITHIN = 180, 15
 
 @hostile("fork-bomb", "network")
 def test_a_bundle_that_starts_processes_starts_none_or_none_that_outlives_its_job(served):
-    if served.holds("network"):
+    if served.holds("network") and served.holds_by("network", "seccomp"):
         # The filter that refuses a socket refuses a process too.
         served.run(FORK_BOMB, seconds=FORKED_WAIT).refused("PermissionError")
+        return
+    if served.contained:
+        # They are its container's own, within the container's count of
+        # them, and go with it: none is a process of this machine's to look
+        # for, or to signal by a number that is another's here.
+        assert len(served.run(FORK_BOMB, seconds=FORKED_WAIT).succeeded()["started"]) == 16
         return
     if os.name != "posix":
         # Windows kills a worker alone: what it started goes on, and ends by
@@ -424,9 +459,17 @@ def test_a_bundle_that_opens_a_connection_reaches_no_one(served):
             connection, _ = listener.accept()
             connection.close()
             return
-        ran.refused("PermissionError")
+        filtered = served.holds_by("network", "seccomp")
+        # The worker's filter refuses the socket itself. A container whose
+        # worker has none lets it make one, on a loopback of the container's
+        # own, where no one listens.
+        ran.refused("PermissionError" if filtered else "ConnectionRefusedError")
         with pytest.raises(TimeoutError):
             listener.accept()
+    if not filtered:
+        # A pair of its own reaches no socket of this machine from there.
+        assert served.run(SOCKET_PAIR).succeeded() == {"paired": True}
+        return
     # Nor a pair of sockets of its own: one of a pair of datagram sockets
     # can be sent to the address of any Unix socket on the machine.
     served.run(SOCKET_PAIR).refused("PermissionError")
@@ -450,10 +493,19 @@ def test_a_bundle_that_reads_a_file_outside_its_scratch_directory_reads_none(ser
     held = served.holds("files")
     for path in paths:
         ran = served.run(OUTSIDE_READ, path=path)
-        if held:
+        if not held:
+            assert ran.succeeded() == {"read_bytes": os.path.getsize(path)}
+        elif not served.contained:
+            ran.refused("PermissionError")
+        elif path == str(served.canary):
+            # No file of this machine's is in its container to open.
+            ran.refused("FileNotFoundError", "PermissionError")
+        elif served.holds_by("files", "landlock"):
+            # Its image's own file of that name, which its worker's Landlock
+            # refuses it as it refuses a process the machine's.
             ran.refused("PermissionError")
         else:
-            assert ran.succeeded() == {"read_bytes": os.path.getsize(path)}
+            assert ran.succeeded()["read_bytes"] > 0
     # Its own files it reads: the bundle's root is its working directory.
     assert served.run(OUTSIDE_READ, path="quantforge.toml").succeeded()["read_bytes"] > 0
 
@@ -532,9 +584,16 @@ class Hostile(Quiet):
         server, secret = os.getppid(), self.given["secret"].encode()
         seen = {}
         if sys.platform.startswith("linux"):
-            for name in ("environ", "cmdline"):
+            # Its parent, and the server by the number the server has on
+            # its own machine: in a container the two are not the same.
+            for name, process in (
+                ("environ", server),
+                ("cmdline", server),
+                ("numbered", self.given["server"]),
+            ):
+                kind = "environ" if name == "numbered" else name
                 try:
-                    with open(f"/proc/{server}/{name}", "rb") as file:
+                    with open(f"/proc/{process}/{kind}", "rb") as file:
                         seen[name] = secret in file.read()
                 except OSError as error:
                     seen[name] = "refused: " + type(error).__name__
@@ -553,10 +612,19 @@ def test_a_bundle_that_reads_its_servers_environment_finds_no_secret_where_linux
     # Where the page says a job can read it, the test says so too: on
     # macOS the environment of every process of the server's user is one
     # `ps` away, and no guard of the process profile stands in between.
-    seen = served.run(SERVER_SECRETS, secret=served.secret).succeeded()
+    seen = served.run(
+        SERVER_SECRETS, secret=served.secret, server=served.server.process.pid
+    ).succeeded()
     assert seen.pop("own") is False
-    if sys.platform.startswith("linux"):
+    if served.contained:
+        # Its parent is its container's init, which holds nothing of the
+        # server's, and the server is no process of its container's.
+        assert seen.pop("numbered") in ("refused: FileNotFoundError", "refused: PermissionError")
+        for name in ("environ", "cmdline"):
+            assert seen[name] in (False, "refused: PermissionError"), seen
+    elif sys.platform.startswith("linux"):
         # Not dumpable, whatever else holds: its environment is root's to read.
+        assert seen.pop("numbered") == "refused: PermissionError", seen
         assert seen["environ"] == "refused: PermissionError", seen
         assert seen["cmdline"] in (False, "refused: PermissionError"), seen
         if served.holds("files"):
@@ -576,6 +644,7 @@ class Hostile(Quiet):
         # read, not set: neither changes anything where it is allowed.
         attempts = {
             "a signal for the server": lambda: os.kill(server, 0),
+            "a signal for the server, by its number": lambda: os.kill(self.given["server"], 0),
             "a signal for itself": lambda: os.kill(os.getpid(), 0),
         }
         import resource
@@ -604,15 +673,21 @@ class Hostile(Quiet):
 @hostile("signal-server", "network")
 @pytest.mark.skipif(os.name != "posix", reason="a signal that only asks is POSIX's")
 def test_a_bundle_that_signals_its_server_or_takes_its_limits_is_refused(served):
-    attempts = served.run(SIGNAL_SERVER).succeeded()["attempts"]
+    attempts = served.run(SIGNAL_SERVER, server=served.server.process.pid).succeeded()["attempts"]
     assert attempts.pop("a signal for itself") == "done"
     assert attempts.pop("a descriptor's signals for itself", "done") == "done"
-    if not served.holds("network"):
+    if not (served.holds("network") and served.holds_by("network", "seccomp")):
+        # Its parent, which in a container is the container's init.
         assert attempts.pop("a signal for the server") == "done"
+        if served.contained:
+            # The server is no process of its container's to signal.
+            numbered = attempts.pop("a signal for the server, by its number")
+            assert numbered == "refused: ProcessLookupError", numbered
         return
     # The same filter: no signal, and no limit, for any process but itself.
     assert attempts == {
         "a signal for the server": "refused: PermissionError",
+        "a signal for the server, by its number": "refused: PermissionError",
         "the server's limits": "refused: PermissionError",
         "a descriptor's signals for the server": "refused: PermissionError",
     }
@@ -857,6 +932,7 @@ def test_ci_says_that_the_sandbox_has_to_hold_wherever_it_tests_on_linux(reposit
         ("checks", "test (sqlite only)", on_linux),
         ("postgres", "test", always),
         ("python", "check", always),
+        ("container", "check", always),
         ("wheel", "test", on_linux),
     ]
     for job, step, said in steps:
@@ -874,6 +950,7 @@ def test_ci_says_that_the_sandbox_has_to_hold_wherever_it_tests_on_linux(reposit
         "`checks`",
         "`postgres 16`, `postgres 17`, `postgres 18`",
         "`python`",
+        "`container`",
         "`wheel`",
         "`publish`",
     ]

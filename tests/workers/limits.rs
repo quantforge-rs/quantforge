@@ -239,7 +239,7 @@ fn a_worker_that_floods_its_standard_error_holds_nothing_up() {
 #[cfg(unix)]
 #[test]
 fn a_worker_that_starts_for_a_job_as_its_pool_stops_runs_nothing() {
-    use quantforge::server::{PoolConfig, WorkerMode, WorkerPool, WorkerProgram};
+    use quantforge::server::{PoolConfig, WorkerMode, WorkerPool, WorkerProfile, WorkerProgram};
 
     use crate::support::{runtime, until};
 
@@ -268,6 +268,9 @@ fn a_worker_that_starts_for_a_job_as_its_pool_stops_runs_nothing() {
             ],
             env: Vec::new(),
         },
+        // Processes, whatever profile the run tests: the script holds a
+        // worker of this machine back, and the pool's stop is the same.
+        profile: WorkerProfile::Process,
         size: 1,
         limits: roomy(),
         mode: WorkerMode::Synthetic { runtime: runtime() },

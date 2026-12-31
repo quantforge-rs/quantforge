@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 #[cfg(unix)]
 use crate::support::until;
-use crate::support::{MINUTE, Pool, T, bundle, program, roomy, runtime, try_kill};
+use crate::support::{MINUTE, Pool, T, bundle, process_program, roomy, runtime, try_kill};
 
 /// How long a test waits for a session, which has no limit of its own.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -132,7 +132,7 @@ fn open(params: &str) -> Result<Opened, StrategyError> {
 fn open_heeding(params: &str, interrupts: Interrupts) -> Result<Opened, StrategyError> {
     let parent = tempfile::tempdir().expect("a directory");
     let worker = StrategyWorker::start(
-        &program(),
+        &process_program(),
         &WorkerMode::Synthetic { runtime: runtime() },
         parent.path(),
     )
@@ -256,7 +256,7 @@ fn a_session_is_handed_each_callback_exactly_and_answers_what_its_strategy_decid
 fn a_sessions_worker_has_a_workers_sandbox_and_no_limit() {
     let parent = tempfile::tempdir().expect("a directory");
     let worker = StrategyWorker::start(
-        &program(),
+        &process_program(),
         &WorkerMode::Synthetic { runtime: runtime() },
         parent.path(),
     )
@@ -275,7 +275,7 @@ fn a_sessions_worker_has_a_workers_sandbox_and_no_limit() {
         "{posture}"
     );
     // The sandbox is a job's worker's: what holds there holds here.
-    let pool = Pool::start(1, roomy());
+    let pool = Pool::start_processes(1, roomy());
     assert_eq!(posture.network, pool.pool.posture().network);
     assert_eq!(posture.files, pool.pool.posture().files);
     // One scratch directory of its own, in a directory of the host's.
@@ -299,7 +299,7 @@ fn a_strategy_that_cannot_be_built_fails_the_session_as_it_opens() {
 #[test]
 fn a_worker_that_runs_nothing_fails_a_session_for_want_of_a_runtime() {
     let parent = tempfile::tempdir().expect("a directory");
-    let worker = StrategyWorker::start(&program(), &WorkerMode::NoRuntime, parent.path())
+    let worker = StrategyWorker::start(&process_program(), &WorkerMode::NoRuntime, parent.path())
         .expect("a started worker");
     assert_eq!(worker.runtime(), None);
     let (_, sink) = sink();

@@ -5,7 +5,9 @@
 //! why. On Unix a worker
 //! is killed with its process group, so that a process it started goes too
 //! unless it left the group, which the seccomp filter refuses on Linux
-//! where it holds; on Windows only the worker itself is killed.
+//! where it holds; on Windows only the worker itself is killed. A worker
+//! in a container is the process of its engine's client here: its
+//! container is killed first, by its name, and every process in it.
 
 use std::io::{self, BufReader, Read};
 use std::path::PathBuf;
@@ -14,9 +16,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::config::WorkerProgram;
+use super::container::{self, Container};
 use super::frames::{self, FromWorker, MOST_FROM_WORKER, ToWorker};
 use super::isolation::Posture;
+use super::profile::Launch;
 use super::scratch;
 use crate::protocol::bundle::Runtime;
 
@@ -30,8 +33,7 @@ const STDERR_KEPT: usize = 64 << 10;
 const FRAMES_AHEAD: usize = 8;
 
 /// What a Rust process prints as it aborts for want of memory.
-#[cfg(unix)]
-const ALLOCATION_FAILED: &str = "memory allocation of ";
+pub(super) const ALLOCATION_FAILED: &str = "memory allocation of ";
 
 /// A worker that is ready for its job.
 #[derive(Debug)]
@@ -53,37 +55,36 @@ pub(super) struct Process {
     stderr: Arc<Mutex<Vec<u8>>>,
     stderr_done: Receiver<()>,
     pub(super) scratch: PathBuf,
+    /// Its container, where it has one, until the engine is asked to kill
+    /// it; and after that if it never said it was ready, when it may never
+    /// have run and is removed by its name.
+    container: Option<Container>,
+    unready: Option<Container>,
+    ready: bool,
+    /// Whether it runs in a container: its engine's client says how it stopped.
+    contained: bool,
     retired: bool,
 }
 
-/// Starts a worker in `scratch`, sends it `setup`, and waits up to
-/// `patience` for it to say it is ready.
+/// Starts the worker `launch` describes in `scratch`, sends it `setup`, and
+/// waits up to `patience` for it to say it is ready.
 pub(super) fn start(
-    program: &WorkerProgram,
+    launch: &Launch<'_>,
     setup: &ToWorker,
     scratch: PathBuf,
     patience: Duration,
 ) -> io::Result<Worker> {
-    let mut command = Command::new(&program.path);
+    let (mut command, container) = launch.command(&scratch);
     command
-        .args(&program.args)
-        .env_clear()
-        .envs(program.env.iter().map(|(name, value)| (name, value)))
-        .current_dir(&scratch)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Its scratch directory is its temporary directory too.
-    #[cfg(unix)]
-    command.env("TMPDIR", &scratch);
-    #[cfg(windows)]
-    command.env("TMP", &scratch).env("TEMP", &scratch);
     own_group(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             scratch::wipe(&scratch);
-            return Err(error);
+            return Err(launch.unstarted(error));
         }
     };
     let pid = child.id();
@@ -99,6 +100,10 @@ pub(super) fn start(
         stderr: Arc::clone(&kept),
         stderr_done,
         scratch,
+        contained: container.is_some(),
+        container,
+        unready: None,
+        ready: false,
         retired: false,
     };
     let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
@@ -134,6 +139,7 @@ pub(super) fn start(
                     frames::build()
                 )));
             }
+            process.ready = true;
             Ok(Worker {
                 process,
                 posture,
@@ -156,8 +162,9 @@ pub(super) fn start(
 }
 
 /// Its own process group: a signal for the server's, such as the Ctrl-C a
-/// terminal sends, never reaches a worker, and on Unix a worker is killed
-/// with every process it started that is still in the group.
+/// terminal sends, never reaches a worker, nor the client of a container's
+/// engine, which would send it on; and on Unix a worker is killed with
+/// every process it started that is still in the group.
 fn own_group(command: &mut Command) {
     #[cfg(unix)]
     {
@@ -239,8 +246,15 @@ fn keep_stderr(
 }
 
 impl Process {
-    /// Kills it, and on Unix every process in its group.
+    /// Kills it, and on Unix every process in its group; and first its
+    /// container, by its name and once, even where its client has ended:
+    /// a killed client leaves its container running, and a job in it need
+    /// not end because its input has.
     pub(super) fn kill(&mut self) {
+        if let Some(container) = self.container.take() {
+            container.kill();
+            self.unready = (!self.ready).then_some(container);
+        }
         #[cfg(unix)]
         if let Some(group) = i32::try_from(self.pid)
             .ok()
@@ -298,8 +312,20 @@ impl Process {
         self.retired = true;
         self.kill();
         let _ = self.child.wait();
+        if let Some(container) = self.unready.take() {
+            container.remove();
+        }
         self.stdin = None;
         scratch::wipe(&self.scratch);
+    }
+
+    /// Why it stopped before it finished its job, from how it stopped and
+    /// what it wrote last; in a container, as its engine's client says.
+    pub(super) fn why(&self, status: ExitStatus, said: &str) -> Stop {
+        self.contained
+            .then(|| container::stopped(status.code(), said))
+            .flatten()
+            .unwrap_or_else(|| why(status, said))
     }
 }
 
@@ -323,7 +349,7 @@ pub(super) enum Stop {
     Crash(String),
 }
 
-pub(super) fn why(status: ExitStatus, said: &str) -> Stop {
+fn why(status: ExitStatus, said: &str) -> Stop {
     #[cfg(unix)]
     {
         use rustix::process::Signal;

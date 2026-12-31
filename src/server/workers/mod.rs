@@ -37,6 +37,17 @@
 //! does yet, and `docs/security/remote-execution.md` who a worker is
 //! defended against.
 //!
+//! How a pool starts its workers is its [`WorkerProfile`]. A process, the
+//! default, is held by what the table says and nothing else. In the
+//! container profile ([`ContainerProfile`]) each worker runs in a
+//! container of its own, started through a container engine's command
+//! line: the same worker, with the same guards of its own, behind a
+//! network namespace with no interface but a loopback, a read-only root
+//! with the scratch directory as the one place to write, and the job's
+//! memory and CPU time as limits of the container, whatever the worker
+//! enforces and on every system the engine runs on. A pool's [`Posture`]
+//! names the container's mechanism for each guard first.
+//!
 //! A backtest that ran to its end sends its server its summary and the
 //! rows of its trades and its equity curve, never files: the server checks
 //! every row as it reads it, and writes the result files itself. A job's
@@ -58,6 +69,9 @@
 //!
 //! - `pool`: the workers a server keeps, and a job's run on one.
 //! - `config`: what a pool starts with, and what a run answers.
+//! - `profile`: how a pool starts each worker, as a process or in a
+//!   container, and what holds it then.
+//! - `container`: a worker in a container of its own, by its engine.
 //! - `job`: one job's run on a worker.
 //! - `process`: a worker's process, and why it stopped.
 //! - `frames`: what a server and a worker say to each other.
@@ -74,11 +88,13 @@
 mod backtest;
 mod child;
 mod config;
+mod container;
 mod frames;
 mod isolation;
 mod job;
 mod pool;
 mod process;
+mod profile;
 mod report;
 mod runtime;
 mod scratch;
@@ -87,8 +103,10 @@ mod synthetic;
 
 pub use child::{WorkerError, run_worker, run_worker_with};
 pub use config::{Execution, PoolConfig, RunningWorker, WorkerLimits, WorkerMode, WorkerProgram};
+pub use container::{CONTAINER_SCRATCH, ContainerProfile, DEFAULT_WORKER_ENGINE};
 pub use isolation::{Guard, Posture, protect_server, sandbox_exists};
 pub use pool::WorkerPool;
+pub use profile::WorkerProfile;
 pub use report::Reporter;
 pub use runtime::{
     JobEnd, Prepared, WorkerJob, WorkerRuntime, WorkerSession, run_backtest, run_session,

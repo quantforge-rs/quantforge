@@ -24,7 +24,7 @@ use super::frames::{
     self, BARS_PER_FRAME, EquityFrame, Finished, FromWorker, JobFrame, ResultText, ToWorker,
     TradeFrame,
 };
-use super::process::{self, Process, Stop, Worker};
+use super::process::{Process, Stop, Worker};
 use super::scratch;
 use crate::protocol::jobs::LogLevel;
 use crate::protocol::results::{EquityRow, Metrics, TradeRow};
@@ -276,7 +276,7 @@ fn stopped(process: &mut Process, limits: &WorkerLimits, job: &str) -> WorkerOut
         );
     };
     let said = process.said(LAST_WORDS);
-    match process::why(status, &said) {
+    match process.why(status, &said) {
         Stop::Cpu => WorkerOutcome::Failed(limits.out_of_cpu()),
         Stop::Memory => WorkerOutcome::Failed(limits.out_of_memory()),
         Stop::Crash(how) => {

@@ -49,9 +49,11 @@ the default:
 - without its flag, `QF_LISTEN=` is a usage error (exit status 2, reported
   against `--listen`), and so are `QF_MAX_SPAN_BARS=`,
   `QF_JOB_CONCURRENCY=`, `QF_JOB_CPU_SECS=`, `QF_JOB_MEMORY_MIB=`,
-  `QF_JOB_WALL_SECS=`, `QF_JOB_PYTHON=`, `QF_MAX_QUEUED_JOBS=`,
-  `QF_MAX_SUBMISSIONS_PER_MIN=`, `QF_MAX_HISTORY_REQUESTS_PER_MIN=` and
-  `QF_MAX_SUBSCRIPTIONS=` (each reported against its flag);
+  `QF_JOB_WALL_SECS=`, `QF_JOB_PYTHON=`, `QF_WORKER_PROFILE=`,
+  `QF_WORKER_IMAGE=`, `QF_WORKER_ENGINE=`, `QF_WORKER_RUNTIME=`,
+  `QF_MAX_QUEUED_JOBS=`, `QF_MAX_SUBMISSIONS_PER_MIN=`,
+  `QF_MAX_HISTORY_REQUESTS_PER_MIN=` and `QF_MAX_SUBSCRIPTIONS=` (each
+  reported against its flag);
 - an empty or whitespace-only API key or secret counts as missing, so commands
   that need credentials fail with the missing-credentials error;
 - an empty or whitespace-only `--remote-token` or `QF_REMOTE_TOKEN` counts as
@@ -163,7 +165,11 @@ Explanations belong in the Setting cell.
 | CPU time one backtest job may use, in seconds, at least 1; a job that uses it all is stopped and fails as `invalid_request`, saying so. Enforced on Linux and macOS. A job that ignores the limit's signal is killed on Linux once it has used one more second of CPU time; on macOS it runs on to its wall-clock time; see [worker-isolation.md](worker-isolation.md) | `--job-cpu-secs <secs>` | `QF_JOB_CPU_SECS` | `600` | `serve run` |
 | Memory one backtest job may use, in MiB of address space, at least 1; a job that needs more is stopped and fails as `invalid_request`, saying so. Enforced on Linux only | `--job-memory-mib <mib>` | `QF_JOB_MEMORY_MIB` | `4096` | `serve run` |
 | Wall-clock time one backtest job may run, in seconds, at least 1; the server then kills its worker, and the job fails as `invalid_request`, saying so. The `job_limits:` line shows all three | `--job-wall-secs <secs>` | `QF_JOB_WALL_SECS` | `1800` | `serve run` |
-| Python interpreter that runs each job's bundle: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages bundles may import (NumPy, pandas) installed beside it; a path that is no file is refused before anything is opened. Omitted, the server runs no bundle, and each job fails as it starts, `unavailable`. The `job_runtime:` line shows what its workers offer; see [python-worker.md](python-worker.md) | `--job-python <path>` | `QF_JOB_PYTHON` | none | `serve run` |
+| Python interpreter that runs each job's bundle: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages bundles may import (NumPy, pandas) installed beside it; a path that is no file is refused before anything is opened. With `--worker-profile container` it names the interpreter in the image, by its path there, such as `/opt/venv/bin/python`: no file of this machine is looked for, and a path that is not absolute is refused. Omitted, the server runs no bundle, and each job fails as it starts, `unavailable`. The `job_runtime:` line shows what its workers offer; see [python-worker.md](python-worker.md) | `--job-python <path>` | `QF_JOB_PYTHON` | none | `serve run` |
+| How each job's worker is started: `process`, a process of the server's own user, which needs nothing the machine does not have; or `container`, a container of its own with no network, a read-only root and the job's limits on the container, which needs `--worker-image` and a container engine. The `worker_profile:` line shows it; see [the workers' profile](#the-workers-profile) | `--worker-profile <profile>` | `QF_WORKER_PROFILE` | `process` | `serve run` |
+| Image the container profile runs each worker in: one that holds this build's `quantforge` on its path and, for Python bundles, an interpreter with `quantforge-py` of this build, which `--job-python` names. The engine is never asked to pull it. Required with `--worker-profile container`, and refused without it, as is a name that holds a space or starts with a dash | `--worker-image <image>` | `QF_WORKER_IMAGE` | none | `serve run` |
+| Container engine the container profile starts each worker with, by its name on `PATH` or its path: `docker`, `podman`, or another that takes `docker run`'s arguments; omitted, `docker`. Refused without `--worker-profile container` | `--worker-engine <program>` | `QF_WORKER_ENGINE` | none | `serve run` |
+| OCI runtime the engine runs the workers' containers with, as the engine names it, such as `runsc` for gVisor; omitted, the engine's own. Refused without `--worker-profile container` | `--worker-runtime <name>` | `QF_WORKER_RUNTIME` | none | `serve run` |
 | Most backtest jobs that wait to run at once, at least 1: a submission that finds as many queued is refused with `429` as `limit_exceeded`, which names the limit `max_queued_jobs`, until one of them starts or is cancelled. A job that runs is not counted | `--max-queued-jobs <count>` | `QF_MAX_QUEUED_JOBS` | `1000` | `serve run` |
 | Most backtest submissions and reruns the server takes in a minute, at least 1: a minute's worth pass at once, and one more is refused with `429` as `rate_limited`, which names the limit `max_submissions_per_min`, and with the seconds to wait in `Retry-After`. The default is one a second | `--max-submissions-per-min <count>` | `QF_MAX_SUBMISSIONS_PER_MIN` | `60` | `serve run` |
 | Most requests for markets, candles and segments the server answers in a minute, at least 1: a minute's worth pass at once, and one more is refused with `429` as `rate_limited`, which names the limit `max_history_requests_per_min`, and with the seconds to wait in `Retry-After`. The default is a hundred a second | `--max-history-requests-per-min <count>` | `QF_MAX_HISTORY_REQUESTS_PER_MIN` | `6000` | `serve run` |
@@ -687,6 +693,45 @@ server holds it to, for a program to read:
 
 The wire's side of it is the protocol's (`quantforge::protocol`,
 "Limits"), where each name is listed with what its value counts.
+
+## The workers' profile
+
+`serve run` starts a worker for each job it runs at once, and
+`--worker-profile` says how:
+
+- **`process`**, the default: a process of the server's own user, on its
+  machine, which puts its limits and its sandbox on itself. It needs no
+  other program, and what it enforces depends on the operating system
+  ([worker-isolation.md](worker-isolation.md)).
+- **`container`**: a container of its own for each worker, of the image
+  `--worker-image` names, started through the command line of the engine
+  `--worker-engine` names, `docker` unless told otherwise, on the OCI
+  runtime `--worker-runtime` names where one is given. The container has
+  no network and a read-only root, and holds the job to `--job-memory-mib`
+  and `--job-cpu-secs` from outside, whatever the worker in it enforces
+  ([server-deployment.md](server-deployment.md)).
+
+```text
+worker_profile: container, docker, image quantforge-worker:0.3
+worker_isolation: cpu rlimit, memory cgroup+rlimit, network namespace+seccomp, files namespace+landlock
+```
+
+- **Checked before the store is opened.** `--worker-profile container`
+  without an image is refused, and so is a setting of the container profile
+  given to a server whose workers are processes, by its flag or by its
+  variable: it is never ignored, so that a server meant to run its jobs in
+  containers does not quietly run them as processes.
+- **The engine is asked as the server starts.** An engine that is not on
+  the machine, an image it does not hold, or an image whose worker is of
+  another build stops `serve run` before it listens, in the engine's own
+  words.
+- **The engine's client is started with the server's environment, but for
+  every `QF_*` variable.** It finds its engine as it does from a shell, by
+  `DOCKER_HOST` or its own configuration, and nothing of the server's
+  settings leaves the server. No variable of the client's reaches a
+  container.
+- **`backtest --strategy --python` and `trade run --strategy --python`
+  have no such setting**: a command's own worker is a process.
 
 ## Bars from another instance
 

@@ -88,6 +88,16 @@ scripts/python-wheel-check.sh dist
 
 [docs/ci.md](docs/ci.md#the-wheels) says what each leg builds and runs.
 
+After a change to a server's job workers (`src/server/workers/`), to their
+tests or to the images under `deploy/`, run what CI's `container` job runs
+as well, on Linux with Docker: the workers' tests and the hostile bundles
+with every worker in a container
+([docs/ci.md](docs/ci.md#the-workers-sandbox)).
+
+```bash
+scripts/container-profile-check.sh
+```
+
 ## Commit style
 
 Small, reviewable commits are preferred.

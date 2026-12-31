@@ -13,6 +13,8 @@
 //! `--job-cpu-secs`, `--job-memory-mib` and `--job-wall-secs`. The workers
 //! are the Python interpreter `--job-python` names, which runs each job's
 //! bundle; without it they have no runtime, and each job fails as it starts.
+//! With `--worker-profile container` each worker runs in a container of its
+//! own (`workers`).
 //! With `--server-token` the server answers only a caller that sends the
 //! token, and without it whoever reaches it (`access`). What its callers
 //! ask at once and in a minute is held to the limits of `limits`.
@@ -20,18 +22,18 @@
 use super::access::AccessArgs;
 use super::ingest::IngestArgs;
 use super::limits::LimitArgs;
+use super::workers::{WorkerArgs, WorkerPlan};
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use quantforge::server::{
     self, Guard, History, JobWorker, Jobs, LiveBars, PoolConfig, ServerStore, StoreLimits,
-    WorkerLimits, WorkerMode, WorkerPool, WorkerProgram,
+    WorkerLimits, WorkerPool,
 };
 use quantforge::{StorageSettings, StoreOwner};
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
 use std::pin::pin;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -39,9 +41,6 @@ use tracing::info;
 
 /// Help section for the limits on each job.
 const JOB_LIMITS_HEADING: &str = "Job limits";
-
-/// Help section for what runs each job.
-const JOB_RUNTIME_HEADING: &str = "Job runtime";
 
 #[derive(Args, Debug)]
 pub(crate) struct ServeRunArgs {
@@ -100,14 +99,8 @@ pub(crate) struct ServeRunArgs {
     )]
     job_wall_secs: u64,
 
-    /// Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start
-    #[arg(
-        long,
-        env = "QF_JOB_PYTHON",
-        help_heading = JOB_RUNTIME_HEADING,
-        value_name = "PATH"
-    )]
-    job_python: Option<PathBuf>,
+    #[command(flatten)]
+    workers: WorkerArgs,
 
     #[command(flatten)]
     limits: LimitArgs,
@@ -126,20 +119,13 @@ impl ServeRunArgs {
     }
 
     /// Refuses, before anything is opened, a token that is empty or that
-    /// no client can send, an interpreter that is no file, and a market to
-    /// take in that cannot be read or is named twice.
+    /// no client can send, an interpreter that is no file, a profile of the
+    /// workers that could start none, and a market to take in that cannot
+    /// be read or is named twice.
     pub(crate) fn check(&self) -> Result<()> {
         self.access.access()?;
         self.ingest.check()?;
-        match &self.job_python {
-            Some(python) if !python.is_file() => bail!(
-                "the Python interpreter for jobs, {}, is not a file: set --job-python or \
-                 QF_JOB_PYTHON to the interpreter of the environment jobs run in, such as a \
-                 virtualenv's bin/python",
-                python.display()
-            ),
-            _ => Ok(()),
-        }
+        self.workers.plan().map(drop)
     }
 }
 
@@ -148,6 +134,11 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     // and from where.
     let access = args.access.access()?;
     let ingest = args.ingest.plan(ctx)?;
+    let WorkerPlan {
+        program,
+        mode,
+        profile,
+    } = args.workers.plan()?;
     let job_concurrency = match args.job_concurrency {
         Some(count) => usize::try_from(count).unwrap_or(usize::MAX),
         None => std::thread::available_parallelism().map_or(1, NonZeroUsize::get) / 2,
@@ -177,22 +168,11 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     // Before any worker starts: a worker of the same user must not read the
     // store's URL or credentials out of this process.
     server::protect_server().context("failed to close the server to its job workers")?;
-    let (program, mode) = match &args.job_python {
-        Some(python) => (
-            WorkerProgram::python(python).with_context(|| {
-                format!("failed to find the Python interpreter {}", python.display())
-            })?,
-            WorkerMode::python(),
-        ),
-        None => (
-            WorkerProgram::this_binary()
-                .context("failed to find this binary to start the job workers from")?,
-            WorkerMode::NoRuntime,
-        ),
-    };
+    let started_as = profile.to_string();
     let pool = tokio::task::spawn_blocking(move || {
         WorkerPool::start(PoolConfig {
             program,
+            profile,
             size: job_concurrency,
             limits,
             mode,
@@ -238,6 +218,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     println!("storage: {}", ctx.storage);
     println!("job_concurrency: {}", jobs.concurrency());
     println!("job_limits: {limits}");
+    println!("worker_profile: {started_as}");
     println!("worker_isolation: {posture}");
     println!("job_runtime: {runtime}");
     println!("access: {access}");

@@ -6,6 +6,41 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `serve run --worker-profile container`, or `QF_WORKER_PROFILE`, starts each job's worker in a container of its own, through a container engine's command line, where the default, `process`, starts it as a process of the server's user
+- a server started without `--worker-profile` starts no container and needs no engine, as before
+- `serve run --worker-image <image>`, or `QF_WORKER_IMAGE`, names the image the container profile runs each worker in, which holds this build's `quantforge` and, for Python bundles, `quantforge-py`
+- the engine is never asked to pull the workers' image: `serve run` stops before it listens where the engine does not hold it
+- `serve run --worker-engine <program>`, or `QF_WORKER_ENGINE`, names the container engine that starts the workers, `docker` unless it is set; `podman` takes the same arguments
+- `serve run --worker-runtime <name>`, or `QF_WORKER_RUNTIME`, names the OCI runtime the engine runs the workers' containers with, such as `runsc` for gVisor
+- a worker's container has no network: a network namespace with a loopback of its own and no other interface
+- a worker's container has a read-only root, the image's, and one directory of the machine's, its scratch directory, at `/scratch`
+- a worker's container holds its job to `--job-memory-mib` as the memory of its control group, with no swap beyond it
+- a worker's container holds its job to `--job-cpu-secs` as a resource limit its runtime sets on every process in it
+- a worker's container has no capability and cannot gain one
+- a worker's container holds 512 processes and threads at most
+- a worker in a container runs as the server's own user, so what a job leaves in its scratch directory is the server's to remove
+- a worker in a container puts the same limits and sandbox on itself as a worker that is a process
+- with `--worker-profile container`, `--job-python` names the interpreter in the image by its absolute path, and no file of the server's machine is looked for
+- `serve run` prints `worker_profile:` before `worker_isolation:`: `process`, or `container` with its engine, its runtime where one is named, and its image
+- with `--worker-profile container`, `worker_isolation:` names what the container holds each guard by and, after a `+`, what the worker enforces on itself, as `network namespace+seccomp`; a guard its container holds never reads `none`
+- `--worker-image`, `--worker-engine` or `--worker-runtime` given to a server whose workers are processes, by flag or by variable, is refused before the store is opened
+- `--worker-profile container` without `--worker-image` is refused before the store is opened
+- an image or a runtime that holds a space or starts with a dash is refused before the store is opened
+- an engine that is not on the machine stops `serve run` before it listens, naming the engine and `--worker-engine`
+- the engine's client is started with the server's environment but for every `QF_*` variable, and hands its container none of its own
+- a server stops a worker in a container by its container's name, and the engine removes the container as it stops
+- a container that ended with the status `128 + n` is read as a worker stopped by the signal `n`, so a job that runs out of CPU time or crashes in a container fails with the words it fails with in a process
+- a worker has thirty seconds to start in a container, where a process has ten
+- `deploy/Containerfile` builds a `worker` image and a `server` image from a checkout's binary and wheel; they are not the release's images
+- `deploy/compose.yaml` is a server in a container that starts its workers' containers through the engine's socket, with a volume for its store
+- `docs/server-deployment.md` says how to run a server whose workers are containers: the images, Docker, Podman, gVisor, the Compose file, and what of it is tested
+- `SECURITY.md` states what the container profile promises, and what it never does
+- `scripts/container-profile-check.sh` runs the job workers' tests and the hostile bundles with every worker in a container, as CI's new `container` job does on Docker
+- the job workers' tests and the Python package's hostile bundles start their workers in containers where `QUANTFORGE_TEST_WORKER_PROFILE` is `container` and `QUANTFORGE_TEST_WORKER_IMAGE` names an image of this build
+- `server::PoolConfig` has `profile`, a `server::WorkerProfile`: a program that builds one names it, as `WorkerProfile::Process` for workers that are processes
+- `server::ContainerProfile` names the engine, the image and the runtime of a pool whose workers are containers
+- `server::WorkerPool::profile` says how a pool starts its workers
+- `server::WorkerProgram::python_in_image` and `WorkerProgram::binary_in_image` are the programs a worker runs in a container's image
 - `serve run --max-queued-jobs <count>`, or `QF_MAX_QUEUED_JOBS`, holds the backtest jobs that wait to run to 1,000 unless it is set: a submission that finds as many queued is refused with `429`, the protocol's `limit_exceeded`, until one of them starts or is cancelled; a sweep that queued more at once submits the rest as jobs start, or raises the flag
 - `serve run --max-submissions-per-min <count>`, or `QF_MAX_SUBMISSIONS_PER_MIN`, holds the submissions and reruns a server takes in a minute to 60 unless it is set: one more is refused with `429`, the protocol's `rate_limited`, before anything of it is read; a script that submits faster than one a second for more than a minute's worth waits the seconds named, or raises the flag
 - `serve run --max-history-requests-per-min <count>`, or `QF_MAX_HISTORY_REQUESTS_PER_MIN`, holds the requests for markets, candles and segments a server answers in a minute to 6,000 unless it is set: one more is refused with `429`, `rate_limited`, before its query is read

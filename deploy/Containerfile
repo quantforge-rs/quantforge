@@ -1,0 +1,57 @@
+# The images of a QuantForge server that runs its jobs in containers
+# (docs/server-deployment.md), from what a checkout builds: a `worker`
+# image, which every job's worker runs in, and a `server` image, which
+# starts them. Not the release's images: those come with the release.
+#
+# The build context is a directory that holds this build's `quantforge`
+# binary and, for the worker, its `quantforge-py` wheel, and nothing else:
+#
+#   cargo build --release --locked
+#   maturin build --release --manifest-path quantforge-py/Cargo.toml --out dist
+#   mkdir -p deploy/context
+#   cp target/release/quantforge dist/quantforge_py-*.whl deploy/context/
+#   docker build --file deploy/Containerfile --target worker \
+#       --tag quantforge-worker:local deploy/context
+#   docker build --file deploy/Containerfile --target server \
+#       --tag quantforge-server:local deploy/context
+#
+# `podman build` takes the same arguments. The binary has to run on Debian
+# 13, so it is built on a system whose C library is no newer than that one's
+# (glibc 2.41), or in a container of it.
+
+# The Python a job's bundle runs on: a bundle names it, so it is the
+# deployment's to choose, from 3.11 on.
+ARG PYTHON_VERSION=3.12
+
+# What a worker runs, and nothing a job could use beside it: the interpreter
+# `--job-python /opt/venv/bin/python` names, with `quantforge-py` of this
+# build and the packages a bundle may import, and this build's `quantforge`,
+# which is the worker of a server that runs no bundle. No part of it is
+# written at run time: a worker's container has a read-only root.
+FROM docker.io/library/python:${PYTHON_VERSION}-slim-trixie AS worker
+COPY quantforge_py-*.whl /tmp/wheel/
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check \
+        --only-binary :all: "$(ls /tmp/wheel/quantforge_py-*.whl)[numpy,pandas]" \
+    && rm -rf /tmp/wheel
+COPY quantforge /usr/local/bin/quantforge
+# A server names its own user to the engine for every worker; an image run
+# by hand is nobody's.
+USER 65534:65534
+
+# The server: the binary, and the client of the engine that starts its
+# workers, which reaches the engine through a socket the deployment mounts.
+# It holds no Python: every job runs in a worker's container.
+FROM docker.io/library/debian:trixie-slim AS server
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates docker-cli \
+    && rm -rf /var/lib/apt/lists/*
+COPY quantforge /usr/local/bin/quantforge
+# A user of its own, which owns nothing but the directories the deployment
+# mounts for its store and its workers' scratch directories.
+RUN useradd --system --uid 10001 --user-group --home-dir /var/lib/quantforge quantforge \
+    && install --directory --owner quantforge --group quantforge \
+        /var/lib/quantforge /var/lib/quantforge/store /var/lib/quantforge/scratch
+USER quantforge
+WORKDIR /var/lib/quantforge
+ENTRYPOINT ["quantforge"]
