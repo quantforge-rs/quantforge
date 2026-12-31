@@ -10,11 +10,14 @@ use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
 
+use super::access::Caller;
 use super::refusal::Refusal;
 use super::selection::{Selection, named};
 use super::store::{ServedStore, ServerStore};
-use crate::model::{Candle, MarketCoverage, MarketId, SegmentRef, TimestampMs, ms_to_rfc3339};
-use crate::ports::CandleQuery;
+use crate::model::{
+    Candle, MarketCoverage, MarketId, SegmentPlan, SegmentRef, TimestampMs, ms_to_rfc3339,
+};
+use crate::ports::{Access, CandleQuery};
 use crate::protocol::ContentHash;
 use crate::protocol::segments::{
     CandleRange, CandleRangeQuery, MarketEntry, MarketIndex, SEGMENT_FORMAT, SegmentEntry,
@@ -126,6 +129,7 @@ fn market_entry(covered: &MarketCoverage) -> MarketEntry {
 /// `GET /v1/candles`.
 pub(super) async fn candles(
     State(history): State<History>,
+    caller: Caller,
     query: Result<Query<CandleRangeQuery>, QueryRejection>,
 ) -> Result<Response, Refusal> {
     let Query(query) = query.map_err(|rejection| {
@@ -138,15 +142,18 @@ pub(super) async fn candles(
     let max_tip_bars = history.limits.max_tip_bars;
     let answer = history
         .store
-        .call(move |store| answer(store, &selection, max_tip_bars))
+        .call(move |store| answer(store, &caller, &selection, max_tip_bars))
         .await?;
     Ok(fresh(Json(answer)))
 }
 
-/// The range's segments and tip, as the store holds them, or a refusal of a
-/// tip longer than `max_tip_bars`.
+/// The range's segments and tip, as the store holds them, or a refusal: of
+/// a caller that may not read the market, or the range as far as its
+/// segments reach, asked before anything of either is told, or of a tip
+/// longer than `max_tip_bars`.
 fn answer(
     store: &dyn ServedStore,
+    caller: &Caller,
     selection: &Selection,
     max_tip_bars: u64,
 ) -> Result<CandleRange, Refusal> {
@@ -156,6 +163,12 @@ fn answer(
     let plan = store
         .resolve_segments(&market, start, end)
         .map_err(|failure| Refusal::storage("planning a range", failure))?;
+    let (first_open_ms, last_open_ms) = readable(&plan, start, end);
+    caller.may(Access::History {
+        market: &market,
+        start_open_ms: first_open_ms,
+        end_open_ms: last_open_ms,
+    })?;
     let tip = match plan.tip {
         Some(tip) => {
             // One bar more than the limit tells a tip that fits from one
@@ -203,6 +216,25 @@ fn answer(
         tip: tip.iter().map(bar).collect(),
         message,
     })
+}
+
+/// The open times of the first and the last bar that an answer of `plan`
+/// lets its caller read: those asked for, or those of its first and its
+/// last segment where one reaches further. A segment is fetched whole, by
+/// a name the answer gives out, so whoever may not read all of it is not
+/// told its name.
+fn readable(
+    plan: &SegmentPlan,
+    start: TimestampMs,
+    end: TimestampMs,
+) -> (TimestampMs, TimestampMs) {
+    let segments = plan.segments.iter();
+    let first = segments.clone().map(|segment| segment.first_open_ms);
+    let last = segments.map(|segment| segment.last_open_ms);
+    (
+        first.fold(start, TimestampMs::min),
+        last.fold(end, TimestampMs::max),
+    )
 }
 
 /// Why a range holds no bars: the store holds none of the market, or none

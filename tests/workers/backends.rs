@@ -133,6 +133,7 @@ async fn serve<B: Backend>(backend: &B, pool: &WorkerPool, concurrency: usize) -
         history,
         jobs,
         live,
+        std::sync::Arc::new(quantforge::AllowAll),
         std::future::pending(),
     ));
     address

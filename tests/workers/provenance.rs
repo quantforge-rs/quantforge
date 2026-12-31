@@ -88,6 +88,7 @@ pub(crate) async fn serve(store: ServerStore, pool: &Pool) -> (SocketAddr, Jobs)
         history,
         jobs.clone(),
         live,
+        std::sync::Arc::new(quantforge::AllowAll),
         std::future::pending(),
     ));
     (address, jobs)

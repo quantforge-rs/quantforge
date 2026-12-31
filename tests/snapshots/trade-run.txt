@@ -33,6 +33,8 @@ Options:
           Stop after this many loop iterations; omitted, no limit
       --data-source <URL>
           QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange [env: QF_DATA_SOURCE]
+      --data-source-token <TOKEN>
+          Token sent to the --data-source server with every request, as `Authorization: Bearer`, and in the hello of a session of its stream, only over https or to this machine; unread without --data-source. Prefer QF_DATA_SOURCE_TOKEN: command-line values can land in shell history and process listings [env: QF_DATA_SOURCE_TOKEN]
   -h, --help
           Print help
 

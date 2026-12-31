@@ -718,4 +718,3 @@ as `stream_logs` is called, though nothing is asked until the iterator is.
 | What | Story |
 | --- | --- |
 | Stubs for the package's types, which a type checker reads | QUA-471 |
-| A server that checks the token it is sent | QUA-345 |

@@ -42,6 +42,7 @@ async fn a_rerun_whose_client_hangs_up_keeps_its_slot_until_the_store_has_read_f
         );
         let asked = tokio::spawn(crate::server::jobs::rerun(
             State(jobs.clone()),
+            crate::server::access::Caller::anyone(),
             Ok(Path(job.clone())),
         ));
         let waited =

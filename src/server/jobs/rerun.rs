@@ -11,7 +11,9 @@
 //! so that a client that hangs up stops it, and so does a stopping server
 //! until the rerun's worker has ended: a result the worker produced is
 //! compared and answered all the same. It changes nothing the server holds:
-//! the report is its answer, and the log records each verdict.
+//! the report is its answer, and the log records each verdict. The policy
+//! is asked of its caller as of a submission's: a job is run again only by
+//! who may run it now, on its market and its range.
 
 use std::sync::Arc;
 
@@ -25,11 +27,11 @@ use tracing::{error, info};
 
 use super::bars::{SegmentFault, read_segments};
 use super::compare::compare;
-use super::provenance::ledger;
+use super::provenance::{described, ledger};
 use super::queue::{Patience, patiently};
 use super::results::listed;
 use super::routes::job_named;
-use super::submission::beyond_span;
+use super::submission::{beyond_span, permitted};
 use super::worker::{Cancel, JobInput, NO_RUNTIME, WorkerOutcome};
 use super::{JobLog, Jobs};
 use crate::model::{BundleHash, Candle, JobId, JobPhase, SegmentHash, ms_to_rfc3339};
@@ -39,6 +41,7 @@ use crate::protocol::jobs::{
     RerunVerdict, ResultComparison,
 };
 use crate::protocol::{ContentHash, ErrorBody, ErrorCode};
+use crate::server::access::Caller;
 use crate::server::history::fresh;
 use crate::server::refusal::Refusal;
 use crate::server::results::ResultFile;
@@ -47,6 +50,7 @@ use crate::server::selection::Selection;
 /// `POST /v1/backtests/{job_id}/rerun`.
 pub(in crate::server) async fn rerun(
     State(jobs): State<Jobs>,
+    caller: Caller,
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Response, Refusal> {
     let Path(text) = id.map_err(|rejection| Refusal::invalid(rejection.body_text()))?;
@@ -78,6 +82,11 @@ pub(in crate::server) async fn rerun(
             refused.message
         ))
     })?;
+    // A provenance names its market whole, so the category is there.
+    let category = selection.category.ok_or_else(|| {
+        Refusal::internal(format!("the server cannot read job {job_id}'s market"))
+    })?;
+    permitted(&caller, &selection, category)?;
     if let Some(beyond) = beyond_span(&jobs, &selection) {
         return Err(Refusal::conflict(format!(
             "job {job_id} cannot be rerun on this server: {beyond}"
@@ -302,21 +311,6 @@ pub(super) const RUN_PREFIX: &str = "rerun-";
 fn run_name() -> Result<jobs::JobId, Refusal> {
     jobs::JobId::new(format!("{RUN_PREFIX}{}", JobId::generate()))
         .map_err(|failure| Refusal::internal(failure.to_string()))
-}
-
-/// `engine 0.2.0, Python 3.11, numpy 2.4.6`.
-fn described(runtime: &ProvenanceRuntime) -> String {
-    let mut parts = vec![
-        format!("engine {}", runtime.engine),
-        format!("Python {}", runtime.python),
-    ];
-    parts.extend(
-        runtime
-            .deps
-            .iter()
-            .map(|(name, version)| format!("{} {}", name.as_str(), version.as_str())),
-    );
-    parts.join(", ")
 }
 
 /// How a rerun's run ended.

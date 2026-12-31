@@ -350,7 +350,10 @@ impl RemoteBars {
                      and closed it{said}"
                 ),
             })),
-            CloseCode::InvalidRequest | CloseCode::UnsupportedVersion => Err(unreadable(
+            CloseCode::InvalidRequest
+            | CloseCode::UnsupportedVersion
+            | CloseCode::Unauthorized
+            | CloseCode::Forbidden => Err(unreadable(
                 &self.inner.client,
                 format_args!("closed a session it had welcomed as one it never opened{said}"),
             )),

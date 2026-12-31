@@ -1,11 +1,11 @@
 # Configuration
 
 Every QuantForge setting is a command-line flag. The ten global settings, the
-eleven settings of `serve run`, two of `backtest`, the token of a `--remote`
+twelve settings of `serve run`, two of `backtest`, the token of a `--remote`
 run and the Python interpreter of a local one, which `trade run` reads too,
 the transport of `data sync`, and the data source of `data sync` and `trade
-run` also read a `QF_*` environment variable as a fallback; every other
-per-command option is a flag only. A job's ID, the
+run` with its token also read a `QF_*` environment variable as a fallback;
+every other per-command option is a flag only. A job's ID, the
 one argument that is no flag, is not a setting and is not listed below.
 QuantForge reads no other environment variable itself — the few its
 dependencies honor are listed at the end.
@@ -24,10 +24,11 @@ An exported variable is checked even when its flag is given: a value the
 setting rejects, such as `QF_EXCHANGE=nosuch`, fails the command until it is
 fixed or unset, whatever the flag says.
 
-`serve run`'s settings, `--remote-token`, `--python`, `--transport` and
-`--data-source` follow the same order, with two differences: their flags go after their
-command, and their variables are read, and checked, only when the flag is
-absent, so `QF_LISTEN=nonsense` is ignored beside `--listen 127.0.0.1:9600`.
+`serve run`'s settings, `--remote-token`, `--python`, `--transport`,
+`--data-source` and `--data-source-token` follow the same order, with two
+differences: their flags go after their command, and their variables are
+read, and checked, only when the flag is absent, so `QF_LISTEN=nonsense` is
+ignored beside `--listen 127.0.0.1:9600`.
 
 A variable that is exported but empty is still set, so it never falls back to
 the default:
@@ -53,7 +54,13 @@ the default:
 - an empty or whitespace-only API key or secret counts as missing, so commands
   that need credentials fail with the missing-credentials error;
 - an empty or whitespace-only `--remote-token` or `QF_REMOTE_TOKEN` counts as
-  no token, and an empty flag never falls back to the variable;
+  no token, and an empty flag never falls back to the variable; so do
+  `--data-source-token` and `QF_DATA_SOURCE_TOKEN`;
+- an empty or whitespace-only `--server-token` or `QF_SERVER_TOKEN` fails
+  `serve run` before anything is opened, with exit status 1: a server given
+  a token never starts without one, so a variable left empty cannot open
+  the server it was meant to close. Leave both out for a server that
+  answers whoever reaches it;
 - without its flag, `QF_PYTHON=` is a usage error (exit status 2, reported
   against `--python`) for every `backtest`, one on a server and
   `backtest jobs` among them, and for every `trade run`: an empty path
@@ -104,6 +111,7 @@ Explanations belong in the Setting cell.
 | Seconds to wait between polls; at least 1; `data sync --transport ws` does not poll, and leaves it unread; a `trade run --data-source` waits longer after a poll its server did not answer | `--poll-secs <seconds>` | — | `5` | `data sync`, `trade run`, `monitor watch` |
 | Stop after this many loop iterations; omitted, no limit; for `data sync --transport ws`, each pass over the pages and each candle taken from the stream is one | `--max-loops <count>` | — | none | `data sync`, `trade run`, `monitor watch` |
 | QuantForge server to read the market's bars from in the exchange's place: `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path. A sync then asks no exchange anything; a run still reads its market's rules from the exchange `--base-url` names, a live run still trades there, and a server that goes away under a run is waited for. A URL that is no server's is refused before anything is opened, without being repeated, and so is one that would send a user or a password in clear text: those go only over `https`, or over `http` to this machine. See [Bars from another instance](#bars-from-another-instance) | `--data-source <url>` | `QF_DATA_SOURCE` | none | `data sync`, `trade run` |
+| Token sent to the `--data-source` server with every request, as `Authorization: Bearer`, and in the hello of a session of its stream: the one its `serve run --server-token` was given. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value; it goes only over `https`, or over `http` to this machine and never through a proxy then, and one that would go otherwise, or that holds anything but printable ASCII, is refused before anything is opened; with a token, no redirect is followed. A command that names no `--data-source` leaves it unread, and it is never the token of `--remote-token`. See [Bars from another instance](#bars-from-another-instance) | `--data-source-token <token>` | `QF_DATA_SOURCE_TOKEN` | none | `data sync`, `trade run` |
 | SQLite database to copy into the selected PostgreSQL store, opened read-only and never changed; it must be at the schema this build writes | `--from <path>` | — | `required` | `data migrate` |
 | After copying, compare every row of the copy with the source; any difference is listed and exits with status 1 | `--verify` | — | `false` | `data migrate` |
 | Rows read and written at a time, at least 1; a batch holds at most 64 segments | `--batch-size <rows>` | — | `5000` | `data migrate` |
@@ -112,7 +120,7 @@ Explanations belong in the Setting cell.
 | Fee per fill in basis points; a decimal of zero or more | `--fee-bps <decimal>` | — | `10` | `backtest` |
 | QuantForge server to run the backtest on, `http://` or `https://` with a host, such as `http://127.0.0.1:9600`, optionally under a path: it runs the `--strategy` bundle on the candles it stores, within the same `--start` and `--end` a local run reads, and the report prints here. It refuses `--python`, since the server runs the strategy in a Python of its own; nothing local is opened. See [Remote backtests](#remote-backtests) | `--remote <url>` | — | none | `backtest` |
 | QuantForge server that holds the job | `--remote <url>` | — | `required` | `backtest jobs status` |
-| Token sent to the `--remote` server with every request, as `Authorization: Bearer`; no server checks one yet. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value; it goes only over `https`, or over `http` to this machine and never through a proxy then, and is refused before any request otherwise; with a token, no redirect is followed | `--remote-token <token>` | `QF_REMOTE_TOKEN` | none | `backtest`, `backtest jobs status` |
+| Token sent to the `--remote` server with every request, as `Authorization: Bearer`: the one its `serve run --server-token` was given. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value; it goes only over `https`, or over `http` to this machine and never through a proxy then, and is refused before any request otherwise; with a token, no redirect is followed | `--remote-token <token>` | `QF_REMOTE_TOKEN` | none | `backtest`, `backtest jobs status` |
 | Python strategy to run: a `.py` file, bundled beside a `quantforge.toml` written from `--entry` and `--params`, or a directory, bundled as the [bundle spec](bundle-spec.md) collects one, with its own `quantforge.toml` if it holds one. It runs on this machine, in the interpreter `--python` names, or on the server `--remote` names. See [Local Python backtests](#local-python-backtests) | `--strategy <path>` | — | required | `backtest` |
 | Python strategy for the bot to run, in dry-run or, behind the confirmation and the credentials of a live run, in live mode. A `.py` file or a directory, bundled as `backtest --strategy` bundles one. It runs in the interpreter `--python` names, and the run is recorded under the bundle's entry and code hash. See [Python strategies in trade run](#python-strategies-in-trade-run) | `--strategy <path>` | — | required | `trade run` |
 | The strategy's file and class, `path/to/file.py:ClassName`, for a `--strategy` without a `quantforge.toml`; refused beside one | `--entry <file:class>` | — | none | `backtest`, `trade run` |
@@ -155,6 +163,7 @@ Explanations belong in the Setting cell.
 | Memory one backtest job may use, in MiB of address space, at least 1; a job that needs more is stopped and fails as `invalid_request`, saying so. Enforced on Linux only | `--job-memory-mib <mib>` | `QF_JOB_MEMORY_MIB` | `4096` | `serve run` |
 | Wall-clock time one backtest job may run, in seconds, at least 1; the server then kills its worker, and the job fails as `invalid_request`, saying so. The `job_limits:` line shows all three | `--job-wall-secs <secs>` | `QF_JOB_WALL_SECS` | `1800` | `serve run` |
 | Python interpreter that runs each job's bundle: one with `quantforge-py` of this release installed, such as a virtualenv's `bin/python`, with the packages bundles may import (NumPy, pandas) installed beside it; a path that is no file is refused before anything is opened. Omitted, the server runs no bundle, and each job fails as it starts, `unavailable`. The `job_runtime:` line shows what its workers offer; see [python-worker.md](python-worker.md) | `--job-python <path>` | `QF_JOB_PYTHON` | none | `serve run` |
+| Token a caller of the server must send: with every request, as `Authorization: Bearer`, and in the hello of a session of `/stream`. With one, the server answers no request without it but `GET /healthz`; omitted, it answers whoever reaches it, and says so where it listens beyond this machine. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value. 1 or more printable ASCII characters, none of them a space; one that is set and empty is refused before anything is opened, never read as none. The `access:` line shows `token` or `open`; see [Who a server answers](#who-a-server-answers) | `--server-token <token>` | `QF_SERVER_TOKEN` | none | `serve run` |
 | Market the server takes in from the exchange itself, as `SYMBOL:INTERVAL`, such as `BTCUSDT:1m`: its bars are stored from the one after the last the store holds, or from the next bar to open where it holds none, and each is sent to the sessions of `/stream` that follow the market once the store has it. Repeat the flag, or separate markets with commas, as the variable does; one named twice, or that is no symbol and interval, is refused before anything is opened. Omitted, the server takes nothing in, and asks no exchange anything. Each market taken in has an `ingest:` line; see [what a server takes in](#what-a-server-takes-in) | `--ingest <symbol:interval>` | `QF_INGEST` | none | `serve run` |
 | Product line of `--exchange` that every `--ingest` market trades on: `spot`, read from `--base-url`, or `linear` or `inverse`, the exchange's futures, read from the hosts of the environment the store is bound to, as `data sync --category` reads them | `--ingest-category <category>` | `QF_INGEST_CATEGORY` | `spot` | `serve run` |
 | How the server learns of the bars that close on the `--ingest` markets: `rest` reads the exchange's pages again every `--ingest-poll-secs`, and `ws` takes each bar from the exchange's stream as it closes, filling from the pages what closed while no connection was open; `ws` on an exchange that pushes no candles is refused before any request | `--ingest-transport <transport>` | `QF_INGEST_TRANSPORT` | `rest` | `serve run` |
@@ -331,6 +340,10 @@ live run's orders go where `--base-url` and its credentials send them.
 What it does change is the bars a run decides on, so a live run's preview
 and question name the server, whether the flag or the variable named it,
 and an empty variable fails the command.
+`--data-source-token` goes with it, as `--remote-token` goes with
+`--remote`: a secret, which belongs in the environment, and which touches
+no account. It is a variable of its own, so that the token of a backtest's
+server is never sent to the server a run reads its bars from.
 
 ## Following a market by its stream
 
@@ -542,6 +555,63 @@ build), 2,000 bars taken one at a time and sent to 16 sessions:
 measures it on another machine, and on PostgreSQL where
 `QUANTFORGE_TEST_POSTGRES_URL` names a server.
 
+## Who a server answers
+
+`serve run --server-token <token>`, or `QF_SERVER_TOKEN` where the flag is
+left out, has a server answer a caller that sends the token, and no other.
+Without it a server answers whoever reaches the address it listens on,
+which by default is this machine alone:
+
+```bash
+export QF_SERVER_TOKEN="$(openssl rand -hex 32)"
+quantforge serve run --listen 0.0.0.0:9600 --ingest BTCUSDT:1m
+```
+
+- **The `access:` line says which:** `access: token`, or `access: open`.
+  Nothing a server prints shows the token.
+- **Only `GET /healthz` is answered without the token.** Every other
+  request carries it as `Authorization: Bearer <token>`, `GET /version` and
+  a path the server does not answer among them, and a session of `/stream`
+  in its hello; the request that opens the stream's WebSocket needs none.
+- **A caller without it is refused before its request is read:** `401`
+  and the protocol's `unauthorized`, with `this server takes a token, and
+  the request carries none`, or `the token is unknown to this server or
+  has expired`. A hello without it is answered with the same code as an
+  `error` frame, and the close `4004`.
+- **The token is one, for everything:** its holder reads every market,
+  runs jobs, and reads and cancels every job.
+- **A token is 1 or more printable ASCII characters, none of them a
+  space;** the space around one is not part of it. One that is set and
+  empty, or that no client can send, fails `serve run` before anything is
+  opened, with exit status 1 and without being repeated.
+- **A server without a token that listens beyond this machine warns,**
+  once, as it starts: `the server takes no token and listens beyond this
+  machine`. It starts all the same, since a proxy in front of it may be
+  what checks who asks.
+- **`serve run` speaks plain HTTP,** so a token that crosses a network
+  goes through something that ends TLS in front of the server: the
+  commands and the Python package send a token only over `https`, or over
+  `http` to this machine.
+- **A token takes back nothing a cache already holds.** A segment answered
+  to a request without one is `public` for a year, so a shared cache in
+  front of a server that answered anyone goes on handing its copies to a
+  request without the token. So each time a server that answered requests
+  without a token is given one, the first time or again after a run
+  without one, purge `/v1/segments/` from every cache in front of it, and
+  only once it runs with the token, no instance without one still
+  answers, and no answer of such an instance is still on its way to a
+  cache: purged before that, the copies come back, and stay readable
+  until their year ends.
+- **The clients:** `backtest --remote` sends `--remote-token`, a `data
+  sync` or a `trade run` with `--data-source` sends `--data-source-token`,
+  and the Python package's client its `token`. A command the server
+  refuses says so in the server's words, and where its token is given.
+
+[server-access.md](server-access.md) is the page of it: what each refusal
+is, what a server asks of the policy that decides, and how a program built
+on the library hands a server a policy of its own, such as one that gives
+each token its own markets.
+
 ## Bars from another instance
 
 `--data-source <url>`, or `QF_DATA_SOURCE` where the flag is left out, has
@@ -561,11 +631,22 @@ The store stays the command's own, on SQLite or PostgreSQL whichever the
 server is on: the bars are stored in it as an exchange's are, digit for
 digit, and a run's journal beside them.
 
-- **A server serves bars, and is sent nothing else.** No order and no
-  credential of the exchange's goes to it, and no token: `--remote-token`
-  is no flag of these commands, and `QF_REMOTE_TOKEN` is not read by them.
-  The server is asked for a market's bars in a range, and learns nothing of
-  the run. The client is given the server's URL and nothing of its store:
+- **A server serves bars, and is sent nothing of the exchange's.** No
+  order and no credential of the exchange's goes to it. The server is
+  asked for a market's bars in a range, and learns nothing of the run.
+- **A server that takes a token is sent it** with
+  `--data-source-token <token>`, or `QF_DATA_SOURCE_TOKEN` where the flag
+  is left out: with every request, as `Authorization: Bearer`, and in the
+  hello of a session of its stream
+  ([who a server answers](#who-a-server-answers)). It is read as
+  `--remote-token` is, and is another token: `--remote-token` is no flag
+  of these commands, and `QF_REMOTE_TOKEN` is not read by them, so what a
+  backtest's server is sent goes to no other. A token goes only over
+  `https`, or over `http` to this machine: one that would go otherwise is
+  refused before anything is opened, with exit status 1. A server that
+  does not know the command's token refuses it at its first request, and
+  the command says so in the server's words, with `give the server's
+  token with --data-source-token or QF_DATA_SOURCE_TOKEN`. The client is given the server's URL and nothing of its store:
   not its backend, and not its PostgreSQL URL.
 - **A user and a password in the URL are the server's own,** as of a proxy
   before it, and go with every request as HTTP Basic authentication. They
@@ -573,7 +654,8 @@ digit, and a run's journal beside them.
   send them to another machine in clear text is refused before anything is
   opened, with exit status 1. They are kept on their way as a token is:
   with either, no redirect is followed, and over `http` no proxy is used.
-  A session of `/stream` is sent neither.
+  A session of `/stream` is sent neither of the two: its hello carries the
+  token.
 - **The command says which server answered,** on its first line, as in
   `data_source: http://10.0.0.5:9600/ (QuantForge 0.3.0, protocol v1)`,
   without the user and password a URL can carry. A URL that is no server's,
@@ -1057,6 +1139,11 @@ against the [bundle spec](bundle-spec.md) before the first request.
   or that speaks no protocol version this build speaks is named as such;
   a refusal prints the server's own message word for word, and a job that
   failed prints its error; each exits with status 1.
+- **The token.** A server started with `--server-token` answers a run that
+  sends the same token with `--remote-token`, or `QF_REMOTE_TOKEN`
+  ([who a server answers](#who-a-server-answers)). One it does not know is
+  refused at the run's first request, in the server's words, with `give
+  the server's token with --remote-token or QF_REMOTE_TOKEN`.
 
 **The Python package's client takes the same token by the same rule:** its
 `token` argument, or `QF_REMOTE_TOKEN` where the argument is left out, sent

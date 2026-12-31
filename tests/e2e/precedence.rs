@@ -15,6 +15,10 @@
 //! runs end at a server that is not QuantForge, which records the token
 //! each run sent.
 //!
+//! `--data-source-token` is read the same way, by `data sync` and `trade
+//! run`, and `--server-token` by `serve run`: its servers start, and which
+//! token lets a request in shows which one a server took.
+//!
 //! `--transport` follows that order as well: its flag goes after `data
 //! sync`, and its variable is read only when the flag is absent. Its runs
 //! sync from the stand-in of `streams`, which records every connection to
@@ -1031,6 +1035,129 @@ fn remote_token_flag_beats_its_variable_and_an_empty_one_sends_none() {
             sent,
             "flag {flag:?}, variable {variable:?}"
         );
+    }
+}
+
+// --data-source-token: read as `--remote-token` is, by the commands that
+// name a `--data-source`, and theirs alone.
+#[test]
+fn data_source_token_flag_beats_its_variable_and_an_empty_one_sends_none() {
+    for command in BARS_FROM {
+        for (flag, variable, sent) in [
+            (
+                Some("flag-token"),
+                Some("env-token"),
+                Some("Bearer flag-token"),
+            ),
+            (None, Some("env-token"), Some("Bearer env-token")),
+            (Some("flag-token"), None, Some("Bearer flag-token")),
+            (Some(""), Some("env-token"), None),
+            (None, Some("  "), None),
+            (None, None, None),
+        ] {
+            let authorization = authorization_sent(|bed, address| {
+                let mut cmd = data_source_cmd(bed, command);
+                cmd.args(["--data-source", &format!("http://{address}")]);
+                if let Some(flag) = flag {
+                    cmd.args(["--data-source-token", flag]);
+                }
+                if let Some(variable) = variable {
+                    cmd.env("QF_DATA_SOURCE_TOKEN", variable);
+                }
+                // What a backtest's server is sent goes to no other.
+                cmd.env("QF_REMOTE_TOKEN", "remote-token");
+                cmd
+            });
+            assert_eq!(
+                authorization.as_deref(),
+                sent,
+                "{command}: flag {flag:?}, variable {variable:?}"
+            );
+        }
+    }
+}
+
+// serve run --server-token: its flag goes after `serve run`, and its
+// variable is read only when the flag is absent. A server says whether it
+// took a token, and which one lets a request in shows which it took.
+
+/// The status `GET /version` is answered with at `address` to `token`.
+fn let_in(address: std::net::SocketAddr, token: &str) -> u16 {
+    let sent = format!("Bearer {token}");
+    crate::history::fetch(address, "/version", &[("Authorization", &sent)]).status
+}
+
+#[test]
+fn server_token_flag_beats_qf_server_token_and_without_either_the_server_is_open() {
+    for (flag, variable, taken) in [
+        (None, None, None),
+        (None, Some("env-token"), Some("env-token")),
+        (Some("flag-token"), Some("env-token"), Some("flag-token")),
+        (Some("flag-token"), None, Some("flag-token")),
+        // Unlike a global's, the variable is not even read beside the flag.
+        (Some("flag-token"), Some("two words"), Some("flag-token")),
+        // The space around a token is not part of it.
+        (None, Some("  env-token "), Some("env-token")),
+    ] {
+        let bed = TestBed::new();
+        let served = Served::start_with(&bed, |cmd| {
+            if let Some(variable) = variable {
+                cmd.env("QF_SERVER_TOKEN", variable);
+            }
+            if let Some(flag) = flag {
+                cmd.args(["--server-token", flag]);
+            }
+        });
+        let case = format!("flag {flag:?}, variable {variable:?}");
+        let said = if taken.is_some() { "token" } else { "open" };
+        assert_eq!(served.access, said, "{case}");
+        for token in ["flag-token", "env-token"] {
+            let answered = if taken.is_none_or(|taken| taken == token) {
+                200
+            } else {
+                401
+            };
+            assert_eq!(let_in(served.address, token), answered, "{case}: {token}");
+        }
+    }
+}
+
+#[test]
+fn a_server_token_that_is_empty_or_that_no_client_can_send_is_refused_before_the_store() {
+    let empty = "--server-token is empty, and a server given a token never starts without one";
+    let unsendable = "--server-token holds a character other than printable ASCII, or a space \
+                      inside it: a client sends the token in a header";
+    for (flag, variable, said) in [
+        // An empty flag never falls back to the variable, nor to no token.
+        (Some(""), Some("env-token"), empty),
+        (Some("   "), None, empty),
+        (None, Some(""), empty),
+        (None, Some("  "), empty),
+        (Some("two words"), None, unsendable),
+        (None, Some("two words"), unsendable),
+    ] {
+        let bed = TestBed::new();
+        let mut cmd = unpinned_cmd(&bed);
+        cmd.args(["--log-level", "error", "--db"])
+            .arg(bed.db_path())
+            .args(["serve", "run", "--listen", "127.0.0.1:0"]);
+        if let Some(variable) = variable {
+            cmd.env("QF_SERVER_TOKEN", variable);
+        }
+        if let Some(flag) = flag {
+            cmd.args(["--server-token", flag]);
+        }
+        let case = format!("flag {flag:?}, variable {variable:?}");
+        let output = cmd
+            .timeout(Duration::from_secs(60))
+            .output()
+            .expect("a run");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{case}: {output:?}");
+        assert!(stderr.contains(said), "{case}: {stderr}");
+        assert!(!stderr.contains("two words"), "{case}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{case}");
+        assert!(!bed.db_path().exists(), "{case}: it created a database");
     }
 }
 

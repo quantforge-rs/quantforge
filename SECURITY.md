@@ -59,7 +59,15 @@ and Windows, where the process profile has no sandbox, that guard promises
 nothing: a bundle that acts as the server's user there is the documented
 behaviour, not a vulnerability. Run only bundles you would run by hand.
 
-**The process profile never promises** authentication of requests, a limit
+**A server started with `--server-token`**, or `QF_SERVER_TOKEN`, answers
+no request without that token but `GET /healthz`, opens no session of
+`/stream` whose hello does not carry it, and shows it in nothing it prints
+([server-access.md](docs/server-access.md)). A way around that is a
+vulnerability too. A server started without one answers whoever reaches
+it, which is the documented behaviour.
+
+**The process profile never promises** to tell one holder of the token
+from another, a limit
 on what a job writes to its scratch directory, protection from the other
 processes of the server's user that no rule above names, or anything about
 flaws in the kernel or side channels. A result is what its bundle's code

@@ -1,17 +1,22 @@
 //! What an upload and a submission must pass, in the order the protocol
 //! states it: a bundle's name, its strict reading, the spec and admission;
 //! a submission's market and range in their canonical forms, its settings,
-//! the bundle, and the candles that must cover the whole range. Nothing is
-//! stored until everything passed.
+//! whether its caller may run a job on them, the bundle, and the candles
+//! that must cover the whole range. Nothing is stored until everything
+//! passed.
 
 use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
 
 use super::Jobs;
-use crate::model::{BundleHash, JobId, JobRecord, MarketId, NewJob, ms_to_rfc3339, now_utc_ms};
+use crate::model::{
+    BundleHash, Category, JobId, JobRecord, MarketId, NewJob, ms_to_rfc3339, now_utc_ms,
+};
+use crate::ports::{Access, JobKind};
 use crate::protocol::ContentHash;
 use crate::protocol::bundle::Bundle;
 use crate::protocol::jobs::{BacktestSettings, JobSubmission};
+use crate::server::access::Caller;
 use crate::server::history::stored_span;
 use crate::server::refusal::Refusal;
 use crate::server::selection::{Selection, named};
@@ -77,8 +82,30 @@ pub(super) fn beyond_span(jobs: &Jobs, selection: &Selection) -> Option<String> 
     })
 }
 
+/// `selection`'s market in `category`, once the policy lets `caller` run a
+/// job on its range of it: a submission's, and a rerun's, which runs a job
+/// again on what it ran on.
+pub(super) fn permitted(
+    caller: &Caller,
+    selection: &Selection,
+    category: Category,
+) -> Result<MarketId, Refusal> {
+    let market = selection.market(category);
+    caller.may(Access::Job {
+        kind: JobKind::Backtest,
+        market: &market,
+        start_open_ms: selection.start_open_ms,
+        end_open_ms: selection.end_open_ms,
+    })?;
+    Ok(market)
+}
+
 /// Checks a submission, then queues its job.
-pub(super) async fn submit(jobs: &Jobs, submission: JobSubmission) -> Result<JobRecord, Refusal> {
+pub(super) async fn submit(
+    jobs: &Jobs,
+    caller: Caller,
+    submission: JobSubmission,
+) -> Result<JobRecord, Refusal> {
     let selection = Selection::read_data(&submission.data)?;
     if let Some(beyond) = beyond_span(jobs, &selection) {
         return Err(Refusal::invalid(format!(
@@ -91,6 +118,10 @@ pub(super) async fn submit(jobs: &Jobs, submission: JobSubmission) -> Result<Job
         .inner
         .store
         .call(move |store| {
+            // Asked before the bundle is looked for: a caller that may not
+            // run the job is told so, and nothing of what the server holds.
+            let category = selection.category(store)?;
+            let market = permitted(&caller, &selection, category)?;
             let hash = BundleHash::from_digest(*submission.bundle.digest());
             let tar = store
                 .load_bundle(&hash)
@@ -110,8 +141,6 @@ pub(super) async fn submit(jobs: &Jobs, submission: JobSubmission) -> Result<Job
                     .admit(runtime)
                     .map_err(|refused| Refusal::invalid(refused.to_string()))?;
             }
-            let category = selection.category(store)?;
-            let market = selection.market(category);
             covered(store, &market, &selection)?;
             let mut accepted = submission;
             accepted.data.category = Some(category.as_str().to_string());

@@ -236,7 +236,7 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
     // which the source is paired with.
     let bars = match bars_from {
         Some(server) => {
-            let client = data_source::connect(server, &market).await?;
+            let client = data_source::connect(server, args.source.token(), &market).await?;
             let venue = &ctx.exchange.market_data;
             Some(data_source::beside(client, market.exchange, venue)?)
         }

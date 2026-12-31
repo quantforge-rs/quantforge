@@ -42,6 +42,8 @@ pub(crate) struct Served {
     pub(crate) worker_isolation: String,
     /// What it says its job workers run bundles on.
     pub(crate) job_runtime: String,
+    /// Whom it says it answers: `open`, or `token`.
+    pub(crate) access: String,
     /// The markets it says it takes in, each as its `ingest:` line names it.
     pub(crate) ingest: Vec<String>,
     pub(crate) address: SocketAddr,
@@ -111,6 +113,7 @@ impl Served {
             job_limits: String::new(),
             worker_isolation: String::new(),
             job_runtime: String::new(),
+            access: String::new(),
             ingest: Vec::new(),
             address: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
@@ -119,6 +122,7 @@ impl Served {
         served.job_limits = served.next("job_limits");
         served.worker_isolation = served.next("worker_isolation");
         served.job_runtime = served.next("job_runtime");
+        served.access = served.next("access");
         // A line for each market it takes in, and then where it listens.
         let url = loop {
             let line = served.line("listening");
@@ -179,7 +183,7 @@ impl Served {
     }
 
     /// Everything the process wrote to stderr, once it has exited.
-    fn stderr(&mut self) -> String {
+    pub(crate) fn stderr(&mut self) -> String {
         self.stderr
             .take()
             .expect("stderr is read once")
@@ -241,6 +245,8 @@ fn serve_run_says_where_it_listens_and_answers_health_and_version(bed: &TestBed)
     assert_eq!(served.storage, bed.storage_text());
     // No interpreter was given: the workers run no bundle.
     assert_eq!(served.job_runtime, "none");
+    // Nor a token: the server answers whoever reaches it.
+    assert_eq!(served.access, "open");
     assert_eq!(get(served.address, "/healthz"), (200, "ok".to_string()));
     let version = format!(
         r#"{{"version":"{}","proto_version":{},"min_supported":{}}}"#,

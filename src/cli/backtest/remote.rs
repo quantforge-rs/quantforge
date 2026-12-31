@@ -9,9 +9,9 @@
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use quantforge::net::client::{ClientError, RemoteClient, server_url};
-use quantforge::protocol::ExactDecimal;
 use quantforge::protocol::jobs::{BacktestSettings, DataSelection, JobId, JobState, JobSubmission};
 use quantforge::protocol::stream::AuthToken;
+use quantforge::protocol::{ErrorCode, ExactDecimal};
 use quantforge::{MarketId, TimestampMs, ms_to_rfc3339};
 use rust_decimal::Decimal;
 use url::Url;
@@ -27,8 +27,8 @@ pub(super) const REMOTE_HEADING: &str = "Remote";
 #[derive(Args)]
 pub(crate) struct TokenArgs {
     /// Token sent to the --remote server with every request, as
-    /// `Authorization: Bearer`, only over https or to this machine; no server
-    /// checks one yet. Prefer
+    /// `Authorization: Bearer`, only over https or to this machine: the one
+    /// its `serve run --server-token` was given. Prefer
     /// QF_REMOTE_TOKEN: command-line values can land in shell history and
     /// process listings
     #[arg(
@@ -96,11 +96,15 @@ pub(super) async fn connect(url: Url, token: Option<AuthToken>) -> Result<Remote
     Ok(client)
 }
 
-/// A client failure, with what to check where the server was not reached.
+/// A client failure, with what to check where the server was not reached,
+/// or did not know the command's token.
 pub(super) fn reach(error: ClientError) -> anyhow::Error {
     match error {
         ClientError::Unreachable { .. } => {
             anyhow!("{error}; check --remote, and that `quantforge serve run` listens there")
+        }
+        refused if refused.code() == Some(ErrorCode::Unauthorized) => {
+            anyhow!("{refused}; give the server's token with --remote-token or QF_REMOTE_TOKEN")
         }
         other => anyhow!(other),
     }

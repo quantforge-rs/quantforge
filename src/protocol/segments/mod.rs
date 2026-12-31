@@ -19,12 +19,13 @@
 //! | `GET /v1/candles` | A [`CandleRange`]: one market's bars in a range, as the segments that hold them and the tip after them; its query string is a [`CandleRangeQuery`] |
 //! | `GET /v1/segments/{hash}` | One segment's bytes as the server stores them: one zstd frame, as [`SEGMENT_MEDIA_TYPE`] |
 //!
-//! `HEAD` works wherever `GET` does, and no route needs credentials. A
-//! failed request is answered with an [`ErrorEnvelope`](super::ErrorEnvelope)
-//! whose code says what to do:
+//! `HEAD` works wherever `GET` does. A failed request is answered with an
+//! [`ErrorEnvelope`](super::ErrorEnvelope) whose code says what to do:
 //!
 //! | Status and code | When |
 //! | --- | --- |
+//! | 401 `unauthorized` | The server takes a token, and the request carries none, or one the server does not know ([access](super#access)) |
+//! | 403 `forbidden` | The token may not read the market a `GET /v1/candles` names, or that range of it |
 //! | 400 `invalid_request` | A parameter is missing, repeated, or not in its canonical form; a range starts after it ends, or spans more bars than the server serves in one answer, which the message names; a range's tip holds more bars than the server sends in one answer, which a shorter range avoids; an integer is 2^53 or more in magnitude; a market without `category` is ambiguous; a hash is not in its written form |
 //! | 404 `not_found` | The server holds no segment of that hash |
 //! | 405 `method_not_allowed` | A method other than `GET` or `HEAD`; `Allow` lists those two |
@@ -59,6 +60,24 @@
 //! it sends them, so that no cache keeps a damaged copy for a year. The
 //! other two routes answer what the server stores at the time, which grows,
 //! so they carry `Cache-Control: no-cache`, and a refusal `no-store`.
+//!
+//! A server that takes a token asks for it on all three routes, and asks
+//! whether the token may read a market and a range where a request names
+//! them, on `GET /v1/candles`. A segment is named by its hash alone, and is
+//! fetched whole. Two answers give a hash out, such an answer and a job's
+//! provenance ([`jobs`](super::jobs)), and a token must be allowed every
+//! bar of the segments either names: of a range, the one asked for, widened
+//! to the bars of the first and the last segment its answer names. A
+//! segment answered to a request that carried a token is answered with
+//! [`SEGMENT_PRIVATE_CACHE_CONTROL`] in the place of
+//! [`SEGMENT_CACHE_CONTROL`]: the client's own cache keeps it for the year,
+//! and no cache that is shared keeps it at all, so none answers a request
+//! without the token from a copy it kept of one with it. Either way a
+//! segment is answered with `Vary: Authorization`: a cache hands a copy
+//! only to a request that carries what the copy's own request carried, and
+//! asks the server for any other. What a client has fetched it keeps: a
+//! token that is revoked, or allowed less from then on, takes back no
+//! segment its holder already read.
 //!
 //! # A market without `category`
 //!
@@ -100,6 +119,11 @@ pub const SEGMENT_MEDIA_TYPE: &str = "application/zstd";
 /// The `Cache-Control` of a segment: any cache may keep it for a year,
 /// 31,536,000 seconds, and need never ask whether it changed.
 pub const SEGMENT_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+
+/// The `Cache-Control` of a segment answered to a request that carried a
+/// token: the client's own cache may keep it for a year, and a cache that
+/// others share keeps it not at all.
+pub const SEGMENT_PRIVATE_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
 
 /// One segment: which bars it holds, and the name to fetch them by.
 ///
@@ -190,6 +214,10 @@ mod tests {
     fn a_segment_is_served_as_one_zstd_frame_cached_for_a_year() {
         assert_eq!(SEGMENT_MEDIA_TYPE, "application/zstd");
         assert_eq!(SEGMENT_CACHE_CONTROL, "public, max-age=31536000, immutable");
+        assert_eq!(
+            SEGMENT_PRIVATE_CACHE_CONTROL,
+            SEGMENT_CACHE_CONTROL.replace("public", "private")
+        );
         assert_eq!(365 * 24 * 60 * 60, 31_536_000);
     }
 

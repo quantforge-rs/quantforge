@@ -28,9 +28,12 @@ is for.
 - **On macOS and Windows there is no sandbox.** A bundle runs as the
   server's user and can do what that user can. Run only bundles you would
   run by hand.
-- **No request is authenticated yet.** Whoever can reach the listener can
-  upload a bundle and run it. `serve run` listens on this machine alone
-  unless told otherwise; leave it there.
+- **A server answers whoever reaches it, unless it is given a token.**
+  Without `--server-token`, whoever can reach the listener can upload a
+  bundle and run it: `serve run` listens on this machine alone unless told
+  otherwise, so leave it there, or give it a token
+  ([server-access.md](../server-access.md)). With one, its holder can do
+  all of that, and no one else anything.
 
 `serve run` prints what its workers enforce before it listens, with `none`
 for a guard that does not hold:
@@ -71,9 +74,10 @@ of this page's Linux column does not apply to the server in front of you.
   imported in every worker before the sandbox is on. What is installed
   there is the operator's to choose and to keep patched.
 - **A client is not trusted with what it sends**: every body is read
-  strictly and within a size. But a client is not told apart from the
-  operator either: there is no authentication, so every client may do
-  everything a route offers.
+  strictly and within a size. But a client the server answers is not told
+  apart from the operator: a server given a token answers its holder, one
+  given none answers everyone, and whoever is answered may do everything a
+  route offers.
 - **A worker is not trusted.** It gets its one job and nothing else, and
   the server checks every frame it sends.
 - **A bundle is not trusted, and there is no line between a bundle and its
@@ -91,7 +95,9 @@ server holds, outlive its job, take the machine's resources, damage other
 jobs, say that it produced a result it did not, or draw on the screen of
 whoever reads its log.
 
-**A malicious client** is anyone who can send the listener a request. It
+**A malicious client** is anyone whose requests the server answers:
+whoever can reach the listener of a server given no token, and whoever
+holds the token of one that was given one. It
 can use every route: upload bundles, submit, cancel and rerun jobs, and
 read every job's status, log, result and provenance. Running code is what
 the routes are for, so a malicious client is a malicious bundle too, and
@@ -332,6 +338,11 @@ to what a worker started on each system says it enforces.
 | Frames | A failure keeps the start of what its worker said | `src/server/workers/job/tests.rs::a_failure_keeps_the_start_of_what_its_worker_said_and_says_how_much_it_cut` |
 | Frames | A failure no job fails as is refused | `src/server/workers/job/tests.rs::a_failure_no_job_fails_as_is_refused` |
 | Client | A job's words are printed with their control characters written out | `src/cli/worker_log.rs::a_jobs_words_are_shown_with_their_control_characters_written_out` |
+| Access | A server given a token refuses every request without it, whatever it asks | `src/server/tests/access.rs::a_server_with_a_token_refuses_every_request_without_it_whatever_it_asks` |
+| Access | A session of the stream opens to the token alone | `src/server/tests/live/access.rs::a_server_with_a_token_opens_its_stream_to_anyone_and_a_session_to_its_token_alone` |
+| Access | A job's log stream is not opened without the token | `src/server/tests/access.rs::a_jobs_log_stream_is_not_opened_without_the_token` |
+| Access | The same through `serve run` as a process, which shows its token nowhere | `tests/e2e/access.rs::serve_run_with_a_token_answers_its_token_alone_on_every_surface_and_a_probe_to_anyone` |
+| Access | A token that is set and empty never opens the server | `tests/e2e/precedence.rs::a_server_token_that_is_empty_or_that_no_client_can_send_is_refused_before_the_store` |
 | Bundles | Every hostile bundle above, through a real server on both stores | `quantforge-py/tests/test_hostile_bundles.py::test_the_page_lists_the_suite_and_what_holds_each_bundle` |
 | Bundles | A worker holds nothing of its server's store, its URL and password included, and no socket among its descriptors | `quantforge-py/tests/test_worker_jobs.py::test_a_worker_holds_nothing_of_its_servers_store` |
 <!-- end: evidence -->
@@ -346,18 +357,26 @@ that was never on.
 Each of these is open today. None is a bug to report: they are the edge of
 what the process profile is.
 
-**No authentication.** Every route answers whoever reaches it. Anyone who
-can connect to the listener can run code as the server's user, read every
-job, and cancel any of them. *Until server authentication lands (QUA-345),
-keep `--listen` on this machine, and put any other use behind a proxy that
-authenticates.*
+**A server without a token.** Every route answers whoever reaches it.
+Anyone who can connect to the listener can run code as the server's user,
+read every job, and cancel any of them. *Keep `--listen` on this machine,
+or give the server a token.*
+
+**One token for everything.** A server given a token answers its holder
+alone, and tells one holder from another by nothing: whoever has the token
+runs code as the server's user, within the guards above, reads every job
+and cancels any. `serve run` speaks plain HTTP, so on a network the token
+is read by anyone between unless something in front of the server ends
+TLS. *Hand the token to no one you would not hand the server to, and put
+TLS in front of a server other machines reach.*
 
 **A web page on the same machine.** A page open in a browser on the
 server's machine can reach a loopback listener through DNS rebinding, and
 the server does not check the `Host` a request names. Recent browsers ask
-before a public page reaches this machine; not all do. Authentication
-closes this too, and the same story owns it. *Until then, do not browse
-from the account that runs a server with `--job-python`.*
+before a public page reaches this machine; not all do. A server given a
+token refuses such a page, which does not hold it. *Give the server a
+token, or do not browse from the account that runs one with
+`--job-python`.*
 
 **macOS and Windows.** There is no file, network or process guard. A bundle
 reads and writes whatever its user can, reaches the network, and on macOS
@@ -392,7 +411,7 @@ another.
 **The store's growth.** Bundles and results are never deleted, and nothing
 limits how many a client uploads or how many jobs it submits. Each is
 bounded: a bundle by 8 MiB, a job's log by 1 MiB, its result by its bars.
-Their number is not, until quotas land with authentication.
+Their number is not: a token says who may ask, and nothing of how much.
 
 **Held connections.** A client that opens connections and sends nothing
 holds them, and their descriptors, for as long as it likes; nothing limits
@@ -421,7 +440,8 @@ file guard holds. *Give it as `QF_POSTGRES_URL`.*
 1. Linux 6.2 or later, and a `worker_isolation:` line with no `none` in it.
 2. A user of its own, not root, that owns nothing but the store's file, if
    it is SQLite.
-3. `--listen` left on this machine. No authentication exists yet.
+3. `--listen` left on this machine, or a token in `QF_SERVER_TOKEN`, never
+   the flag, with TLS in front of a server other machines reach.
 4. A clean environment: the store's URL in `QF_POSTGRES_URL`, never the
    flag, and no exchange credentials. A PostgreSQL role for this store
    alone.

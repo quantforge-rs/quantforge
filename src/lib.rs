@@ -229,13 +229,17 @@ pub use model::{
 /// `ExchangeError`. An adapter that carries closed bars elsewhere implements
 /// `Publisher`: an ingester hands it each bar the store has, as a
 /// `CommittedBar` with its `Arrival`, and logs the `PublishError` of one it
-/// could not hand on.
+/// could not hand on. A layer that decides who may ask a server for what
+/// implements `AccessPolicy`: the server asks it with an `Access` and
+/// answers its `AccessDenied`, and `AllowAll` and `StaticToken` are the two
+/// the crate has.
 pub use ports::{
-    AccountConnector, Arrival, CancelReplaceOutcome, CandleQuery, CandleStore, CommittedBar,
-    ExchangeCapabilities, ExchangeConnector, ExchangeError, ExchangeErrorKind, ExecutionStore,
-    JobStore, KlinePages, KlineStream, Lookup, MarketDataCapabilities, MarketDataConnector,
-    OrderCapabilities, PolicyStore, PublishError, Publisher, ReplaceLeg, RunJournalStore,
-    SegmentStore, SignedConnectors, StorageError, StorageErrorKind, StoreControl,
+    Access, AccessDenied, AccessPolicy, AccountConnector, AllowAll, Arrival, CancelReplaceOutcome,
+    CandleQuery, CandleStore, CommittedBar, ExchangeCapabilities, ExchangeConnector, ExchangeError,
+    ExchangeErrorKind, ExecutionStore, InvalidAccessToken, JobKind, JobStore, KlinePages,
+    KlineStream, Lookup, MarketDataCapabilities, MarketDataConnector, OrderCapabilities,
+    PolicyStore, PublishError, Publisher, ReplaceLeg, RunJournalStore, SegmentStore,
+    SignedConnectors, StaticToken, StorageError, StorageErrorKind, StoreControl,
     StreamCapabilities, StreamEnd, SystemClock, TradingConnector, TransferBegun, TransferSnapshot,
     TransferSource, TransferTarget, UserDataStream, UserDataUpdate, submit_once,
     submit_once_reported,

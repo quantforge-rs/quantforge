@@ -57,7 +57,9 @@ src/
 │   ├── answer.rs               the order journal's row of what the exchange answered a command that acted: a warning, never a failure, where the store does not take it, and the monitor commands' 30 s wait for it, each store call bounded by what is left
 │   ├── common.rs               shared flattened args, execution-mode enum, parse and print helpers
 │   ├── context.rs              AppContext: tracing, the selected store, exchange connectors, prompts
-│   ├── data_source.rs          --data-source read once and never shown with a password, for data sync and trade run alike: another instance's server connected to in the exchange's place for a command's bars, named in a live run's preview, and warned of where nothing checks whose bars it holds
+│   ├── data_source.rs          --data-source and its token, --data-source-token, read once and never shown, for data sync and trade run alike: another instance's server connected to in the exchange's place for a command's bars, named in a live run's preview, and warned of where nothing checks whose bars it holds
+│   ├── data_source/            its unit tests, beside it for the line budget
+│   │   └── tests.rs            a server's URL and its token as the flags read them, what is refused before anything is opened and never shown, and what a refused token is answered with
 │   ├── signals.rs              Ctrl-C and SIGTERM, counted from before a command's first request into the Interrupts its engine checks
 │   ├── storage_args.rs         the global storage flags, where each value came from, their redaction, and tests
 │   ├── strategy.rs             --strategy, --entry and --params read once and made into a bundle, beside the manifest written for them, and --python held to its place, for backtest and trade run alike
@@ -102,6 +104,7 @@ src/
 │   ├── serve/                  the server other instances connect to
 │   │   ├── mod.rs              quantforge serve: subcommand enum and dispatch
 │   │   ├── run.rs              quantforge serve run: listen, answer, and stop on a signal
+│   │   ├── access.rs           whom serve run answers: --server-token, refused where it is empty or no client can send it, the access line, and the warning of a server that listens beyond this machine without one
 │   │   └── ingest.rs           what serve run takes in with --ingest: each market synced on a thread of its own, and its bars handed to the server's sessions once stored
 │   ├── store/                  the database's own record: environment, identity, legacy runs
 │   │   ├── mod.rs              quantforge store: subcommand enum and dispatch
@@ -300,6 +303,9 @@ src/
 │   ├── stream.rs               KlineStream and UserDataStream: a market's candles as they close, and an account's orders and balances as they move, over a connection that ends
 │   ├── publisher.rs            Publisher: where a market's closed bars go once a store has them, CommittedBar and its Arrival, and what a publisher and an ingester each promise
 │   ├── clock.rs                Clock, the injected time source, and SystemClock
+│   ├── access.rs               AccessPolicy: who may ask a server for what, an Access and why it is denied; AllowAll and StaticToken, the two policies the crate has
+│   ├── access/                 its unit tests, beside it for the line budget
+│   │   └── tests.rs            the two policies, what an access names, and the port's page held to its example and to every access
 │   ├── trading.rs              CancelReplaceOutcome and ReplaceLeg: each half as answered; Lookup and submit_once: an order sent once, then looked up
 │   ├── storage.rs              CandleStore, SegmentStore, RunJournalStore, StoreControl, StorageError
 │   ├── jobs.rs                 JobStore: a server's bundles, jobs and their results, each move of a job one guarded change
@@ -652,7 +658,7 @@ src/
 │   ├── mod.rs                  what the module is for: a client that uses the protocol and nothing else of the crate, and a server's bars behind the engines' port
 │   ├── client/                 RemoteClient: a server's routes, as backtest --remote speaks them and as a server's bars are read
 │   │   ├── mod.rs              the version agreed, each route asked, a busy server asked again, a result checked before it is read
-│   │   ├── address.rs          server_url: a server's URL checked, shown without credentials, whether it is this machine, and whether it would send its credentials in clear text
+│   │   ├── address.rs          server_url: a server's URL checked, shown without credentials, whether it is this machine, whether it would send its credentials in clear text, and token_goes: a token refused where it would go so
 │   │   ├── error.rs            ClientError: a token refused in clear text, unreachable, not QuantForge, incompatible, refused word for word, a session refused, damaged
 │   │   ├── result.rs           RemoteResult: a succeeded job's metrics, and its trades checked against the listed hash, then read
 │   │   ├── result/             its unit tests, beside it
@@ -680,9 +686,11 @@ src/
 │           ├── stream.rs       a stream resumed after the pages, a replay's notice and a bar never sent filled from the history, a session that fell behind, a server that stops
 │           ├── hostile.rs      a session played by hand: bars out of order or of another market refused, a shortfall filled, an overlap passed over, a ping answered while the history is read
 │           ├── damaged.rs      a range answered by hand: a segment read once, and a bar or a segment that is not what was asked for refused
+│           ├── access.rs       a server that takes a token, and one whose policy keeps a market: a client refused as it connects, let in on the pages and the stream, and refused the market on both
 │           └── engines.rs      a sync that catches up days of bars and tails, one whose server went away, one ended by a broken order, and a live run on a paired source
 └── server/                     the HTTP server other instances connect to
-    ├── mod.rs                  serve: the routes, and the shutdown that finishes requests in progress
+    ├── mod.rs                  serve: the routes, each behind the access policy but a probe and the stream's upgrade, and the shutdown that finishes requests in progress
+    ├── access.rs               who may ask: the policy asked for every request and wherever one names a market, the token a request carries, and the refusal of a caller it does not let in
     ├── store.rs                ServerStore: the store the routes and the queue share, and the turns at it
     ├── history.rs              History: the markets and candles routes
     ├── selection.rs            a candles query or a job's data read into a market and a range, every value canonical
@@ -719,7 +727,8 @@ src/
     │   │   └── tests.rs        a subscription's turns and notices, the grid a resume point is read on, and what a replay reads of a store
     │   ├── session.rs          one session: its client's frames answered, a replay sent a bar at a time, its bars from the queue, and its pings
     │   └── session/            how a session opens, and how it ends
-    │       ├── hello.rs        the first frame read as a hello of any version, the version agreed and the welcome, or the refusal that ends it
+    │       ├── hello.rs        the first frame read as a hello of any version, the version agreed, the policy asked of its token, and the welcome, or the refusal that ends it
+    │       ├── subscribe.rs    a subscribe answered: the policy asked of its market, the session's limits, the market followed and its stored bars taken up to replay
     │       └── ending.rs       a session's last words and the close that says why, and what one that fell behind is told it lost
     ├── workers/                the processes that run jobs, one per job, and what each may reach
     │   ├── mod.rs              the boundary, what each operating system enforces of it, and the packages a Python bundle may import
@@ -756,6 +765,10 @@ src/
     └── tests/                  the routes in process, over a real SQLite store
         ├── mod.rs              the fixtures, health, version, unknown paths and methods
         ├── shutdown.rs         the shutdown that finishes a request in progress
+        ├── access.rs           a server with a token refusing every request without it, a probe answered to anyone, a policy's refusal in its words, and the policies the tests hand a server
+        ├── access/             a policy handed to a server whose routes know nothing of it
+        │   ├── markets.rs      one symbol kept from its callers: its range, its job and its rerun refused and every other answered; and what a policy is asked, in order
+        │   └── segments.rs     a range refused where a segment of its answer holds bars its caller may not read, the range a policy is asked for, and a segment answered to a token kept by its sender alone
         ├── faulty.rs           a store that fails, stalls, runs out of time or holds a log or a call back on demand
         ├── faulty/             the job store of that store
         │   └── jobs.rs         reads, claims and cancels held back, reads out of time, a log held back or lost, and writes that lapse
@@ -775,6 +788,7 @@ src/
         ├── live.rs             the stream's server, and a client's end of a session
         ├── live/               what a session is sent, and what it is told
         │   ├── hello.rs        a hello welcomed at the version both sides speak, or refused and closed with the code that says why; the route asked as no WebSocket
+        │   ├── access.rs       a hello refused without the server's token or with one a policy refuses, a subscribe a policy refuses and the session going on, and what a policy is asked of a session
         │   ├── bars.rs         two sessions sent the same bars in order, a resume taken up by the bars that close, and a notice of every bar that does not go
         │   ├── publishing.rs   a sync's bars sent to a session once stored, none of a write the store did not take, and the time each took counted
         │   ├── sessions.rs     a subscribe refused, by the server's word or its store's, a frame refused or passed over, and the session going on
@@ -858,7 +872,12 @@ sync engine hands a bar on only once the write that stores it has answered,
 so no session is sent a bar the history routes cannot serve, and `serve run
 --ingest` runs one such sync for each market it names, on a thread of its
 own, through whatever fails. A broker's adapter is another publisher,
-written against the same trait. The engines reach the exchange
+written against the same trait. Who a server answers is a port as well,
+`ports::AccessPolicy`: the server asks it for every request, and again with
+the market and the range wherever a request names them, and no route names
+a policy, so `serve run` hands it one that lets everyone in or one that
+takes a token, and a layer that sells each token its own markets hands it
+another ([server-access.md](server-access.md)). The engines reach the exchange
 and storage adapters only through the `ports` traits; the binary chooses
 which adapters to pass in, building the connectors of the exchange that
 `--exchange` names through `exchange::connect`, and opening the store that
@@ -949,7 +968,10 @@ code.
   PostgreSQL, `serve.rs` for `serve run` as
   a running process — its routes, and how it stops on a signal —
   `history.rs` and `jobs.rs` for its history and job routes on each
-  backend, `live.rs` for a session of its stream that resumes from the
+  backend, `access.rs` for a server given a token, which every surface
+  then asks for, a `--remote` command told where to give it, and the
+  warning of a server that listens beyond this machine without one,
+  `live.rs` for a session of its stream that resumes from the
   store on each backend, `ingest.rs` for `serve run --ingest` on each
   backend, a session held to the store as each bar reaches it: a server
   killed between the exchange's answer and its store's commit, the one

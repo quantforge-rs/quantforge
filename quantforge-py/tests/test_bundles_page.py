@@ -302,7 +302,7 @@ def test_every_refusal_on_the_page_is_raised_as_written(page, session, quoted):
     assert len(qf.Client(f"http://127.0.0.1:{server.port}").backtest.list()) == before
 
 
-def test_what_the_page_leaves_to_later_stories_is_what_the_other_pages_do(page):
+def test_the_page_leaves_nothing_to_a_later_story_as_the_clients_page_leaves_none(page):
     def left(name: str) -> dict[str, str]:
         read = page(name)
         at = read.lines.index("## What is left")
@@ -313,12 +313,13 @@ def test_what_the_page_leaves_to_later_stories_is_what_the_other_pages_do(page):
         ]
         return dict(rows[2:])
 
-    here = left(PAGE)
-    assert sorted(here.values()) == ["QUA-345"]
-    # The client's page leaves the same, in the same words, and the
-    # package's page lists neither a submission nor a job that is followed
-    # among what is left of it.
-    assert left(CLIENT_PAGE) == here
+    # A server checks the token it is sent, which was all that was left of
+    # either page.
+    for name in (PAGE, CLIENT_PAGE):
+        assert "## What is left" not in page(name).lines, name
+        assert "QUA-345" not in page(name).text, name
+    # The package's page lists neither a submission nor a job that is
+    # followed among what is left of it.
     package = left(PACKAGE_PAGE)
     assert not {"QUA-462", "QUA-468"} & set(package.values())
 

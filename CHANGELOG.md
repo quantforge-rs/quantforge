@@ -6,6 +6,38 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `serve run --server-token <token>`, or `QF_SERVER_TOKEN`, gives a server a token, and the server then answers only a caller that sends it; without one a server answers whoever reaches it, as before
+- a request carries a server's token as `Authorization: Bearer <token>`, on every route but `GET /healthz`, which answers a probe without one
+- a request without the server's token is answered `401`, the protocol's `unauthorized` and `WWW-Authenticate: Bearer`, before its path, its query or its body is read, a path no route answers and a version the server does not speak among them
+- a session of `/stream` carries the token in its `hello`, and the request that opens its WebSocket needs none: a hello without the server's token is answered with an `error` frame, `unauthorized`, and the session closed with the status code 4004
+- a `hello` is refused for its versions before its token
+- `serve run` prints `access: token` or `access: open` after its `job_runtime:` line, and shows a token in nothing it prints
+- a `--server-token` or a `QF_SERVER_TOKEN` that is empty fails `serve run` before anything is opened, with exit status 1, so that a variable left empty never opens a server: unset it for a server that answers everyone
+- a `--server-token` that holds anything but printable ASCII without spaces, which no client can send, fails `serve run` the same way, without being repeated
+- a server without a token that listens on another address than this machine's warns as it starts, `the server takes no token and listens beyond this machine`, and starts all the same
+- `--data-source-token <token>`, or `QF_DATA_SOURCE_TOKEN`, is the token `data sync` and `trade run` send the server `--data-source` names: with every request, and in the `hello` of a session of its stream
+- an empty `--data-source-token` counts as none and never falls back to its variable, as `--remote-token` is read
+- a `--data-source-token` that would go over `http` to another machine than this, or that holds anything but printable ASCII without spaces, is refused before anything is opened, with exit status 1 and without being repeated
+- each server is sent its own token and no other's: `data sync` and `trade run` do not read `QF_REMOTE_TOKEN`, and `backtest` does not read `QF_DATA_SOURCE_TOKEN`
+- a command whose server does not know its token prints the server's refusal and where the token is given, as `give the server's token with --remote-token or QF_REMOTE_TOKEN`, and exits with status 1
+- `ports::AccessPolicy` is the port that decides who may ask a server for what, an extension point for a layer that gives each token its own markets: a server asks it `check(token, access)` before it answers, and `docs/server-access.md` is its page
+- an `Access` says what is asked: `Server` for every request but one to `/healthz` or the one that opens `/stream`, and for a session's `hello`, `Subscribe` with the market of a `subscribe`, `History` with the market and the range of a `/v1/candles` query, and `Job` with the kind, the market and the range of a job's submission
+- a `/v1/candles` query asks the policy for the range its answer lets the caller read: the one asked for, widened to the bars of the first and the last segment the answer names, since a segment is fetched whole
+- a segment answered to a request that carried a token is served `Cache-Control: private, max-age=31536000, immutable` (`protocol::segments::SEGMENT_PRIVATE_CACHE_CONTROL`), so that no shared cache answers with it a request that carries none; a request without a token is answered `public` as before
+- a job's provenance, which names the segments its bars came from, is answered only to a caller the policy lets read the job's market from the first bar of those segments to the last, as a `/v1/candles` answer is
+- a segment is answered with `Vary: Authorization`, so a cache hands a copy only to a request that carries what the copy's own request carried
+- a server given a token takes back no segment a shared cache kept of an answer to a request without one: each time a server that answered such requests is given one, purge `/v1/segments/` from every cache in front of it once it runs with the token, no instance without one still answers, and no answer of such an instance is still on its way to a cache, or a copy stays readable until its year ends to a request without a token that names its hash
+- a rerun asks the policy as a submission does, with the market and the range its job ran on, so a job is run again only by who may run it now
+- a caller the policy knows and refuses is answered the protocol's new code `forbidden`, `403` over HTTP, with the policy's reason word for word
+- a `subscribe` the policy refuses is answered with an `error` frame, after which the session goes on, and a `hello` it refuses as `forbidden` closes the session with the status code 4005
+- `protocol::ErrorCode` has `Forbidden`, written `forbidden`, whose HTTP status is 403
+- `AllowAll` and `StaticToken` are the two policies the crate has: the first lets everyone in, and the second whoever sends its one token, of which it keeps the SHA-256 alone
+- `server::serve` takes the policy, an `Arc<dyn AccessPolicy>`, after its `LiveBars`: pass `Arc::new(AllowAll)` for a server that answers everyone
+- a submission is asked for its caller before its bundle is looked for, so one the policy refuses is told nothing of the bundles a server holds; a market without `category` that is ambiguous is refused before the bundle too
+- `RemoteClient::connect` fails with the server's own refusal, `ClientError::Refused`, where the server does not know the client's token, and no longer names the server as none of QuantForge's
+- `net::client::token_goes` refuses a token a client does not send to a URL, for a command to check its token before it opens anything
+- `RemoteMarketDataSource` reports a server's `unauthorized` and its `forbidden` as `ExchangeErrorKind::Unauthorized`, with the server's message
+- the Python package's client raises the protocol's `forbidden` as `AuthError`, as it raises `unauthorized`, and `code` tells the two apart
 - `serve run` answers `GET /stream`, a WebSocket on which a session follows markets' bars as they close, in the frames of `protocol::stream`: the client's `hello` states the versions it speaks and the server's `welcome` names the one the session runs at, with the session's id, the server's clock and the session's limits; the URL names no version
 - a `hello` of versions the server does not speak is answered with an `error` frame, `unsupported_version` and the versions it does speak, and the session is closed with the status code 4001; a first frame that is no hello is answered `invalid_request` and closed with 4000
 - a session follows a market by a `subscribe` frame, 16 markets at most, and a subscribe the server cannot serve is refused in an `error` frame, after which the session goes on: `invalid_request` for a market not in its canonical form, `not_found` for one the server stores no bars of, `conflict` for one the session follows already, `limit_exceeded` beyond the 16, and `unavailable` where the store could not answer in time
@@ -31,8 +63,8 @@ All notable changes to this project will be documented in this file.
 - the server closes a session it has not heard from for 45 seconds with the status code 4003, at that time even while a frame waits for a client that has stopped reading
 - no silence is judged while the store is read for a `subscribe`, when the client cannot be heard: an idle close that falls due meanwhile comes once the store has answered, later by no more than the read
 - a client's own `ping` is answered with a `pong` of its nonce
-- `protocol::stream::CloseCode` names the status codes the server ends a session with: 4000 `InvalidRequest`, 4001 `UnsupportedVersion`, 4002 `SlowConsumer`, 4003 `IdleTimeout`, and WebSocket's own 1001 `GoingAway`, which a stopping `serve run` closes every session with, and 1011 `Internal`
-- a `hello`'s token is read and neither checked nor logged: the stream asks for no credentials yet, as the server's other routes ask for none
+- `protocol::stream::CloseCode` names the status codes the server ends a session with: 4000 `InvalidRequest`, 4001 `UnsupportedVersion`, 4002 `SlowConsumer`, 4003 `IdleTimeout`, 4004 `Unauthorized`, 4005 `Forbidden`, and WebSocket's own 1001 `GoingAway`, which a stopping `serve run` closes every session with, and 1011 `Internal`
+- a `hello`'s token is never logged
 - every connection `serve run` accepts has `TCP_NODELAY` set, so that a bar's frame is sent as it is written
 - `server::serve` takes the server's `LiveBars` beside its `History` and its `Jobs`, and `LiveBars::stop` closes its sessions
 - a `subscribe`, a `/v1/candles` query and a job's data name an interval in its exact spelling: one with spaces around it, which was read as the interval, is refused as `invalid_request`
@@ -501,7 +533,7 @@ All notable changes to this project will be documented in this file.
 - `--start` and `--end` mean for `--remote` what they mean locally, the bars the store holds between them, each one left out reaching the first or the last bar the server stores; a window outside the bars it stores is refused before anything is uploaded, and one in a gap between them fails its job with the server's message
 - a remote run prints `remote:`, `range:`, `bundle:` and `job_id:`, then the job's log as it runs, as `log:` lines and `progress:` at most once a tenth of the bars, then `state:` and the report, whose first line names the strategy by its bundle's entry, as in `strategy: crossover.py:Crossover`, since a server keeps no strategy name with a job
 - `--no-wait` prints the job's ID and leaves; Ctrl-C while the log is followed leaves too, and the job keeps running; `backtest jobs status <job id> --remote <url>` prints where a job stands and, once it has succeeded, its report, the strategy named by its bundle's code hash, and `--follow` follows its log to its end first
-- `--remote-token <token>` (`QF_REMOTE_TOKEN`) is sent with every request as `Authorization: Bearer`, never shown, and refused before any request unless the server is `https` or this machine; with a token no redirect is followed, and over `http` no proxy is used; no server checks one yet
+- `--remote-token <token>` (`QF_REMOTE_TOKEN`) is sent with every request as `Authorization: Bearer`, never shown, and refused before any request unless the server is `https` or this machine; with a token no redirect is followed, and over `http` no proxy is used
 - a server that cannot be reached, that is not QuantForge or that speaks no protocol version this build speaks is named as such, and a server's refusal is printed word for word
 - `GET /v1/runtime` answers what a server's workers run bundles on, its engine, Python and packages, as `JobRuntime`, or `{}` when it was started without `--job-python`
 - `quantforge::net::client`: `RemoteClient`, the client of a server's routes, `server_url`, `ClientError` and `LogEvent`; it follows a job's log over the WebSocket stream, and a page at a time over `https` or wherever the stream fails, from the last line it received, and asks a read again, a few times, while the server answers `503` with `Retry-After`, never a submission

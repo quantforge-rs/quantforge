@@ -13,6 +13,8 @@
 ///
 /// assert_eq!(CloseCode::UnsupportedVersion.as_u16(), Some(4001));
 /// assert_eq!(CloseCode::from_u16(4002), CloseCode::SlowConsumer);
+/// // A hello whose token the server does not know.
+/// assert_eq!(CloseCode::from_u16(4004), CloseCode::Unauthorized);
 /// // WebSocket's own code for a server that is going away.
 /// assert_eq!(CloseCode::from_u16(1001), CloseCode::GoingAway);
 /// // A code from a later revision of the protocol.
@@ -45,6 +47,14 @@ pub enum CloseCode {
     /// [`SessionLimits::idle_timeout_ms`](super::SessionLimits::idle_timeout_ms).
     /// 4003.
     IdleTimeout,
+    /// The session never opened: the server takes a token, and the hello
+    /// carries none, or one the server does not know. An `error` frame with
+    /// `unauthorized` comes before the close. 4004.
+    Unauthorized,
+    /// The session never opened: the server knows the hello's token, and
+    /// the token may not open a session. An `error` frame with `forbidden`
+    /// comes before the close. 4005.
+    Forbidden,
     /// A code this build does not know, from a later revision of the
     /// protocol, or one of WebSocket's own that the protocol gives no
     /// meaning. Never sent: it has no number.
@@ -62,6 +72,8 @@ impl CloseCode {
             Self::UnsupportedVersion => Some(4001),
             Self::SlowConsumer => Some(4002),
             Self::IdleTimeout => Some(4003),
+            Self::Unauthorized => Some(4004),
+            Self::Forbidden => Some(4005),
             Self::Unrecognized => None,
         }
     }
@@ -75,6 +87,8 @@ impl CloseCode {
             4001 => Self::UnsupportedVersion,
             4002 => Self::SlowConsumer,
             4003 => Self::IdleTimeout,
+            4004 => Self::Unauthorized,
+            4005 => Self::Forbidden,
             _ => Self::Unrecognized,
         }
     }
@@ -86,13 +100,15 @@ mod tests {
     use std::collections::HashSet;
 
     /// Every code a server closes with, and its number.
-    const CODES: [(CloseCode, u16); 6] = [
+    const CODES: [(CloseCode, u16); 8] = [
         (CloseCode::GoingAway, 1001),
         (CloseCode::Internal, 1011),
         (CloseCode::InvalidRequest, 4000),
         (CloseCode::UnsupportedVersion, 4001),
         (CloseCode::SlowConsumer, 4002),
         (CloseCode::IdleTimeout, 4003),
+        (CloseCode::Unauthorized, 4004),
+        (CloseCode::Forbidden, 4005),
     ];
 
     #[test]
@@ -107,6 +123,8 @@ mod tests {
                 | CloseCode::UnsupportedVersion
                 | CloseCode::SlowConsumer
                 | CloseCode::IdleTimeout
+                | CloseCode::Unauthorized
+                | CloseCode::Forbidden
                 | CloseCode::Unrecognized => {}
             }
             assert_eq!(code.as_u16(), Some(number), "{code:?}");

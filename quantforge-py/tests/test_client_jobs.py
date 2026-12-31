@@ -10,9 +10,10 @@ keeping the next one queued behind it. The client under test then says what
 the server's own routes say, cancels what can be cancelled, and is refused
 in the server's words.
 
-What the client does with a server that refuses a token, says something
-else or is not there is in `test_client.py`, against servers of the test's
-own: no QuantForge server checks a token yet.
+A server given a token is here too: it answers the client that sends the
+token and no other. What the client does with a server that says something
+else, or is not there, is in `test_client.py`, against servers of the
+test's own.
 """
 
 import re
@@ -196,12 +197,51 @@ def test_a_client_agrees_with_a_real_server_on_the_version_it_speaks(standing):
     assert client.url == f"{standing.url}/"
 
 
-def test_a_token_goes_to_a_real_server_which_checks_none_yet(standing, monkeypatch):
-    # No QuantForge server checks a token yet: one that is sent is taken.
-    client = qf.Client(standing.url, token="a-token-no-server-checks")
+def test_a_server_given_no_token_never_looks_at_the_one_it_is_sent(standing, monkeypatch):
+    # A server started without `--server-token` answers whoever reaches it.
+    assert standing.server.said["access"] == "open"
+    client = qf.Client(standing.url, token="a-token-it-never-looks-at")
     assert [job.id for job in client.backtest.list()] == standing.newest_first
-    monkeypatch.setenv("QF_REMOTE_TOKEN", "another-it-does-not-check")
+    monkeypatch.setenv("QF_REMOTE_TOKEN", "another-it-never-looks-at")
     assert qf.Client(standing.url).backtest.get(standing.succeeded).status.state == "succeeded"
+
+
+def test_a_server_given_a_token_answers_the_client_that_sends_it_and_no_other(
+    tmp_path, monkeypatch
+):
+    place = stores.Place.sqlite(tmp_path)
+    with jobs.one_of_each(place, tmp_path) as fixture:
+        succeeded = fixture.succeeded
+    # The next server on the store is given a token, by its variable.
+    token = "the-servers-own"
+    guarded = {"QF_SERVER_TOKEN": token}
+    with jobs.served(place, tmp_path / "scratch", variables=guarded) as server:
+        assert server.said["access"] == "token"
+        url = f"http://127.0.0.1:{server.port}"
+        # No token, another, and another from the variable: each client is
+        # refused at its first request, in the server's words.
+        without = raised(qf.AuthError, qf.Client(url).handshake)
+        assert str(without) == "this server takes a token, and the request carries none"
+        wrong = raised(qf.AuthError, qf.Client(url, token="not-the-servers").backtest.list)
+        assert str(wrong) == "the token is unknown to this server or has expired"
+        monkeypatch.setenv("QF_REMOTE_TOKEN", "not-the-servers-either")
+        exported = raised(qf.AuthError, lambda: qf.Client(url).backtest.get(succeeded))
+        assert str(exported) == str(wrong)
+        for error in (without, wrong, exported):
+            assert (error.code, error.status) == ("unauthorized", 401)
+        # With the server's own, by the argument: its jobs, a job's result,
+        # and its log, whose stream opens with the token too.
+        client = qf.Client(url, token=token)
+        assert (client.server_version, client.proto_version) == (None, None)
+        job = client.backtest.get(succeeded)
+        assert (client.server_version, client.proto_version) == (qf.ENGINE_VERSION, 1)
+        assert job.status.state == "succeeded"
+        assert job.result().metrics is not None
+        seqs = [line.seq for line in job.stream_logs()]
+        assert seqs == sorted(seqs)
+        # And by the variable.
+        monkeypatch.setenv("QF_REMOTE_TOKEN", token)
+        assert qf.Client(url).backtest.get(succeeded).status.state == "succeeded"
 
 
 def test_a_server_that_stopped_is_unavailable_and_reached_again_once_it_is_back(tmp_path):

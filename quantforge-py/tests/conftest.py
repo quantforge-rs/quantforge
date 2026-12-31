@@ -311,7 +311,7 @@ def protocol_codes(repository) -> dict[str, int]:
         r"const CODES: \[\(ErrorCode, &str, u16\); (\d+)\] = \[(.*?)\];", source, re.S
     )
     codes = {name: int(status) for name, status in re.findall(r'"(\w+)", (\d+)\)', rows)}
-    assert len(codes) == int(count) == 10
+    assert len(codes) == int(count) == 11
     return codes
 
 

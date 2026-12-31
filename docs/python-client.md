@@ -44,7 +44,6 @@ and one queued behind it.
 - [How an answer is read](#how-an-answer-is-read)
 - [Connections](#connections)
 - [Refusals](#refusals)
-- [What is left](#what-is-left)
 
 ## The client
 
@@ -149,10 +148,12 @@ never shown.** It is the command line's `--remote-token`:
   that says where the name led.
 - **No message, `repr` or exception holds the token.** A client says only
   that it has one: `<Client https://qf.example/, with a token>`.
-- **No server checks a token yet.** A QuantForge server answers whoever
-  reaches it, until the story that gives it authentication
-  ([what is left](#what-is-left)); a proxy in front of one can check the
-  header today.
+- **A server given a token answers no one else.** `serve run
+  --server-token`, or `QF_SERVER_TOKEN`, gives a server the token its
+  clients send ([server-access.md](server-access.md)). A client without
+  it, or with another, is refused at its first request, an `AuthError`
+  with the server's words. A server given none answers whoever reaches it,
+  and never looks at a token it is sent.
 
 ```bash
 export QF_REMOTE_TOKEN='the-token'
@@ -397,7 +398,7 @@ from it,** one for each way a caller acts on one:
 | Exception | When | What to do |
 | --- | --- | --- |
 | `RemoteError` | The request did not get its answer: every exception below, and any failure that is none of them, such as the server's own (`internal`) or an answer that is not QuantForge's | Read it |
-| `AuthError` | The server refused the request's credentials | Give the client the server's token |
+| `AuthError` | The server refused whoever asked: it takes a token and was sent none it knows (`unauthorized`), or it knows the token, which may not do what was asked (`forbidden`) | Give the client the server's token; for a `forbidden`, ask for what the token may have |
 | `ValidationError` | The server refused the request as malformed or as naming something invalid | Change the request: sent again as it is, it fails again |
 | `NotFound` | What the request names does not exist on the server | Name something else |
 | `Conflict` | The request contradicts the state of what it names | Ask how it stands |
@@ -434,6 +435,7 @@ quantforge_py.NotFound: the server holds no job 00000000000000000000000000000000
 | --- | --- | --- |
 | `invalid_request` | 400 | `ValidationError` |
 | `unauthorized` | 401 | `AuthError` |
+| `forbidden` | 403 | `AuthError` |
 | `not_found` | 404 | `NotFound` |
 | `method_not_allowed` | 405 | `RemoteError` |
 | `conflict` | 409 | `Conflict` |
@@ -627,9 +629,3 @@ variable holds that may not go to the server says whose it is, and how a
 client is made without it: `a token goes only over https, or over http to
 this machine, and the server at http://qf.example:9600/ is neither; nothing
 was sent. The token is QF_REMOTE_TOKEN's: pass token="" to send none`.
-
-## What is left
-
-| What | Story |
-| --- | --- |
-| A server that checks the token it is sent | QUA-345 |

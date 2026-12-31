@@ -1,10 +1,11 @@
 //! A server's URL: checked as `--remote` takes it, shown without the
 //! credentials it can carry, whether it names this machine, and whether it
-//! would send those credentials in clear text.
+//! would send those credentials, or a token, in clear text.
 
 use url::Url;
 
 use super::ClientError;
+use crate::protocol::stream::AuthToken;
 
 /// A server's URL, checked: `http` or `https`, a host, no query or
 /// fragment, and a path that ends with `/`, so that the routes join below
@@ -62,6 +63,44 @@ pub fn server_url(text: &str) -> Result<Url, ClientError> {
 /// ```
 pub fn credentials_in_clear(url: &Url) -> bool {
     credentialed(url) && url.scheme() != "https" && !loopback(url)
+}
+
+/// Refuses a token the client does not send to the server at `url`: any
+/// token over `http` to another machine than this, where anyone between
+/// reads it, and one that cannot travel in a header, being empty or holding
+/// anything but printable ASCII. [`RemoteClient::connect`] refuses the
+/// same, so a command checks its token with this before it opens anything.
+/// Neither refusal shows the token.
+///
+/// [`RemoteClient::connect`]: super::RemoteClient::connect
+///
+/// ```
+/// use quantforge::net::client::{ClientError, server_url, token_goes};
+/// use quantforge::protocol::stream::AuthToken;
+///
+/// let token = AuthToken::new("example-token");
+/// assert!(token_goes(&server_url("https://qf.example")?, &token).is_ok());
+/// assert!(token_goes(&server_url("http://127.0.0.1:9600")?, &token).is_ok());
+/// assert!(matches!(
+///     token_goes(&server_url("http://qf.example")?, &token),
+///     Err(ClientError::CleartextToken { .. })
+/// ));
+/// let spaced = AuthToken::new("two words");
+/// assert!(matches!(
+///     token_goes(&server_url("https://qf.example")?, &spaced),
+///     Err(ClientError::InvalidToken)
+/// ));
+/// # Ok::<(), ClientError>(())
+/// ```
+pub fn token_goes(url: &Url, token: &AuthToken) -> Result<(), ClientError> {
+    if url.scheme() != "https" && !loopback(url) {
+        return Err(ClientError::CleartextToken { url: shown(url) });
+    }
+    let text = token.expose();
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(ClientError::InvalidToken);
+    }
+    Ok(())
 }
 
 /// Whether `url` carries a user name or a password, which a request to it

@@ -7,7 +7,7 @@
 use std::error::Error;
 
 use axum::Json;
-use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
+use axum::http::header::{CACHE_CONTROL, RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use tracing::{error, warn};
@@ -49,6 +49,16 @@ impl Refusal {
     /// The request is malformed or names something invalid.
     pub(super) fn invalid(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::InvalidRequest, message)
+    }
+
+    /// The server takes a token, and the caller sent none it knows.
+    pub(super) fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unauthorized, message)
+    }
+
+    /// The caller's token may not do what was asked.
+    pub(super) fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Forbidden, message)
     }
 
     /// What the request names does not exist.
@@ -120,6 +130,7 @@ impl IntoResponse for Refusal {
             .and_then(|status| StatusCode::from_u16(status).ok())
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let retry = self.code == ErrorCode::Unavailable;
+        let challenge = self.code == ErrorCode::Unauthorized;
         let envelope = ErrorEnvelope {
             error: ErrorBody {
                 code: self.code,
@@ -138,6 +149,12 @@ impl IntoResponse for Refusal {
             response
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_SECONDS));
+        }
+        if challenge {
+            // How a caller is to say who it is, which a 401 always states.
+            response
+                .headers_mut()
+                .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
     }

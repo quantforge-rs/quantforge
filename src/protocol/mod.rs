@@ -95,6 +95,38 @@
 //! `negotiated_version`; the `error` frame and [`ErrorBody`];
 //! [`ServerVersion`]; and [`VersionRange`].
 //!
+//! # Access
+//!
+//! A server may take a token, which its operator hands to its clients. A
+//! client then sends it with everything it asks:
+//!
+//! - An HTTP request carries it in its `Authorization` header, as the word
+//!   `Bearer`, a space, and the token. A job's log stream carries it in
+//!   the request that opens its WebSocket.
+//! - A session of the stream carries it in its [`stream::Hello`], whose
+//!   `token` is the empty string where the client has none. The request
+//!   that opens the stream's WebSocket needs none.
+//! - `GET /healthz` needs none either. Every other path does, `GET
+//!   /version` and a path the server does not answer among them.
+//!
+//! A server asks who is calling before it reads what is asked, so a request
+//! without its token is refused for that, whatever else is wrong with it.
+//! It refuses a caller in one of two ways, on every surface alike:
+//!
+//! | Code | Over HTTP | On the stream | When |
+//! | --- | --- | --- | --- |
+//! | [`ErrorCode::Unauthorized`] | `401`, with `WWW-Authenticate: Bearer` | An `error` frame; after a hello's, the close [`stream::CloseCode::Unauthorized`] | The server takes a token, and the request carries none, or one the server does not know |
+//! | [`ErrorCode::Forbidden`] | `403` | An `error` frame; after a hello's, the close [`stream::CloseCode::Forbidden`] | The server knows the token, and the token may not do what was asked: read that market, that range of it, or run that job |
+//!
+//! A refused hello ends the session before it opens. A refused `subscribe`
+//! is one frame refused: the session goes on, with the markets it follows.
+//! A server that takes no token answers neither code, and never looks at a
+//! token it is sent.
+//!
+//! A token is a secret: 1 or more printable ASCII characters, none of them
+//! a space, since it travels in a header. A client sends one only where no
+//! one between can read it, over TLS or to its own machine.
+//!
 //! # Compatibility
 //!
 //! Within a version, a sender may add an optional field, a frame type, an

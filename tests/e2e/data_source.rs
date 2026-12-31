@@ -20,6 +20,9 @@
 //! - `data sync --data-source` stores what a sync of the exchange stores,
 //!   over the server's history and, with `--transport ws`, its stream, and
 //!   asks no exchange anything.
+//! - A server that takes a token answers a sync and a run that send it,
+//!   with `--data-source-token` or its variable, on its pages and on its
+//!   stream, and refuses one that sends none, or `--remote-token`'s.
 //!
 //! Every bar is a minute's, of a few minutes ago: the engine reads the wall
 //! clock, and a bar it is handed has closed long before.
@@ -242,6 +245,11 @@ fn answer(
 /// far, synced as any instance syncs them, and takes in each one it closes
 /// from now on.
 fn serving(bed: &TestBed, tape: &Tape) -> Served {
+    serving_behind(bed, tape, None)
+}
+
+/// [`serving`], by a server that takes `token` where one is given.
+fn serving_behind(bed: &TestBed, tape: &Tape, token: Option<&str>) -> Served {
     let last = tape.closed.lock().expect("the bars").len() - 1;
     cli_cmd(bed, "error")
         .args(["--base-url", &tape.url])
@@ -257,6 +265,9 @@ fn serving(bed: &TestBed, tape: &Tape) -> Served {
             "--ingest-poll-secs",
             "1",
         ]);
+        if let Some(token) = token {
+            cmd.env("QF_SERVER_TOKEN", token);
+        }
     });
     assert_eq!(served.ingest, ["binance_spot BTCUSDT 1m"]);
     served
@@ -921,4 +932,113 @@ fn a_server_that_stores_no_bars_of_the_market_is_said_to_before_a_bar_is_read() 
         .success()
         .stdout(predicate::str::contains(none_yet).not())
         .stdout(predicate::str::contains("written: 3\n"));
+}
+
+/// The token of the server that takes one.
+const TOKEN: &str = "the-servers-own";
+
+#[test]
+fn a_server_that_takes_a_token_answers_the_sync_and_the_run_that_send_it() {
+    let tape = Tape::start(anchor_ms());
+    tape.close(0..=4);
+    let (served, remote) = (TestBed::new(), TestBed::new());
+    let server = serving_behind(&served, &tape, Some(TOKEN));
+    assert_eq!(server.access, "token");
+    let sync = ["data", "sync", "--symbol", "BTCUSDT", "--interval", "1m"];
+    let window = [
+        "--start".to_string(),
+        ms_to_rfc3339(tape.bar(0)),
+        "--end".to_string(),
+        ms_to_rfc3339(tape.bar(4)),
+    ];
+    let give = "; give the server's token with --data-source-token or QF_DATA_SOURCE_TOKEN";
+    let none = "this server takes a token, and the request carries none";
+    let unknown = "the token is unknown to this server or has expired";
+
+    // A sync and a run that send no token, another server's, or the
+    // variable of `--remote-token`, which these commands do not read: each
+    // is told so by the server, and stores nothing.
+    type Configure = fn(&mut assert_cmd::Command);
+    let cases: [(Configure, &str); 3] = [
+        (|_| {}, none),
+        (
+            |cmd| {
+                cmd.env("QF_REMOTE_TOKEN", TOKEN);
+            },
+            none,
+        ),
+        (
+            |cmd| {
+                cmd.args(["--data-source-token", "not-the-servers"]);
+            },
+            unknown,
+        ),
+    ];
+    for (configure, said) in cases {
+        let mut syncing = cli_cmd(&remote, "error");
+        syncing
+            .args(["--base-url", NOWHERE])
+            .args(sync)
+            .args(&window)
+            .args(["--data-source", &at(server.address)]);
+        let mut running = cli_cmd(&remote, "error");
+        running
+            .args(["--base-url", &tape.url])
+            .args(session(&["--max-loops", "1"]))
+            .args(["--data-source", &at(server.address)]);
+        for mut cmd in [syncing, running] {
+            configure(&mut cmd);
+            cmd.timeout(Duration::from_secs(120))
+                .assert()
+                .code(1)
+                .stderr(predicate::str::contains(format!("{said}{give}")))
+                .stderr(predicate::str::contains(TOKEN).not());
+        }
+    }
+    assert_eq!(candles(&remote).len(), 0);
+    let run = remote.store().load_run_state(RUN).expect("a journal read");
+    assert!(run.is_none(), "a run the server refused was recorded");
+
+    // With its token, by the flag: the server's pages.
+    let assert = cli_cmd(&remote, "error")
+        .args(["--base-url", NOWHERE])
+        .args(sync)
+        .args(&window)
+        .args(["--data-source", &at(server.address)])
+        .args(["--data-source-token", TOKEN])
+        .assert()
+        .success();
+    assert_eq!(CliOutput::from_assert(&assert).get("written"), Some("5"));
+
+    // By the variable: its stream, whose hello carries the token. No line
+    // the sync prints shows it, at the level that logs each session.
+    let mut cmd = std_cmd(&remote, "error,quantforge=debug", NOWHERE);
+    cmd.args(sync)
+        .args(["--start", &ms_to_rfc3339(tape.bar(5))])
+        .args(["--end", &ms_to_rfc3339(tape.bar(7))])
+        .args(["--follow", "--transport", "ws"])
+        .args(["--data-source", &at(server.address)])
+        .env("QF_DATA_SOURCE_TOKEN", TOKEN);
+    let mut following = Running::start(cmd);
+    following.until("session of the server's stream", |sync| {
+        sync.printed().contains("candle stream open").then_some(())
+    });
+    tape.close(5..=7);
+    let (succeeded, printed) = following.finish();
+    assert!(succeeded, "{printed}");
+    assert!(!printed.contains(TOKEN), "{printed}");
+    let followed = CliOutput::parse(printed.as_bytes());
+    assert_eq!(followed.get("written"), Some("3"), "{printed}");
+    assert_eq!(candles(&remote), candles(&served));
+
+    // And a run, which trades on the server's bars.
+    let mut cmd = cli_cmd(&remote, "error");
+    cmd.args(["--base-url", &tape.url])
+        .args(session(&["--max-loops", "1"]))
+        .args(["--data-source", &at(server.address)])
+        .args(["--data-source-token", TOKEN]);
+    let assert = cmd.timeout(Duration::from_secs(120)).assert().success();
+    assert!(CliOutput::from_assert(&assert).get("data_source").is_some());
+    let run = remote.store().load_run_state(RUN).expect("a journal read");
+    assert!(run.is_some(), "the run the server let in was not recorded");
 }

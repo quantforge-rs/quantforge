@@ -44,7 +44,6 @@ they submit `my_strategy`, a directory beside them that holds one file,
 - [Nothing is pickled](#nothing-is-pickled)
 - [What is raised](#what-is-raised)
 - [Refusals](#refusals)
-- [What is left](#what-is-left)
 
 ## The two calls
 
@@ -664,9 +663,3 @@ Each row is what Python raises for the call, where `client`, `market` and
 | `client.backtest.submit_class(Momentum, imports="THRESHOLD = 3", market=market, config=config, source_only=True)` | `ValueError: line 1 of imports is no import statement that names what it imports: imports holds import statements alone, none of them relative and none with a *` |
 | `client.backtest.submit_class(Momentum, imports="import numpy as np", market=market, config=config, source_only=True)` | `ValueError: Momentum uses qf, which its source does not define: submit_class sends the class's own source below imports, and nothing else of where it was written; add 'import quantforge_py as qf' to imports` |
 <!-- end: refusals -->
-
-## What is left
-
-| What | Story |
-| --- | --- |
-| A server that checks the token it is sent | QUA-345 |

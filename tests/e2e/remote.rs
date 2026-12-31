@@ -233,6 +233,7 @@ impl Remote {
                 history,
                 jobs.clone(),
                 live,
+                std::sync::Arc::new(quantforge::AllowAll),
                 std::future::pending(),
             ));
             (jobs, address)

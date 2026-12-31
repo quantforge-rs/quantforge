@@ -177,7 +177,8 @@ compressed and by whichever build.
 
 A QuantForge server sends a segment's stored bytes, as they are, from
 `GET /v1/segments/{hash}`, as `application/zstd` with the entity tag
-`"<hash>"` and a `Cache-Control` that lets any cache keep them for a year;
+`"<hash>"` and a `Cache-Control` that lets any cache keep them for a year,
+or the client's own alone where the request carried a token;
 `GET /v1/candles` names the segments that hold a range. The
 [protocol](../src/protocol/segments/mod.rs)
 specifies both routes. The server checks the bytes against their name

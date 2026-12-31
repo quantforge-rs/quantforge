@@ -375,6 +375,20 @@
           "help": "QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange"
         },
         {
+          "long": "--data-source-token",
+          "short": null,
+          "value_name": "TOKEN",
+          "env": "QF_DATA_SOURCE_TOKEN",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": null,
+          "help": "Token sent to the --data-source server with every request, as `Authorization: Bearer`, and in the hello of a session of its stream, only over https or to this machine; unread without --data-source. Prefer QF_DATA_SOURCE_TOKEN: command-line values can land in shell history and process listings"
+        },
+        {
           "long": "--help",
           "short": "-h",
           "value_name": null,
@@ -740,7 +754,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
-          "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
+          "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine: the one its `serve run --server-token` was given. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
         },
         {
           "long": "--no-wait",
@@ -842,7 +856,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": "Remote",
-          "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine; no server checks one yet. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
+          "help": "Token sent to the --remote server with every request, as `Authorization: Bearer`, only over https or to this machine: the one its `serve run --server-token` was given. Prefer QF_REMOTE_TOKEN: command-line values can land in shell history and process listings"
         },
         {
           "long": "--follow",
@@ -1074,6 +1088,20 @@
           "global": false,
           "help_heading": null,
           "help": "QuantForge server to read the market's bars from in the exchange's place, such as http://127.0.0.1:9600; a run's trading rules and a live run's orders stay with the exchange"
+        },
+        {
+          "long": "--data-source-token",
+          "short": null,
+          "value_name": "TOKEN",
+          "env": "QF_DATA_SOURCE_TOKEN",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": null,
+          "help": "Token sent to the --data-source server with every request, as `Authorization: Bearer`, and in the hello of a session of its stream, only over https or to this machine; unread without --data-source. Prefer QF_DATA_SOURCE_TOKEN: command-line values can land in shell history and process listings"
         },
         {
           "long": "--strategy",
@@ -2129,6 +2157,20 @@
           "global": false,
           "help_heading": "Job runtime",
           "help": "Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start"
+        },
+        {
+          "long": "--server-token",
+          "short": null,
+          "value_name": "TOKEN",
+          "env": "QF_SERVER_TOKEN",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": null,
+          "help": "Token a caller must send: with every request, as `Authorization: Bearer`, and in the hello of a /stream session; only /healthz is answered without it. Omitted, the server answers whoever reaches it. Prefer QF_SERVER_TOKEN: command-line values can land in shell history and process listings"
         },
         {
           "long": "--ingest",

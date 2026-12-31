@@ -26,10 +26,12 @@
 //! an order up by its client ID where its request ended with no answer, and
 //! never sends it again. A [`Publisher`] is where a market's closed bars go
 //! once a store has them: the seam an ingester hands them on through, to a
-//! server's sessions or to an adapter written against it (`publisher`).
+//! server's sessions or to an adapter written against it (`publisher`). An
+//! [`AccessPolicy`] decides who may ask a server for what (`access`).
 
 pub mod futures;
 
+mod access;
 mod clock;
 mod execution;
 mod jobs;
@@ -41,6 +43,9 @@ mod stream;
 mod trading;
 mod transfer;
 
+pub use access::{
+    Access, AccessDenied, AccessPolicy, AllowAll, InvalidAccessToken, JobKind, StaticToken,
+};
 pub use clock::{Clock, SystemClock};
 pub use execution::ExecutionStore;
 pub use jobs::JobStore;

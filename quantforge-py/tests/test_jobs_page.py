@@ -406,14 +406,15 @@ def test_what_the_page_leaves_to_later_stories_and_what_the_other_pages_no_longe
         return dict(rows[2:])
 
     here = left(PAGE)
-    assert sorted(here.values()) == ["QUA-345", "QUA-471"]
-    # What this page is the contract of is left by no page any more.
-    for other in (CLIENT_PAGE, BUNDLES_PAGE, PACKAGE_PAGE):
-        assert "QUA-468" not in left(other).values(), other
-    # The server's own story is told in the client's words, and the stubs'
-    # in the package's.
-    assert {what for what, story in left(CLIENT_PAGE).items() if story == "QUA-345"} == {
-        what for what, story in here.items() if story == "QUA-345"
-    }
+    assert sorted(here.values()) == ["QUA-471"]
+    # What this page is the contract of is left by no page any more, nor is
+    # a server that checks its token: the pages of the client and of a
+    # submission have nothing left to list.
+    assert "QUA-468" not in left(PACKAGE_PAGE).values()
+    for other in (CLIENT_PAGE, BUNDLES_PAGE):
+        assert "## What is left" not in page(other).lines, other
+    for each in (PAGE, CLIENT_PAGE, BUNDLES_PAGE, PACKAGE_PAGE):
+        assert "QUA-345" not in page(each).text, each
+    # The stubs' story is told in the package's words.
     package = left(PACKAGE_PAGE)
     assert "QUA-471" in package.values()

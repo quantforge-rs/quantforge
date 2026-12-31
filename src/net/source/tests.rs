@@ -6,10 +6,12 @@
 //! would, played by hand, a session's frames in `hostile` and a range's
 //! answers in `damaged`; and the engines run on the source as they are, a
 //! sync that catches up and tails and takes a market up after its server
-//! went away, and a live run, in `engines`.
+//! went away, and a live run, in `engines`; and a server that takes a
+//! token, or keeps a market from its callers, in `access`.
 //! Literal venue names live in this file only: `tests/exchange_boundary.rs`
 //! reads the others as code.
 
+mod access;
 mod damaged;
 mod engines;
 mod history;

@@ -3,9 +3,11 @@
 //! refused and closed with the code that says why, in `hello`; the bars two
 //! sessions are sent, a resume's replay and its notices in `bars`; a
 //! subscribe or a frame refused in `sessions`; silence, a client that falls
-//! behind and a server that stops in `endings`; and a sync that stores bars
-//! and hands them to the server's sessions in `publishing`.
+//! behind and a server that stops in `endings`; a sync that stores bars
+//! and hands them to the server's sessions in `publishing`; and who a
+//! session is, by its hello's token, and what it may follow in `access`.
 
+mod access;
 mod bars;
 mod endings;
 mod hello;

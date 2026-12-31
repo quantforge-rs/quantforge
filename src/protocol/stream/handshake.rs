@@ -31,7 +31,8 @@ pub struct Hello {
     pub proto_version: ProtoVersion,
     /// The oldest version the client speaks.
     pub min_supported: ProtoVersion,
-    /// The token the server issued to the client.
+    /// The token the server's operator handed the client, or the empty
+    /// string where the client has none.
     pub token: AuthToken,
     /// The optional features the client supports, by name. Version 1
     /// defines none, and a server ignores names it does not know.

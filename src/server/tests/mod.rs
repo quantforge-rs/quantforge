@@ -12,10 +12,12 @@
 //! `reruns` and its refusals in `rerun_refusals`, over the store and worker
 //! of `backtesting`, storage failures and the turns at the store in
 //! `store`, over the store of `faulty`, requests made to do harm in
-//! `hostile`, and the stream's sessions in `live`.
+//! `hostile`, the stream's sessions in `live`, and whom a server answers,
+//! by its token or by a policy handed to it, in `access`.
 //! Literal venue names live in this file only: `tests/exchange_boundary.rs`
 //! reads the others as code.
 
+mod access;
 mod backtesting;
 mod faulty;
 mod history;
@@ -52,7 +54,7 @@ use crate::model::{
     Candle, Category, ExchangeId, Interval, MarketId, SegmentHash, Symbol, TimestampMs, Venue,
     ms_to_rfc3339,
 };
-use crate::ports::{CandleQuery, CandleStore, SegmentStore, StorageError};
+use crate::ports::{AccessPolicy, AllowAll, CandleQuery, CandleStore, SegmentStore, StorageError};
 use crate::storage::SqliteStore;
 use faulty::Faulty;
 
@@ -90,11 +92,23 @@ async fn start_with(history: History, jobs: Jobs) -> SocketAddr {
 }
 
 /// Serves `history`, `jobs` and `live` on a free loopback port for the rest
-/// of the test.
+/// of the test, to whoever asks.
 async fn start_live(history: History, jobs: Jobs, live: LiveBars) -> SocketAddr {
+    start_behind(history, jobs, live, Arc::new(AllowAll)).await
+}
+
+/// Serves `history`, `jobs` and `live` on a free loopback port for the rest
+/// of the test, to the callers `access` lets in.
+async fn start_behind(
+    history: History,
+    jobs: Jobs,
+    live: LiveBars,
+    access: Arc<dyn AccessPolicy>,
+) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
     let address = listener.local_addr().expect("its address");
-    tokio::spawn(serve(listener, history, jobs, live, std::future::pending()));
+    let pending = std::future::pending();
+    tokio::spawn(serve(listener, history, jobs, live, access, pending));
     address
 }
 
