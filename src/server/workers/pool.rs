@@ -62,9 +62,9 @@ impl WorkerPool {
     pub fn start(config: PoolConfig) -> io::Result<Self> {
         let config = PoolConfig {
             size: config.size.max(1),
+            scratch_parent: config.profile.scratch_parent(&config.scratch_parent)?,
             ..config
         };
-        config.profile.check(&config.scratch_parent)?;
         let root = ScratchRoot::create(&config.scratch_parent)?;
         let started: Vec<io::Result<Worker>> = std::thread::scope(|scope| {
             let starting: Vec<_> = (0..config.size)

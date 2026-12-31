@@ -189,17 +189,24 @@ fn an_engine_that_is_not_there_stops_serve_run_before_it_listens() {
 #[cfg(unix)]
 mod stand_in_engine {
     use std::os::unix::fs::PermissionsExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
 
     use super::*;
 
     /// A stand-in for a container engine. It writes down each thing it is
-    /// asked and whatever setting of the server's it was started with, and
-    /// runs a worker as a process of this machine, in the directory it was
-    /// told to mount: nothing of a container, but all a server sees of
-    /// one. `kill` stops the worker it started under that name.
+    /// asked, an argument a line and an empty line after the last, so that
+    /// an argument keeps its spaces, one of them at a time, so that two
+    /// asked together stay apart, and whatever setting of the server's it
+    /// was started with; and it runs a worker as a process of this
+    /// machine, in the directory it was told to mount: nothing of a
+    /// container, but all a server sees of one. `kill` stops the worker it
+    /// started under that name, unless its state holds `refuse-kill`: then
+    /// it fails as an engine that cannot, and `rm` is what stops the worker.
     const ENGINE: &str = r#"#!/bin/sh
-echo "$*" >>"$ENGINE_STATE/asked"
+until mkdir "$ENGINE_STATE/writing" 2>/dev/null; do sleep 0.01; done
+printf '%s\n' "$@" '' >>"$ENGINE_STATE/asked"
+rmdir "$ENGINE_STATE/writing"
 env | grep '^QF_' >>"$ENGINE_STATE/settings"
 verb=$1
 shift
@@ -220,6 +227,10 @@ run)
     ;;
 kill | rm)
     for name in "$@"; do :; done
+    if [ "$verb" = kill ] && [ -e "$ENGINE_STATE/refuse-kill" ]; then
+        echo "Error response from daemon: cannot kill container: $name: the engine is busy" >&2
+        exit 1
+    fi
     if [ ! -f "$ENGINE_STATE/$name" ]; then
         echo "Error: No such container: $name" >&2
         exit 1
@@ -230,37 +241,104 @@ kill | rm)
 esac
 "#;
 
-    /// What the stand-in wrote into `file` of its state.
-    fn written(state: &Path, file: &str) -> String {
-        std::fs::read_to_string(state.join(file)).unwrap_or_default()
+    /// The stand-in, in a bed: its program, and the directory it keeps its
+    /// state in.
+    struct Engine {
+        program: PathBuf,
+        state: PathBuf,
     }
 
-    #[test]
-    fn serve_run_asks_its_engine_for_a_container_for_each_worker_and_stops_each_by_its_name() {
-        let bed = TestBed::new();
-        let state = bed.dir().join("engine-state");
-        std::fs::create_dir(&state).expect("the engine's state");
-        let engine = bed.dir().join("engine");
-        std::fs::write(&engine, ENGINE).expect("the engine");
-        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755))
-            .expect("an engine to run");
-        let mut served = Served::start_with(&bed, |cmd| {
+    impl Engine {
+        fn in_bed(bed: &TestBed) -> Self {
+            let state = bed.dir().join("engine-state");
+            std::fs::create_dir(&state).expect("the engine's state");
+            let program = bed.dir().join("engine");
+            std::fs::write(&program, ENGINE).expect("the engine");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("an engine to run");
+            Self { program, state }
+        }
+
+        /// Has `serve run` start two workers in containers of this engine,
+        /// held to limits of the test's own.
+        fn serve(&self, cmd: &mut Command) {
             cmd.args(["--worker-profile", "container"])
                 .args(["--worker-image", "stand-in-image"])
                 .arg("--worker-engine")
-                .arg(&engine)
+                .arg(&self.program)
                 .args(["--job-concurrency", "2"])
                 .args(["--job-cpu-secs", "90", "--job-memory-mib", "768"])
                 // A setting of the server's, which its engine is never
                 // handed, beside what the stand-in itself needs.
                 .env("QF_SERVER_TOKEN", "a-token-of-the-servers-own")
                 .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("ENGINE_STATE", &state)
+                .env("ENGINE_STATE", &self.state)
                 .env("ENGINE_WORKER", env!("CARGO_BIN_EXE_quantforge"));
-        });
+        }
+
+        /// What the stand-in wrote into `file` of its state.
+        fn written(&self, file: &str) -> String {
+            std::fs::read_to_string(self.state.join(file)).unwrap_or_default()
+        }
+
+        /// Everything it was asked so far, each time with its arguments as
+        /// it was handed them.
+        fn asked(&self) -> Vec<Vec<String>> {
+            self.written("asked")
+                .split("\n\n")
+                .filter(|asked| !asked.trim().is_empty())
+                .map(|asked| {
+                    asked
+                        .trim_start_matches('\n')
+                        .lines()
+                        .map(String::from)
+                        .collect()
+                })
+                .collect()
+        }
+
+        /// The containers it was asked to run, each by its arguments.
+        fn runs(&self) -> Vec<Vec<String>> {
+            let mut runs = self.asked();
+            runs.retain(|asked| asked[0] == "run");
+            runs
+        }
+    }
+
+    /// What follows `--<flag>=` among `arguments`.
+    fn flag<'a>(arguments: &'a [String], flag: &str) -> &'a str {
+        let flag = format!("--{flag}=");
+        arguments
+            .iter()
+            .find_map(|argument| argument.strip_prefix(flag.as_str()))
+            .unwrap_or_else(|| panic!("no {flag} in {arguments:?}"))
+    }
+
+    /// Stops the server as an operator does, and holds it to a clean stop.
+    fn stop(served: &mut Served) {
+        served.signal("TERM");
+        let status = served.wait();
+        assert!(status.success(), "{status}: {}", served.stderr());
+        assert_eq!(
+            served.rest_of_stdout(),
+            [
+                "shutdown: SIGTERM".to_string(),
+                "stopped: requests in progress finished".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn serve_run_asks_its_engine_for_a_container_for_each_worker_and_stops_each_by_its_name() {
+        let bed = TestBed::new();
+        let engine = Engine::in_bed(&bed);
+        let mut served = Served::start_with(&bed, |cmd| engine.serve(cmd));
         assert_eq!(
             served.worker_profile,
-            format!("container, {}, image stand-in-image", engine.display())
+            format!(
+                "container, {}, image stand-in-image",
+                engine.program.display()
+            )
         );
         // The container's guard first, whatever the worker in it enforces.
         let guards: Vec<&str> = served.worker_isolation.split(", ").collect();
@@ -277,14 +355,12 @@ esac
         // One container for each worker, each with no network, a read-only
         // root, no capability and the job's limits, on a scratch directory
         // of its own, running the image's own `quantforge worker`.
-        let asked = written(&state, "asked");
-        let runs: Vec<&str> = asked.lines().collect();
-        assert_eq!(runs.len(), 2, "{asked}");
+        let runs = engine.runs();
+        assert_eq!(runs.len(), 2, "{runs:?}");
         let mut names = Vec::new();
-        for run in runs {
-            let arguments: Vec<&str> = run.split(' ').collect();
+        for run in &runs {
             assert_eq!(
-                arguments[..10],
+                run[..10],
                 [
                     "run",
                     "--rm",
@@ -297,7 +373,7 @@ esac
                     "--security-opt=no-new-privileges",
                     "--log-driver=none",
                 ],
-                "{run}"
+                "{run:?}"
             );
             for limit in [
                 "--pids-limit=512",
@@ -307,49 +383,110 @@ esac
                 "--workdir=/scratch",
                 "--env=TMPDIR=/scratch",
             ] {
-                assert!(arguments.contains(&limit), "{limit} in {run}");
+                assert!(
+                    run.iter().any(|argument| argument == limit),
+                    "{limit} in {run:?}"
+                );
             }
-            assert!(
-                run.ends_with(" --entrypoint=quantforge stand-in-image worker"),
-                "{run}"
+            assert_eq!(
+                run[run.len() - 3..],
+                ["--entrypoint=quantforge", "stand-in-image", "worker"],
+                "{run:?}"
             );
-            let mounted = arguments
-                .iter()
-                .find_map(|argument| argument.strip_prefix("--volume="))
-                .expect("a mount");
+            let mounted = flag(run, "volume");
             assert!(mounted.ends_with(":/scratch:Z"), "{mounted}");
-            names.push(
-                arguments
-                    .iter()
-                    .find_map(|argument| argument.strip_prefix("--name="))
-                    .expect("a name")
-                    .to_string(),
-            );
+            names.push(flag(run, "name").to_string());
         }
         assert_ne!(names[0], names[1]);
         for name in &names {
             assert!(name.starts_with("quantforge-worker-"), "{name}");
-            assert!(state.join(name).exists(), "{name} runs");
+            assert!(engine.state.join(name).exists(), "{name} runs");
         }
         // No setting of the server's reached its engine.
-        assert_eq!(written(&state, "settings"), "");
+        assert_eq!(engine.written("settings"), "");
 
-        // A server that stops kills every worker by its container's name.
-        served.signal("TERM");
-        let status = served.wait();
-        assert!(status.success(), "{status}: {}", served.stderr());
-        assert_eq!(
-            served.rest_of_stdout(),
-            [
-                "shutdown: SIGTERM".to_string(),
-                "stopped: requests in progress finished".to_string()
-            ]
-        );
-        let asked = written(&state, "asked");
+        // A server that stops kills every worker by its container's name,
+        // and has none to remove after a kill that was taken.
+        stop(&mut served);
+        let asked = engine.asked();
         for name in &names {
-            assert!(asked.contains(&format!("kill {name}\n")), "{asked}");
-            assert!(!state.join(name).exists(), "{name} outlived its server");
+            assert!(
+                asked.contains(&vec!["kill".to_string(), name.clone()]),
+                "{asked:?}"
+            );
+            assert!(
+                !engine.state.join(name).exists(),
+                "{name} outlived its server"
+            );
         }
-        assert_eq!(written(&state, "settings"), "");
+        assert!(asked.iter().all(|asked| asked[0] != "rm"), "{asked:?}");
+        assert_eq!(engine.written("settings"), "");
+    }
+
+    #[test]
+    fn a_relative_temporary_directory_reaches_the_engine_as_a_mount_from_the_root() {
+        // An engine takes a mount's source that does not start at the root
+        // for a volume's name, and would mount no directory of the server's.
+        let bed = TestBed::new();
+        let engine = Engine::in_bed(&bed);
+        std::fs::create_dir(bed.dir().join("scratch")).expect("a directory");
+        let mut served = Served::start_with(&bed, |cmd| {
+            engine.serve(cmd);
+            cmd.env("TMPDIR", "scratch");
+        });
+        let runs = engine.runs();
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        for run in &runs {
+            let source = flag(run, "volume")
+                .strip_suffix(":/scratch:Z")
+                .expect("a mount at /scratch");
+            assert!(Path::new(source).is_absolute(), "{source}");
+            // The server's own directory, where it was started.
+            let scratch = Path::new(source);
+            assert!(scratch.is_dir(), "{source}");
+            assert_eq!(
+                scratch
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name),
+                Some(std::ffi::OsStr::new("scratch")),
+                "{source}"
+            );
+            assert!(engine.state.join(flag(run, "name")).exists(), "{run:?}");
+        }
+        stop(&mut served);
+    }
+
+    #[test]
+    fn a_container_its_engine_would_not_kill_is_removed_by_its_name_as_its_worker_is_retired() {
+        let bed = TestBed::new();
+        let engine = Engine::in_bed(&bed);
+        let mut served = Served::start_with(&bed, |cmd| engine.serve(cmd));
+        let names: Vec<String> = engine
+            .runs()
+            .iter()
+            .map(|run| flag(run, "name").to_string())
+            .collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        // From here on the engine fails every kill, as one that is busy or
+        // gone does, and still takes a removal.
+        std::fs::write(engine.state.join("refuse-kill"), b"").expect("a busy engine");
+        stop(&mut served);
+        let asked = engine.asked();
+        for name in &names {
+            let at = |wanted: &[&str]| {
+                asked
+                    .iter()
+                    .position(|asked| asked.iter().map(String::as_str).eq(wanted.iter().copied()))
+            };
+            let killed = at(&["kill", name]).unwrap_or_else(|| panic!("no kill of {name}"));
+            let removed = at(&["rm", "--force", name])
+                .unwrap_or_else(|| panic!("no removal of {name} in {asked:?}"));
+            assert!(killed < removed, "{asked:?}");
+            assert!(
+                !engine.state.join(name).exists(),
+                "{name} outlived its server"
+            );
+        }
     }
 }

@@ -287,9 +287,15 @@ or point the server at a PostgreSQL store with `QF_STORAGE` and
 machine's alone: put a proxy that ends TLS in front of it before another
 machine reaches it.
 
-`docker compose stop` sends the server `SIGTERM`: it finishes the requests
-in progress, stops the jobs that run, which fail for their clients to
-submit again, and removes every worker's container before it ends.
+`docker compose stop` sends the server `SIGTERM`, and `SIGKILL` ten seconds
+later to one that has not ended. On the first the server finishes the
+requests in progress, stops the jobs that run, which fail for their clients
+to submit again, and removes every worker's container before it ends. It
+waits for a request in progress as long as the request takes, so one that
+takes more than the ten seconds has the server killed first: its workers'
+containers then end by themselves, each once its input has closed, and the
+jobs that ran are failed as the server next starts. `docker compose --file
+deploy/compose.yaml stop --timeout 60` gives it a minute.
 
 ## What is tested
 

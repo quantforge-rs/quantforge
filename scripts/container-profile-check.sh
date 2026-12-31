@@ -153,16 +153,18 @@ virtualenv "$work/test" "$test_requirements" "$(ls "$work"/context/*.whl)[$extra
 
 # Every pool has stopped and every server with it: a container still there
 # outlived its worker. The engine removes one as it stops, which takes it a
-# moment.
+# moment. Only a container of this run's own image is looked for: a server
+# on the same engine names its workers' containers alike.
 echo "== nothing left behind"
+ours=(--filter name=quantforge-worker- --filter "ancestor=$image")
 for _ in $(seq 1 100); do
-    left=$("$engine" ps --all --quiet --filter name=quantforge-worker-)
+    left=$("$engine" ps --all --quiet "${ours[@]}")
     [[ -z $left ]] && break
     sleep 0.1
 done
 if [[ -n $left ]]; then
     echo "error: these containers outlived their workers:" >&2
-    "$engine" ps --all --filter name=quantforge-worker- >&2
+    "$engine" ps --all "${ours[@]}" >&2
     exit 1
 fi
 

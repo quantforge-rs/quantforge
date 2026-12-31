@@ -275,29 +275,31 @@ impl Container {
     }
 
     /// Kills every process in the container, which its engine then
-    /// removes. A container that has gone already is none to kill.
-    pub(super) fn kill(&self) {
-        self.ask("kill", &[]);
+    /// removes, and says whether it is stopped: one that has gone already
+    /// is. One the engine would not kill is its caller's to remove.
+    pub(super) fn kill(&self) -> bool {
+        self.ask("kill", &[])
     }
 
     /// Removes the container, in whatever state: one whose client was
-    /// stopped while it started may never have run.
+    /// stopped while it started may never have run, and one the engine
+    /// would not kill still runs.
     pub(super) fn remove(&self) {
         self.ask("rm", &["--force"]);
     }
 
-    /// Asks the engine to `verb` the container, and waits for it within
-    /// [`ENGINE_PATIENCE`]. A container that is not there any more is what
-    /// the caller wanted; anything else is said, with the name an operator
-    /// removes it by.
-    fn ask(&self, verb: &str, options: &[&str]) {
+    /// Asks the engine to `verb` the container, waits for it within
+    /// [`ENGINE_PATIENCE`], and says whether the container is stopped. One
+    /// that is not there any more is what the caller wanted; anything else
+    /// is said, with the name an operator removes it by.
+    fn ask(&self, verb: &str, options: &[&str]) -> bool {
         let failure = match self.asked(verb, options) {
-            Ok(()) => return,
+            Ok(()) => return true,
             Err(failure) => failure,
         };
         let gone = failure.to_ascii_lowercase();
         if gone.contains("no such container") || gone.contains("is not running") {
-            return;
+            return true;
         }
         warn!(
             container = self.name,
@@ -307,6 +309,7 @@ impl Container {
             self.engine.display(),
             self.name
         );
+        false
     }
 
     fn asked(&self, verb: &str, options: &[&str]) -> Result<(), String> {

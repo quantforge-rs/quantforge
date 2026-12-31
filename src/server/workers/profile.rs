@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -29,11 +29,19 @@ pub enum WorkerProfile {
 }
 
 impl WorkerProfile {
-    /// Refuses a profile that could start no worker, before one is tried.
-    pub(super) fn check(&self, scratch_parent: &Path) -> io::Result<()> {
+    /// Where a pool of this profile makes its scratch directories, given
+    /// `parent`: there, for processes. For containers, there by its path
+    /// from the root, since an engine reads a mount's source so and takes
+    /// any other for a volume's name; or a refusal, before a worker is
+    /// tried, of a profile that could start none.
+    pub(super) fn scratch_parent(&self, parent: &Path) -> io::Result<PathBuf> {
         match self {
-            Self::Process => Ok(()),
-            Self::Container(profile) => profile.check(scratch_parent),
+            Self::Process => Ok(parent.to_path_buf()),
+            Self::Container(profile) => {
+                let parent = std::path::absolute(parent)?;
+                profile.check(&parent)?;
+                Ok(parent)
+            }
         }
     }
 
@@ -174,8 +182,6 @@ impl<'a> Launch<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::server::workers::isolation::Guard;
 
@@ -258,6 +264,33 @@ mod tests {
             container().posture(own, &WorkerLimits::NONE).to_string(),
             "cpu none, memory none, network namespace+seccomp, files namespace+landlock"
         );
+    }
+
+    #[test]
+    fn a_containers_scratch_directories_are_named_from_the_root_and_a_processs_as_given() {
+        let given = Path::new("scratch/of-a-server");
+        assert_eq!(
+            WorkerProfile::Process
+                .scratch_parent(given)
+                .expect("a parent"),
+            given
+        );
+        // An engine reads a mount's source from the root, and takes any
+        // other for a volume's name.
+        let mounted = container().scratch_parent(given).expect("a parent");
+        assert!(mounted.is_absolute(), "{}", mounted.display());
+        assert!(mounted.ends_with(given), "{}", mounted.display());
+        assert_eq!(
+            mounted,
+            std::env::current_dir().expect("a directory").join(given)
+        );
+        // What a mount could not name is refused as it was.
+        if cfg!(not(windows)) {
+            let refused = container()
+                .scratch_parent(Path::new("a:b"))
+                .expect_err("no mount's source");
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        }
     }
 
     #[test]

@@ -222,7 +222,11 @@ What is different for a job:
   it stops any process. The server reads a container that ended with the
   status `128 + n` as a worker stopped by the signal `n`, so a job that
   runs out of CPU time, or that crashes, fails with the same words in both
-  profiles.
+  profiles. Every other status reads as the worker's own exit with it, the
+  engine's among them: `125`, with which an engine's client ends where the
+  engine itself failed, is a status a worker can end with too, so the two
+  are not told apart. Such a job fails as `internal`, `it exited with
+  status 125`, and what the engine wrote is in the server's log beside it.
 - **A job past the container's memory** is killed by the kernel, and fails
   as `internal`, stopped by `SIGKILL`. The worker's own limit on its address
   space is the same number of MiB and is met first by nearly every job,
@@ -235,7 +239,10 @@ What is different for a job:
 
 The server stops a worker by its container's name, since an engine's client
 that is killed leaves its container running, and the engine removes each
-container as it stops. A server that is killed itself leaves its workers'
+container as it stops. A container the engine would not kill, or did not
+answer for within ten seconds, is removed by its name as its worker is
+retired, and one that is still there after that is named in the server's
+log with the command that removes it. A server that is killed itself leaves its workers'
 containers to end by themselves, which each does once its worker finds its
 input closed ([what nothing stops](security/remote-execution.md#what-nothing-stops)).
 A worker has thirty seconds to start in a container, where a process has

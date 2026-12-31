@@ -29,6 +29,8 @@ All notable changes to this project will be documented in this file.
 - an engine that is not on the machine stops `serve run` before it listens, naming the engine and `--worker-engine`
 - the engine's client is started with the server's environment but for every `QF_*` variable, and hands its container none of its own
 - a server stops a worker in a container by its container's name, and the engine removes the container as it stops
+- a container its engine would not kill, or did not answer for within ten seconds, is removed by its name as its worker is retired, and is named in the server's log with the command that removes it where that fails too
+- with `--worker-profile container`, a temporary directory given by a relative path is mounted by its path from the root, since an engine takes any other for a volume's name
 - a container that ended with the status `128 + n` is read as a worker stopped by the signal `n`, so a job that runs out of CPU time or crashes in a container fails with the words it fails with in a process
 - a worker has thirty seconds to start in a container, where a process has ten
 - `deploy/Containerfile` builds a `worker` image and a `server` image from a checkout's binary and wheel; they are not the release's images

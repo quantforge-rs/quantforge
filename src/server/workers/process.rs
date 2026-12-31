@@ -56,10 +56,10 @@ pub(super) struct Process {
     stderr_done: Receiver<()>,
     pub(super) scratch: PathBuf,
     /// Its container, where it has one, until the engine is asked to kill
-    /// it; and after that if it never said it was ready, when it may never
-    /// have run and is removed by its name.
+    /// it; and after that where it is still to be removed by its name: it
+    /// never said it was ready, or the engine would not kill it.
     container: Option<Container>,
-    unready: Option<Container>,
+    unremoved: Option<Container>,
     ready: bool,
     /// Whether it runs in a container: its engine's client says how it stopped.
     contained: bool,
@@ -102,7 +102,7 @@ pub(super) fn start(
         scratch,
         contained: container.is_some(),
         container,
-        unready: None,
+        unremoved: None,
         ready: false,
         retired: false,
     };
@@ -252,8 +252,8 @@ impl Process {
     /// not end because its input has.
     pub(super) fn kill(&mut self) {
         if let Some(container) = self.container.take() {
-            container.kill();
-            self.unready = (!self.ready).then_some(container);
+            let killed = container.kill();
+            self.unremoved = (!self.ready || !killed).then_some(container);
         }
         #[cfg(unix)]
         if let Some(group) = i32::try_from(self.pid)
@@ -312,7 +312,7 @@ impl Process {
         self.retired = true;
         self.kill();
         let _ = self.child.wait();
-        if let Some(container) = self.unready.take() {
+        if let Some(container) = self.unremoved.take() {
             container.remove();
         }
         self.stdin = None;
