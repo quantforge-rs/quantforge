@@ -43,16 +43,25 @@ pub(crate) struct BacktestArgs {
     command: Option<BacktestCommand>,
     // `MarketArgs`' two flags, but read as options: `backtest jobs` names
     // no market, and clap waives `--symbol` there, and `--strategy` too.
+    /// Trading pair, such as BTCUSDT; letter case does not matter
     #[arg(long, required = true)]
     symbol: Option<String>,
+    /// Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d,
+    /// 3d or 1w
     #[arg(long, default_value = "1m")]
     interval: String,
+    /// RFC3339 start of the window over stored candles; omitted, from the
+    /// first one
     #[arg(long)]
     start: Option<String>,
+    /// RFC3339 end of the window over stored candles; omitted, through the
+    /// last one
     #[arg(long)]
     end: Option<String>,
+    /// Starting quote cash; a positive decimal
     #[arg(long, default_value = "10000")]
     cash: String,
+    /// Fee per fill in basis points; a decimal of zero or more
     #[arg(long, default_value = "10")]
     fee_bps: String,
     /// Python strategy to run: a .py file, or a directory to bundle, whose

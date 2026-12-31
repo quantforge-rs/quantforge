@@ -225,7 +225,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -239,7 +239,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--category",
@@ -299,7 +299,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candles requested per call, capped at the exchange's page size"
         },
         {
           "long": "--follow",
@@ -344,7 +344,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Seconds to wait between polls; at least 1"
         },
         {
           "long": "--max-loops",
@@ -358,7 +358,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Stop after this many loop iterations; omitted, no limit"
         },
         {
           "long": "--data-source",
@@ -409,7 +409,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -423,7 +423,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--category",
@@ -455,7 +455,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "RFC3339 start of the window over stored candles; omitted, from the first one"
         },
         {
           "long": "--end",
@@ -469,7 +469,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "RFC3339 end of the window over stored candles; omitted, through the last one"
         },
         {
           "long": "--help",
@@ -586,7 +586,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -600,7 +600,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--start",
@@ -614,7 +614,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "RFC3339 start of the window over stored candles; omitted, from the first one"
         },
         {
           "long": "--end",
@@ -628,7 +628,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "RFC3339 end of the window over stored candles; omitted, through the last one"
         },
         {
           "long": "--cash",
@@ -642,7 +642,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Starting quote cash; a positive decimal"
         },
         {
           "long": "--fee-bps",
@@ -656,7 +656,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Fee per fill in basis points; a decimal of zero or more"
         },
         {
           "long": "--strategy",
@@ -916,7 +916,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -930,7 +930,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--quote-order-qty",
@@ -944,7 +944,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Quote amount spent per entry; a positive decimal, no less than the market's minimum notional"
         },
         {
           "long": "--mode",
@@ -961,7 +961,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Execution mode: dry-run runs the strategy and sends no order, live places real orders"
         },
         {
           "long": "--yes",
@@ -975,7 +975,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm a live run; without it the command asks on an interactive terminal, and anywhere else only previews the run"
         },
         {
           "long": "--poll-secs",
@@ -989,7 +989,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Seconds to wait between polls; at least 1"
         },
         {
           "long": "--bootstrap-bars",
@@ -1003,7 +1003,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Closed candles loaded to warm up the strategy before the first poll"
         },
         {
           "long": "--bootstrap-enter",
@@ -1017,7 +1017,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Act on the warm-up signal in the first loop, which may place an order immediately"
         },
         {
           "long": "--limit",
@@ -1031,7 +1031,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candles requested per call, capped at the exchange's page size"
         },
         {
           "long": "--run-id",
@@ -1045,7 +1045,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Run to resume, under the market, strategy bundle, mode, environment and account it started with; omitted, a new run starts with a flat position"
         },
         {
           "long": "--max-loops",
@@ -1059,7 +1059,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Stop after this many loop iterations; omitted, no limit"
         },
         {
           "long": "--data-source",
@@ -1166,7 +1166,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -1180,7 +1180,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--entry",
@@ -1222,7 +1222,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",
@@ -1282,7 +1282,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -1296,7 +1296,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--entry",
@@ -1338,7 +1338,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Recent account trades to show"
         },
         {
           "long": "--help",
@@ -1375,7 +1375,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--interval",
@@ -1389,7 +1389,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w"
         },
         {
           "long": "--entry",
@@ -1431,7 +1431,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Recent account trades to show"
         },
         {
           "long": "--poll-secs",
@@ -1445,7 +1445,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Seconds to wait between polls; at least 1"
         },
         {
           "long": "--max-loops",
@@ -1459,7 +1459,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Stop after this many loop iterations; omitted, no limit"
         },
         {
           "long": "--help",
@@ -1496,7 +1496,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--help",
@@ -1533,7 +1533,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--order-id",
@@ -1598,7 +1598,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--limit",
@@ -1612,7 +1612,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Recent account trades to list"
         },
         {
           "long": "--help",
@@ -1649,7 +1649,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--side",
@@ -1733,7 +1733,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",
@@ -1770,7 +1770,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--order-id",
@@ -1854,7 +1854,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",
@@ -1891,7 +1891,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--order-id",
@@ -1905,7 +1905,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "The order's ID, as the exchange gave it; pass it or --client-order-id"
         },
         {
           "long": "--client-order-id",
@@ -1919,7 +1919,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "The order's client ID; pass it or --order-id"
         },
         {
           "long": "--yes",
@@ -1933,7 +1933,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",
@@ -1970,7 +1970,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Trading pair, such as BTCUSDT; letter case does not matter"
         },
         {
           "long": "--yes",
@@ -1984,7 +1984,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",
@@ -2278,7 +2278,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Environment the store is bound to for life; must agree with the endpoint --base-url reaches"
         },
         {
           "long": "--yes",
@@ -2292,7 +2292,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",
@@ -2329,7 +2329,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Legacy run to adopt, as `store status` lists it"
         },
         {
           "long": "--execution-mode",
@@ -2346,7 +2346,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Execution mode of a legacy run that recorded none, as QuantForge 0.2.0 wrote them; refused for a run that recorded one"
         },
         {
           "long": "--yes",
@@ -2360,7 +2360,7 @@
           "value_delimiter": null,
           "global": false,
           "help_heading": null,
-          "help": null
+          "help": "Confirm the action; without it the command only previews it"
         },
         {
           "long": "--help",

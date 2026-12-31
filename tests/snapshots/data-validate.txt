@@ -3,11 +3,11 @@ Validate stored candles for duplicates, gaps, ordering, and OHLC sanity
 Usage: quantforge data validate [OPTIONS] --symbol <SYMBOL>
 
 Options:
-      --symbol <SYMBOL>        
-      --interval <INTERVAL>    [default: 1m]
+      --symbol <SYMBOL>        Trading pair, such as BTCUSDT; letter case does not matter
+      --interval <INTERVAL>    Candle interval: 1s, 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d or 1w [default: 1m]
       --category <CATEGORY>    Product line of the exchange: spot, or its linear or inverse futures [default: spot] [possible values: spot, linear, inverse]
-      --start <START>          
-      --end <END>              
+      --start <START>          RFC3339 start of the window over stored candles; omitted, from the first one
+      --end <END>              RFC3339 end of the window over stored candles; omitted, through the last one
       --exchange <EXCHANGE>    Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --base-url <BASE_URL>    Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
       --log-level <LOG_LEVEL>  Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]

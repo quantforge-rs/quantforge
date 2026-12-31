@@ -9,6 +9,7 @@ use quantforge::{AccountConnector, Symbol, ms_to_rfc3339};
 pub(crate) struct MonitorTradesArgs {
     #[command(flatten)]
     symbol: SymbolArgs,
+    /// Recent account trades to list
     #[arg(long, default_value_t = 20)]
     limit: usize,
 }

@@ -3,8 +3,8 @@ Bind the store to the environment its connectors reach, once and for life
 Usage: quantforge store bind [OPTIONS] --environment <ENVIRONMENT>
 
 Options:
-      --environment <ENVIRONMENT>  [possible values: mainnet, testnet, demo]
-      --yes                        
+      --environment <ENVIRONMENT>  Environment the store is bound to for life; must agree with the endpoint --base-url reaches [possible values: mainnet, testnet, demo]
+      --yes                        Confirm the action; without it the command only previews it
       --exchange <EXCHANGE>        Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --base-url <BASE_URL>        Exchange API base URL; omitted, the exchange's production endpoint [env: QF_BASE_URL=]
       --log-level <LOG_LEVEL>      Log filter (trace, debug, info, warn, error or a full tracing filter expression) [env: QF_LOG=] [default: info]

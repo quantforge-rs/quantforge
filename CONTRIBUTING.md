@@ -365,11 +365,12 @@ and exchange-id lines it lists.
      (`--symbol`, `--interval`), `ConfirmArgs` (`--yes`), and `PollArgs`
      (`--poll-secs`, `--max-loops`).
      Flattened flags appear in `--help` where their field sits, so field
-     order is help order. The global flags (`--db`, `--exchange`,
-     `--base-url`, `--log-level`, and the credentials) are applied once by
-     `AppContext::init`; a handler uses `ctx.store`, `ctx.base_url`, or
-     `ctx.exchange` (the selected exchange's connectors), and never declares
-     them again.
+     order is help order. Give each flag you declare a `///` comment, its
+     text in `--help` and in `docs/cli.json`: a test fails on a flag without
+     one. The global flags (`--db`, `--exchange`, `--base-url`, `--log-level`,
+     and the credentials) are applied once by `AppContext::init`; a handler
+     uses `ctx.store`, `ctx.base_url`, or `ctx.exchange` (the selected
+     exchange's connectors), and never declares them again.
    - a handler, `handle_<group>_<name>`, that parses and validates every
      argument at its top, before it reads the store or calls the exchange,
      using `parse_market` (with `ctx.exchange_id()`, which keys the market to

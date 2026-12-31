@@ -17,6 +17,7 @@ pub(crate) struct MonitorWatchArgs {
     market: MarketArgs,
     #[command(flatten)]
     run: ReportedRunArgs,
+    /// Recent account trades to show
     #[arg(long, default_value_t = 10)]
     recent_trades: usize,
     #[command(flatten)]

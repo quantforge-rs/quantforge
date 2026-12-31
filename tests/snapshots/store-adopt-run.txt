@@ -4,11 +4,11 @@ Usage: quantforge store adopt-run [OPTIONS] --run-id <RUN_ID>
 
 Options:
       --run-id <RUN_ID>
-          
+          Legacy run to adopt, as `store status` lists it
       --execution-mode <EXECUTION_MODE>
-          [possible values: dry-run, live]
+          Execution mode of a legacy run that recorded none, as QuantForge 0.2.0 wrote them; refused for a run that recorded one [possible values: dry-run, live]
       --yes
-          
+          Confirm the action; without it the command only previews it
       --exchange <EXCHANGE>
           Exchange to connect to [env: QF_EXCHANGE=] [default: binance] [possible values: binance]
       --base-url <BASE_URL>

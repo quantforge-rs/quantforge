@@ -4,7 +4,7 @@ Usage: quantforge monitor order-history [OPTIONS] --symbol <SYMBOL> <--order-id 
 
 Options:
       --symbol <SYMBOL>
-          
+          Trading pair, such as BTCUSDT; letter case does not matter
       --order-id <ORDER_ID>
           The order's ID, as the exchange gave it
       --client-order-id <CLIENT_ORDER_ID>
