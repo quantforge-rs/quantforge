@@ -87,8 +87,9 @@
 //!   server's bars behind [`MarketDataConnector`]
 //!   ([`net::source::RemoteMarketDataSource`]), which an engine is handed in
 //!   an exchange connector's place to read another instance's bars: a sync
-//!   catches up over the server's history and tails its stream. No command
-//!   builds one yet.
+//!   catches up over the server's history and tails its stream, and a run
+//!   polls that history. `quantforge data sync --data-source` and
+//!   `quantforge trade run --data-source` build one.
 //!
 //! # The command tree it answers to
 //!

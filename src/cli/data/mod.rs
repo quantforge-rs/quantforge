@@ -33,12 +33,14 @@ pub(crate) enum DataCommand {
 }
 
 impl DataCommand {
-    /// Refuses what the command cannot do with the selected storage, before
-    /// the store is opened.
-    pub(crate) fn check_storage(&self, storage: &StorageSettings) -> Result<()> {
+    /// Refuses, before the store is opened, what the command cannot do with
+    /// the selected storage, and a sync whose `--data-source` is no server's
+    /// URL.
+    pub(crate) fn check(&self, storage: &StorageSettings) -> Result<()> {
         match self {
             Self::Migrate(args) => args.check(storage),
-            Self::Sync(_) | Self::Validate(_) => Ok(()),
+            Self::Sync(args) => args.check(),
+            Self::Validate(_) => Ok(()),
         }
     }
 
@@ -52,9 +54,11 @@ impl DataCommand {
 pub(crate) async fn dispatch(ctx: &AppContext, command: DataCommand) -> Result<()> {
     match command {
         DataCommand::Sync(args) => {
-            // The base URL is Spot's, so only a Spot sync is held to it: a
-            // futures line reads the store's environment itself.
-            if args.is_spot() {
+            // The base URL is Spot's, so only a sync that asks the Spot
+            // line is held to it: a futures line reads the store's
+            // environment itself, and a sync of a server's bars asks no
+            // exchange anything.
+            if args.asks_spot() {
                 ctx.verify_environment()?;
             }
             handle_data_sync(ctx, args).await

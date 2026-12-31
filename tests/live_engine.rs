@@ -126,7 +126,9 @@ test_exchange!(
     FillingVenue,
     NoRules,
     ReadRules,
-    SeenAtSubmit<'_>
+    SeenAtSubmit<'_>,
+    FlakyBars,
+    BesideAWriter<'_>
 );
 
 /// The signed connectors a fake venue provides, both halves from one value.
@@ -5245,6 +5247,433 @@ async fn a_worker_that_stops_with_a_position_open_halts_its_live_run_and_holds_i
     let tempdir = tempdir().expect("tempdir");
     a_live_run_whose_strategy_fails_holding_a_position(&sqlite_store(&tempdir), Fails::WorkerExits)
         .await;
+}
+
+// ── A run that waits its bars out ────────────────────────────────────
+//
+// A poll for bars that fails ends its run, unless the engine was told to
+// wait its bars out (`LiveTradeEngine::waiting_out_bars`), as `trade run
+// --data-source` tells it: a failure that passes by itself is then waited
+// out, and the next poll asks for the same bars again, so each bar that
+// closed meanwhile is decided on once. The waits are the engine's own, on
+// a paused clock here.
+
+/// One answer of [`FlakyBars`] to a request for klines.
+enum Page {
+    Bars(Vec<Candle>),
+    Fails(ExchangeErrorKind),
+}
+
+/// Market data whose requests for klines are answered in turn as scripted,
+/// and with an empty page once the script is spent, each kept by the open
+/// time it asked from. An answer takes two milliseconds of the clock a run
+/// reads, so that no two polls begin in the same one.
+struct FlakyBars {
+    pages: Mutex<VecDeque<Page>>,
+    asked_from: Mutex<Vec<Option<TimestampMs>>>,
+}
+
+impl FlakyBars {
+    fn new(pages: impl IntoIterator<Item = Page>) -> Self {
+        Self {
+            pages: Mutex::new(pages.into_iter().collect()),
+            asked_from: Mutex::default(),
+        }
+    }
+
+    /// How many pages of klines it was asked for.
+    fn asked(&self) -> usize {
+        self.asked_from.lock().expect("lock").len()
+    }
+
+    /// The open time each of its pages was asked from, in turn.
+    fn asked_from(&self) -> Vec<Option<TimestampMs>> {
+        self.asked_from.lock().expect("lock").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl MarketDataConnector for FlakyBars {
+    async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        self.asked_from
+            .lock()
+            .expect("lock")
+            .push(request.start_time_ms);
+        std::thread::sleep(Duration::from_millis(2));
+        match self.pages.lock().expect("lock").pop_front() {
+            Some(Page::Bars(bars)) => Ok(bars),
+            Some(Page::Fails(kind)) => Err(ExchangeError::api(kind, None, "the bars are away")),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn fetch_symbol_rules(&self, _symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        Ok(rules())
+    }
+
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        unreachable!("the trade engine never reads the server time")
+    }
+}
+
+/// [`FlakyBars`] beside another writer of the run's store, as a sync of the
+/// market that runs beside the run is: as the page of number `at` is asked
+/// for, counted from 1, `stores` is in the store.
+struct BesideAWriter<'a> {
+    bars: FlakyBars,
+    store: &'a SqliteStore,
+    at: usize,
+    stores: Candle,
+}
+
+#[async_trait::async_trait]
+impl MarketDataConnector for BesideAWriter<'_> {
+    async fn fetch_klines(&self, request: &KlineRequest) -> Result<Vec<Candle>, ExchangeError> {
+        if self.bars.asked() + 1 == self.at {
+            self.store
+                .upsert_candles(&market(), std::slice::from_ref(&self.stores))
+                .expect("the other writer's bar");
+        }
+        self.bars.fetch_klines(request).await
+    }
+
+    async fn fetch_symbol_rules(&self, symbol: &Symbol) -> Result<SymbolRules, ExchangeError> {
+        self.bars.fetch_symbol_rules(symbol).await
+    }
+
+    async fn server_time(&self) -> Result<TimestampMs, ExchangeError> {
+        unreachable!("the trade engine never reads the server time")
+    }
+}
+
+/// The failures that pass by themselves, one of each kind.
+const PASSING: [ExchangeErrorKind; 4] = [
+    ExchangeErrorKind::Transport,
+    ExchangeErrorKind::Unavailable,
+    ExchangeErrorKind::OutcomeUnknown,
+    ExchangeErrorKind::RateLimited,
+];
+
+/// A store that holds the two bars of a run's warm-up, the two bars that
+/// close after them, on which [`Watched`] enters and leaves, and a dry run
+/// of `loops` polls, a millisecond apart.
+fn two_bars_to_come(
+    dir: &tempfile::TempDir,
+    run_id: &str,
+    loops: usize,
+) -> (SqliteStore, [Candle; 2], LiveTradeConfig) {
+    let (anchor, warmup, entry_bar) = timeline(Decimal::from(12_500));
+    let exit_bar = engine_bar(anchor + 180_000, Decimal::from(13_000));
+    let cfg = LiveTradeConfig {
+        max_loops: Some(loops),
+        ..engine_config(ExecutionMode::DryRun, run_id)
+    };
+    (seeded_store(dir, &warmup), [entry_bar, exit_bar], cfg)
+}
+
+/// The run `run_id` as `store` records it: its status and its failure.
+fn recorded(store: &SqliteStore, run_id: &str) -> (RunStatus, Option<String>) {
+    let state = store
+        .load_run_state(run_id)
+        .expect("load state")
+        .expect("state");
+    (state.status, state.last_error)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_waits_its_bars_out_goes_on_through_polls_that_fail_and_decides_on_each_bar_once()
+ {
+    let tempdir = tempdir().expect("tempdir");
+    let (store, [entry_bar, exit_bar], cfg) = two_bars_to_come(&tempdir, "run-waits", 5);
+    // The bars the run starts on, then four polls that fail, each in
+    // another of the ways that pass, and a fifth that reads both bars that
+    // closed meanwhile.
+    let source = FlakyBars::new(
+        [Page::Bars(Vec::new())]
+            .into_iter()
+            .chain(PASSING.map(Page::Fails))
+            .chain([Page::Bars(vec![entry_bar.clone(), exit_bar.clone()])]),
+    );
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+    let mut strategy = Watched::new(&Interrupts::new(), None);
+
+    let began = tokio::time::Instant::now();
+    let summary = engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("a run that goes on");
+    let waited = began.elapsed();
+
+    // Each bar once, in turn: the two of the warm-up, and the two that
+    // closed while the bars could not be read.
+    let anchor = entry_bar.open_time_ms - 120_000;
+    assert_eq!(
+        strategy.asked,
+        [
+            "start".to_string(),
+            format!("bar {anchor}"),
+            format!("bar {}", anchor + 60_000),
+            format!("bar {}", entry_bar.open_time_ms),
+            format!("bar {}", exit_bar.open_time_ms),
+            "finish".to_string()
+        ]
+    );
+    assert_eq!(
+        summary,
+        LiveTradeSummary {
+            run_id: "run-waits".to_string(),
+            processed_bars: 2,
+            submitted_orders: 2,
+            closed_trades: 1,
+            last_processed_open_time_ms: Some(exit_bar.open_time_ms),
+        }
+    );
+    assert_eq!(recorded(&store, "run-waits"), (RunStatus::Stopped, None));
+    // The bars it starts on, a page for each failed poll, the page with the
+    // two bars and the empty one after it.
+    assert_eq!(source.asked(), 7);
+    // Every poll asked from the bar after the last one the run had decided
+    // on, the newer of its warm-up's: no failed poll moved it on.
+    assert_eq!(
+        source.asked_from()[1..=5],
+        [Some(entry_bar.open_time_ms); 5]
+    );
+    // A second after the first failure in a row and twice as long after
+    // each one more, each wait cut to between half of that and all of it.
+    assert!(
+        (Duration::from_millis(7_500)..=Duration::from_secs(15)).contains(&waited),
+        "waited {waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_poll_that_fails_decides_on_no_bar_another_writer_stored_past_the_one_it_did_not_bring() {
+    let tempdir = tempdir().expect("tempdir");
+    let (store, [entry_bar, exit_bar], cfg) = two_bars_to_come(&tempdir, "run-beside", 2);
+    // The first poll fails, and another writer has stored the later of the
+    // two bars by then: the store holds it, and not the one before it. The
+    // second poll reads both.
+    let source = BesideAWriter {
+        bars: FlakyBars::new([
+            Page::Bars(Vec::new()),
+            Page::Fails(ExchangeErrorKind::Transport),
+            Page::Bars(vec![entry_bar.clone(), exit_bar.clone()]),
+        ]),
+        store: &store,
+        at: 2,
+        stores: exit_bar.clone(),
+    };
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+    let mut strategy = Watched::new(&Interrupts::new(), None);
+
+    let summary = engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect("a run that goes on");
+
+    // Each bar once and in the order they opened: the later one was not
+    // decided on while the one before it was missing.
+    let anchor = entry_bar.open_time_ms - 120_000;
+    assert_eq!(
+        strategy.asked,
+        [
+            "start".to_string(),
+            format!("bar {anchor}"),
+            format!("bar {}", anchor + 60_000),
+            format!("bar {}", entry_bar.open_time_ms),
+            format!("bar {}", exit_bar.open_time_ms),
+            "finish".to_string()
+        ]
+    );
+    assert_eq!(
+        (summary.processed_bars, summary.submitted_orders),
+        (2, 2),
+        "entered on the first and left on the second"
+    );
+    assert_eq!(
+        summary.last_processed_open_time_ms,
+        Some(exit_bar.open_time_ms)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_that_has_decided_on_no_bar_yet_asks_again_from_where_its_first_failed_poll_began() {
+    let tempdir = tempdir().expect("tempdir");
+    // A store with no bar of the market: nothing to warm up on, and so no
+    // bar to ask on from.
+    let store = sqlite_store(&tempdir);
+    let (_anchor, _warmup, closed_meanwhile) = timeline(Decimal::from(12_500));
+    let cfg = LiveTradeConfig {
+        max_loops: Some(4),
+        ..engine_config(ExecutionMode::DryRun, "run-no-bar")
+    };
+    // Nothing as the run starts and nothing at its first poll, then two
+    // polls that fail, and a fourth that reads a bar.
+    let source = FlakyBars::new([
+        Page::Bars(Vec::new()),
+        Page::Bars(Vec::new()),
+        Page::Fails(ExchangeErrorKind::Transport),
+        Page::Fails(ExchangeErrorKind::Unavailable),
+        Page::Bars(vec![closed_meanwhile.clone()]),
+    ]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+
+    let summary = run(&engine, &cfg, enters()).await.expect("a run");
+
+    let asked_from = source.asked_from();
+    let [_, first, failed, again, read] = asked_from[..5] else {
+        panic!("five pages asked for: {asked_from:?}");
+    };
+    // With no bar to ask on from, a poll asks for the newest interval,
+    // which moves with the clock for as long as its polls are answered.
+    assert!(failed > first, "{asked_from:?}");
+    // After a poll that failed, every poll asks from where that one began,
+    // and so for whatever closed while the bars could not be read.
+    assert_eq!((again, read), (failed, failed), "{asked_from:?}");
+    assert_eq!(summary.processed_bars, 1);
+    assert_eq!(
+        summary.last_processed_open_time_ms,
+        Some(closed_meanwhile.open_time_ms)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_for_bars_is_never_shorter_than_the_poll_interval() {
+    let tempdir = tempdir().expect("tempdir");
+    let (store, _, cfg) = two_bars_to_come(&tempdir, "run-polls", 5);
+    // Longer than any of the four waits the failures earn.
+    let cfg = LiveTradeConfig {
+        poll_interval: Duration::from_secs(10),
+        ..cfg
+    };
+    let source = FlakyBars::new(
+        [Page::Bars(Vec::new())]
+            .into_iter()
+            .chain(PASSING.map(Page::Fails)),
+    );
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+
+    let began = tokio::time::Instant::now();
+    run(&engine, &cfg, enters()).await.expect("a run");
+
+    // Four polls that fail and one that reads nothing: four sleeps.
+    assert_eq!(began.elapsed(), Duration::from_secs(40));
+    assert_eq!(recorded(&store, "run-polls"), (RunStatus::Stopped, None));
+}
+
+#[tokio::test]
+async fn a_poll_that_fails_fails_a_run_that_does_not_wait_its_bars_out() {
+    for kind in PASSING {
+        let tempdir = tempdir().expect("tempdir");
+        let (store, _, cfg) = two_bars_to_come(&tempdir, "run-ends", 5);
+        let source = FlakyBars::new([Page::Bars(Vec::new()), Page::Fails(kind)]);
+        let engine = LiveTradeEngine::new(&source, &store, &store, None);
+
+        let failure = run(&engine, &cfg, enters())
+            .await
+            .expect_err("a failed poll");
+
+        assert!(
+            matches!(&failure, EngineError::Exchange(error) if error.kind() == kind),
+            "{kind}: {failure}"
+        );
+        assert_eq!(source.asked(), 2, "{kind}: the poll is not asked again");
+        assert_eq!(
+            recorded(&store, "run-ends"),
+            (RunStatus::Failed, Some(failure.to_string())),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_waits_its_bars_out_fails_on_a_poll_that_fails_in_a_way_that_does_not_pass() {
+    for kind in [
+        ExchangeErrorKind::InvalidResponse,
+        ExchangeErrorKind::InvalidRequest,
+        ExchangeErrorKind::Unauthorized,
+        ExchangeErrorKind::UnknownSymbol,
+        ExchangeErrorKind::Other,
+    ] {
+        let tempdir = tempdir().expect("tempdir");
+        let (store, _, cfg) = two_bars_to_come(&tempdir, "run-refused", 5);
+        let source = FlakyBars::new([Page::Bars(Vec::new()), Page::Fails(kind)]);
+        let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+
+        let failure = run(&engine, &cfg, enters())
+            .await
+            .expect_err("a poll nothing mends");
+
+        assert!(
+            matches!(&failure, EngineError::Exchange(error) if error.kind() == kind),
+            "{kind}: {failure}"
+        );
+        assert_eq!(source.asked(), 2, "{kind}: the poll is not asked again");
+        assert_eq!(
+            recorded(&store, "run-refused"),
+            (RunStatus::Failed, Some(failure.to_string())),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_waits_its_bars_out_fails_where_the_bars_it_starts_on_cannot_be_read() {
+    let tempdir = tempdir().expect("tempdir");
+    let (store, _, cfg) = two_bars_to_come(&tempdir, "run-start", 5);
+    let source = FlakyBars::new([Page::Fails(ExchangeErrorKind::Transport)]);
+    let engine = LiveTradeEngine::new(&source, &store, &store, None).waiting_out_bars();
+    let mut strategy = Watched::new(&Interrupts::new(), None);
+
+    let failure = engine
+        .run_with_strategy(&cfg, &mut strategy)
+        .await
+        .expect_err("a run that cannot start");
+
+    assert!(matches!(failure, EngineError::Exchange(_)), "{failure}");
+    assert_eq!(strategy.asked, Vec::<String>::new(), "no strategy started");
+    assert_eq!(source.asked(), 1);
+    assert_eq!(
+        recorded(&store, "run-start"),
+        (RunStatus::Failed, Some(failure.to_string()))
+    );
+}
+
+#[tokio::test]
+async fn a_run_waiting_for_its_bars_stops_as_it_is_asked_and_is_recorded_as_stopped() {
+    let tempdir = tempdir().expect("tempdir");
+    let (store, _, cfg) = two_bars_to_come(&tempdir, "run-asked", 5);
+    // An hour between two polls, which the run is not left to wait out.
+    let cfg = LiveTradeConfig {
+        poll_interval: AN_HOUR,
+        max_loops: None,
+        ..cfg
+    };
+    let source = FlakyBars::new([
+        Page::Bars(Vec::new()),
+        Page::Fails(ExchangeErrorKind::Transport),
+    ]);
+    let interrupts = Interrupts::new();
+    let engine = LiveTradeEngine::new(&source, &store, &store, None)
+        .with_interrupts(&interrupts)
+        .waiting_out_bars();
+    let mut strategy = Watched::new(&interrupts, None);
+
+    let asking = async {
+        // Once its first poll has failed, the run waits.
+        while source.asked() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        interrupts.interrupt();
+    };
+    let (summary, ()) = tokio::join!(until_stopped(&engine, &cfg, &mut strategy), asking);
+
+    let summary = summary.expect("a stopped run");
+    assert_eq!(summary.processed_bars, 0);
+    assert_eq!(strategy.asked.first().map(String::as_str), Some("start"));
+    assert_eq!(strategy.asked.last().map(String::as_str), Some("finish"));
+    assert_eq!(recorded(&store, "run-asked"), (RunStatus::Stopped, None));
+    assert_eq!(source.asked(), 2, "no poll after the run was asked to stop");
 }
 
 #[allow(

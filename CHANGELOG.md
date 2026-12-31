@@ -36,7 +36,7 @@ All notable changes to this project will be documented in this file.
 - every connection `serve run` accepts has `TCP_NODELAY` set, so that a bar's frame is sent as it is written
 - `server::serve` takes the server's `LiveBars` beside its `History` and its `Jobs`, and `LiveBars::stop` closes its sessions
 - a `subscribe`, a `/v1/candles` query and a job's data name an interval in its exact spelling: one with spaces around it, which was read as the interval, is refused as `invalid_request`
-- `net::source::RemoteMarketDataSource` is a `MarketDataConnector` over another instance's server: an engine handed one in an exchange connector's place reads that server's bars and stores them in its own store, as it stores an exchange's; no command builds one yet
+- `net::source::RemoteMarketDataSource` is a `MarketDataConnector` over another instance's server: an engine handed one in an exchange connector's place reads that server's bars and stores them in its own store, as it stores an exchange's
 - the source's `fetch_klines` reads a window from `/v1/candles`: the bars of the segments the range lists that open in it, then the range's tip, every decimal with its scale
 - each segment the source downloads is held to the market asked for, to the size and the hash the server listed, and to the bars the range said it holds, before a bar of it is handed on: one that is not the segment listed fails the read as an invalid response
 - a window is answered with its first bars, 10,000 at most, past any stretch the server holds none of, so only an empty page says that nothing is left
@@ -63,6 +63,51 @@ All notable changes to this project will be documented in this file.
 - a `BarSession` reads each bar, gap notice, refused frame and close as a `BarEvent`
 - a read of a `BarSession` that is dropped before it answers loses nothing: the next call answers what it had read
 - a `BarSession` gives up a server that says nothing for ten seconds longer than its ping interval
+- `trade run --data-source <url>` runs the bot on the bars of another QuantForge instance's server, a `serve run`, read in the exchange's place
+- `data sync --data-source <url>` syncs a market's candles from another instance's server, over the server's history routes
+- the bars a command reads from a data source are stored in the command's own store, SQLite or PostgreSQL whichever the server is on, as an exchange's are
+- `data sync --data-source <url> --transport ws` follows a session of the server's `/stream`, as it follows an exchange's stream
+- a `data sync --data-source --transport ws` reads from the server's history what its session did not send
+- a `data sync --data-source --transport ws` waits out a server that went away, as it waits out an exchange's stream
+- `QF_DATA_SOURCE` names the server where `--data-source` is left out, for every `data sync` and every `trade run`
+- `--data-source` wins over `QF_DATA_SOURCE`, which is then neither read nor checked
+- a `--data-source` or a `QF_DATA_SOURCE` that is no server's URL is refused before anything is opened, with exit status 1
+- an empty `QF_DATA_SOURCE` is refused as no server's URL, so it never leaves the exchange's own bars in charge: unset the variable to read those
+- the refusal of a `--data-source` never repeats its value, since a URL can carry a password
+- a command on a data source prints which server answered on its first line, as in `data_source: http://127.0.0.1:9600/ (QuantForge 0.3.0, protocol v1)`, without the user and password a URL can carry
+- a server that cannot be reached as a command on a data source starts fails the command with exit status 1, naming `--data-source`
+- a command on a data source warns where its server stores no bars of the market yet: none is read until the server takes the market in
+- a run on a data source reads its market's rules from the exchange `--base-url` names
+- a run on a data source asks the exchange for no bar
+- a live run on a data source sends its orders to the exchange, with the credentials of its own command
+- a live run on a data source passes the gates of any live run, the confirmation and the credentials, before its server is asked anything
+- no order, no credential of the exchange's and no token goes to the server of a data source
+- a `--data-source` whose URL carries a user or a password is refused before anything is opened, with exit status 1, unless it is `https` or names this machine: the two go with every request as HTTP Basic authentication, and would cross the network in clear text
+- `net::client::credentials_in_clear` says whether a request to a server's URL would send the user name or the password the URL carries in clear text
+- `net::client::RemoteClient` follows no redirect for a server whose URL carries a user or a password, as it follows none with a token, so the two go to the URL given alone
+- `net::client::RemoteClient` uses no proxy over `http` for a server whose URL carries a user or a password, as it uses none with a token
+- the preview and the question of a live run on a data source name the server after where its orders go, as in `on bars from the QuantForge server at http://127.0.0.1:9600/, which nothing checks against the exchange's`
+- a `trade run --data-source` goes on through a poll its server did not answer, where a run on the exchange's own bars fails: a server that could not be reached, was busy, failed or asked for a pause is waited for
+- a poll that a run on a data source waits out is logged as a warning, `the run could not read its bars`, with the failure and the wait
+- a run on a data source asks its server again a second after the first failed poll in a row, and twice as long after each one more, up to a minute, each wait cut at random to between half of that and all of it
+- the wait of a run on a data source after a failed poll is never shorter than its `--poll-secs`
+- once its server answers again, a run on a data source decides on every bar that closed meanwhile, each once and in the order they opened, as a resumed run decides on the bars that closed while it was stopped
+- a run on a data source logs `the run reads its bars again` at the first poll its server answers after one it did not
+- a run on a data source that has decided on no bar yet asks, after a poll its server did not answer, from where that poll began, so that no bar that closed meanwhile is left out
+- a run on a data source decides on no bar at a poll its server did not answer, so that no bar is decided on before an earlier one the poll did not bring, whatever another writer of its store stored meanwhile
+- a poll that fails counts toward the `--max-loops` of a run on a data source
+- a poll of a run on a data source that fails in any other way, as on an answer no QuantForge server gives, fails the run
+- a server that is away as a run on a data source reads the bars it starts on fails the run, before its strategy is started
+- a store bound to an environment holds a run on a data source to the endpoint of its exchange, as it holds any run
+- a `data sync --data-source` asks no exchange anything
+- a store bound to an environment holds a `data sync --data-source` to no `--base-url`
+- a run or a sync on a data source whose store is bound to an environment logs a warning that nothing checks the server's bars are that environment's, since a server does not say which of an exchange's systems its bars came from: see to it that the server takes them in from there
+- `data sync --data-source` with `--category linear` or `--category inverse` reads the server's bars of that line without the contract's listing, so it prints no `instrument:` lines
+- a `data sync --data-source` of a futures line needs no store bound to an environment
+- `LiveTradeEngine::waiting_out_bars` keeps a run going through a poll for its bars that fails in a way that passes by itself
+- a `LiveTradeEngine` that is not told to wait its bars out fails its run on a poll that fails, as before
+- the crate's tests hold a dry run on a server's bars to the journal and the candles of the same run on the exchange's own bars, every decimal with its scale, with the server and the client each on SQLite and on PostgreSQL in all four pairings (`tests/e2e/data_source.rs`)
+- the crate's tests kill the server under a running bot while bars close, start one again on its store, then kill the bot and start it again, and hold what it leaves to the journal of the same session on the exchange's own bars
 
 - `exchange::FuturesGateway` is a program's way to Binance's USDⓈ-M and COIN-M futures: it is told the venue, the environment and the category, never a URL, and binds each line to the REST, stream and order API endpoints that Binance documents for that environment, `mainnet` or `demo`; no command uses it yet
 - `FuturesGateway::at_stand_in` puts a server on this machine in the place of Binance's futures demo, for a program's tests: every endpoint keeps its documented path there, and a request goes to a loopback address alone and through no proxy that the environment names, so that no credential leaves the machine; `mainnet` is refused

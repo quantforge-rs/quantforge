@@ -286,20 +286,21 @@ async fn a_read_is_asked_again_while_the_server_is_busy_and_a_submission_never_i
     );
 }
 
+/// A server that answers `GET /version` with a redirect to where it would
+/// answer as a QuantForge server.
+fn moved() -> Router {
+    let found = (
+        StatusCode::FOUND,
+        [(axum::http::header::LOCATION, "/moved")],
+    );
+    Router::new()
+        .route("/version", get(move || async move { found }))
+        .route("/moved", get(|| async { json(StatusCode::OK, VERSION) }))
+}
+
 #[tokio::test]
 async fn with_a_token_a_redirect_is_never_followed() {
-    let rest = Router::new()
-        .route(
-            "/version",
-            get(|| async {
-                (
-                    StatusCode::FOUND,
-                    [(axum::http::header::LOCATION, "/moved")],
-                )
-            }),
-        )
-        .route("/moved", get(|| async { json(StatusCode::OK, VERSION) }));
-    let (url, seen) = serve(rest).await;
+    let (url, seen) = serve(moved()).await;
     let error = RemoteClient::connect(url.clone(), Some(AuthToken::new("t0k3n-sentinel")))
         .await
         .expect_err("refused");
@@ -316,6 +317,28 @@ async fn with_a_token_a_redirect_is_never_followed() {
     assert_eq!(paths, ["/version"]);
     // Without one, it is.
     RemoteClient::connect(url, None).await.expect("connected");
+}
+
+#[tokio::test]
+async fn with_a_user_or_a_password_in_its_url_a_redirect_is_never_followed() {
+    for (user, password) in [("reader", Some("pw")), ("reader", None), ("", Some("pw"))] {
+        let (mut url, seen) = serve(moved()).await;
+        url.set_username(user).expect("a user");
+        url.set_password(password).expect("a password");
+        let error = RemoteClient::connect(url, None).await;
+        let error = error.expect_err("refused");
+        assert!(
+            matches!(error, ClientError::NotQuantForge { .. }),
+            "{error}"
+        );
+        // One request, with the two as HTTP Basic authentication, and none
+        // to where the server pointed.
+        let seen = seen.lock().expect("the record").clone();
+        let [(path, Some(sent))] = seen.as_slice() else {
+            panic!("one request, with the two: {seen:?}");
+        };
+        assert!(path == "/version" && sent.starts_with("Basic "), "{seen:?}");
+    }
 }
 
 #[tokio::test]

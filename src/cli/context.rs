@@ -88,7 +88,7 @@ impl AppContext {
         });
         let storage = StorageSettings::resolve(request, owner).map_err(storage_refusal)?;
         if let Command::Data { command } = &cli.command {
-            command.check_storage(&storage)?;
+            command.check(&storage)?;
         }
         if let Command::Serve { command } = &cli.command {
             command.check()?;

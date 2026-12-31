@@ -1,7 +1,10 @@
 //! `quantforge trade run` — the polling strategy bot, dry-run by default;
 //! live mode sits behind the confirmation and credential gates. It runs a
 //! Python strategy, which answers from a worker of the command's own
-//! (`session`) in either mode.
+//! (`session`) in either mode. With `--data-source` its bars are another
+//! instance's server's, read in the exchange's place: the market's rules
+//! and a live run's orders stay with the exchange, and a server that goes
+//! away under the run is waited for.
 
 use std::path::PathBuf;
 
@@ -9,6 +12,7 @@ use crate::cli::common::{
     CliExecutionMode, ConfirmArgs, MarketArgs, parse_market, parse_positive_decimal,
 };
 use crate::cli::context::{self, AppContext, display_url};
+use crate::cli::data_source::{self, DataSourceArgs};
 use crate::cli::signals;
 use crate::cli::strategy::{Draft, STRATEGY_HEADING, check_python};
 use anyhow::{Context, Result};
@@ -55,6 +59,8 @@ pub(crate) struct TradeRunArgs {
     run_id: Option<String>,
     #[arg(long)]
     max_loops: Option<usize>,
+    #[command(flatten)]
+    source: DataSourceArgs,
     /// Python strategy to run, in either mode: a .py file, or a directory
     /// to bundle, whose own quantforge.toml is used as it is. It runs in the
     /// interpreter --python names
@@ -82,10 +88,12 @@ impl TradeRunArgs {
     }
 
     /// Refuses, before anything is opened, a run that names no interpreter
-    /// for its strategy, or one that is no file: in live mode too, where it
-    /// comes before the confirmation, as every flag's check does.
+    /// for its strategy, or one that is no file, and one whose
+    /// `--data-source` is no server's URL: in live mode too, where it comes
+    /// before the confirmation, as every flag's check does.
     pub(super) fn check(&self) -> Result<()> {
-        check_python(self.python.as_deref(), "")
+        check_python(self.python.as_deref(), "")?;
+        self.source.url().map(drop)
     }
 }
 
@@ -94,6 +102,9 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
     let base_url = &ctx.base_url;
     let market = parse_market(ctx.exchange_id(), args.market.symbol, args.market.interval)?;
     let quote_order_qty = parse_positive_decimal("--quote-order-qty", &args.quote_order_qty)?;
+    // `check` refused one that is no server's URL before the store was
+    // opened.
+    let bars_from = args.source.url()?;
     let draft = Draft::read(
         &args.strategy,
         args.entry.as_deref(),
@@ -122,6 +133,9 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
                     strategy_name, market.exchange, market.symbol, market.interval
                 );
                 println!("with REAL orders via {}{}", display_url(base_url), url_note);
+                if let Some(server) = &bars_from {
+                    println!("on {}", data_source::described(server));
+                }
                 if args.bootstrap_enter {
                     println!("note: --bootstrap-enter may place an order on the first loop");
                 }
@@ -137,6 +151,9 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
                 strategy_name, market.exchange, market.symbol, market.interval
             );
             println!("REAL orders via {}{}", display_url(base_url), url_note);
+            if let Some(server) = &bars_from {
+                println!("{}", data_source::described(server));
+            }
             if args.bootstrap_enter {
                 println!("note: --bootstrap-enter may place an order on the first loop");
             }
@@ -161,6 +178,10 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
                  it with `quantforge store bind --environment <mainnet|testnet|demo> --yes`"
             );
         }
+    }
+
+    if let Some(server) = &bars_from {
+        data_source::warn_unchecked(ctx, server);
     }
 
     // After the confirmation, which Ctrl-C answers as it answers any
@@ -194,7 +215,27 @@ pub(crate) async fn handle_trade_run(ctx: &AppContext, args: TradeRunArgs) -> Re
         .python
         .as_deref()
         .context("a Python strategy's run names no --python")?;
-    let summary = session::run(ctx, &market, &draft, python, signed, &interrupts, config).await?;
+    // The server is asked nothing before this: every flag is parsed, and a
+    // live run's gates are passed. It is handed the market's name and
+    // nothing of the run: the rules and the orders stay with the exchange,
+    // which the source is paired with.
+    let bars = match bars_from {
+        Some(server) => {
+            let client = data_source::connect(server, &market).await?;
+            let venue = &ctx.exchange.market_data;
+            Some(data_source::beside(client, market.exchange, venue)?)
+        }
+        None => None,
+    };
+    let run = session::Run {
+        market: &market,
+        draft: &draft,
+        python,
+        bars: bars.as_ref(),
+        signed,
+        interrupts: &interrupts,
+    };
+    let summary = session::run(ctx, run, config).await?;
 
     println!("run_id: {}", summary.run_id);
     println!("processed_bars: {}", summary.processed_bars);

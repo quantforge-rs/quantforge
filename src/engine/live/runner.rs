@@ -9,14 +9,27 @@
 //! or order, and at each poll ([`super::reconcile`]). Where it is asked to
 //! stop while its order waits for that, the bar in hand is left as one it
 //! was never handed, for the run to decide on as it starts again.
+//!
+//! A poll whose bars cannot be read fails the run, unless the run waits its
+//! bars out ([`LiveTradeEngine::waiting_out_bars`]): it then decides on no
+//! bar at that poll, and goes on to its next, which asks for the same bars
+//! again, from the one after the last it decided on, or, where it has
+//! decided on none yet, from where the poll that failed began.
+
+use std::time::Duration;
 
 use super::account::RunAccount;
 use super::state::current_target;
 use super::{LiveTradeConfig, LiveTradeEngine, LiveTradeSummary};
 use crate::EngineError;
+use crate::engine::backoff::{Backoff, chain, passes, random};
 use crate::engine::data_sync::sync_market_range;
-use crate::{BotRunState, Candle, CandleQuery, RunStatus, Strategy, StrategyContext, now_utc_ms};
+use crate::{
+    BotRunState, Candle, CandleQuery, ExchangeError, RunStatus, Strategy, StrategyContext,
+    TimestampMs, now_utc_ms,
+};
 use rust_decimal::Decimal;
+use tracing::{info, warn};
 
 impl<'a> LiveTradeEngine<'a> {
     pub(super) async fn run_inner(
@@ -129,6 +142,7 @@ impl<'a> LiveTradeEngine<'a> {
         }
 
         let mut loops = 0usize;
+        let mut bars = Bars::default();
         // Checked before each poll's requests and before each bar: a bar's
         // decision, its order and its record are never cut apart.
         while !self.interrupts.asked() {
@@ -136,10 +150,13 @@ impl<'a> LiveTradeEngine<'a> {
             let start_ms = run_state
                 .last_processed_open_time_ms
                 .map(|value| value + cfg.market.interval.step_ms())
-                .unwrap_or_else(|| end_ms - cfg.market.interval.step_ms());
+                .unwrap_or_else(|| bars.unread_from(end_ms - cfg.market.interval.step_ms()));
 
+            let mut wait = cfg.poll_interval;
+            // Whether the bars up to now were asked for, and answered.
+            let mut read = true;
             if start_ms <= end_ms {
-                sync_market_range(
+                let polled = sync_market_range(
                     self.market_data,
                     self.candle_store,
                     &cfg.market,
@@ -148,19 +165,35 @@ impl<'a> LiveTradeEngine<'a> {
                     cfg.batch_limit,
                     &self.interrupts,
                 )
-                .await?;
+                .await;
+                match self.waited_out(polled.map(drop))? {
+                    None => bars.read(run_state),
+                    Some(failure) => {
+                        wait = bars.lost(run_state, &failure, wait, start_ms);
+                        read = false;
+                    }
+                }
             }
 
-            let new_candles = self.candle_store.load_candles(
-                &cfg.market,
-                CandleQuery {
-                    start_time_ms: run_state
-                        .last_processed_open_time_ms
-                        .map(|value| value + cfg.market.interval.step_ms()),
-                    end_time_ms: None,
-                    limit: None,
-                },
-            )?;
+            // No bar is decided on at a poll that failed. The store may
+            // hold bars from after the one the poll did not bring, of the
+            // poll's own pages or of another writer of the store: decided
+            // on now, they would move the run past a bar it never decided
+            // on. Its next poll reads them all, in order.
+            let new_candles = if read {
+                self.candle_store.load_candles(
+                    &cfg.market,
+                    CandleQuery {
+                        start_time_ms: run_state
+                            .last_processed_open_time_ms
+                            .map(|value| value + cfg.market.interval.step_ms()),
+                        end_time_ms: None,
+                        limit: None,
+                    },
+                )?
+            } else {
+                Vec::new()
+            };
             let closed_new_candles = filter_closed_candles(new_candles);
 
             // At a poll with no new bar too: what came of an outage is said
@@ -210,7 +243,7 @@ impl<'a> LiveTradeEngine<'a> {
             if cfg.max_loops.map(|max| loops >= max).unwrap_or(false) {
                 break;
             }
-            if self.interrupts.sleep(cfg.poll_interval).await {
+            if self.interrupts.sleep(wait).await {
                 break;
             }
         }
@@ -224,6 +257,22 @@ impl<'a> LiveTradeEngine<'a> {
 }
 
 impl<'a> LiveTradeEngine<'a> {
+    /// The failure of a poll for bars that the run waits out, or the one
+    /// that ends it: every failure, where the run does not wait its bars
+    /// out, and otherwise any but its source's that passes by itself.
+    fn waited_out(
+        &self,
+        polled: Result<(), EngineError>,
+    ) -> Result<Option<ExchangeError>, EngineError> {
+        match polled {
+            Ok(()) => Ok(None),
+            Err(EngineError::Exchange(failure)) if self.waits_out_bars && passes(&failure) => {
+                Ok(Some(failure))
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// The bars a run's strategy is warmed up on: the newest
     /// `bootstrap_bars` the store holds, or, for a run that is resumed, the
     /// newest that many it holds up to the last bar the run decided on. The
@@ -259,6 +308,60 @@ impl<'a> LiveTradeEngine<'a> {
             )?,
         };
         Ok(candles)
+    }
+}
+
+/// How a run that waits its bars out stands with their source: the polls
+/// that failed in a row, the waits they earn, and where the first of them
+/// began.
+#[derive(Default)]
+struct Bars {
+    backoff: Backoff,
+    lost: bool,
+    /// The start of the first poll that failed. A run that has decided on
+    /// no bar yet has no bar to ask on from, and asks for the newest
+    /// interval alone at each poll: after a poll that failed it would so
+    /// leave out what closed while its bars could not be read.
+    unread_from_ms: Option<TimestampMs>,
+}
+
+impl Bars {
+    /// Where a run that has decided on no bar yet asks from: `newest_ms`,
+    /// the start of the newest interval, or where its first failed poll
+    /// began, for as long as it has no bar to ask on from.
+    fn unread_from(&self, newest_ms: TimestampMs) -> TimestampMs {
+        self.unread_from_ms.unwrap_or(newest_ms)
+    }
+
+    /// A poll that began at `start_ms` failed with `failure`, which
+    /// passes: says so, and returns the wait before the next, which is the
+    /// one the failure earns and never less than `poll_interval`.
+    fn lost(
+        &mut self,
+        run_state: &BotRunState,
+        failure: &ExchangeError,
+        poll_interval: Duration,
+        start_ms: TimestampMs,
+    ) -> Duration {
+        let wait = self.backoff.failed(random()).max(poll_interval);
+        self.lost = true;
+        self.unread_from_ms.get_or_insert(start_ms);
+        warn!(
+            run_id = %run_state.run_id,
+            error = %chain(failure),
+            wait_ms = wait.as_millis(),
+            "the run could not read its bars; it asks again after the wait, and decides then on \
+             every bar that closed since the last it decided on"
+        );
+        wait
+    }
+
+    /// A poll read the bars: says so where the one before it failed.
+    fn read(&mut self, run_state: &BotRunState) {
+        if std::mem::take(&mut self.lost) {
+            info!(run_id = %run_state.run_id, "the run reads its bars again");
+        }
+        self.backoff.reset();
     }
 }
 

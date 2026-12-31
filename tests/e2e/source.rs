@@ -39,16 +39,19 @@ const SECOND_MS: i64 = 1_000;
 
 /// A loopback address that stays while the server behind it comes and goes:
 /// a connection made to it is passed to the server it leads to, and closed
-/// where it leads nowhere or the server has gone.
-struct Door {
-    address: SocketAddr,
+/// where it leads nowhere or the server has gone. [`data_source`] gives a
+/// bot one too.
+///
+/// [`data_source`]: crate::data_source
+pub(crate) struct Door {
+    pub(crate) address: SocketAddr,
     behind: Arc<Mutex<Option<SocketAddr>>>,
     shut: Arc<AtomicBool>,
     accepting: Option<JoinHandle<()>>,
 }
 
 impl Door {
-    fn open() -> Self {
+    pub(crate) fn open() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let address = listener.local_addr().expect("an address");
         let behind: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
@@ -76,7 +79,7 @@ impl Door {
     }
 
     /// Leads to `server` from now on, or nowhere.
-    fn leads_to(&self, server: Option<SocketAddr>) {
+    pub(crate) fn leads_to(&self, server: Option<SocketAddr>) {
         *self.behind.lock().expect("where the door leads") = server;
     }
 }

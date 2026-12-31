@@ -861,12 +861,46 @@ fn an_exported_but_empty_variable_never_falls_back_to_the_default() {
         !bed.db_path().exists(),
         "an empty QF_TRANSPORT created a database"
     );
+
+    // An empty data source is no server's URL, and never the exchange's
+    // own bars: it fails as a flag's does, before the database is created.
+    for command in BARS_FROM {
+        let bed = TestBed::new();
+        let mut cmd = data_source_cmd(&bed, command);
+        cmd.env("QF_DATA_SOURCE", "");
+        cmd.assert()
+            .code(1)
+            .stdout("")
+            .stderr(predicate::str::contains(
+                "--data-source: invalid server URL: relative URL without a base",
+            ));
+        assert!(
+            !bed.db_path().exists(),
+            "an empty QF_DATA_SOURCE created a database"
+        );
+    }
 }
 
 /// The `Authorization` header of the one request a `--remote` run sends to
 /// a server that is not QuantForge: it answers `GET /version` with `404`,
 /// which ends the run.
 fn remote_authorization(configure: impl FnOnce(&mut Command)) -> Option<String> {
+    authorization_sent(|bed, address| {
+        let mut cmd = unpinned_cmd(bed);
+        cmd.args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
+            .args(["--remote", &format!("http://{address}")])
+            .args(["--strategy", stand_in::FILE, "--entry", stand_in::ENTRY]);
+        configure(&mut cmd);
+        cmd
+    })
+}
+
+/// The `Authorization` header of the one request the command `run` builds
+/// sends to the address it is given, where something that is not QuantForge
+/// listens: it answers `GET /version` with `404`, which ends the command.
+fn authorization_sent(
+    run: impl FnOnce(&TestBed, std::net::SocketAddr) -> Command,
+) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -895,16 +929,13 @@ fn remote_authorization(configure: impl FnOnce(&mut Command)) -> Option<String> 
         Some(authorization)
     });
     let bed = TestBed::new();
-    let mut cmd = unpinned_cmd(&bed);
-    cmd.args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
-        .args(["--remote", &format!("http://{address}")])
-        .args(["--strategy", stand_in::FILE, "--entry", stand_in::ENTRY]);
-    configure(&mut cmd);
-    cmd.assert()
+    run(&bed, address)
+        .assert()
         .code(1)
         .stderr(predicate::str::contains("is it a QuantForge server?"))
         .stderr(predicate::str::contains("flag-token").not())
-        .stderr(predicate::str::contains("env-token").not());
+        .stderr(predicate::str::contains("env-token").not())
+        .stderr(predicate::str::contains("hunter").not());
     recorder
         .join()
         .expect("the recorder")
@@ -944,6 +975,33 @@ fn a_remote_token_over_http_to_this_machine_never_goes_through_a_proxy() {
     });
     assert_eq!(authorization.as_deref(), Some("Bearer flag-token"));
     assert!(proxy.accept().is_err(), "the proxy was asked");
+}
+
+// A user and a password in a `--data-source` URL go with every request as
+// HTTP Basic authentication, and are kept on their way as a token is.
+#[test]
+fn a_data_sources_user_and_password_over_http_to_this_machine_never_go_through_a_proxy() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let proxied = format!("http://{}", proxy.local_addr().expect("its address"));
+    proxy.set_nonblocking(true).expect("nonblocking");
+    for command in BARS_FROM {
+        let authorization = authorization_sent(|bed, address| {
+            let mut cmd = data_source_cmd(bed, command);
+            cmd.args(["--data-source", &format!("http://reader:hunter@{address}")]);
+            for variable in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+                cmd.env(variable, &proxied);
+            }
+            cmd
+        });
+        // The server itself was asked, with the two as its own header.
+        assert!(
+            authorization
+                .as_deref()
+                .is_some_and(|sent| sent.starts_with("Basic ")),
+            "{command}: {authorization:?}"
+        );
+        assert!(proxy.accept().is_err(), "{command}: the proxy was asked");
+    }
 }
 
 #[test]
@@ -1271,6 +1329,90 @@ fn transport_flag_beats_qf_transport_and_qf_transport_beats_the_default() {
         assert!(
             !bed.db_path().exists(),
             "QF_TRANSPORT={variable} created a database"
+        );
+    }
+}
+
+// --data-source: a command connects to the server it names before it asks
+// for a bar, and a server that is not there is named in its failure. Without
+// one the exchange is asked, which is not there either, and says so in
+// other words.
+
+/// The commands that read a market's bars from a server.
+const BARS_FROM: [&str; 2] = ["data sync", "trade run"];
+
+const FLAG_SERVER: &str = "http://127.0.0.1:9/from-flag/";
+const ENV_SERVER: &str = "http://127.0.0.1:9/from-env/";
+
+/// Every setting but `--data-source` pinned: `command`, a sync or a dry
+/// run, of BTCUSDT, at an exchange nothing answers for.
+fn data_source_cmd(bed: &TestBed, command: &str) -> Command {
+    let mut cmd = unpinned_cmd(bed);
+    cmd.args(["--log-level", "error", "--base-url", UNROUTABLE_URL, "--db"])
+        .arg(bed.db_path())
+        .args(command.split(' '))
+        .args(["--symbol", "BTCUSDT", "--max-loops", "1"]);
+    if command == "trade run" {
+        cmd.args(stand_in::strategy(&[3], &[4]));
+    }
+    cmd
+}
+
+#[test]
+fn data_source_flag_beats_qf_data_source_and_qf_data_source_beats_the_default() {
+    for command in BARS_FROM {
+        for (flag, variable, asked) in [
+            (None, None, None),
+            (None, Some(ENV_SERVER), Some(ENV_SERVER)),
+            (Some(FLAG_SERVER), Some(ENV_SERVER), Some(FLAG_SERVER)),
+            // Read only where the flag is absent, the variable is not
+            // checked beside it either.
+            (Some(FLAG_SERVER), Some("nonsense"), Some(FLAG_SERVER)),
+        ] {
+            let bed = TestBed::new();
+            let mut cmd = data_source_cmd(&bed, command);
+            if let Some(variable) = variable {
+                cmd.env("QF_DATA_SOURCE", variable);
+            }
+            if let Some(flag) = flag {
+                cmd.args(["--data-source", flag]);
+            }
+            let output = cmd
+                .timeout(Duration::from_secs(60))
+                .output()
+                .expect("a run");
+            assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let of_a_server = "could not reach the server at ";
+            match asked {
+                Some(server) => assert!(
+                    stderr.contains(&format!("{of_a_server}{server}: "))
+                        && stderr.contains("check --data-source"),
+                    "{command}, flag {flag:?}, variable {variable:?}: {stderr}"
+                ),
+                // The exchange's failure, which names no server.
+                None => assert!(
+                    !stderr.contains(of_a_server) && stderr.contains("transport error"),
+                    "{command}: {stderr}"
+                ),
+            }
+        }
+
+        // Without its flag, a value the flag would refuse fails the command
+        // before anything is created, and is not repeated: a URL can hold
+        // a password.
+        let bed = TestBed::new();
+        let mut cmd = data_source_cmd(&bed, command);
+        cmd.env("QF_DATA_SOURCE", "ftp://reader:hunter@qf.example");
+        cmd.assert()
+            .code(1)
+            .stderr(predicate::str::contains(
+                "--data-source: invalid server URL: a server's URL starts with http:// or https://",
+            ))
+            .stderr(predicate::str::contains("hunter").not());
+        assert!(
+            !bed.db_path().exists(),
+            "{command}: a QF_DATA_SOURCE that is no server's URL created a database"
         );
     }
 }

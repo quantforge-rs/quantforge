@@ -16,6 +16,7 @@ mod backtest;
 mod common;
 mod context;
 mod data;
+mod data_source;
 mod monitor;
 mod serve;
 mod signals;

@@ -1,5 +1,6 @@
 //! A server's URL: checked as `--remote` takes it, shown without the
-//! credentials it can carry, and whether it names this machine.
+//! credentials it can carry, whether it names this machine, and whether it
+//! would send those credentials in clear text.
 
 use url::Url;
 
@@ -37,6 +38,36 @@ pub fn server_url(text: &str) -> Result<Url, ClientError> {
         url.set_path(&path);
     }
     Ok(url)
+}
+
+/// Whether a request to `url` would send the user name or the password
+/// the URL carries in clear text. A request to a URL that carries either
+/// sends them as HTTP Basic authentication, where anyone between reads
+/// them unless the server is `https` or this machine: the two places a
+/// token goes ([`RemoteClient::connect`](super::RemoteClient::connect)). A
+/// URL that carries neither sends neither.
+///
+/// ```
+/// use quantforge::net::client::{credentials_in_clear, server_url};
+///
+/// assert!(credentials_in_clear(&server_url("http://reader:pw@qf.example")?));
+/// for kept in [
+///     "https://reader:pw@qf.example",
+///     "http://reader:pw@127.0.0.1:9600",
+///     "http://qf.example",
+/// ] {
+///     assert!(!credentials_in_clear(&server_url(kept)?), "{kept}");
+/// }
+/// # Ok::<(), quantforge::net::client::ClientError>(())
+/// ```
+pub fn credentials_in_clear(url: &Url) -> bool {
+    credentialed(url) && url.scheme() != "https" && !loopback(url)
+}
+
+/// Whether `url` carries a user name or a password, which a request to it
+/// sends as HTTP Basic authentication.
+pub(super) fn credentialed(url: &Url) -> bool {
+    !url.username().is_empty() || url.password().is_some()
 }
 
 /// The URL as it may be shown: without the user name and password it can
