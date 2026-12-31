@@ -4,6 +4,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod deployment;
 mod help;
 mod limits;
 mod snapshot;
@@ -312,8 +313,13 @@ const README: &str = include_str!("../../README.md");
 /// The logical lines of the README's bash blocks, `\` continuations
 /// joined.
 fn readme_command_lines() -> Vec<String> {
+    bash_lines(README)
+}
+
+/// The logical lines of a page's bash blocks, `\` continuations joined.
+fn bash_lines(page: &str) -> Vec<String> {
     let (mut lines, mut pending, mut in_bash) = (Vec::new(), String::new(), false);
-    for line in README.lines().map(str::trim_end) {
+    for line in page.lines().map(str::trim_end) {
         if !in_bash {
             in_bash = line == "```bash";
             continue;

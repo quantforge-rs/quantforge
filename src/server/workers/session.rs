@@ -44,6 +44,7 @@ use super::frames::{self, SessionFrame, ToWorker};
 use super::isolation::Posture;
 use super::pool::READY_PATIENCE;
 use super::process::{self, Process};
+use super::profile::Launch;
 use super::scratch::{self, ScratchRoot};
 use crate::engine::Interrupts;
 use crate::model::MarketId;
@@ -100,13 +101,9 @@ impl StrategyWorker {
         scratch_parent: &Path,
     ) -> io::Result<Self> {
         let root = Root(ScratchRoot::create(scratch_parent)?);
-        let setup = ToWorker::Setup {
-            build: frames::build(),
-            mode: mode.clone(),
-            cpu_secs: None,
-            memory_bytes: None,
-        };
-        let worker = process::start(program, &setup, root.0.new_dir()?, READY_PATIENCE)?;
+        let launch = Launch::process(program);
+        let setup = launch.setup(mode);
+        let worker = process::start(&launch, &setup, root.0.new_dir()?, READY_PATIENCE)?;
         Ok(Self {
             process: worker.process,
             posture: worker.posture,

@@ -20,6 +20,12 @@ Job limits:
 Job runtime:
       --job-python <PATH>  Python interpreter that runs each job's bundle, with quantforge-py installed beside it; omitted, jobs fail as they start [env: QF_JOB_PYTHON=]
 
+Job workers:
+      --worker-profile <PROFILE>  How each job's worker is started: a process of the server's user, or a container of its own with no network and a read-only root [env: QF_WORKER_PROFILE=] [default: process] [possible values: process, container]
+      --worker-image <IMAGE>      Image the container profile runs each worker in, which holds this build's quantforge and, for bundles, quantforge-py; never pulled [env: QF_WORKER_IMAGE=]
+      --worker-engine <PROGRAM>   Container engine the container profile starts workers with, by name or path; omitted, docker [env: QF_WORKER_ENGINE=]
+      --worker-runtime <NAME>     OCI runtime the engine runs the workers' containers with, such as runsc; omitted, the engine's own [env: QF_WORKER_RUNTIME=]
+
 Request limits:
       --max-queued-jobs <COUNT>
           Most backtest jobs that wait to run at once; a submission that finds as many waiting is refused [env: QF_MAX_QUEUED_JOBS=] [default: 1000]

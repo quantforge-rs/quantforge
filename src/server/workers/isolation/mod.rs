@@ -63,6 +63,20 @@ impl Guard {
     pub fn is_enforced(&self) -> bool {
         matches!(self, Self::Enforced { .. })
     }
+
+    /// The guard of a worker in a container, which holds it by `outer`
+    /// whatever the worker does: `outer`, and after it the worker's own
+    /// mechanism where that holds too, unless it is the same one.
+    pub(super) fn within(&self, outer: &str) -> Self {
+        match self {
+            Self::Enforced { by } if by != outer => Self::Enforced {
+                by: format!("{outer}+{by}"),
+            },
+            _ => Self::Enforced {
+                by: outer.to_string(),
+            },
+        }
+    }
 }
 
 /// The mechanism, or `none`.

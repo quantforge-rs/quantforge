@@ -6,12 +6,11 @@ program, and running it is the feature. This page says what stands between
 that program and the machine it runs on, who can attack what, what each
 layer stops, which test shows it, and what nothing stops.
 
-It describes the **process profile**, the only one there is today: each job
-in a worker process of its own, on the server's machine, as the server's
-user ([worker-isolation.md](../worker-isolation.md)). A container profile
-for servers that run strangers' bundles comes later, and
-[the last layer](#layer-3-the-container-profile-not-built-yet) says what it
-is for.
+It describes the **process profile** first, the default: each job in a
+worker process of its own, on the server's machine, as the server's user
+([worker-isolation.md](../worker-isolation.md)). The **container profile**,
+for a server that runs strangers' bundles, puts each of those workers in a
+container of its own, and is [the last layer](#layer-3-the-container-profile).
 
 ## The short answer
 
@@ -28,6 +27,13 @@ is for.
 - **On macOS and Windows there is no sandbox.** A bundle runs as the
   server's user and can do what that user can. Run only bundles you would
   run by hand.
+- **With `--worker-profile container`, a bundle is confined from outside
+  as well.** Its worker runs in a container with no network, a read-only
+  root, no file of the machine's but its scratch directory, and the job's
+  memory and CPU time as limits the worker cannot lift, whatever the worker
+  itself enforces and before a line of it runs. It still shares the
+  machine's kernel, unless the containers run on gVisor
+  ([the container profile](#layer-3-the-container-profile)).
 - **A server answers whoever reaches it, unless it is given a token.**
   Without `--server-token`, whoever can reach the listener can upload a
   bundle and run it: `serve run` listens on this machine alone unless told
@@ -35,15 +41,23 @@ is for.
   ([server-access.md](../server-access.md)). With one, its holder can do
   all of that, and no one else anything.
 
-`serve run` prints what its workers enforce before it listens, with `none`
-for a guard that does not hold:
+`serve run` prints how it starts its workers and what holds them before it
+listens, with `none` for a guard that does not hold:
 
 ```text
+worker_profile: process
 worker_isolation: cpu rlimit, memory rlimit, network seccomp, files landlock
 ```
 
-Anything but that line, or a kernel before 6.2 under it, means that part
-of this page's Linux column does not apply to the server in front of you.
+Anything but that second line, or a kernel before 6.2 under it, means that
+part of this page's Linux column does not apply to the server in front of
+you. A server whose workers run in containers says so, and names what holds
+each guard from outside before what the worker enforces on itself:
+
+```text
+worker_profile: container, docker, image quantforge-worker:0.3
+worker_isolation: cpu rlimit, memory cgroup+rlimit, network namespace+seccomp, files namespace+landlock
+```
 
 ## What is protected
 
@@ -226,18 +240,68 @@ has. The worker asks for all of it and gets what the kernel knows:
 
 So a server that runs bundles it does not trust wants Linux 6.2 or later.
 
-## Layer 3: the container profile (not built yet)
+## Layer 3: the container profile
 
-The process profile shares a kernel, a user and a filesystem with the
-server. A container profile, which starts each job's worker in a container
-with no network, a read-only root, a scratch mount with a size, and limits
-on memory, CPU and the number of processes, closes most of
-[what nothing stops](#what-nothing-stops) below: it is the profile for a
-server that runs strangers' bundles, and has a story of its own (QUA-343).
+The process profile shares a user and a filesystem with the server, and
+every guard of it is one the worker puts on itself: a kernel that refuses
+one leaves it off. `serve run --worker-profile container --worker-image
+<image>` starts each job's worker in a container of its own instead,
+through a container engine's command line: `docker`, or with
+`--worker-engine podman`, Podman
+([server-deployment.md](../server-deployment.md)). The worker in it is the
+worker of layer 2, with the same sandbox of its own; the container holds it
+from outside, by what the engine is asked for before the worker starts:
 
-Until it exists, an operator can have much of it by running the whole
-server in a container or a virtual machine that holds nothing else: no
-network beyond the listener, no credentials, a store of its own.
+- **No network** (`--network=none`): a network namespace with a loopback of
+  its own and no other interface. A program in it that has no filter at all
+  makes a socket and reaches no one with it: not this machine's loopback,
+  not its other addresses, and nothing beyond.
+- **A read-only root, and one directory of the machine's**
+  (`--read-only`, one mount): the root is the image's, and nothing of the
+  machine's files is in the container but the worker's scratch directory,
+  at `/scratch`. Of the server's store, another job's scratch directory or
+  `/etc` there is no path to name.
+- **The job's limits, by the container**: `--job-memory-mib` as the memory
+  of the container's control group, with no swap beyond it, and
+  `--job-cpu-secs` as a resource limit the runtime sets on every process in
+  it. The worker sets the same two on itself; these it cannot lift or skip.
+- **No capability, none to gain, and 512 processes and threads at most**
+  (`--cap-drop=ALL`, `--security-opt=no-new-privileges`,
+  `--pids-limit=512`).
+- **A process namespace of its own**: no process of the machine's is in
+  sight, the server least of all. The nearest is the container's init.
+- **The server's own user**, never root unless the server is: what a job
+  leaves in its scratch directory is the server's to remove.
+- **Nothing pulled** (`--pull=never`): the image is the one the operator
+  put there, or the server does not start.
+
+<!-- begin: container guards -->
+| Guard | The container | The worker in it |
+| --- | --- | --- |
+| CPU time | `rlimit`, set by the runtime | `rlimit`, the same limit |
+| Memory | `cgroup`, with no swap | `rlimit` |
+| Network | `namespace`, with its own loopback alone | `seccomp` |
+| Processes and signals | a process namespace, and 512 processes and threads | `seccomp`, with the network guard |
+| Files | `namespace`, with a read-only root and the scratch directory | `landlock`, where the kernel has it |
+| Wall-clock time | the server kills the container | |
+<!-- end: container guards -->
+
+`worker_isolation:` names the container's mechanism first, and after a `+`
+the worker's own where that holds too: `network namespace+seccomp`. A guard
+the container holds never reads `none`, whatever the kernel refused the
+worker: on a kernel without Landlock the line ends `files namespace`.
+
+A container is no second kernel. With the engine's default runtime a job
+still makes its system calls to the machine's kernel, within the engine's
+own filter and the worker's, and a flaw in that kernel is a way out. **gVisor
+is the hardened option**: `--worker-runtime runsc` runs each container on
+gVisor's kernel, which answers a job's system calls itself, in user space
+([server-deployment.md](../server-deployment.md#gvisor)).
+
+What the profile costs: an engine on the machine, an image that holds the
+worker, a fraction of a second to start each worker, and a server that can
+ask the engine for containers, which on Docker is as good as being root
+there ([what nothing stops](#what-nothing-stops)).
 
 ## What the tests show
 
@@ -274,6 +338,15 @@ that is not there. After each one the server runs an honest job.
 what the server holds a job to on every system. The filter that refuses a
 socket refuses a process and a signal with it, so those three share the
 `network` guard.
+
+In the container profile the same bundles run in the same suite
+(`scripts/container-profile-check.sh`), each held by the same guard. What a
+bundle is answered differs where the container answers before the worker's
+own sandbox does: a path of the machine's is not there to open, so
+`outside-read` and `outside-write` are refused as `FileNotFoundError` as
+often as `PermissionError`; and the nearest process a bundle finds is its
+container's init, whose environment holds nothing of the server's, where
+`server-secrets` and `signal-server` reach for their server.
 
 How each is reported, where its guard holds:
 
@@ -332,6 +405,14 @@ to what a worker started on each system says it enforces.
 | Worker | A job that takes more memory than it may is stopped, and the limit named | `tests/workers/limits.rs::a_job_that_takes_more_memory_than_it_may_is_stopped_and_named` |
 | Worker | A job past its wall-clock time is killed, and the limit named | `tests/workers/limits.rs::a_job_past_its_wall_clock_time_is_killed_and_named` |
 | Worker | A guard that does not hold fails its test where the sandbox has to hold | `tests/workers/hostile.rs::a_test_of_a_guard_that_does_not_hold_fails_only_where_the_sandbox_has_to` |
+| Container | The engine is asked for no network, a read-only root, no capability and the job's limits, for every worker | `src/server/workers/container/tests.rs::a_workers_container_has_no_network_a_read_only_root_and_its_jobs_limits` |
+| Container | A worker's container is what was asked: no network, a read-only root, the job's memory, one directory of the machine's | `tests/workers/container.rs::the_engine_is_asked_for_a_container_with_no_network_a_read_only_root_and_the_jobs_memory` |
+| Container | A worker finds no interface up but its loopback, a read-only root, no capability and its job's limits around it, before it puts anything on itself | `tests/workers/container.rs::a_worker_finds_no_network_a_read_only_root_no_capability_and_its_jobs_limits_around_it` |
+| Container | A program with no sandbox of its own reaches no one from a worker's container | `tests/workers/container.rs::a_program_with_no_sandbox_of_its_own_reaches_no_one_from_a_workers_container` |
+| Container | No container outlives its worker: a job that ends, one cancelled, a client killed from outside, a pool that stops | `tests/workers/container.rs::no_container_outlives_its_worker_however_the_worker_ends` |
+| Container | A container whose engine's client was killed is killed by its name, though the worker in it finds no end of its input and runs on | `tests/workers/container.rs::a_container_whose_client_was_killed_is_killed_by_its_name_though_its_worker_runs_on` |
+| Container | An image that is not there fails the server as it starts, and is never pulled | `tests/workers/container.rs::an_image_that_is_not_there_fails_the_pool_in_the_engines_own_words_and_is_never_pulled` |
+| Container | Every test of the worker above, with each worker in a container | `tests/workers/container.rs::the_run_says_which_profile_it_tests_and_every_pool_starts_in_it` |
 | Frames | Only a worker started for the tests' workloads reports a result of its own naming | `src/server/workers/job/tests.rs::only_a_worker_started_for_the_synthetic_workloads_reports` |
 | Frames | A trade of another symbol than the job's is refused | `src/server/workers/job/tests.rs::a_trade_of_another_symbol_than_the_jobs_is_refused_and_its_symbol_never_said` |
 | Frames | A worker sends no more rows than its job has bars | `src/server/workers/job/tests.rs::a_worker_cannot_send_more_rows_than_its_job_has_bars` |
@@ -350,12 +431,15 @@ to what a worker started on each system says it enforces.
 A test of a guard skips where the workers do not enforce it, and says so.
 CI's Linux legs set `QUANTFORGE_TEST_SANDBOX_REQUIRED=1`, which makes such
 a test fail instead ([ci.md](../ci.md)): no run there passes for a sandbox
-that was never on.
+that was never on. The `Container` rows need an engine: they run in CI's
+`container` job, on Docker, where every test of the `Worker` rows and every
+hostile bundle runs once more with each worker in a container, and skip in
+a run that tests the process profile.
 
 ## What nothing stops
 
 Each of these is open today. None is a bug to report: they are the edge of
-what the process profile is.
+what each profile is. Where the container profile closes one, it says so.
 
 **A server without a token.** Every route answers whoever reaches it.
 Anyone who can connect to the listener can run code as the server's user,
@@ -384,16 +468,22 @@ reads the environment of every process of its user with `ps`, the server's
 and its store's URL among them; on Windows it can read the server's memory.
 macOS sends the CPU limit's signal once, and a job that ignores it runs on
 to its wall clock; neither system limits memory. On Windows a process a job
-starts outlives it. *These are for running your own bundles.*
+starts outlives it. *These are for running your own bundles.* The
+container profile's containers are Linux ones wherever the engine runs
+them, and CI tests it on Linux alone.
 
 **Linux without Landlock, or with an old one.** A kernel before 5.13, or one
 that does not enable Landlock, has no file guard: `files none`. Before 6.2
 a job can empty any file its user may write. *Run on 6.2 or later, and read
-the `worker_isolation:` line.*
+the `worker_isolation:` line.* In the container profile the files of the
+machine are not in a worker's container, whatever its kernel's Landlock
+has: `files namespace`.
 
 **The disk.** Nothing limits how much a job writes to its scratch directory,
 which is in the system's temporary directory. A job can fill it within its
-wall clock. *Give the server a `TMPDIR` on a filesystem of its own.*
+wall clock. *Give the server a `TMPDIR` on a filesystem of its own.* The
+container profile mounts the same directory into the container, and limits
+it no more.
 
 **The same user, the same kernel.** A worker runs as the server's user, and
 the seccomp filter names the calls it refuses: every other call reaches the
@@ -402,7 +492,24 @@ processes or pin them to a CPU, use System V shared memory and the kernel's
 keyrings of its user, and learn the machine's name, kernel and clock. A flaw
 in the kernel, in Landlock, or in the interpreter's environment is a way
 out. So is running the server as root, which no guard here is written for:
-*run `serve run` as a user that owns nothing else.*
+*run `serve run` as a user that owns nothing else.* In the container
+profile a worker has none of this to reach, within namespaces of its own;
+the kernel is still the machine's, unless the containers run on gVisor.
+
+**The engine.** A server in the container profile asks a container engine
+for its workers, and whoever may ask Docker's daemon for a container can
+have one with the machine's root in it: such a server's user is as good as
+root on its machine. No worker is given the engine's socket, or any way to
+it. *Run the server as a user that is in no other use, or with rootless
+Podman, whose containers are that user's own
+([server-deployment.md](../server-deployment.md#podman)).*
+
+**A container left behind.** A server that is killed, not stopped, cannot
+remove its workers' containers. Each ends by itself once its worker finds
+its input closed, and the engine removes it then; a job whose code keeps
+its worker from ending runs on within the container's limits, its CPU time
+among them, with no wall clock. *`docker ps --filter
+name=quantforge-worker-` lists them, and `docker rm --force` removes one.*
 
 **Side channels.** Jobs share a processor and a kernel with each other and
 with the server. Nothing here addresses what timing can tell one job of
@@ -454,9 +561,9 @@ file guard holds. *Give it as `QF_POSTGRES_URL`.*
 5. A `--job-python` environment that holds `quantforge-py`, NumPy and
    pandas, and nothing else.
 6. `TMPDIR` on a filesystem of its own, with a size.
-7. Bundles from people you do not trust: not on macOS or Windows, and on
-   Linux only with the whole server in a container or virtual machine that
-   holds nothing else, until the container profile exists.
+7. Bundles from people you do not trust: with `--worker-profile container`,
+   on Linux, and on gVisor where a job is not to make its system calls to
+   the machine's kernel ([server-deployment.md](../server-deployment.md)).
 
 [SECURITY.md](../../SECURITY.md) says which of this is a vulnerability to
 report, and how.

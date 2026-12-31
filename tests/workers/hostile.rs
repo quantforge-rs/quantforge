@@ -8,7 +8,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::support::{Pool, SANDBOX_REQUIRED, candles, holds, input, report, roomy, toml_string};
+use crate::support::{
+    Pool, SANDBOX_REQUIRED, candles, holds, holds_by, input, report, roomy, toml_string,
+};
 
 /// A directory outside every scratch directory, holding a canary.
 fn outside() -> (tempfile::TempDir, PathBuf) {
@@ -80,7 +82,9 @@ fn a_job_reaches_no_process_but_itself_and_starts_none() {
     // a filter that refused either would stop a worker's own runtime.
     assert_eq!(reached["signal_itself"], "allowed", "{reached}");
     assert_eq!(reached["thread"], "allowed", "{reached}");
-    if !holds(&network, "seccomp filter") {
+    // In a container the nearest process is its init, which the filter
+    // refuses a worker as it refuses it its server.
+    if !holds_by(&network, "seccomp", "seccomp filter") {
         return;
     }
     let refused = "refused: Permission denied (os error 13)";

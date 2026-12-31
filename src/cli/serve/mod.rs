@@ -8,6 +8,7 @@ mod access;
 mod ingest;
 mod limits;
 mod run;
+mod workers;
 
 use run::{ServeRunArgs, handle_serve_run};
 

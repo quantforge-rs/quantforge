@@ -22,3 +22,5 @@ __pycache__/
 # The wheel a release build leaves for scripts/python-wheel-check.sh, as CI's
 # `wheel` legs build it (docs/ci.md).
 /dist/
+# What a checkout builds for deploy/Containerfile: its binary and its wheel.
+/deploy/context/

@@ -143,10 +143,11 @@ pub use results::{BacktestOutput, ResultFile};
 pub use signal::{external_signal, read_signal, refusal_receipt};
 pub use store::{ServedStore, ServerStore, StoreLimits};
 pub use workers::{
-    DEFAULT_JOB_CPU_SECS, DEFAULT_JOB_MEMORY_MIB, DEFAULT_JOB_WALL_SECS, Execution, Guard,
-    JOB_PACKAGES, JobEnd, PYTHON_WORKER_MODULE, PoolConfig, Posture, Prepared, Reporter,
-    RunningWorker, SessionLine, SessionLines, StrategySession, StrategyWorker, WORKER_COMMAND,
-    WorkerError, WorkerJob, WorkerLimits, WorkerMode, WorkerPool, WorkerProgram, WorkerRuntime,
+    CONTAINER_SCRATCH, ContainerProfile, DEFAULT_JOB_CPU_SECS, DEFAULT_JOB_MEMORY_MIB,
+    DEFAULT_JOB_WALL_SECS, DEFAULT_WORKER_ENGINE, Execution, Guard, JOB_PACKAGES, JobEnd,
+    PYTHON_WORKER_MODULE, PoolConfig, Posture, Prepared, Reporter, RunningWorker, SessionLine,
+    SessionLines, StrategySession, StrategyWorker, WORKER_COMMAND, WorkerError, WorkerJob,
+    WorkerLimits, WorkerMode, WorkerPool, WorkerProfile, WorkerProgram, WorkerRuntime,
     WorkerSession, protect_server, run_backtest, run_session, run_worker, run_worker_with,
     sandbox_exists,
 };

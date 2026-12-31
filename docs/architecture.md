@@ -68,6 +68,7 @@ src/
 │   ├── worker_log.rs           what a strategy's worker says as a command prints it: each line with its control characters written out, and a job's progress in tenths
 │   ├── tests.rs                root-parser unit tests and the config-matrix and README drift checks
 │   ├── tests/                  the rest of its unit tests, beside it for the line budget
+│   │   ├── deployment.rs       docs/server-deployment.md held to the command line, the Compose file it shows to deploy/compose.yaml, and that file's server to serve run's settings
 │   │   ├── help.rs             every argument --help shows has a help text, and --interval's names each interval
 │   │   ├── limits.rs           the table of limits in docs/configuration.md held to the protocol's names, and to serve run's flags and their defaults
 │   │   └── snapshot.rs         docs/cli.json, the command line as data, made from the parser and held to it
@@ -107,6 +108,7 @@ src/
 │   │   ├── run.rs              quantforge serve run: listen, answer, and stop on a signal
 │   │   ├── access.rs           whom serve run answers: --server-token, refused where it is empty or no client can send it, the access line, and the warning of a server that listens beyond this machine without one
 │   │   ├── limits.rs           what serve run holds its callers to: --max-queued-jobs, --max-submissions-per-min, --max-history-requests-per-min and --max-subscriptions, as the server's limits
+│   │   ├── workers.rs          what runs serve run's jobs and how each worker is started: --job-python and --worker-profile, with the image, the engine and the runtime of the container profile, each refused where it belongs to the other
 │   │   └── ingest.rs           what serve run takes in with --ingest: each market synced on a thread of its own, and its bars handed to the server's sessions once stored
 │   ├── store/                  the database's own record: environment, identity, legacy runs
 │   │   ├── mod.rs              quantforge store: subcommand enum and dispatch
@@ -738,6 +740,10 @@ src/
     │   ├── mod.rs              the boundary, what each operating system enforces of it, and the packages a Python bundle may import
     │   ├── pool.rs             WorkerPool: workers started ahead of jobs, each killed after its one job
     │   ├── config.rs           what a pool starts with, and what a job's run on it answers
+    │   ├── profile.rs          WorkerProfile: a worker started as a process or in a container, the command that starts it, and what holds it then
+    │   ├── container.rs        ContainerProfile: what a container engine is asked for each worker, no network, a read-only root and the job's limits; a container killed by its name, and its status read back as a signal
+    │   ├── container/          its unit tests, beside it for the line budget
+    │   │   └── tests.rs        the engine's arguments for a worker, what is refused before an engine is asked, and a status past 128 read as the signal
     │   ├── job.rs              one job's run: its bundle in scratch, its frames sent, its limits watched, what it says logged, and nothing its worker says trusted
     │   ├── job/                its unit tests, beside it for the line budget
     │   │   ├── tests.rs        a backtest's rows and a job's lines as they are taken, a failure's words cut short, and a frame no worker sends, or none of its kind
@@ -761,6 +767,7 @@ src/
     │   ├── synthetic/          the workloads with a file of their own
     │   │   ├── session.rs      the strategies the tests open a session with: what one decides, and where it stops answering
     │   │   ├── given.rs        a digest of the candles a job was given, and the workload that expects one
+    │   │   ├── around.rs       what a worker finds around itself as it starts: the interfaces it has up, its root, its user, its capabilities and the limits it was started under
     │   │   ├── hostile.rs      the workloads that try what a job that means harm would: a way out of the scratch directory, and the processes around it
     │   │   └── talk.rs         the workload that writes to its log as much and as fast as it is asked
     │   └── isolation/          the limits and sandbox a worker puts on itself as it starts
@@ -1076,7 +1083,10 @@ code.
   callback at a time, with what it is handed and each way it ends
   (`session.rs`), what a job writes to its log and a job
   that floods it, jobs through the queue on each backend, and the
-  [threat model](security/remote-execution.md) held to the tests it names
+  [threat model](security/remote-execution.md) held to the tests it names;
+  and all of it once more with each worker in a container, where the run is
+  told to test the container profile, with the containers themselves held
+  to what the profile says (`container.rs`)
 - `tests/results/`: a job's result files against
   [result-spec.md](result-spec.md): the shared cases of
   `tests/fixtures/result_cases.json`, the spec held to the code, and an

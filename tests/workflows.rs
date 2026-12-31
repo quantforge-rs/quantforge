@@ -1866,6 +1866,17 @@ const S3_CACHE_ACTION: &str = "runs-on/action@v2";
 /// would add others.
 const KEYED_VARIABLES: [&str; 6] = ["CARGO", "CC", "CFLAGS", "CXX", "CMAKE", "RUST"];
 
+/// How the scripts start that build what a job tests and then test it: the
+/// Python package's two and the container profile's. Each but the wheel's
+/// check, which builds no dependency of its own, stops after its builds
+/// where it is told `--build-only`, as a seed tells it.
+const CHECK_SCRIPTS: [&str; 2] = ["./scripts/python-", "./scripts/container-profile-check.sh"];
+
+/// Whether a step's command runs one of [`CHECK_SCRIPTS`].
+fn check_script(run: &str) -> bool {
+    CHECK_SCRIPTS.iter().any(|script| run.starts_with(script))
+}
+
 /// What a job of `ci.yml` or of [`SEED`] keeps its cache entry by, and what it
 /// builds into it.
 #[derive(Debug, PartialEq)]
@@ -1962,7 +1973,7 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
             let build = if uses(step, "PyO3/maturin-action@") {
                 let input = |name: &str| step_input(step, name).unwrap_or_default();
                 format!("maturin {} in {}", input("args"), input("manylinux"))
-            } else if run.starts_with("cargo ") || run.starts_with("./scripts/python-") {
+            } else if run.starts_with("cargo ") || check_script(run) {
                 run.replace(" --no-run", "").replace(" --build-only", "")
             } else {
                 continue;
@@ -1975,7 +1986,7 @@ fn cached_jobs(text: &str, seed: bool) -> (Vec<(String, Cached)>, Vec<String>) {
             if seed
                 && ((run.starts_with("cargo test") || run.starts_with("cargo nextest"))
                     && !run.contains(" --no-run")
-                    || run.starts_with("./scripts/python-") && !run.contains(" --build-only"))
+                    || check_script(run) && !run.contains(" --build-only"))
             {
                 breach("runs tests");
             }
@@ -2070,7 +2081,17 @@ fn main_saves_the_cache_entry_of_each_ci_job_that_builds_under_its_key_from_its_
     };
     let (restored, _) = cached_jobs(&ci, false);
     let names: Vec<&str> = restored.iter().map(|(job, _)| job.as_str()).collect();
-    assert_eq!(names, ["checks", "package", "postgres", "python", "wheel"]);
+    assert_eq!(
+        names,
+        [
+            "checks",
+            "package",
+            "postgres",
+            "python",
+            "container",
+            "wheel"
+        ]
+    );
     let breaches = unseeded(&ci, &seed);
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
     // On `main`, whose entries every pull request can read, and never on a
@@ -2198,6 +2219,19 @@ fn a_seed_that_would_save_an_entry_no_job_restores_or_miss_a_build_is_a_breach()
         // a seed that works for nothing
         (false, " --no-run", "", "runs tests"),
         (false, " --build-only", "", "runs tests"),
+        (
+            false,
+            "container-profile-check.sh --build-only",
+            "container-profile-check.sh",
+            "runs tests",
+        ),
+        // a script's build changed on one side
+        (
+            true,
+            "container-profile-check.sh python3.11",
+            "container-profile-check.sh python3.12",
+            "and its seed",
+        ),
         (false, hit, "", "has the entry already"),
         (
             false,

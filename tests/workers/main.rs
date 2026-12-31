@@ -1,6 +1,8 @@
 //! Black-box tests for the job workers: this build's binary, started as
 //! `quantforge worker` by a `WorkerPool` in the synthetic mode, whose
-//! workloads stand in for a strategy. Each limit is run into and named, a
+//! workloads stand in for a strategy: as a process, or, where the run is
+//! told to test the container profile, in a container of its own
+//! (`support`). Each limit is run into and named, a
 //! crash or a kill fails only its own job, scratch directories are kept
 //! apart and removed, every job gets a fresh worker, and a worker sees
 //! nothing of the store its server holds, with a SQLite parent and, where
@@ -17,6 +19,9 @@
 //!   descriptors a worker gets, recycling, and the worker command itself.
 //! - `hostile`: what a job that means harm tries, and is refused: a way
 //!   out of its scratch directory, and the processes around it.
+//! - `container`: the container profile itself, where the run tests it:
+//!   what each worker's container is, that nothing reaches out of one
+//!   whatever runs in it, and that none outlives its worker.
 //! - `results`: a backtest in a worker, and the files its rows become.
 //! - `own`: a job of a command's own: a pool started for one job without
 //!   limits, its last, its log read a page at a time while it runs.
@@ -43,6 +48,7 @@ use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPositio
 
 mod artifacts;
 mod backends;
+mod container;
 mod docs;
 #[path = "../../src/sdk/double.rs"]
 mod double;

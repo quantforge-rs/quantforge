@@ -14,13 +14,13 @@ use std::time::Duration;
 
 use quantforge::protocol::ErrorCode;
 use quantforge::server::{
-    Cancel, Guard, JobWorker, PoolConfig, WORKER_COMMAND, WorkerMode, WorkerPool,
+    CONTAINER_SCRATCH, Cancel, Guard, JobWorker, PoolConfig, WORKER_COMMAND, WorkerMode, WorkerPool,
 };
 use serde_json::{Value, json};
 
 use crate::support::{
-    Pool, candles, failure, given_env, holds, input, program, report, roomy, toml_string, unread,
-    until, worker_env,
+    Pool, candles, container, enforced_by, failure, given_env, holds, holds_by, input, profile,
+    program, report, roomy, toml_string, unread, until, worker_env, worker_id,
 };
 
 /// The guard's reason, when it does not hold.
@@ -41,6 +41,20 @@ fn a_job_sees_its_bundle_alone_in_a_scratch_directory_that_goes_with_it() {
         json!(["bundle/quantforge.toml", "bundle/strategy.py"])
     );
     let cwd = PathBuf::from(seen["cwd"].as_str().expect("a working directory"));
+    if container().is_some() {
+        // Mounted at one path in every container, whose own directory here
+        // went with its worker: the pool's holds the next worker's alone,
+        // which has no bundle yet.
+        assert_eq!(cwd, Path::new(CONTAINER_SCRATCH));
+        let left: Vec<PathBuf> = std::fs::read_dir(pool.pool.scratch_root())
+            .expect("the pool's directory")
+            .flatten()
+            .map(|entry| entry.path().join("bundle"))
+            .filter(|bundle| bundle.exists())
+            .collect();
+        assert!(left.is_empty(), "{left:?} outlived its worker");
+        return;
+    }
     // By name: the system may spell the same directory two ways.
     assert_eq!(
         cwd.parent().and_then(Path::file_name),
@@ -82,8 +96,11 @@ fn every_job_gets_a_fresh_worker_that_holds_nothing_of_the_last() {
     let next = report(&pool.run(input(r#"workload = "inspect""#, candles(5))));
     assert_eq!(next["planted"], false, "{next}");
     assert_eq!(next["planted_file"], false, "{next}");
-    assert_ne!(next["pid"], planted["seen"]["pid"]);
-    assert_ne!(next["cwd"], planted["seen"]["cwd"]);
+    assert_ne!(worker_id(&next), worker_id(&planted["seen"]));
+    // Each container mounts its own scratch directory at the same path.
+    if container().is_none() {
+        assert_ne!(next["cwd"], planted["seen"]["cwd"]);
+    }
 }
 
 #[test]
@@ -99,6 +116,10 @@ fn a_job_reads_neither_another_jobs_scratch_directory_nor_any_file_outside_its_o
     if !holds(files, "file guard") {
         return;
     }
+    // A file of the system's. A process is refused the machine's. A
+    // container has none of the machine's files: that path is its image's
+    // own there, which the worker's Landlock refuses it too.
+    let system_file = container().is_none() || holds_by(files, "landlock", "Landlock");
     let held = input(r#"workload = "hold""#, candles(5));
     let job = held.job_id.to_string();
     let cancel = Cancel::new();
@@ -118,11 +139,14 @@ fn a_job_reads_neither_another_jobs_scratch_directory_nor_any_file_outside_its_o
         };
         let own = read("bundle/quantforge.toml");
         assert_eq!(own["allowed"], true, "{own}");
-        for path in [
+        let mut outside = vec![
             other.to_string_lossy().into_owned(),
             pool.pool.scratch_root().to_string_lossy().into_owned(),
-            "/etc/passwd".to_string(),
-        ] {
+        ];
+        if system_file {
+            outside.push("/etc/passwd".to_string());
+        }
+        for path in outside {
             let refused = read(&path);
             assert_eq!(refused["allowed"], false, "{refused}");
             assert!(
@@ -149,9 +173,14 @@ fn held_file(root: &Path, job: &str) -> Option<PathBuf> {
 #[test]
 fn a_job_reaches_no_network() {
     let pool = Pool::start(1, roomy());
-    if !holds(&pool.pool.posture().network, "network guard") {
+    let network = pool.pool.posture().network.clone();
+    if !holds(&network, "network guard") {
         return;
     }
+    // The worker's own filter refuses the socket itself. A container whose
+    // worker has none lets it make one, which reaches no one
+    // (`container.rs`).
+    let filtered = holds_by(&network, "seccomp", "seccomp filter");
     let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
     let address = listener.local_addr().expect("its address").to_string();
     let reached = report(&pool.run(input(
@@ -162,6 +191,9 @@ fn a_job_reaches_no_network() {
         candles(1),
     )));
     assert_eq!(reached["allowed"], false, "{reached}");
+    if !filtered {
+        return;
+    }
     assert_eq!(
         reached["outcome"], "refused: Permission denied (os error 13)",
         "{reached}"
@@ -192,7 +224,7 @@ fn a_job_reaches_no_network() {
 #[test]
 fn a_job_cannot_leave_its_workers_process_group_where_seccomp_holds() {
     let pool = Pool::start(1, roomy());
-    if !holds(&pool.pool.posture().network, "seccomp filter") {
+    if !holds_by(&pool.pool.posture().network, "seccomp", "seccomp filter") {
         return;
     }
     let left = report(&pool.run(input(r#"workload = "leave""#, candles(1))));
@@ -224,7 +256,8 @@ fn what_a_host_knows_of_the_sandbox_before_a_worker_starts_is_what_its_workers_t
         quantforge::server::sandbox_exists(),
         "asking changes nothing"
     );
-    let pool = Pool::start(1, roomy());
+    // A command's own worker is a process, whatever profile a server has.
+    let pool = Pool::start_processes(1, roomy());
     let posture = pool.pool.posture();
     if std::env::consts::OS == "linux" {
         // A worker gives one of the reasons a host can know before, for
@@ -264,10 +297,15 @@ fn a_program_a_job_starts_goes_with_its_worker_or_never_starts() {
         candles(1),
     )));
     let posture = pool.pool.posture();
-    if posture.network.is_enforced() || posture.files.is_enforced() {
+    if enforced_by(&posture.network, "seccomp") || enforced_by(&posture.files, "landlock") {
         // The seccomp filter refuses a job a process of its own, and
         // Landlock to run anything outside the scratch directory.
         assert_eq!(started["allowed"], false, "{started}");
+        return;
+    }
+    if container().is_some() {
+        // A process in a container is none of this machine's to look for:
+        // it goes with its container, as every one does (`container.rs`).
         return;
     }
     assert_eq!(started["allowed"], true, "{started}");
@@ -552,6 +590,7 @@ fn this_binary_asked_for_python_bundles_offers_no_runtime_and_fails_each_job_as_
     // binary runs none, and says so as its workers start.
     let pool = WorkerPool::start(PoolConfig {
         program: program(),
+        profile: profile(),
         size: 1,
         limits: roomy(),
         mode: WorkerMode::python(),

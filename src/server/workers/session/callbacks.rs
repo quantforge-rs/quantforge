@@ -19,7 +19,7 @@ use std::time::Duration;
 use tracing::warn;
 
 use super::super::frames::{self, CallFrame, Callback, Finished, FromWorker, ToWorker};
-use super::super::process::{self, Process, Stop};
+use super::super::process::{Process, Stop};
 use super::{Interrupts, Root, SessionLine, SessionLines};
 use crate::model::{Candle, MarketId, TargetPosition};
 use crate::protocol::jobs::LogLevel;
@@ -254,7 +254,7 @@ impl StrategySession {
             None => "it closed its output".to_string(),
             Some(status) => {
                 let said = self.process.said(LAST_WORDS);
-                match process::why(status, &said) {
+                match self.process.why(status, &said) {
                     Stop::Cpu => "it used all the CPU time its process may use".to_string(),
                     Stop::Memory => "it needed more memory than its process may use".to_string(),
                     Stop::Crash(how) => {

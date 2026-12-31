@@ -148,6 +148,35 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: ./scripts/python-package-check.sh --build-only python3.11
 
+  container:
+    name: seed (container)
+    if: github.repository == 'quantforge-rs/quantforge'
+    runs-on: runs-on=${{ github.run_id }}-container/runner=2cpu-linux-x64/extras=s3-cache/volume=80gb
+    timeout-minutes: 45
+    # no debug information, as in checks
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: no exchange keys
+        run: ./scripts/no-exchange-keys.sh
+      # the python that builds the wheel in ci.yml's job
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: runs-on/action@v2
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: container-${{ runner.environment }}
+          lookup-only: true
+      # the binary, the workers' tests and the wheel: no image and no test
+      - name: builds
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./scripts/container-profile-check.sh --build-only python3.11
+
   wheel:
     name: seed (wheel)
     if: github.repository == 'quantforge-rs/quantforge'

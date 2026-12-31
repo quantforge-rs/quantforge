@@ -99,10 +99,12 @@ uuid = { version = "1", features = ["v4", "serde"] }
 zstd = { version = "0.14", default-features = false }
 
 # A job worker's limits, the process group it runs in, and closing every
-# descriptor it was given but its three pipes.
+# descriptor it was given but its three pipes; the user a worker's container
+# runs as; and, for the tests' workloads, the name of the machine a worker
+# sees itself on.
 [target.'cfg(unix)'.dependencies]
 close_fds = "0.3"
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "system"] }
 
 # A job worker's sandbox on Linux: files confined to its scratch directory
 # (Landlock), and no sockets (seccomp, which names syscalls by libc's numbers).

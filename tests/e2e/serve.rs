@@ -38,6 +38,9 @@ pub(crate) struct Served {
     pub(crate) job_concurrency: String,
     /// The limits it says each job runs within.
     pub(crate) job_limits: String,
+    /// How it says it starts its job workers: `process`, or `container`
+    /// and what it starts them with.
+    pub(crate) worker_profile: String,
     /// What it says its job workers enforce.
     pub(crate) worker_isolation: String,
     /// What it says its job workers run bundles on.
@@ -111,6 +114,7 @@ impl Served {
             storage: String::new(),
             job_concurrency: String::new(),
             job_limits: String::new(),
+            worker_profile: String::new(),
             worker_isolation: String::new(),
             job_runtime: String::new(),
             access: String::new(),
@@ -120,6 +124,7 @@ impl Served {
         served.storage = served.next("storage");
         served.job_concurrency = served.next("job_concurrency");
         served.job_limits = served.next("job_limits");
+        served.worker_profile = served.next("worker_profile");
         served.worker_isolation = served.next("worker_isolation");
         served.job_runtime = served.next("job_runtime");
         served.access = served.next("access");
@@ -446,12 +451,12 @@ mod signals {
 
     impl Served {
         /// The stdout lines not yet read, once the process has exited.
-        fn rest_of_stdout(&self) -> Vec<String> {
+        pub(crate) fn rest_of_stdout(&self) -> Vec<String> {
             self.lines.iter().collect()
         }
 
         /// Sends the signal `name`, such as `TERM`, as `kill -s` does.
-        fn signal(&self, name: &str) {
+        pub(crate) fn signal(&self, name: &str) {
             let pid = self.child.id().to_string();
             let status = Command::new("kill")
                 .args(["-s", name, &pid])

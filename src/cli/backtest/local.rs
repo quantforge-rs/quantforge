@@ -38,7 +38,7 @@ use quantforge::protocol::jobs::{
 use quantforge::protocol::results::{Metrics, ResultKind, TradeRow, decode_trades};
 use quantforge::server::{
     self, Cancel, JobInput, JobLog, JobWorker, LogLimits, PoolConfig, ResultFile, WorkerLimits,
-    WorkerMode, WorkerOutcome, WorkerPool, WorkerProgram,
+    WorkerMode, WorkerOutcome, WorkerPool, WorkerProfile, WorkerProgram,
 };
 use quantforge::{
     Candle, CandleQuery, CandleStore, EngineError, JobId, MarketId, TimestampMs, ms_to_rfc3339,
@@ -135,6 +135,7 @@ async fn run_in_worker(
     let pool = tokio::task::spawn_blocking(move || {
         WorkerPool::start(PoolConfig {
             program,
+            profile: WorkerProfile::Process,
             size: 1,
             limits: WorkerLimits::NONE,
             mode: WorkerMode::python(),

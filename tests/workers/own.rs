@@ -112,7 +112,7 @@ fn why(guard: &Guard) -> &str {
 
 #[test]
 fn a_job_without_limits_runs_under_none_and_its_worker_says_so() {
-    let pool = Pool::start(1, WorkerLimits::NONE);
+    let pool = Pool::start_processes(1, WorkerLimits::NONE);
     assert_eq!(pool.pool.limits(), WorkerLimits::NONE);
     let posture = pool.pool.posture();
     // No limit was asked for, so none holds, whatever the system has.
@@ -129,7 +129,7 @@ fn a_job_without_limits_runs_under_none_and_its_worker_says_so() {
         "{posture}"
     );
     // The sandbox is a server's worker's: what holds there holds here.
-    let limited = Pool::start(1, roomy());
+    let limited = Pool::start_processes(1, roomy());
     assert_eq!(posture.network, limited.pool.posture().network);
     assert_eq!(posture.files, limited.pool.posture().files);
 
@@ -150,7 +150,7 @@ fn a_job_without_limits_runs_under_none_and_its_worker_says_so() {
 #[test]
 fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     // A job run as any other is followed by a worker for the next.
-    let kept = Pool::start(1, WorkerLimits::NONE);
+    let kept = Pool::start_processes(1, WorkerLimits::NONE);
     assert_eq!(workers(&kept), 1);
     let stored = candles(300);
     let bars = twelve_trades();
@@ -166,7 +166,7 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
     });
 
     // The last job leaves none: its own worker goes, and none comes.
-    let pool = Pool::start(1, WorkerLimits::NONE);
+    let pool = Pool::start_processes(1, WorkerLimits::NONE);
     let log = JobLog::new(LogLimits::default());
     let job = input(&backtest(&bars), stored.clone());
     let job_id = job.job_id.clone();
@@ -214,7 +214,7 @@ fn a_pools_last_job_runs_as_any_other_and_no_worker_starts_in_its_place() {
 
 #[test]
 fn a_job_without_limits_is_stopped_at_once_by_its_cancel() {
-    let pool = Pool::start(1, WorkerLimits::NONE);
+    let pool = Pool::start_processes(1, WorkerLimits::NONE);
     let held = input(r#"workload = "sleep""#, candles(10));
     let job = held.job_id.to_string();
     let (cancel, done) = (Cancel::new(), AtomicBool::new(false));
@@ -252,7 +252,7 @@ fn a_job_without_limits_is_stopped_at_once_by_its_cancel() {
 
 #[test]
 fn a_log_is_followed_a_page_at_a_time_while_its_job_runs() {
-    let pool = Pool::start(1, WorkerLimits::NONE);
+    let pool = Pool::start_processes(1, WorkerLimits::NONE);
     let log = JobLog::new(LogLimits::default());
     let job = input("workload = \"log\"\nlines = 2500", candles(12));
     let job_id = job.job_id.clone();

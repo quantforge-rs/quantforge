@@ -1,0 +1,64 @@
+# A QuantForge server that runs every backtest job in a container of its
+# own (docs/server-deployment.md): the server, a volume for its store, and
+# the workers' containers, which the server starts itself through the
+# engine's socket and which this file therefore does not list.
+#
+#   export QF_SERVER_TOKEN=...                # the token its clients send
+#   export DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+#   sudo install -d -o 10001 -g 10001 -m 0700 /var/lib/quantforge/scratch
+#   docker compose --file deploy/compose.yaml up --detach
+#
+# The two images are built from a checkout by deploy/Containerfile.
+name: quantforge
+
+services:
+  server:
+    image: ${QUANTFORGE_SERVER_IMAGE:-quantforge-server:local}
+    restart: unless-stopped
+    command:
+      - serve
+      - run
+      # Every address of the container, which the port below gives to this
+      # machine alone.
+      - --listen=0.0.0.0:9600
+      - --worker-profile=container
+      - --worker-image=${QUANTFORGE_WORKER_IMAGE:-quantforge-worker:local}
+      # The interpreter in the worker image, never one of the server's.
+      - --job-python=/opt/venv/bin/python
+      # On gVisor, where the engine has it (docs/server-deployment.md):
+      # - --worker-runtime=runsc
+    environment:
+      # The token, and the store: never a flag, which a process list shows.
+      QF_SERVER_TOKEN: ${QF_SERVER_TOKEN:?set QF_SERVER_TOKEN to the token the server's clients send}
+      QF_DB: /var/lib/quantforge/store/market.sqlite
+      # Where the server makes each worker's scratch directory, which the
+      # engine then mounts into that worker's container.
+      TMPDIR: /var/lib/quantforge/scratch
+    volumes:
+      # The store: candles, bundles, jobs, results, logs and provenance.
+      - store:/var/lib/quantforge/store
+      # The scratch directories, at the same path here and on the machine:
+      # the engine mounts a worker's directory by the path the server names,
+      # and reads that path on the machine, not in this container.
+      - /var/lib/quantforge/scratch:/var/lib/quantforge/scratch
+      # The engine, which starts the workers. Whoever holds this socket is
+      # as good as root on the machine: the server does, and no worker.
+      - /var/run/docker.sock:/var/run/docker.sock
+    # The group that may use the socket, which differs from machine to
+    # machine. The server's user and its own group stay the image's, 10001,
+    # and every worker runs as them.
+    group_add:
+      - ${DOCKER_GID:?set DOCKER_GID to the group of /var/run/docker.sock, as `stat -c %g` prints it}
+    ports:
+      # This machine alone: put a proxy that ends TLS in front of it.
+      - "127.0.0.1:9600:9600"
+    # The server writes its store and the scratch directories, and nothing
+    # else.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+
+volumes:
+  store:

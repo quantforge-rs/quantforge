@@ -1,14 +1,16 @@
 //! The threat model, `docs/security/remote-execution.md`, held to what it
 //! rests on: every test its table of evidence names is a test that exists,
-//! and its table of guards says, in the column of the system the tests run
-//! on, what a worker started here says it enforces. Each table sits between
-//! `<!-- begin: name -->` and `<!-- end: name -->` markers.
+//! its table of guards says, in the column of the system the tests run
+//! on, what a worker started here says it enforces, and its table of a
+//! container's guards what a pool of containers says holds its workers,
+//! where the run tests one. Each table sits between `<!-- begin: name -->`
+//! and `<!-- end: name -->` markers.
 
 use std::path::Path;
 
 use quantforge::server::Guard;
 
-use crate::support::{Pool, roomy};
+use crate::support::{Pool, container, roomy};
 
 const PAGE: &str = include_str!("../../docs/security/remote-execution.md");
 
@@ -91,7 +93,8 @@ fn the_threat_model_tells_this_systems_guards_as_a_worker_started_here_reports_t
         "windows" => 3,
         other => panic!("the threat model has no column for {other}"),
     };
-    let pool = Pool::start(1, roomy());
+    // The table is the process profile's, whatever profile the run tests.
+    let pool = Pool::start_processes(1, roomy());
     let posture = pool.pool.posture();
     let table = rows("guards");
     let told = |guard: &str| -> String {
@@ -122,5 +125,53 @@ fn the_threat_model_tells_this_systems_guards_as_a_worker_started_here_reports_t
         posture.network.to_string()
     );
     assert_eq!(told("Wall-clock time"), "the server kills the worker");
+    assert_eq!(table.len(), 6, "{table:?}");
+}
+
+#[test]
+fn the_threat_model_tells_a_containers_guards_as_a_pool_of_containers_reports_them() {
+    if container().is_none() {
+        eprintln!("skipping: the run tests the process profile, which starts no container");
+        return;
+    }
+    let pool = Pool::start(1, roomy());
+    let posture = pool.pool.posture();
+    let table = rows("container guards");
+    let told = |guard: &str| -> (String, String) {
+        let row = table
+            .iter()
+            .find(|row| row[0] == guard)
+            .unwrap_or_else(|| panic!("the threat model's container guards have no {guard} row"));
+        (row[1].clone(), row[2].clone())
+    };
+    for (guard, held) in [
+        ("CPU time", &posture.cpu),
+        ("Memory", &posture.memory),
+        ("Network", &posture.network),
+        ("Files", &posture.files),
+    ] {
+        let (container, worker) = told(guard);
+        let (outer, own) = (mechanism(&container), mechanism(&worker));
+        // The container's mechanism, then the worker's own after a `+`
+        // unless it is the same one.
+        let both = if outer == own {
+            outer.to_string()
+        } else {
+            format!("{outer}+{own}")
+        };
+        // A kernel without Landlock is the one guard of a worker's own the
+        // page lets go: its container holds the files all the same.
+        let without = held.to_string() == outer && worker.contains("where the kernel has it");
+        assert!(
+            without || held.to_string() == both,
+            "{guard}: the page says {container:?} and {worker:?}, and a pool here {held:?}"
+        );
+    }
+    // The filter that refuses a socket refuses a process and a signal.
+    assert_eq!(
+        mechanism(&told("Processes and signals").1),
+        mechanism(&told("Network").1)
+    );
+    assert_eq!(told("Wall-clock time").0, "the server kills the container");
     assert_eq!(table.len(), 6, "{table:?}");
 }

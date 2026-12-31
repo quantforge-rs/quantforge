@@ -12,10 +12,11 @@ and into the package: the same frames, limits and sandbox. `backtest
 with the command in the server's place and no limit on the run
 ([a run by the command line](python-worker.md#a-run-by-the-command-line)).
 This page says what a worker gets, what limits it runs within, what each
-operating system enforces of them, and what nothing enforces yet. The code
-is `src/server/workers/`. Who a worker is defended against, layer by layer,
-and what the tests show of it, is the
-[threat model](security/remote-execution.md).
+operating system enforces of them, what a container adds where a server
+starts its workers in one ([the container profile](#the-container-profile)),
+and what nothing enforces yet. The code is `src/server/workers/`. Who a
+worker is defended against, layer by layer, and what the tests show of it,
+is the [threat model](security/remote-execution.md).
 
 ## One process per job
 
@@ -108,11 +109,12 @@ use, and was stopped`.
 
 A worker puts its limits and sandbox on itself as it starts, before it reads
 a job and before it has a second thread, and reports what held. `serve run`
-prints it as `worker_isolation:`, with `none` for a guard that does not
-hold, and logs why; `backtest --strategy --python` and `trade run
---strategy --python` print the same line of their own worker, whose
-CPU-time and memory guards are `none` everywhere, since its run has no
-such limit:
+prints how it starts its workers as `worker_profile:`, `process` unless it
+is told otherwise, and what holds them as `worker_isolation:`, with `none`
+for a guard that does not hold, and logs why; `backtest --strategy
+--python` and `trade run --strategy --python` print the second line of
+their own worker, which is always a process, and whose CPU-time and memory
+guards are `none` everywhere, since its run has no such limit:
 
 | Guard | Linux | macOS | Windows |
 | --- | --- | --- | --- |
@@ -171,6 +173,81 @@ wall-clock time. It has no address-space limit, and the process profile has
 no network, process or file guard there. Windows enforces neither limit nor
 guard; the server still kills a worker past its wall-clock time.
 
+## The container profile
+
+`serve run --worker-profile container --worker-image <image>` starts each
+worker in a container of its own, through a container engine's command
+line: `docker`, or the one `--worker-engine` names, such as `podman`
+([server-deployment.md](server-deployment.md) says how to set one up).
+`process` stays the default, and needs nothing the machine does not have.
+Nothing else of this page changes: one worker for one job, the same frames
+over the same three pipes, the same limits and the same sandbox of the
+worker's own. The container holds the worker from outside as well, before
+a line of it runs, and `serve run` says so:
+
+```text
+worker_profile: container, docker, image quantforge-worker:0.3
+worker_isolation: cpu rlimit, memory cgroup+rlimit, network namespace+seccomp, files namespace+landlock
+```
+
+Each guard names what the container holds it by, and after a `+` what the
+worker enforces on itself where that holds too:
+
+| Guard | The container | The worker in it |
+| --- | --- | --- |
+| CPU time | `rlimit`: `--job-cpu-secs`, set by the runtime on every process | `rlimit`, the same limit |
+| Memory | `cgroup`: `--job-memory-mib` as the memory of the container's control group, with no swap | `rlimit`, as address space |
+| Network | `namespace`: a loopback of its own and no other interface | `seccomp` |
+| Processes and signals | a process namespace, in which no process of the machine's is seen, and 512 processes and threads at most | `seccomp`, with the network guard |
+| Files | `namespace`: a read-only root, the image's, and the scratch directory | `landlock`, where the kernel has it |
+| Wall-clock time | the server kills the container | |
+
+So a guard the container holds never reads `none`: on a kernel without
+Landlock, or on a runtime that has none, the line ends `files namespace`.
+What is different for a job:
+
+- **Its scratch directory is `/scratch`**, in every container: the
+  directory the server made for the worker, mounted there, and the one
+  place it can write. Nothing else of the machine's files is in the
+  container. The root is the image's and read-only; a path that is not in
+  the image is refused as not found, where a process is refused it by
+  Landlock.
+- **Its environment** holds what the engine sets in every container,
+  `PATH`, `HOME` and `HOSTNAME`, and what the image sets, beside `TMPDIR`
+  and a Python worker's own variables. Nothing of the server's is among
+  them: the engine's client is started without any `QF_*` variable, and
+  hands its container none of its own.
+- **Its worker is not the container's first process.** An init is, which
+  the engine puts there (`--init`), so that a signal stops the worker as
+  it stops any process. The server reads a container that ended with the
+  status `128 + n` as a worker stopped by the signal `n`, so a job that
+  runs out of CPU time, or that crashes, fails with the same words in both
+  profiles. Every other status reads as the worker's own exit with it, the
+  engine's among them: `125`, with which an engine's client ends where the
+  engine itself failed, is a status a worker can end with too, so the two
+  are not told apart. Such a job fails as `internal`, `it exited with
+  status 125`, and what the engine wrote is in the server's log beside it.
+- **A job past the container's memory** is killed by the kernel, and fails
+  as `internal`, stopped by `SIGKILL`. The worker's own limit on its address
+  space is the same number of MiB and is met first by nearly every job,
+  which then fails as [the table below](#how-a-job-ends) says.
+- **The image is never pulled** (`--pull=never`), and is the operator's to
+  build and to keep: it holds this build's `quantforge`, which is the worker
+  of a server without `--job-python`, and for bundles a Python with
+  `quantforge-py` of this build, which `--job-python` then names by its
+  path in the image. A worker of another build refuses its server, as ever.
+
+The server stops a worker by its container's name, since an engine's client
+that is killed leaves its container running, and the engine removes each
+container as it stops. A container the engine would not kill, or did not
+answer for within ten seconds, is removed by its name as its worker is
+retired, and one that is still there after that is named in the server's
+log with the command that removes it. A server that is killed itself leaves its workers'
+containers to end by themselves, which each does once its worker finds its
+input closed ([what nothing stops](security/remote-execution.md#what-nothing-stops)).
+A worker has thirty seconds to start in a container, where a process has
+ten.
+
 ## How a job ends
 
 | What happened | State | Code | Message |
@@ -226,8 +303,11 @@ open:
   not as out of CPU time; on macOS it runs on to its wall-clock time.
 
 The [threat model](security/remote-execution.md) says who each of these
-matters to, and what to do about it until a container profile for hosted
-servers closes them.
+matters to, what to do about it, and which of them
+[the container profile](#the-container-profile) closes: the files, the
+network and the processes of the machine, on every system an engine runs
+on, and the user and the limits a worker could lift. It leaves the disk,
+and with the engine's own runtime the kernel.
 
 ## The frames
 
@@ -305,3 +385,13 @@ among them ([the threat model](security/remote-execution.md#what-the-tests-show)
 A test of a guard skips where the workers enforce no such guard, and says
 so. Where `QUANTFORGE_TEST_SANDBOX_REQUIRED` is `1`, as on CI's Linux legs,
 it fails instead, so that no run passes for a sandbox that was never on.
+
+The same tests run once more with every worker in a container, where
+`QUANTFORGE_TEST_WORKER_PROFILE` is `container` and
+`QUANTFORGE_TEST_WORKER_IMAGE` names an image that holds this build's
+binary, as `scripts/container-profile-check.sh` builds one and CI's
+`container` job runs it ([ci.md](ci.md#the-workers-sandbox)). There
+`container.rs` holds the containers themselves to what the profile says:
+what the engine was asked for each, what a worker finds around itself
+before it puts anything on itself, that a program with no sandbox of its
+own reaches no one from one, and that none outlives its worker.

@@ -59,6 +59,13 @@ A package installed beside the allowed ones, such as pandas' own
 dependencies or pip, is no package a bundle may import, and so is no part
 of the runtime.
 
+A server started with `--worker-profile container` runs each worker in a
+container, and its environment is the image's: `--job-python` then names
+the interpreter by its path in the image, such as `/opt/venv/bin/python`,
+and no file of the server's machine is looked for
+([server-deployment.md](server-deployment.md#the-images)). Everything else
+on this page holds there as it is written.
+
 ## How a job runs
 
 1. **Ahead of the job**, the server starts the worker: the interpreter,

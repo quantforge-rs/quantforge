@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 use tracing::error;
 
 use super::config::{Execution, PoolConfig, RunningWorker, WorkerLimits};
-use super::frames::{self, ToWorker};
 use super::isolation::Posture;
 use super::job;
 use super::process::{self, Worker};
+use super::profile::{Launch, WorkerProfile};
 use super::scratch::ScratchRoot;
 use crate::protocol::bundle::Runtime;
 use crate::protocol::{ErrorBody, ErrorCode};
@@ -62,6 +62,7 @@ impl WorkerPool {
     pub fn start(config: PoolConfig) -> io::Result<Self> {
         let config = PoolConfig {
             size: config.size.max(1),
+            scratch_parent: config.profile.scratch_parent(&config.scratch_parent)?,
             ..config
         };
         let root = ScratchRoot::create(&config.scratch_parent)?;
@@ -93,7 +94,12 @@ impl WorkerPool {
             root.remove();
             return Err(io::Error::other("no worker started"));
         };
-        let (posture, runtime) = (first.posture.clone(), first.runtime.clone());
+        // What the first worker enforces on itself, and its container
+        // around it where the profile gives it one.
+        let posture = config
+            .profile
+            .posture(first.posture.clone(), &config.limits);
+        let runtime = first.runtime.clone();
         Ok(Self {
             inner: Arc::new(Inner {
                 config,
@@ -109,9 +115,15 @@ impl WorkerPool {
         })
     }
 
-    /// What the workers enforce on themselves.
+    /// What holds each worker: what it enforces on itself, and in the
+    /// container profile its container first.
     pub fn posture(&self) -> &Posture {
         &self.inner.posture
+    }
+
+    /// How the workers are started.
+    pub fn profile(&self) -> &WorkerProfile {
+        &self.inner.config.profile
     }
 
     /// The limits on each job.
@@ -220,7 +232,7 @@ impl WorkerPool {
     /// and `job` counted as running under the lock that hands the worker
     /// out: `stop` finds every worker idle, starting, or running a job.
     fn take(&self, job: &str, cancel: &Cancel) -> Result<(Running<'_>, Worker), WorkerOutcome> {
-        let deadline = Instant::now() + READY_PATIENCE;
+        let deadline = Instant::now() + self.inner.config.profile.patience();
         let mut state = self.state();
         loop {
             if cancel.is_cancelled() {
@@ -333,16 +345,9 @@ impl Drop for Running<'_> {
 }
 
 fn start_worker(config: &PoolConfig, root: &ScratchRoot) -> io::Result<Worker> {
-    let setup = ToWorker::Setup {
-        build: frames::build(),
-        mode: config.mode.clone(),
-        cpu_secs: config.limits.cpu_secs,
-        memory_bytes: config
-            .limits
-            .memory_mib
-            .map(|mib| mib.saturating_mul(1 << 20)),
-    };
-    process::start(&config.program, &setup, root.new_dir()?, READY_PATIENCE)
+    let launch = Launch::of(config);
+    let (setup, patience) = (launch.setup(&config.mode), config.profile.patience());
+    process::start(&launch, &setup, root.new_dir()?, patience)
 }
 
 fn unavailable(message: &str) -> WorkerOutcome {
@@ -377,6 +382,7 @@ impl fmt::Debug for WorkerPool {
         f.debug_struct("WorkerPool")
             .field("size", &self.inner.config.size)
             .field("limits", &self.inner.config.limits)
+            .field("profile", &self.inner.config.profile)
             .field("posture", &self.inner.posture)
             .finish_non_exhaustive()
     }

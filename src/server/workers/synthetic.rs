@@ -8,7 +8,8 @@
 //! writes to the job's log, and two, `escape` and `others`, try what a job
 //! that means harm would (`hostile`). A `backtest` runs, and a session is
 //! opened with, a strategy that only does what its bundle's parameters list
-//! (`session`).
+//! (`session`). `inspect` says what a worker was given and what it found
+//! around itself as it started (`around`).
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
@@ -18,6 +19,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+mod around;
 mod given;
 mod hostile;
 mod session;
@@ -49,9 +51,14 @@ const HELD_FILE: &str = "held";
 #[derive(Debug)]
 pub(super) struct Seen {
     pid: u32,
+    /// The name of the machine as the worker sees it: its container's, in
+    /// a container, which no two have alike.
+    host: Option<String>,
     cwd: PathBuf,
     env: Vec<String>,
     descriptors: Option<Vec<u64>>,
+    /// What it found around itself: its network, its root, its limits.
+    around: Value,
 }
 
 impl Seen {
@@ -64,11 +71,29 @@ impl Seen {
         env.sort();
         Self {
             pid: std::process::id(),
+            host: host(),
             cwd: scratch.to_path_buf(),
             env,
             descriptors: isolation::descriptors(),
+            around: around::now(),
         }
     }
+}
+
+/// The machine's name, as the system gives it to this process.
+#[cfg(unix)]
+fn host() -> Option<String> {
+    Some(
+        rustix::system::uname()
+            .nodename()
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+#[cfg(not(unix))]
+fn host() -> Option<String> {
+    None
 }
 
 /// Runs the workload the job's bundle names, which says what it says while
@@ -182,9 +207,11 @@ fn report(value: &Value) -> Finished {
 fn inspect(seen: &Seen, posture: &Posture) -> Value {
     json!({
         "pid": seen.pid,
+        "host": seen.host,
         "cwd": seen.cwd,
         "env": seen.env,
         "descriptors": seen.descriptors,
+        "around": seen.around,
         "planted": PLANTED.load(Ordering::SeqCst),
         "planted_file": Path::new(PLANTED_FILE).exists(),
         "scratch": listing(Path::new(".")),

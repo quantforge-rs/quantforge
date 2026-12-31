@@ -691,6 +691,7 @@ cargo run -- serve run
 storage: sqlite data/market.sqlite
 job_concurrency: 4
 job_limits: cpu 600 s, memory 4096 MiB, wall clock 1800 s
+worker_profile: process
 worker_isolation: cpu rlimit, memory rlimit, network seccomp, files landlock
 job_runtime: none
 access: open
@@ -824,6 +825,12 @@ listening: http://127.0.0.1:9600
   server's user: run only bundles you would run by hand. The
   [threat model](https://github.com/quantforge-rs/quantforge/blob/main/docs/security/remote-execution.md)
   says what each layer stops, what the tests show, and what nothing stops.
+- For bundles from people you do not know, `--worker-profile container
+  --worker-image <image>` starts each worker in a container of its own
+  instead, through Docker or Podman: no network, a read-only root, and the
+  job's memory and CPU time held by the container, whatever the worker in
+  it enforces. `process` stays the default and needs no engine
+  ([deploying a server](https://github.com/quantforge-rs/quantforge/blob/main/docs/server-deployment.md)).
 - Without `--job-python` the workers have no runtime, so each job fails as
   it starts, saying so.
 - Every job runs on bars of segments its provenance names: those the

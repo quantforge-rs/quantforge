@@ -33,9 +33,8 @@ with what is tested and what nothing stops, in the
 
 ### The process profile
 
-The default, and the only profile there is today: each job in a worker
-process of its own, as the server's user. What it promises depends on what
-`serve run` prints as it starts.
+The default: each job in a worker process of its own, as the server's user.
+What it promises depends on what `serve run` prints as it starts.
 
 **On Linux, when the line reads `worker_isolation: cpu rlimit, memory
 rlimit, network seccomp, files landlock`**, on a kernel of 6.2 or later, a
@@ -76,11 +75,34 @@ what to do about it.
 
 ### The container profile
 
-For hosted servers that run bundles from strangers, a container profile is
-planned: each job's worker in a container with no network, a read-only
-root, and limits on memory, CPU, processes and disk. It is not built yet,
-and its promise will be stated here when it is. Until then, do not run
-strangers' bundles on a machine that holds anything else.
+For servers that run bundles from strangers: `serve run --worker-profile
+container` starts each job's worker in a container of its own, with the
+worker of the process profile in it
+([server-deployment.md](docs/server-deployment.md)).
+
+**When `serve run` prints `worker_profile: container`, and a
+`worker_isolation:` line with `namespace` for the network and for the
+files and `cgroup` for the memory**, on Linux with Docker or Podman, a
+bundle cannot, whatever its worker enforces of the list above and on
+whatever kernel:
+
+- reach a network, or a socket of the machine's;
+- read or change a file of the machine's but its own scratch directory;
+- see or signal a process outside its container, or leave one running once
+  its job has ended;
+- hold more memory than the server allows, or more than 512 processes and
+  threads;
+- gain a capability, or run as another user than the server's.
+
+A way around any of these is a vulnerability. Please report it.
+
+**The container profile never promises** a limit on what a job writes to
+its scratch directory; that the server's own user is less than root's equal
+where it may ask Docker for containers; or anything about a flaw in the
+machine's kernel, which a container shares unless its runtime is gVisor, in
+the engine or in its runtime: report those to their projects. Do not run
+strangers' bundles in the process profile on a machine that holds anything
+else.
 
 ### Whatever the profile
 

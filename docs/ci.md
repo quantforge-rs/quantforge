@@ -39,6 +39,7 @@ tries a RunsOn runner with the runner pilot
 | `package` | Linux | `cargo check` with Rust 1.89, the oldest the crate declares (`rust-version`), with and without the default features; then `cargo publish --dry-run` |
 | `postgres 16`, `postgres 17`, `postgres 18` | Linux | The whole suite against each PostgreSQL major [ADR 0001](adr/0001-postgres-client-strategy.md) supports: see [PostgreSQL](#postgresql) |
 | `python` | Linux | The Python package, `quantforge-py/`: clippy for its crate with and without the default features, `cargo check` with Rust 1.89, then the wheel maturin builds, installed with its extras, NumPy and pandas, and tested on Python 3.11 and 3.15, on the oldest NumPy and the oldest pandas the extras take, with NumPy alone, and without the extras, the SQLite-only wheel, and the in-place install; the `quantforge` binary is built for the candle reader's tests, which read stores it wrote, and for the worker's, which run bundles on its server and from its own `backtest --strategy`, on SQLite and on the job's PostgreSQL server, version 18; the [parity contract](#the-parity-contract) runs in each of those runs: see [The Python package](#the-python-package) |
+| `container` | Linux | The job workers' tests, `tests/workers/`, and the bundles that mean harm, `test_hostile_bundles.py`, once more, with every worker in a container of its own, as `serve run --worker-profile container` starts one: of the worker image of `deploy/Containerfile`, built there from the job's own binary and wheel, by Docker; then that no container outlived its worker: see [The workers' sandbox](#the-workers-sandbox) |
 | `wheel (ubuntu-latest)` | Linux | The Python package's wheel for Linux, built for release as it would be published, then installed with its extras and tested on Python 3.11 and 3.15, the candle reader's and the worker's tests on SQLite and on the job's PostgreSQL server, version 16, the worker's on a `serve run` and on a `backtest --strategy` of the binary built there, and the [parity contract](#the-parity-contract) with them; the wheel that passed is kept with the run: see [The wheels](#the-wheels) |
 | `checks (macos-latest)`, `wheel (macos-latest)` | macOS, when a maintainer starts them | What `checks` and `wheel` run on Linux, but for the file-size budget and the PostgreSQL server, in `macos.yml`: see [Windows and macOS](#windows-and-macos) |
 | `checks (windows-latest)`, `wheel (windows-latest)` | Windows, when a maintainer starts them | The same, in `windows.yml` |
@@ -50,8 +51,9 @@ DDL in [storage-schema.md](storage-schema.md).
 
 A fork's pull request runs every check on GitHub's standard runners. A
 pull request from a branch of this repository runs `checks (ubuntu-latest)`,
-`package`, the `postgres` legs, `python`, `wheel (ubuntu-latest)`,
-`analyze` and `scan` on RunsOn's runners in AWS, which is every check it runs
+`package`, the `postgres` legs, `python`, `container`,
+`wheel (ubuntu-latest)`, `analyze` and `scan` on RunsOn's runners in AWS,
+which is every check it runs
 ([Moving a job to RunsOn](#moving-a-job-to-runson),
 [Windows and macOS](#windows-and-macos)). A copy of
 the repository has no RunsOn runner: there, a pull request between two of
@@ -122,6 +124,10 @@ gh api --method POST \
   repos/quantforge-rs/quantforge/branches/main/protection/required_status_checks/contexts \
   -f 'contexts[]=python'
 ```
+
+**`container` is not required yet.** It runs on every pull request, since
+QUA-343, and blocks no merge until a maintainer adds it to branch protection
+and to the table above, as a leg added to a matrix is.
 
 **`python` is required for the golden parity test,** which runs in it: an
 SMA cross written in Python has to make the trades, the final equity and
@@ -519,15 +525,15 @@ each value of another. So a matrix gives a leg its label whole, as
 `runs-on/runner=${{ matrix.size }}`, fails where any of their values would
 make another runner, though no leg has them together.
 
-**A push runs nine Linux jobs at once.** Every Linux job has moved, and a
-push to a pull request starts all nine with its run: the Linux legs of
+**A push runs ten Linux jobs at once.** Every Linux job has moved, and a
+push to a pull request starts all ten with its run: the Linux legs of
 `checks` and `wheel`, `package`, the three `postgres` legs, `python`,
-`analyze` and `scan`. None waits for another, so a run ends with its slowest
-job. Nine runners hold 52 vCPUs: sixteen for `python`, eight each for `wheel`
-and `analyze`, four each for `checks` and the three `postgres` legs, and two
-each for `package` and `scan`. In the 30 days to 2026-12-20, nine Linux jobs at
-once was the most, all of one push, and no two pull requests' Linux jobs ran
-at the same time.
+`container`, `analyze` and `scan`. None waits for another, so a run ends with
+its slowest job. Ten runners hold 54 vCPUs: sixteen for `python`, eight each
+for `wheel` and `analyze`, four each for `checks` and the three `postgres`
+legs, and two each for `package`, `container` and `scan`. In the 30 days to
+2026-12-20, nine Linux jobs at once was the most, all of one push, and no two
+pull requests' Linux jobs ran at the same time.
 
 **No job caps its legs with `max-parallel`.** Until QUA-710 `postgres` ran
 two legs at a time, a cap that held back the third leg and not its vCPUs:
@@ -537,26 +543,27 @@ the same 18 vCPUs, on two each, the third leg's runner idle among them, and
 `postgres 18` waited 16 minutes at the median ([Moving a job to
 RunsOn](#moving-a-job-to-runson) has the runs that showed it).
 
-**Two pushes at once fit either quota.** They hold 104 of its 128 vCPUs, so
+**Two pushes at once fit either quota.** They hold 108 of its 128 vCPUs, so
 they fit On-Demand alone where Spot has no room. `tests/workflows.rs` counts
-them, a runner for each required check of a job, of the size the table of
-sizes gives it, and fails where two pushes hold more than a quota the page
-states. A third push, 156 vCPUs in all, goes past Spot's quota, and RunsOn
-launches the last of it On-Demand, as "When there is no room" says below: so
-it did in the trial, where Spot's quota filled up, for 16 of its jobs, none
-of which waited longer for its runner.
+104 of them, a runner for each required check of a job, of the size the
+table of sizes gives it, and fails where two pushes hold more than a quota
+the page states; `container`, which is not required yet, has the other two
+of each push. A third push, 162 vCPUs in all, goes past Spot's quota, and
+RunsOn launches the last of it On-Demand, as "When there is no room" says
+below: so it did in the trial, where Spot's quota filled up, for 16 of its
+jobs, none of which waited longer for its runner.
 
 **What else runs beside them.** `analyze` and `scan` also run after a
-merge to `main` and on their schedules, the five jobs of `cache.yml` after a
+merge to `main` and on their schedules, the six jobs of `cache.yml` after a
 merge and once a day, `testnet` on its schedule, and `scan`, `testnet`,
 `publish` and the [runner pilot](#the-runner-pilot) on a dispatch, one runner
 each, and the Windows jobs on a dispatch, two runners of four vCPUs. No push
-to a pull request cancels any of them. A merge to `main` starts seven
-runners, 20 vCPUs: `analyze`'s eight, and two each for `scan` and the five of
+to a pull request cancels any of them. A merge to `main` starts eight
+runners, 22 vCPUs: `analyze`'s eight, and two each for `scan` and the six of
 `cache.yml`, which end without a build where `main` has their entries, as
 after most merges ([The build cache](#the-build-cache)). Beside two pushes
-that makes 124 vCPUs. A run of both Windows jobs as well makes 132, four more
-than one quota holds, and RunsOn launches the last of them On-Demand.
+that makes 130 vCPUs, two more than one quota holds, and a run of both
+Windows jobs as well 138: RunsOn launches the last of them On-Demand.
 
 <!-- begin: capacity -->
 | Workflow | Job | RunsOn runners at once | `max-parallel` | Longest run in the 30 days | `timeout-minutes` |
@@ -566,11 +573,13 @@ than one quota holds, and RunsOn launches the last of them On-Demand.
 | `ci.yml` | `postgres` | 3 of four vCPUs, one for each leg | none | 9 min | 30 |
 | `ci.yml` | `python` | 1 of sixteen vCPUs | none | 34 min | 45 |
 | `ci.yml` | `wheel` | 1 of eight vCPUs, the `ubuntu-latest` leg | none | 16 min | 60 |
+| `ci.yml` | `container` | 1 | none | it has not run | 45 |
 | `cache.yml` | `checks` | 1, after a merge to `main` and once a day | none | it has not run | 45 |
 | `cache.yml` | `package` | 1, as `checks` | none | it has not run | 30 |
 | `cache.yml` | `postgres` | 1, as `checks` | none | it has not run | 30 |
 | `cache.yml` | `python` | 1, as `checks` | none | it has not run | 45 |
 | `cache.yml` | `wheel` | 1, as `checks` | none | it has not run | 45 |
+| `cache.yml` | `container` | 1, as `checks` | none | it has not run | 45 |
 | `macos.yml` | `checks` | none, on a maintainer's dispatch | none | 14 min | 60 |
 | `macos.yml` | `wheel` | none, on a maintainer's dispatch | none | 18 min | 60 |
 | `windows.yml` | `checks` | 1 of four vCPUs, on a maintainer's dispatch | none | 27 min | 60 |
@@ -910,11 +919,13 @@ that a pull request starts, a fork's run of it keeps GitHub's:
 | `ci.yml` | `postgres` | Each leg | `runner=4cpu-linux-x64/family=m8a.*+c8a.*/extras=real-fsync+s3-cache/volume=80gb` |
 | `ci.yml` | `python` | The job | `runner=16cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
 | `ci.yml` | `wheel` | The `ubuntu-latest` leg | `runner=8cpu-linux-x64/family=m8a.*+c8a.*/extras=s3-cache/volume=80gb` |
+| `ci.yml` | `container` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `checks` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `package` | The job | `runner=2cpu-linux-x64/extras=s3-cache` |
 | `cache.yml` | `postgres` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `python` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `cache.yml` | `wheel` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
+| `cache.yml` | `container` | The job | `runner=2cpu-linux-x64/extras=s3-cache/volume=80gb` |
 | `windows.yml` | `checks` | The job | `image=windows25-full-x64/cpu=4/family=m8i` |
 | `windows.yml` | `wheel` | The job | `image=windows25-full-x64/cpu=4/family=m8i` |
 | `codeql.yml` | `analyze` | The job | `runner=8cpu-linux-x64/family=m8a.*+c8a.*` |
@@ -1144,14 +1155,15 @@ reads it as empty.
 
 ## The build cache
 
-The jobs of `ci.yml` that build, `checks`, `package`, `postgres`, `python`
-and `wheel`, restore their dependencies' builds with `Swatinem/rust-cache`,
+The jobs of `ci.yml` that build, `checks`, `package`, `postgres`, `python`,
+`container` and `wheel`, restore their dependencies' builds with
+`Swatinem/rust-cache`,
 from an entry that `cache.yml` saved on `main`. Without one saved there, a
 pull request's first push would build from nothing: GitHub's scopes let a
 pull request read its own entries, its base's and the default branch's, never
 another pull request's, and `ci.yml` runs on pull requests alone.
 
-**What `cache.yml` does.** It has a job for each of the five, of the same
+**What `cache.yml` does.** It has a job for each of the six, of the same
 name, whose check is `seed (<job>)`, on no pull request and required by no
 merge. The job installs the same toolchains, looks its entry up, and ends
 there where `main` has it. Where it does not, the job builds what the job of
@@ -1834,6 +1846,7 @@ enforce fails. Every job that runs tests on Linux sets it:
 | `checks` | `1`, on its Linux leg |
 | `postgres 16`, `postgres 17`, `postgres 18` | `1` |
 | `python` | `1` |
+| `container` | `1` |
 | `wheel` | `1`, on its Linux leg |
 | `publish` | `1`, for its release check |
 <!-- end: sandbox required -->
@@ -1887,8 +1900,8 @@ step of it, and no other job, is.
 **Every job that checks the repository out on a RunsOn runner holds its
 runner to that** in the step after its checkout, before a build script, a
 server's setup, an analysis or a test runs: `checks` and `wheel`, on each
-of their legs, `package`, each `postgres` leg, `python`, `analyze`, `scan`,
-each `testnet` leg, `publish` and the pilot's `fmt`. `analyze` and `scan`
+of their legs, `package`, each `postgres` leg, `python`, `container`,
+`analyze`, `scan`, each `testnet` leg, `publish` and the pilot's `fmt`. `analyze` and `scan`
 run the base revision's copy of the script, checked out first, and check
 out the revision they scan after it
 ([Runners and untrusted code](#runners-and-untrusted-code)). `scripts/no-exchange-keys.sh`
@@ -1925,6 +1938,26 @@ What runs, on every leg:
   bundles that mean harm, through a real `serve run` whose workers are the
   Python of the run, on SQLite and, where the job has a server, on
   PostgreSQL.
+
+**`container` runs the first and the last of those once more, with every
+worker in a container** ([worker-isolation.md](worker-isolation.md#the-container-profile)).
+`scripts/container-profile-check.sh` builds the binary and the package's
+wheel, and from the two the worker image of `deploy/Containerfile`, for
+Python 3.11; it tells the tests to start their workers in it
+(`QUANTFORGE_TEST_WORKER_PROFILE=container`,
+`QUANTFORGE_TEST_WORKER_IMAGE`), by Docker and its own runtime; and it ends
+by failing where a worker's container is still there. So every limit, every
+way out of a scratch directory and every hostile bundle is held once by the
+worker's own sandbox and once behind a container's as well, and
+`tests/workers/container.rs`, which needs an engine and skips in every other
+job, holds the containers to what the profile says: no network for a
+program with no sandbox of its own, a read-only root, the job's limits, and
+none that outlives its worker. With `QUANTFORGE_TEST_SANDBOX_REQUIRED=1`
+the worker's own guards have to hold in its container too. The job has no
+PostgreSQL server: a worker never sees the store, and the legs that have
+one run the same workers' tests on it as processes. Podman and gVisor are
+run by hand, with the same script
+([server-deployment.md](server-deployment.md#what-is-tested)).
 
 ## The Python package
 
@@ -2236,6 +2269,10 @@ scripts/python-package-check.sh python3.11 python3.15
 # tests it; with the servers of `start` up, on postgresql too
 maturin build --release --manifest-path quantforge-py/Cargo.toml --out dist
 scripts/python-wheel-check.sh dist python3.11 python3.15
+
+# container, on Linux with Docker; QUANTFORGE_TEST_WORKER_ENGINE=podman
+# takes Podman, and QUANTFORGE_TEST_WORKER_RUNTIME=runsc runs on gVisor
+scripts/container-profile-check.sh python3.11
 
 scripts/postgres-test-servers.sh leftovers
 scripts/postgres-test-servers.sh stop
