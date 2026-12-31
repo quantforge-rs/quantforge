@@ -103,7 +103,9 @@ replaces the version of its minor one. The examples are for `v0.3.0`.
 1. Push the tag and publish the release on GitHub, as neither a draft nor a
    pre-release: those are passed over.
 2. Wait for the pull request, which a workflow there opens at most an hour
-   later, or start it by hand:
+   later, or start it by hand. The workflow sees the release that GitHub marks
+   as the latest alone, so a patch of an older minor release is always started
+   by hand:
 
    ```bash
    gh workflow run snapshot.yml --repo quantforge-rs/docs -f tag=v0.3.0
@@ -117,13 +119,14 @@ replaces the version of its minor one. The examples are for `v0.3.0`.
    ([how](https://github.com/quantforge-rs/docs#how-it-works)).
 4. Merge it, which deploys the site.
 5. A few minutes later, check that `/` serves the new version, and that the
-   version is of this release, whose section its changelog opens with:
+   version, here `v0.3`, is of this release, whose section its changelog opens
+   with:
 
    ```bash
    # location: /v0.3
    curl -sI https://docs.quantforge.rs/ | grep -i '^location:'
    # ## [0.3.0] - ...
-   curl -sL https://docs.quantforge.rs/latest/changelog.md | grep -m 1 '^## '
+   curl -sL https://docs.quantforge.rs/v0.3/changelog.md | grep -m 1 '^## '
    ```
 
    After a patch release `/` leads where it did, so there the changelog alone
