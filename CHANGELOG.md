@@ -6,6 +6,37 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `serve run --metrics-listen <addr>`, or `QF_METRICS_LISTEN`, gives a server a listener of its own that answers `GET /metrics`: what the server counts, in Prometheus' text format
+- the metrics listener asks no token, so whoever scrapes a server holds none of its clients' rights: bind it where only the scraper reaches it
+- the metrics listener answers nothing but `GET /metrics`, and the server's own listener answers no such path
+- `--metrics-listen` given the address `--listen` has is refused before the store is opened
+- a server given `--metrics-listen` prints `metrics:` and the URL a scrape asks, after `access:`
+- the metrics listener answers until the server has stopped, so a scrape is answered while a stopping server finishes its requests and stops its jobs
+- a server without `--metrics-listen` serves its counts nowhere and prints no `metrics:` line
+- `quantforge_jobs` counts the jobs that wait to run, as the store counts them, and the ones that run, by `state`
+- `quantforge_jobs_ended_total` counts the jobs that ended since the server started, by `state`: `succeeded`, `failed` or `cancelled`, each job once
+- `quantforge_job_wait_seconds` is a histogram of how long each job waited from its submission to its start
+- `quantforge_job_run_seconds` is a histogram of how long each job ran, by the `state` it ended in
+- `quantforge_workers` counts the pool's workers that are `idle`, `starting` and `busy`, beside `quantforge_worker_pool_size`
+- `quantforge_stream_sessions` and `quantforge_stream_subscriptions` count the sessions of `/stream` open now and the markets they follow
+- `quantforge_stream_sessions_opened_total` and `quantforge_stream_sessions_ended_total` count the sessions that opened and ended since the server started, the second by `reason`, such as `slow_consumer`
+- `quantforge_ingest_to_publish_seconds` and `quantforge_commit_to_publish_seconds` are histograms of how long a bar took to be handed to the sessions that follow its market, from its arrival and from the store's answer for it
+- `quantforge_http_requests_total` counts every request a server answered, by `route`, `method` and `status`, a refusal among them
+- `quantforge_http_response_bytes_total` counts the bytes of the bodies of those answers, by the same labels
+- `quantforge_http_request_seconds` is a histogram of how long a request took, by `route`
+- a metric's `route` is the path as the server declares it, such as `/v1/segments/{hash}`, or `unmatched`, so no market, job or token is part of a series and a caller makes no series of its own
+- `quantforge_store_up` is `0` where the store did not answer a scrape's count of the queue; the rest of that scrape is answered all the same
+- `quantforge_build_info`, `quantforge_start_time_seconds`, `quantforge_job_slots`, `quantforge_jobs_queued_limit` and `quantforge_log_streams` say the server's version, when it started, how many jobs it runs at once, how many may wait, and how many log streams are open
+- a server logs every line of a job's run in a `job` span that names the job as `job_id`
+- a server logs every line of the worker that ran a job in a `worker` span that names the same `job_id` and the worker's process as `worker_pid`
+- a server logs `a job was queued`, `a job started`, `a worker took the job`, `the worker's run ended` and `a job ended` for each job, at `info`
+- a server logs every line of a session of `/stream`, from its welcome to its end, in a `session` span that names the session as `session_id`
+- a server logs `a session opened`, `a session follows a market` and `a session ended` for each session, at `info`
+- what a store call logs for a job or a session, such as a failure of the store, carries that job's `job_id` or that session's `session_id`
+- `docs/server-operations.md` is the page for whoever runs a server: starting and stopping, what a restart does with its jobs, what is on disk, backups, each metric with its healthy range, the panels of a dashboard, and how to follow a job through the log
+- `server::Metrics` holds what a server counts, and `server::serve_metrics` answers a scrape of it on a listener of the caller's
+- `server::JobWorker::load` says how many workers a job worker keeps and what each is doing; it answers `None` unless a worker implements it, and `server::WorkerPool` does
+- `MarketId` is displayed as one word, its product line, symbol and interval joined by colons: `binance_spot:BTCUSDT:1m`
 - `serve run --worker-profile container`, or `QF_WORKER_PROFILE`, starts each job's worker in a container of its own, through a container engine's command line, where the default, `process`, starts it as a process of the server's user
 - a server started without `--worker-profile` starts no container and needs no engine, as before
 - `serve run --worker-image <image>`, or `QF_WORKER_IMAGE`, names the image the container profile runs each worker in, which holds this build's `quantforge` and, for Python bundles, `quantforge-py`
@@ -874,6 +905,13 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- log lines carry colour only where standard output is a terminal: written to a file, a pipe, a journal or a container's log they are plain text, where they held escape codes unless `NO_COLOR` was set, so a search for a field such as `job_id=` finds it
+- `NO_COLOR` still turns colour off on a terminal
+- `server::serve` takes the server's `Metrics`, which it counts every request into: a program built on the library makes one with `Metrics::new` and hands it over
+- a server's log lines that named a job as `job` name it as `job_id`
+- the lines a server logs of a market it takes in name it in one field, `market`, as `binance_spot:BTCUSDT:1m`, where they had `exchange`, `symbol` and `interval`
+- the lines `data sync` logs of a sync that failed and goes on, and of a candle that was stored and not published, name their market in the one field `market` as well
+- a client of a server's stream names its session as `session_id` in its `debug` lines, where it had `session`, and its market as one word
 - `README.md` names the documentation site, `docs.quantforge.rs`, and its table of the documentation leads to the site's `next`, the documentation of `main`, instead of to the files on GitHub; a test fails on a link there to a page the site does not make
 - the crate's `documentation` is `https://docs.quantforge.rs`, so the Documentation link of its crates.io page opens the documentation site; the library's API stays on docs.rs
 - `backtest --remote`, and a `data sync` or a `trade run` with `--data-source`, send a request again while the server answers `429` with `Retry-After`, as they do for a `503`: five tries in all, waiting the seconds named and five at most between two, so a backfill from a server that limits its history requests slows down and goes on; a submission is still never sent twice

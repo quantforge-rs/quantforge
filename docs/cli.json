@@ -2288,6 +2288,20 @@
           "help": "Token a caller must send: with every request, as `Authorization: Bearer`, and in the hello of a /stream session; only /healthz is answered without it. Omitted, the server answers whoever reaches it. Prefer QF_SERVER_TOKEN: command-line values can land in shell history and process listings"
         },
         {
+          "long": "--metrics-listen",
+          "short": null,
+          "value_name": "ADDR",
+          "env": "QF_METRICS_LISTEN",
+          "default": null,
+          "possible_values": [],
+          "required": false,
+          "repeatable": false,
+          "value_delimiter": null,
+          "global": false,
+          "help_heading": "Metrics",
+          "help": "IP address and port that answer GET /metrics, what the server counts in Prometheus' text format, to whoever reaches them and with no token; port 0 picks a free port. Omitted, the counts are served nowhere"
+        },
+        {
           "long": "--ingest",
           "short": null,
           "value_name": "SYMBOL:INTERVAL",

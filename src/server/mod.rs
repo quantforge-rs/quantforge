@@ -3,7 +3,8 @@
 //! they close, and how it stops. `quantforge serve run` opens the store the
 //! settings select, binds the address, handles the shutdown signals, and
 //! hands the listener, the store's [`History`], its [`Jobs`], its
-//! [`LiveBars`] and the policy that says who may ask to [`serve`].
+//! [`LiveBars`], the [`Metrics`] that count them and the policy that says
+//! who may ask to [`serve`].
 //!
 //! | Route | Answer |
 //! | --- | --- |
@@ -63,6 +64,15 @@
 //! usage has to drop, `429 rate_limited` with `Retry-After` where a clock
 //! says when.
 //!
+//! What the server does is counted as it does it, into its [`Metrics`]:
+//! every request by route, method and status, its jobs by the state they
+//! are in and ended in, its workers, its sessions, and how long a bar took
+//! on its way to them. None of the routes above shows those counts:
+//! [`serve_metrics`] answers `GET /metrics` on a listener of its own,
+//! which asks no token and is an operator's to place (`metrics`). And what
+//! the server logs of a job or a session names it, as `job_id` or
+//! `session_id`, on every line from its start to its end.
+//!
 //! The routes and the queue read and write the store through the storage
 //! ports, as a [`ServedStore`] behind one [`ServerStore`], and never open
 //! one, so the server uses the store the operator selected and nothing
@@ -95,6 +105,8 @@
 //!   route answers alerts yet: the webhook route has a story of its own.
 //! - `rate`: how many requests of one kind pass in a minute, and the turn
 //!   each takes.
+//! - `metrics`: what the server counts, the requests among it, and the
+//!   listener a scrape reads it on.
 //! - `refusal`: every failed answer, the limit one names, and what a
 //!   storage failure tells a client.
 
@@ -102,6 +114,7 @@ mod access;
 mod history;
 mod jobs;
 mod live;
+mod metrics;
 mod rate;
 mod refusal;
 mod results;
@@ -136,9 +149,10 @@ pub use history::{
 pub use jobs::{
     Cancel, DEFAULT_LOG_BYTES, DEFAULT_LOG_LINE_BYTES, DEFAULT_LOG_LINES, DEFAULT_MAX_QUEUED_JOBS,
     DEFAULT_MAX_SUBMISSIONS_PER_MIN, JobInput, JobLimits, JobLog, JobWorker, Jobs, LogLimits,
-    NoRuntime, WorkerOutcome,
+    NoRuntime, WorkerLoad, WorkerOutcome,
 };
 pub use live::{DEFAULT_MAX_SUBSCRIPTIONS, LatencyHistogram, LiveBars, LiveLimits, PublishLatency};
+pub use metrics::{METRICS_PATH, Metrics, serve_metrics};
 pub use results::{BacktestOutput, ResultFile};
 pub use signal::{external_signal, read_signal, refusal_receipt};
 pub use store::{ServedStore, ServerStore, StoreLimits};
@@ -155,7 +169,8 @@ pub use workers::{
 /// Answers every route on `listener` until `shutdown` resolves, the history
 /// routes from `history`, the job routes from `jobs` and the stream from
 /// `live`, each to the callers `access` lets in, which with
-/// [`AllowAll`](crate::ports::AllowAll) is whoever reaches the listener.
+/// [`AllowAll`](crate::ports::AllowAll) is whoever reaches the listener,
+/// and counts every request it answers into `metrics`.
 /// Then it stops accepting connections at once, closes the idle
 /// ones, and returns once every request already in progress has been
 /// answered, however long that takes. A caller that cannot wait drops this
@@ -167,6 +182,7 @@ pub async fn serve<F>(
     history: History,
     jobs: Jobs,
     live: LiveBars,
+    metrics: Metrics,
     access: Arc<dyn AccessPolicy>,
     shutdown: F,
 ) -> io::Result<()>
@@ -175,7 +191,7 @@ where
 {
     serve_on(
         without_delay(listener),
-        router(history, jobs, live, access),
+        router(history, jobs, live, metrics, access),
         shutdown,
     )
     .await
@@ -247,8 +263,15 @@ impl FromRef<ServerState> for LiveBars {
 }
 
 /// Every route, the history and job ones under each protocol version the
-/// server speaks, each behind `access` but the two that take no token.
-fn router(history: History, jobs: Jobs, live: LiveBars, access: Arc<dyn AccessPolicy>) -> Router {
+/// server speaks, each behind `access` but the two that take no token, and
+/// every request counted into `metrics` once it is answered.
+fn router(
+    history: History,
+    jobs: Jobs,
+    live: LiveBars,
+    metrics: Metrics,
+    access: Arc<dyn AccessPolicy>,
+) -> Router {
     // An upload larger than any bundle within the limits is refused unread.
     let upload_bytes =
         usize::try_from(BundleLimits::default().max_archive_bytes()).unwrap_or(usize::MAX);
@@ -317,7 +340,9 @@ fn router(history: History, jobs: Jobs, live: LiveBars, access: Arc<dyn AccessPo
         .fallback(refusal::no_route)
         .method_not_allowed_fallback(refusal::wrong_method)
         .layer(admitted);
-    open.merge(behind).with_state(state)
+    // Around all of it: a refusal is counted as the answer it is.
+    let counted = middleware::from_fn_with_state(metrics, metrics::count);
+    open.merge(behind).layer(counted).with_state(state)
 }
 
 async fn healthz() -> &'static str {

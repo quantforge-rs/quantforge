@@ -49,6 +49,7 @@ fn quantforge() -> Command {
         "QF_DATA_SOURCE",
         "QF_DATA_SOURCE_TOKEN",
         "QF_SERVER_TOKEN",
+        "QF_METRICS_LISTEN",
     ] {
         cmd.env_remove(variable);
     }

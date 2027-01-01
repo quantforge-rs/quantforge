@@ -183,7 +183,7 @@ impl Hub {
             Ok(text) => text,
             Err(failure) => {
                 // Its followers find the bar missing at the next one.
-                error!(%failure, open_time_ms, "a bar's frame cannot be written");
+                error!(%failure, %market, open_time_ms, "a bar's frame cannot be written");
                 return true;
             }
         };
@@ -250,6 +250,14 @@ impl Hub {
                 .retain(|follower| !Arc::ptr_eq(&follower.lag, lag));
             !followed.followers.is_empty() || followed.last_open_ms.is_some()
         });
+    }
+
+    /// How many subscriptions there are, over every market.
+    pub(super) fn subscriptions(&self) -> usize {
+        self.markets()
+            .values()
+            .map(|followed| followed.followers.len())
+            .sum()
     }
 
     fn markets(&self) -> MutexGuard<'_, HashMap<MarketId, Followed>> {

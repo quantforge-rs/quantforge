@@ -13,8 +13,9 @@
 //! of `backtesting`, storage failures and the turns at the store in
 //! `store`, over the store of `faulty`, requests made to do harm in
 //! `hostile`, the stream's sessions in `live`, whom a server answers, by
-//! its token or by a policy handed to it, in `access`, and each of its
-//! limits exceeded in `limits`.
+//! its token or by a policy handed to it, in `access`, each of its
+//! limits exceeded in `limits`, and what it counts of all that, as a
+//! scrape reads it, in `metrics`.
 //! Literal venue names live in this file only: `tests/exchange_boundary.rs`
 //! reads the others as code.
 
@@ -28,6 +29,7 @@ mod limits;
 mod live;
 mod logs;
 mod markets;
+mod metrics;
 mod outages;
 mod provenance;
 mod queries;
@@ -110,7 +112,10 @@ async fn start_behind(
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a listener");
     let address = listener.local_addr().expect("its address");
     let pending = std::future::pending();
-    tokio::spawn(serve(listener, history, jobs, live, access, pending));
+    let metrics = Metrics::new(&jobs, &live);
+    tokio::spawn(serve(
+        listener, history, jobs, live, metrics, access, pending,
+    ));
     address
 }
 

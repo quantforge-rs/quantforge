@@ -75,7 +75,9 @@
 //!   ([`protocol::signal`]); its documentation is the wire specification.
 //! - [`server`] — the HTTP server that `quantforge serve run` hosts: its
 //!   routes, the history they serve from the selected store, and how it
-//!   stops ([`server::serve`]); the worker processes that run a strategy
+//!   stops ([`server::serve`]); what it counts, and the listener a scrape
+//!   reads that on ([`server::Metrics`], [`server::serve_metrics`]); the
+//!   worker processes that run a strategy
 //!   bundle ([`server::WorkerPool`]), one of which `quantforge backtest`
 //!   starts for a run of its own, and the worker that answers for a
 //!   strategy alone, one callback at a time ([`server::StrategySession`]),
@@ -103,7 +105,7 @@
 //! | `quantforge backtest` | [`server::WorkerPool`], whose worker runs the strategy in [`BacktestEngine`] |
 //! | `quantforge backtest --remote` | [`net::client::RemoteClient`] |
 //! | `quantforge trade run` | [`LiveTradeEngine`], which drives a [`server::StrategySession`] |
-//! | `quantforge serve run` | [`server::serve`] |
+//! | `quantforge serve run` | [`server::serve`], and [`server::serve_metrics`] with `--metrics-listen` |
 //!
 //! `trade close` and the six `monitor` subcommands have no engine behind
 //! them: they drive the connectors and [`RunJournalStore`] directly, so that

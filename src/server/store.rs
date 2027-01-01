@@ -64,7 +64,8 @@ impl ServerStore {
     /// Runs `work` on a blocking thread once a turn at the store is free, or
     /// refuses as unavailable when none frees up in time. The turn goes
     /// with the work, so a request whose client hangs up keeps it until its
-    /// store calls end.
+    /// store calls end. So does the span the call was made in: what the
+    /// work logs names the job or the session it was made for.
     pub(super) async fn call<T, F>(&self, work: F) -> Result<T, Refusal>
     where
         T: Send + 'static,
@@ -80,9 +81,10 @@ impl ServerStore {
             })?
             .map_err(|_| Refusal::internal("the server is shutting down"))?;
         let store = Arc::clone(&self.store);
+        let span = tracing::Span::current();
         let done = tokio::task::spawn_blocking(move || {
             let _turn = turn;
-            work(store.as_ref())
+            span.in_scope(|| work(store.as_ref()))
         })
         .await;
         done.unwrap_or_else(|_| Err(Refusal::internal("the server failed while answering")))

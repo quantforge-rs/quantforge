@@ -17,18 +17,21 @@
 //! own (`workers`).
 //! With `--server-token` the server answers only a caller that sends the
 //! token, and without it whoever reaches it (`access`). What its callers
-//! ask at once and in a minute is held to the limits of `limits`.
+//! ask at once and in a minute is held to the limits of `limits`. With
+//! `--metrics-listen` a listener of its own answers `GET /metrics`, what
+//! the server counts, until the server has stopped (`metrics`).
 
 use super::access::AccessArgs;
 use super::ingest::IngestArgs;
 use super::limits::LimitArgs;
+use super::metrics::MetricsArgs;
 use super::workers::{WorkerArgs, WorkerPlan};
 use crate::cli::common::describe_runtime;
 use crate::cli::context::AppContext;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use quantforge::server::{
-    self, Guard, History, JobWorker, Jobs, LiveBars, PoolConfig, ServerStore, StoreLimits,
+    self, Guard, History, JobWorker, Jobs, LiveBars, Metrics, PoolConfig, ServerStore, StoreLimits,
     WorkerLimits, WorkerPool,
 };
 use quantforge::{StorageSettings, StoreOwner};
@@ -109,6 +112,9 @@ pub(crate) struct ServeRunArgs {
     access: AccessArgs,
 
     #[command(flatten)]
+    metrics: MetricsArgs,
+
+    #[command(flatten)]
     ingest: IngestArgs,
 }
 
@@ -119,11 +125,13 @@ impl ServeRunArgs {
     }
 
     /// Refuses, before anything is opened, a token that is empty or that
-    /// no client can send, an interpreter that is no file, a profile of the
-    /// workers that could start none, and a market to take in that cannot
-    /// be read or is named twice.
+    /// no client can send, metrics on the server's own address, an
+    /// interpreter that is no file, a profile of the workers that could
+    /// start none, and a market to take in that cannot be read or is named
+    /// twice.
     pub(crate) fn check(&self) -> Result<()> {
         self.access.access()?;
+        self.metrics.check(self.listen)?;
         self.ingest.check()?;
         self.workers.plan().map(drop)
     }
@@ -133,6 +141,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     // Before anything starts: whom the server answers, what it takes in,
     // and from where.
     let access = args.access.access()?;
+    args.metrics.check(args.listen)?;
     let ingest = args.ingest.plan(ctx)?;
     let WorkerPlan {
         program,
@@ -212,6 +221,8 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     let address = listener
         .local_addr()
         .context("failed to read the address the server listens on")?;
+    let scraped = args.metrics.bind().await?;
+    let metrics = Metrics::new(&jobs, &live);
     jobs.start()
         .await
         .context("failed to start the job queue")?;
@@ -223,6 +234,9 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     println!("job_runtime: {runtime}");
     println!("access: {access}");
     access.warn_if_exposed(address);
+    // Answered from here on: the jobs failed as the queue started are
+    // counted already.
+    let scraped = scraped.map(|bound| bound.start(metrics.clone()));
     // The markets go on being taken in until the server stops: each bar is
     // stored, and then handed to the sessions that follow its market.
     let mut ingestion = ingest.start(&ctx.store, &live)?;
@@ -234,6 +248,7 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
         history,
         jobs.clone(),
         live.clone(),
+        metrics,
         access.policy(),
         async move {
             // A dropped sender begins the shutdown as well.
@@ -272,6 +287,10 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
     tokio::task::spawn_blocking(move || pool.stop())
         .await
         .context("failed to stop the job workers")?;
+    // Last: the counts were there to read while the server stopped.
+    if let Some(scraped) = scraped {
+        scraped.stop().await?;
+    }
     println!("stopped: requests in progress finished");
     Ok(())
 }

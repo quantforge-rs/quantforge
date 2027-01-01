@@ -9,7 +9,9 @@
 //! a worker runs a job's code, so no file is ever taken from one, and
 //! nothing it says is trusted: its rows are held to the job's bars and
 //! symbol, its failure's words are cut short, and a frame no worker of
-//! this build sends for such a job ends the job.
+//! this build sends for such a job ends the job. What is logged here is
+//! logged in the span its pool opened for the run, which names the job and
+//! the worker's process (`pool`).
 
 use std::io;
 use std::process::ChildStdin;
@@ -54,12 +56,11 @@ pub(super) fn run(
     config: &PoolConfig,
     log: &JobLog,
 ) -> WorkerOutcome {
-    let job = input.job_id.to_string();
     let limits = &config.limits;
     let rows = Rows::of(input.candles.len(), &input.submission.data.symbol);
     let process = &mut worker.process;
     if let Err(failure) = scratch::write_bundle(&process.scratch, &input.bundle) {
-        error!(job, %failure, "a job's bundle could not be written for its worker");
+        error!(%failure, "a job's bundle could not be written for its worker");
         return failed(
             ErrorCode::Internal,
             "the server could not hand the job's bundle to its worker",
@@ -71,7 +72,7 @@ pub(super) fn run(
     let sending = match send(stdin, input) {
         Ok(sending) => sending,
         Err(failure) => {
-            error!(job, %failure, "a job's frames could not be sent to its worker");
+            error!(%failure, "a job's frames could not be sent to its worker");
             return failed(
                 ErrorCode::Internal,
                 "the server could not hand the job to its worker",
@@ -80,18 +81,18 @@ pub(super) fn run(
     };
     let ran = match watch(process, cancel, limits.wall_secs, rows, log) {
         Watched::Finished(Finished::Backtest { metrics }, rows) => {
-            backtest(metrics, rows).unwrap_or_else(|why| garbled(&job, &why))
+            backtest(metrics, rows).unwrap_or_else(|why| garbled(&why))
         }
         Watched::Finished(Finished::Succeeded { results }, rows) => {
-            report(&config.mode, results, &rows).unwrap_or_else(|why| garbled(&job, why))
+            report(&config.mode, results, &rows).unwrap_or_else(garbled)
         }
         Watched::Finished(Finished::Failed { error }, _) => {
-            said(error).unwrap_or_else(|why| garbled(&job, &why))
+            said(error).unwrap_or_else(|why| garbled(&why))
         }
         Watched::Cancelled => WorkerOutcome::Cancelled,
         Watched::OutOfTime { secs } => WorkerOutcome::Failed(WorkerLimits::out_of_time(secs)),
-        Watched::Garbled(why) => garbled(&job, &why),
-        Watched::Stopped => stopped(process, limits, &job),
+        Watched::Garbled(why) => garbled(&why),
+        Watched::Stopped => stopped(process, limits),
     };
     // Killed before its input closes, which the worker reads as the server
     // giving up, and before the sending ends, which a killed worker makes
@@ -268,7 +269,7 @@ fn take(frame: FromWorker, rows: &mut Rows, log: &JobLog) -> Result<Option<Finis
 
 /// The end of a job whose worker's output ended before it said how the
 /// job did: the limit it ran into, or how it stopped.
-fn stopped(process: &mut Process, limits: &WorkerLimits, job: &str) -> WorkerOutcome {
+fn stopped(process: &mut Process, limits: &WorkerLimits) -> WorkerOutcome {
     let Some(status) = process.stopped(GRACE) else {
         return failed(
             ErrorCode::Internal,
@@ -280,7 +281,7 @@ fn stopped(process: &mut Process, limits: &WorkerLimits, job: &str) -> WorkerOut
         Stop::Cpu => WorkerOutcome::Failed(limits.out_of_cpu()),
         Stop::Memory => WorkerOutcome::Failed(limits.out_of_memory()),
         Stop::Crash(how) => {
-            warn!(job, %status, said = said.trim(), "a worker stopped before its job finished");
+            warn!(%status, said = said.trim(), "a worker stopped before its job finished");
             failed(
                 ErrorCode::Internal,
                 format!("the job's worker stopped before the job finished: {how}"),
@@ -371,9 +372,9 @@ fn said(error: ErrorBody) -> Result<WorkerOutcome, String> {
 
 /// The end of a job whose worker sent what no worker of this build sends,
 /// logged with the start of why: a frame's refusal can quote the frame.
-fn garbled(job: &str, why: &str) -> WorkerOutcome {
+fn garbled(why: &str) -> WorkerOutcome {
     let why = start_of(why, 256);
-    warn!(job, why, "a worker sent what the server cannot read");
+    warn!(why, "a worker sent what the server cannot read");
     failed(
         ErrorCode::Internal,
         "the job's worker sent the server something it cannot read",

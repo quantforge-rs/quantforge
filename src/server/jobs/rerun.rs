@@ -118,7 +118,7 @@ pub(in crate::server) async fn rerun(
     }
     if u64::try_from(candles.len()).ok() != Some(inputs.data.bar_count) {
         error!(
-            job = %job_id,
+            %job_id,
             found = candles.len(),
             recorded = inputs.data.bar_count,
             "the segments a job's provenance names do not hold the bars it ran on"
@@ -169,7 +169,7 @@ pub(in crate::server) async fn rerun(
     } else {
         RerunVerdict::Diverged
     };
-    info!(job = %job_id, identity = %ledger.identity, ?verdict, "a job was rerun");
+    info!(%job_id, rerun = %run.name, identity = %ledger.identity, ?verdict, "a job was rerun");
     let job_id = jobs::JobId::new(job_id.as_str())
         .map_err(|_| Refusal::internal(format!("the server cannot read job {job_id}")))?;
     Ok(fresh(Json(RerunReport {

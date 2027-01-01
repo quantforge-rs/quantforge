@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use tokio::time::Instant;
+use tracing::info;
 
 use super::{End, Replaying, SEND_PATIENCE, Session, say};
 use crate::ports::Access;
@@ -76,6 +77,7 @@ impl Session {
                 return self.refuse(refusal).await;
             }
         };
+        info!(%market, replayed = replay.candles.len(), "a session follows a market");
         let mut subscription = Subscription::new(id, market, resume);
         let beyond = replay
             .beyond_open_ms

@@ -52,8 +52,8 @@ the default:
   `QF_JOB_WALL_SECS=`, `QF_JOB_PYTHON=`, `QF_WORKER_PROFILE=`,
   `QF_WORKER_IMAGE=`, `QF_WORKER_ENGINE=`, `QF_WORKER_RUNTIME=`,
   `QF_MAX_QUEUED_JOBS=`, `QF_MAX_SUBMISSIONS_PER_MIN=`,
-  `QF_MAX_HISTORY_REQUESTS_PER_MIN=` and `QF_MAX_SUBSCRIPTIONS=` (each
-  reported against its flag);
+  `QF_MAX_HISTORY_REQUESTS_PER_MIN=`, `QF_MAX_SUBSCRIPTIONS=` and
+  `QF_METRICS_LISTEN=` (each reported against its flag);
 - an empty or whitespace-only API key or secret counts as missing, so commands
   that need credentials fail with the missing-credentials error;
 - an empty or whitespace-only `--remote-token` or `QF_REMOTE_TOKEN` counts as
@@ -175,6 +175,7 @@ Explanations belong in the Setting cell.
 | Most requests for markets, candles and segments the server answers in a minute, at least 1: a minute's worth pass at once, and one more is refused with `429` as `rate_limited`, which names the limit `max_history_requests_per_min`, and with the seconds to wait in `Retry-After`. The default is a hundred a second | `--max-history-requests-per-min <count>` | `QF_MAX_HISTORY_REQUESTS_PER_MIN` | `6000` | `serve run` |
 | Most markets one session of `/stream` follows at once, at least 1, which the session reads in its welcome: a `subscribe` beyond it is refused in an `error` frame as `limit_exceeded`, which names the limit `max_subscriptions`, and the session goes on | `--max-subscriptions <count>` | `QF_MAX_SUBSCRIPTIONS` | `16` | `serve run` |
 | Token a caller of the server must send: with every request, as `Authorization: Bearer`, and in the hello of a session of `/stream`. With one, the server answers no request without it but `GET /healthz`; omitted, it answers whoever reaches it, and says so where it listens beyond this machine. Prefer the variable, since command-line values can land in shell history and process listings, and `--help` never shows its value. 1 or more printable ASCII characters, none of them a space; one that is set and empty is refused before anything is opened, never read as none. The `access:` line shows `token` or `open`; see [Who a server answers](#who-a-server-answers) | `--server-token <token>` | `QF_SERVER_TOKEN` | none | `serve run` |
+| Address of a listener of its own that answers `GET /metrics`, what the server counts, in Prometheus' text format, and nothing else: an IP address and a port, such as `127.0.0.1:9601`. It asks no token, so bind it where only the scraper reaches it; port 0 picks a free port, which the `metrics:` line shows; the address `--listen` has is refused before anything is opened. Omitted, the counts are served nowhere; see [server-operations.md](server-operations.md#metrics) | `--metrics-listen <addr>` | `QF_METRICS_LISTEN` | none | `serve run` |
 | Market the server takes in from the exchange itself, as `SYMBOL:INTERVAL`, such as `BTCUSDT:1m`: its bars are stored from the one after the last the store holds, or from the next bar to open where it holds none, and each is sent to the sessions of `/stream` that follow the market once the store has it. Repeat the flag, or separate markets with commas, as the variable does; one named twice, or that is no symbol and interval, is refused before anything is opened. Omitted, the server takes nothing in, and asks no exchange anything. Each market taken in has an `ingest:` line; see [what a server takes in](#what-a-server-takes-in) | `--ingest <symbol:interval>` | `QF_INGEST` | none | `serve run` |
 | Product line of `--exchange` that every `--ingest` market trades on: `spot`, read from `--base-url`, or `linear` or `inverse`, the exchange's futures, read from the hosts of the environment the store is bound to, as `data sync --category` reads them | `--ingest-category <category>` | `QF_INGEST_CATEGORY` | `spot` | `serve run` |
 | How the server learns of the bars that close on the `--ingest` markets: `rest` reads the exchange's pages again every `--ingest-poll-secs`, and `ws` takes each bar from the exchange's stream as it closes, filling from the pages what closed while no connection was open; `ws` on an exchange that pushes no candles is refused before any request | `--ingest-transport <transport>` | `QF_INGEST_TRANSPORT` | `rest` | `serve run` |
@@ -551,7 +552,10 @@ from the moment the store answered for it, to the moment the bar had been
 handed to every session that follows its market: put on the session's
 queue, or, for a session that had fallen behind and is being closed,
 counted among the bars it is told it lost
-(`server::LiveBars::latency`); no route serves the counts yet.
+(`server::LiveBars::latency`). `serve run --metrics-listen` serves both
+counts, as `quantforge_ingest_to_publish_seconds` and
+`quantforge_commit_to_publish_seconds`
+([server-operations.md](server-operations.md#metrics)).
 
 Nearly all of that time is the store's commit, which is flushed before it
 answers. Measured on 2026-12-30 on one machine (macOS 26, arm64, a release
@@ -1299,7 +1303,7 @@ with no QuantForge-specific meaning, so they have no flags:
 
 | Variable | Read by | Effect |
 | --- | --- | --- |
-| `NO_COLOR` | tracing-subscriber, clap | set and non-empty, removes ANSI colors; log lines carry them even when stdout is not a terminal |
+| `NO_COLOR` | tracing-subscriber, clap | set and non-empty, removes ANSI colors; log lines carry them only when stdout is a terminal, so a log in a file, a journal or a container's is plain whatever this says |
 | `CLICOLOR`, `CLICOLOR_FORCE`, `TERM`, `CI` | clap | color choice for help and usage errors |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`, and their lowercase forms | reqwest | route exchange requests, `--remote` requests and `--data-source` requests through a proxy; all of them are ignored when `REQUEST_METHOD` is set, as under CGI; the candle stream of `data sync --transport ws` and the account stream of a live `trade run` connect directly, through none of them |
 | `RUST_BACKTRACE`, `RUST_LIB_BACKTRACE` | Rust standard library, anyhow | add backtraces to panics and error reports |

@@ -337,19 +337,26 @@ fn storage_refusal(error: StorageConfigError) -> anyhow::Error {
 
 pub(crate) fn init_tracing(level: &str) -> Result<()> {
     // The filter comes only from --log-level/QF_LOG: `try_new` never reads
-    // RUST_LOG, unlike `EnvFilter::from_default_env`. The fmt layer still
-    // honors NO_COLOR, an output convention rather than a setting.
+    // RUST_LOG, unlike `EnvFilter::from_default_env`.
     let env_filter = EnvFilter::try_new(level)
         .with_context(|| format!("invalid log level/filter expression: {level}"))?;
+    let lines = tracing_subscriber::fmt::layer()
+        .with_target(false)
+        .compact();
+    // Colour is for a terminal. A log kept in a file, a journal or a
+    // container's is searched for its fields, `job_id=` and the like, which
+    // the escape codes would split. On a terminal the layer's own choice
+    // stays: it honors NO_COLOR, an output convention rather than a setting.
+    let lines = if io::stdout().is_terminal() {
+        lines
+    } else {
+        lines.with_ansi(false)
+    };
 
     tracing_subscriber::registry()
         .with(env_filter)
         .with(filter_fn(|metadata| !shows_a_frame(metadata)))
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_target(false)
-                .compact(),
-        )
+        .with(lines)
         .init();
     Ok(())
 }

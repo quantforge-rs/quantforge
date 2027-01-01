@@ -12,7 +12,7 @@ use crate::server::refusal::Refusal;
 /// The job's status, as the protocol shows it.
 pub(super) fn status(record: &JobRecord) -> Result<JobStatus, Refusal> {
     let unreadable = |what: &str, why: String| {
-        error!(job = %record.job_id, %why, "a stored job's {what} cannot be read");
+        error!(job_id = %record.job_id, %why, "a stored job's {what} cannot be read");
         Refusal::internal(format!("the server cannot read job {}", record.job_id))
     };
     let job_id = JobId::new(record.job_id.as_str())

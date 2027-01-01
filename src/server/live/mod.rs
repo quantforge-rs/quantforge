@@ -60,10 +60,13 @@
 //!
 //! - `hub`: who follows which market, and a bar handed to each of them.
 //! - `latency`: how long the bars handed on took, counted in buckets.
+//! - `counts`: the sessions that opened and ended, by why, as the server's
+//!   metrics show them.
 //! - `subscription`: one market a session follows, what it replays, and
 //!   how far the session has been sent it.
 //! - `session`: one session, from its hello to its close.
 
+mod counts;
 mod hub;
 mod latency;
 mod session;
@@ -79,6 +82,7 @@ use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::response::Response;
 use tokio::sync::{Semaphore, watch};
 
+pub(in crate::server) use self::counts::{Ending, SessionCounts};
 pub use self::latency::{LatencyHistogram, PublishLatency};
 
 use self::hub::Hub;
@@ -154,6 +158,8 @@ struct Inner {
     stopping: watch::Sender<bool>,
     /// How many sessions are open.
     sessions: watch::Sender<usize>,
+    /// The sessions that opened and ended since the server started.
+    counts: SessionCounts,
 }
 
 impl LiveBars {
@@ -181,6 +187,7 @@ impl LiveBars {
                 latency: Latency::default(),
                 stopping: watch::channel(false).0,
                 sessions: watch::channel(0).0,
+                counts: SessionCounts::default(),
             }),
         }
     }
@@ -220,6 +227,16 @@ impl LiveBars {
     /// How many sessions are open.
     pub fn sessions(&self) -> usize {
         *self.inner.sessions.borrow()
+    }
+
+    /// How many markets the open sessions follow, each session's counted.
+    pub(in crate::server) fn subscriptions(&self) -> usize {
+        self.inner.hub.subscriptions()
+    }
+
+    /// The sessions that opened and ended since the server started.
+    pub(in crate::server) fn counts(&self) -> &SessionCounts {
+        &self.inner.counts
     }
 
     fn limits(&self) -> LiveLimits {

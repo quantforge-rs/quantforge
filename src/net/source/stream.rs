@@ -109,8 +109,8 @@ pub(super) async fn open(inner: Arc<Inner>, market: MarketId) -> Result<RemoteBa
         .await
         .map_err(exchange_error)?;
     debug!(
-        market = %named(&market),
-        session = %session.welcome().session_id,
+        %market,
+        session_id = %session.welcome().session_id,
         resume_from_open_ms = ?subscribe.resume_from_open_ms,
         "following a market on a server's stream"
     );
@@ -223,7 +223,7 @@ impl RemoteBars {
         }
         if open_ms.saturating_sub(through_ms) > self.market.interval.step_ms() {
             info!(
-                market = %named(&self.market),
+                market = %self.market,
                 from_ms = through_ms.saturating_add(1),
                 to_ms = open_ms.saturating_sub(1),
                 "the session's bar does not follow the last one; the bars between them are \
@@ -254,7 +254,7 @@ impl RemoteBars {
             .through_ms
             .map_or(notice.first_open_ms, |ms| ms.saturating_add(1));
         info!(
-            market = %named(&self.market),
+            market = %self.market,
             first_open_ms = notice.first_open_ms,
             last_open_ms = notice.last_open_ms,
             reason = ?notice.reason,
@@ -327,7 +327,7 @@ impl RemoteBars {
         match code {
             CloseCode::SlowConsumer => {
                 info!(
-                    market = %named(&self.market),
+                    market = %self.market,
                     "the server closed a session that fell behind its bars; the next one takes \
                      the market up"
                 );

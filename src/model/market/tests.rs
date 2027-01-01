@@ -262,3 +262,13 @@ fn market_id_json_with_lowercase_symbol_normalizes_on_deserialize() {
     assert_eq!(market.symbol.as_str(), "BTCUSDT");
     assert_eq!(market.interval, Interval::M1);
 }
+
+#[test]
+fn a_market_is_written_as_one_word_of_its_line_symbol_and_interval() {
+    let symbol = Symbol::new("btcusdt").expect("symbol");
+    let spot = MarketId::new(ExchangeId::BinanceSpot, symbol.clone(), Interval::M1);
+    let linear = MarketId::new(ExchangeId::BinanceLinear, symbol, Interval::H8);
+    assert_eq!(spot.to_string(), "binance_spot:BTCUSDT:1m");
+    assert_eq!(linear.to_string(), "binance_linear:BTCUSDT:8h");
+    assert!(!spot.to_string().contains(char::is_whitespace));
+}

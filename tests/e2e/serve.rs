@@ -49,7 +49,14 @@ pub(crate) struct Served {
     pub(crate) access: String,
     /// The markets it says it takes in, each as its `ingest:` line names it.
     pub(crate) ingest: Vec<String>,
+    /// Where it says a scrape is answered, where it was given an address
+    /// for one: its `metrics:` line.
+    pub(crate) metrics: Option<SocketAddr>,
     pub(crate) address: SocketAddr,
+    /// What it logged so far: each line of its stdout that is none of its
+    /// `key: value` lines, which a server that logs more than errors
+    /// writes among them.
+    logged: std::cell::RefCell<Vec<String>>,
 }
 
 impl Served {
@@ -77,9 +84,19 @@ impl Served {
     /// `configure` adds, a flag or a variable, and waits until it says
     /// where it listens.
     pub(crate) fn start_in(dir: &Path, configure: impl FnOnce(&mut Command)) -> Self {
+        Self::start_logging(dir, "error", configure)
+    }
+
+    /// [`Served::start_in`], logging at `level`: what it logs is kept for
+    /// [`Served::logged_through`].
+    pub(crate) fn start_logging(
+        dir: &Path,
+        level: &str,
+        configure: impl FnOnce(&mut Command),
+    ) -> Self {
         let mut cmd = isolated_std_cmd();
         cmd.current_dir(dir);
-        cmd.args(["--log-level", "error", "serve", "run"])
+        cmd.args(["--log-level", level, "serve", "run"])
             .args(["--listen", "127.0.0.1:0"]);
         let temp = tempfile::tempdir().expect("a temporary directory");
         for variable in ["TMPDIR", "TMP", "TEMP"] {
@@ -119,7 +136,9 @@ impl Served {
             job_runtime: String::new(),
             access: String::new(),
             ingest: Vec::new(),
+            metrics: None,
             address: SocketAddr::from(([127, 0, 0, 1], 0)),
+            logged: std::cell::RefCell::default(),
         };
         served.storage = served.next("storage");
         served.job_concurrency = served.next("job_concurrency");
@@ -128,9 +147,19 @@ impl Served {
         served.worker_isolation = served.next("worker_isolation");
         served.job_runtime = served.next("job_runtime");
         served.access = served.next("access");
-        // A line for each market it takes in, and then where it listens.
+        // Where a scrape is answered, if anywhere, a line for each market
+        // it takes in, and then where it listens.
         let url = loop {
             let line = served.line("listening");
+            if let Some(url) = line.strip_prefix("metrics: ") {
+                let address = url
+                    .strip_prefix("http://")
+                    .and_then(|rest| rest.strip_suffix("/metrics"))
+                    .and_then(|address| address.parse().ok());
+                let address = address.unwrap_or_else(|| panic!("metrics on {url:?}"));
+                served.metrics = Some(address);
+                continue;
+            }
             match line.strip_prefix("ingest: ") {
                 Some(market) => served.ingest.push(market.to_string()),
                 None => break value_of("listening", &line),
@@ -143,11 +172,39 @@ impl Served {
         served
     }
 
-    /// The next stdout line, where a `key:` line is due.
+    /// The next stdout line, where a `key:` line is due: what the server
+    /// logs meanwhile is kept, and passed over.
     fn line(&self, key: &str) -> String {
-        self.lines
-            .recv_timeout(PATIENCE)
-            .unwrap_or_else(|error| panic!("no `{key}:` line: {error}"))
+        loop {
+            let line = self.lines.recv_timeout(PATIENCE).unwrap_or_else(|error| {
+                let logged = self.logged.borrow();
+                panic!("no `{key}:` line: {error}; it logged {logged:#?}")
+            });
+            if !is_logged(&line) {
+                return line;
+            }
+            self.logged.borrow_mut().push(line);
+        }
+    }
+
+    /// Everything the server logged so far, once a line of it holds
+    /// `last`: its `key: value` lines that come meanwhile are passed over.
+    pub(crate) fn logged_through(&self, last: &str) -> Vec<String> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            if self.logged.borrow().iter().any(|line| line.contains(last)) {
+                return self.logged.borrow().clone();
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) if is_logged(&line) => self.logged.borrow_mut().push(line),
+                Ok(_) => {}
+                Err(error) => panic!(
+                    "no log line says {last:?}: {error}; it logged {:#?}",
+                    self.logged.borrow()
+                ),
+            }
+        }
     }
 
     /// The value of the next stdout line, which must be `key: value`.
@@ -202,6 +259,12 @@ impl Drop for Served {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Whether a line of the server's stdout is one it logged: those start with
+/// their time, and none of its `key: value` lines starts with a digit.
+fn is_logged(line: &str) -> bool {
+    line.starts_with(|first: char| first.is_ascii_digit())
 }
 
 /// The value of `line`, which must be `key: value`.

@@ -255,5 +255,14 @@ impl MarketId {
     }
 }
 
+/// The market as one word, its product line, symbol and interval joined by
+/// colons: `binance_spot:BTCUSDT:1m`. It is what a log line's `market`
+/// field holds, so that one search finds every line of a market.
+impl fmt::Display for MarketId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}:{}", self.exchange, self.symbol, self.interval)
+    }
+}
+
 #[cfg(test)]
 mod tests;

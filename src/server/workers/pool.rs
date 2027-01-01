@@ -1,6 +1,11 @@
 //! The workers a server keeps: as many as it runs jobs at once, each
 //! started ahead of its job, so that a job seldom waits for one, and killed
 //! once its job ends, so that no job ever runs where another did.
+//!
+//! - `run`: a job's run on one of the workers, and the pool as what runs a
+//!   server's jobs.
+
+mod run;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -11,15 +16,14 @@ use std::time::{Duration, Instant};
 
 use tracing::error;
 
-use super::config::{Execution, PoolConfig, RunningWorker, WorkerLimits};
+use super::config::{PoolConfig, RunningWorker, WorkerLimits};
 use super::isolation::Posture;
-use super::job;
 use super::process::{self, Worker};
 use super::profile::{Launch, WorkerProfile};
 use super::scratch::ScratchRoot;
 use crate::protocol::bundle::Runtime;
 use crate::protocol::{ErrorBody, ErrorCode};
-use crate::server::jobs::{Cancel, JobInput, JobLog, JobWorker, WorkerOutcome};
+use crate::server::jobs::{Cancel, WorkerOutcome};
 
 /// How long a worker may take to start and say it is ready.
 pub(super) const READY_PATIENCE: Duration = Duration::from_secs(10);
@@ -151,52 +155,6 @@ impl WorkerPool {
         running
     }
 
-    /// Runs the job on a worker of its own, which is killed once the job
-    /// ends, and starts another in its place. Blocks until the job ends, or
-    /// soon after `cancel` is sent. What the job says while it runs goes
-    /// into `log`.
-    pub fn execute(&self, input: JobInput, cancel: &Cancel, log: &JobLog) -> Execution {
-        self.run_on_worker(input, cancel, log, false)
-    }
-
-    /// Runs the job as [`WorkerPool::execute`] does, and starts no worker
-    /// in the place of the one that ran it: the pool runs nothing after
-    /// it. A command that starts a pool for one job of its own, as a local
-    /// backtest of a Python strategy does, runs it this way, and no
-    /// interpreter is started for a job that never comes.
-    pub fn execute_last(&self, input: JobInput, cancel: &Cancel, log: &JobLog) -> Execution {
-        self.run_on_worker(input, cancel, log, true)
-    }
-
-    fn run_on_worker(
-        &self,
-        input: JobInput,
-        cancel: &Cancel,
-        log: &JobLog,
-        last: bool,
-    ) -> Execution {
-        let job = input.job_id.to_string();
-        let (running, mut worker) = match self.take(&job, cancel) {
-            Ok(taken) => taken,
-            Err(outcome) => return Execution { outcome, pid: None },
-        };
-        if last {
-            // From here on no worker starts, in this one's place or for
-            // another job.
-            self.state().stopping = true;
-        }
-        let pid = worker.process.pid;
-        let outcome = job::run(&mut worker, input, cancel, &self.inner.config, log);
-        worker.process.retire();
-        drop(worker);
-        drop(running);
-        self.replenish();
-        Execution {
-            outcome,
-            pid: Some(pid),
-        }
-    }
-
     /// Stops the idle workers and every one that starts from now on, waits
     /// until the jobs that run have ended, and removes the scratch
     /// directories. Stop those jobs first, as [`Jobs::stop`] does.
@@ -261,7 +219,7 @@ impl WorkerPool {
                         Err(unavailable(STOPPING))
                     }
                     Err(failure) => {
-                        error!(%failure, "a worker could not start");
+                        error!(job_id = %job, %failure, "a worker could not start");
                         Err(unavailable(NO_WORKER))
                     }
                 };
@@ -357,16 +315,6 @@ fn unavailable(message: &str) -> WorkerOutcome {
         supported: None,
         limit: None,
     })
-}
-
-impl JobWorker for WorkerPool {
-    fn runtime(&self) -> Option<Runtime> {
-        self.inner.runtime.clone()
-    }
-
-    fn run(&self, input: JobInput, cancel: &Cancel, log: &JobLog) -> WorkerOutcome {
-        self.execute(input, cancel, log).outcome
-    }
 }
 
 impl Drop for Inner {

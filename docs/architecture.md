@@ -71,6 +71,7 @@ src/
 │   │   ├── deployment.rs       docs/server-deployment.md held to the command line, the Compose file it shows to deploy/compose.yaml, and that file's server to serve run's settings
 │   │   ├── help.rs             every argument --help shows has a help text, and --interval's names each interval
 │   │   ├── limits.rs           the table of limits in docs/configuration.md held to the protocol's names, and to serve run's flags and their defaults
+│   │   ├── operations.rs       docs/server-operations.md held to the command line: each command of the page, and the server it starts with a listener for its metrics
 │   │   └── snapshot.rs         docs/cli.json, the command line as data, made from the parser and held to it
 │   ├── data/                   market-data commands
 │   │   ├── mod.rs              quantforge data: subcommand enum and dispatch
@@ -108,6 +109,7 @@ src/
 │   │   ├── run.rs              quantforge serve run: listen, answer, and stop on a signal
 │   │   ├── access.rs           whom serve run answers: --server-token, refused where it is empty or no client can send it, the access line, and the warning of a server that listens beyond this machine without one
 │   │   ├── limits.rs           what serve run holds its callers to: --max-queued-jobs, --max-submissions-per-min, --max-history-requests-per-min and --max-subscriptions, as the server's limits
+│   │   ├── metrics.rs          what serve run shows of itself: --metrics-listen, a listener of its own that answers GET /metrics and nothing else, refused the address --listen has, answered until the server has stopped
 │   │   ├── workers.rs          what runs serve run's jobs and how each worker is started: --job-python and --worker-profile, with the image, the engine and the runtime of the container profile, each refused where it belongs to the other
 │   │   └── ingest.rs           what serve run takes in with --ingest: each market synced on a thread of its own, and its bars handed to the server's sessions once stored
 │   ├── store/                  the database's own record: environment, identity, legacy runs
@@ -695,7 +697,7 @@ src/
 │           ├── access.rs       a server that takes a token, and one whose policy keeps a market: a client refused as it connects, let in on the pages and the stream, and refused the market on both
 │           └── engines.rs      a sync that catches up days of bars and tails, one whose server went away, one ended by a broken order, and a live run on a paired source
 └── server/                     the HTTP server other instances connect to
-    ├── mod.rs                  serve: the routes, each behind the access policy but a probe and the stream's upgrade, and the shutdown that finishes requests in progress
+    ├── mod.rs                  serve: the routes, each behind the access policy but a probe and the stream's upgrade, every request counted, and the shutdown that finishes requests in progress
     ├── access.rs               who may ask: the policy asked for every request and wherever one names a market, the token a request carries, and the refusal of a caller it does not let in
     ├── store.rs                ServerStore: the store the routes and the queue share, and the turns at it
     ├── history.rs              History: the markets and candles routes, and the turns the history requests take at their rate
@@ -707,7 +709,7 @@ src/
     │   ├── mod.rs              the queue's state, its start after a restart, and its stop
     │   ├── routes.rs           the runtime, upload, submission, status, list and cancel routes
     │   ├── submission.rs       what an upload and a submission must pass before anything is stored
-    │   ├── queue.rs            the dispatcher, a job's run on its worker, and its log and its end written
+    │   ├── queue.rs            the dispatcher, a job's run on its worker as one span that names its job_id, its log and its end written, and the job counted as it ends
     │   ├── inputs.rs           a job's input read as it starts, and its provenance recorded before it runs
     │   ├── bars.rs             a job's bars: from the segments that hold them, the rest packed into segments of its own
     │   ├── provenance.rs       the provenance route, and the ledger a rerun reads, checked against its identity
@@ -721,6 +723,7 @@ src/
     │   ├── log.rs              JobLog and LogLimits: a job's log while it runs, never more of it than its limits
     │   ├── log/                its unit tests, beside it for the line budget
     │   │   └── tests.rs        numbering and cursors, what a log drops and how it says so, its end and its stored form
+    │   ├── counts.rs           JobCounts: the jobs that ended since the server started, each under the state it ended in, how long each ran and waited, and what the metrics read of the jobs as they stand
     │   └── worker.rs           JobWorker: what runs a job, its cancel, and the worker with no runtime
     ├── live/                   LiveBars: the stream route, its sessions, and the bars handed to them
     │   ├── mod.rs              LiveBars and LiveLimits, the server's sessions as a Publisher and what they are promised, the route, and the stop that closes every session
@@ -728,10 +731,11 @@ src/
     │   ├── hub/                its unit tests, beside it for the line budget
     │   │   └── tests.rs        the same bytes for every follower, a market's bars each once and in order, a full queue, and followers let go
     │   ├── latency.rs          PublishLatency: how long each bar handed on took, from its arrival and from its commit, counted in buckets
+    │   ├── counts.rs           SessionCounts: the sessions that opened and ended since the server started, by why each ended
     │   ├── subscription.rs     a subscribe read into its market, the stored bars a resume replays, and each bar's turn: sent once, or named in a notice
     │   ├── subscription/       its unit tests, beside it for the line budget
     │   │   └── tests.rs        a subscription's turns and notices, the grid a resume point is read on, and what a replay reads of a store
-    │   ├── session.rs          one session: its client's frames answered, a replay sent a bar at a time, its bars from the queue, and its pings
+    │   ├── session.rs          one session: its client's frames answered, a replay sent a bar at a time, its bars from the queue, its pings, and one span from its welcome to its end that names its session_id
     │   └── session/            how a session opens, and how it ends
     │       ├── hello.rs        the first frame read as a hello of any version, the version agreed, the policy asked of its token, and the welcome, or the refusal that ends it
     │       ├── subscribe.rs    a subscribe answered: the policy asked of its market, the session's limits, the market followed and its stored bars taken up to replay
@@ -739,6 +743,8 @@ src/
     ├── workers/                the processes that run jobs, one per job, and what each may reach
     │   ├── mod.rs              the boundary, what each operating system enforces of it, and the packages a Python bundle may import
     │   ├── pool.rs             WorkerPool: workers started ahead of jobs, each killed after its one job
+    │   ├── pool/               what the pool does with a job
+    │   │   └── run.rs          a job's run on one of the workers, one span that names its job_id and its worker's process; and the pool as what runs a server's jobs, with how many workers are idle, starting and busy
     │   ├── config.rs           what a pool starts with, and what a job's run on it answers
     │   ├── profile.rs          WorkerProfile: a worker started as a process or in a container, the command that starts it, and what holds it then
     │   ├── container.rs        ContainerProfile: what a container engine is asked for each worker, no network, a read-only root and the job's limits; a container killed by its name, and its status read back as a signal
@@ -776,6 +782,11 @@ src/
     │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; not dumpable; and the kernel asked whether it has Landlock, with nothing restricted
     ├── rate.rs                 Rate: how many requests of one kind pass in a minute, a minute's worth at once, and one too many refused with the seconds to wait
     ├── refusal.rs              every failed answer as an error envelope, the limit a request ran into, and what a storage failure may say
+    ├── metrics/                Metrics: what a server counts, and the listener of its own that a scrape reads it on
+    │   ├── mod.rs              the metrics and what each counts, the text of a scrape's answer, and serve_metrics: GET /metrics and nothing else, to whoever reaches it
+    │   ├── histogram.rs        times counted in buckets without a lock, read as a Prometheus histogram writes them
+    │   ├── requests.rs         every request counted once it is answered: by the route the server declares, its method and its status, with its bytes and its time
+    │   └── text.rs             Prometheus' text format: a family's help and type, its samples, a histogram's buckets, every number written from an integer
     └── tests/                  the routes in process, over a real SQLite store
         ├── mod.rs              the fixtures, health, version, unknown paths and methods
         ├── shutdown.rs         the shutdown that finishes a request in progress
@@ -788,6 +799,9 @@ src/
         │   └── jobs.rs         reads, claims and cancels held back, reads out of time, a log held back or lost, and writes that lapse
         ├── history.rs          ranges read back exactly, empty answers, queries without category
         ├── markets.rs          every stored market, in order, with its span
+        ├── metrics.rs          a scrape's answer as Prometheus reads it, requests counted by route, method and status with their bytes, a listener that answers a scrape alone, a store that is down, and docs/server-operations.md held to what a scrape declares
+        ├── metrics/            the jobs a server counts
+        │   └── jobs.rs         each job counted once under the state it ended in, with its run and its wait, a cancel never counted twice, the jobs a start fails, and a pool's workers
         ├── queries.rs          the queries refused before the store is asked anything
         ├── queue.rs            a job that waits out a busy store as it starts, and a log stored before its end is said
         ├── times.rs            a claim held up while its job is submitted, and a cancel while its job is claimed: the times stay in order
@@ -804,6 +818,7 @@ src/
         │   ├── hello.rs        a hello welcomed at the version both sides speak, or refused and closed with the code that says why; the route asked as no WebSocket
         │   ├── access.rs       a hello refused without the server's token or with one a policy refuses, a subscribe a policy refuses and the session going on, and what a policy is asked of a session
         │   ├── bars.rs         two sessions sent the same bars in order, a resume taken up by the bars that close, and a notice of every bar that does not go
+        │   ├── counted.rs      the sessions counted while they are open, with the markets they follow and the bars handed on, and each that ended under why it did
         │   ├── publishing.rs   a sync's bars sent to a session once stored, none of a write the store did not take, and the time each took counted
         │   ├── sessions.rs     a subscribe refused, by the server's word or its store's, a frame refused or passed over, and the session going on
         │   └── endings.rs      a silent client pinged and closed as idle, one that falls behind told what it lost, a client's own close answered, and a server that stops
@@ -894,7 +909,13 @@ written against the same trait. Who a server answers is a port as well,
 the market and the range wherever a request names them, and no route names
 a policy, so `serve run` hands it one that lets everyone in or one that
 takes a token, and a layer that sells each token its own markets hands it
-another ([server-access.md](server-access.md)). The engines reach the exchange
+another ([server-access.md](server-access.md)). What a server does it
+counts into `server::Metrics`, its requests, its jobs, its workers and its
+sessions, and `serve run --metrics-listen` answers a scrape of them on a
+listener of its own, which no client of the server reaches; and every line
+it logs of a job or a session names it, as `job_id` or `session_id`, by the
+span the line was logged in
+([server-operations.md](server-operations.md)). The engines reach the exchange
 and storage adapters only through the `ports` traits; the binary chooses
 which adapters to pass in, building the connectors of the exchange that
 `--exchange` names through `exchange::connect`, and opening the store that
@@ -988,6 +1009,9 @@ code.
   backend, `access.rs` for a server given a token, which every surface
   then asks for, a `--remote` command told where to give it, and the
   warning of a server that listens beyond this machine without one,
+  `metrics.rs` for `serve run --metrics-listen`, a scrape answered on a
+  listener of its own, and one job followed through the server's log by its
+  `job_id`, from the client that submitted it to the worker that ran it,
   `live.rs` for a session of its stream that resumes from the
   store on each backend, `ingest.rs` for `serve run --ingest` on each
   backend, a session held to the store as each bar reaches it: a server
@@ -1082,7 +1106,9 @@ code.
   limits as its pool's last, a strategy session, one worker asked one
   callback at a time, with what it is handed and each way it ends
   (`session.rs`), what a job writes to its log and a job
-  that floods it, jobs through the queue on each backend, and the
+  that floods it, jobs through the queue on each backend, one job and one
+  session followed through what the server logs, by `job_id` and by
+  `session_id` (`correlation.rs`), and the
   [threat model](security/remote-execution.md) held to the tests it names;
   and all of it once more with each worker in a container, where the run is
   told to test the container profile, with the containers themselves held

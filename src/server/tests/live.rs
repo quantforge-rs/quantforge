@@ -4,11 +4,13 @@
 //! sessions are sent, a resume's replay and its notices in `bars`; a
 //! subscribe or a frame refused in `sessions`; silence, a client that falls
 //! behind and a server that stops in `endings`; a sync that stores bars
-//! and hands them to the server's sessions in `publishing`; and who a
-//! session is, by its hello's token, and what it may follow in `access`.
+//! and hands them to the server's sessions in `publishing`; who a
+//! session is, by its hello's token, and what it may follow in `access`;
+//! and what the server counts of its sessions in `counted`.
 
 mod access;
 mod bars;
+mod counted;
 mod endings;
 mod hello;
 mod publishing;

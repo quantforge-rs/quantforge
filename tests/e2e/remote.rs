@@ -229,11 +229,13 @@ impl Remote {
             let address = listener.local_addr().expect("its address");
             let live = LiveBars::new(store.clone(), LiveLimits::default());
             let history = History::new(store, HistoryLimits::default());
+            let metrics = server::Metrics::new(&jobs, &live);
             tokio::spawn(server::serve(
                 listener,
                 history,
                 jobs.clone(),
                 live,
+                metrics,
                 std::sync::Arc::new(quantforge::AllowAll),
                 std::future::pending(),
             ));
