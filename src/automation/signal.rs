@@ -19,6 +19,7 @@ use std::fmt;
 use thiserror::Error;
 
 use super::policy::{PolicyError, PolicyService};
+use crate::model::TimestampMs;
 use crate::model::futures::{
     ExternalSignal, ProfileId, ResolvedSignal, SignalAgeLimit, SignalRefusal,
 };
@@ -73,8 +74,23 @@ impl<'a> SignalService<'a> {
         venue: &dyn InstrumentConnector,
         limit: SignalAgeLimit,
     ) -> Result<ResolvedSignal, SignalError> {
+        self.resolve_at(route, signal, venue, limit, self.clock.now_ms())
+            .await
+    }
+
+    /// [`SignalService::resolve`] for a delivery that arrived at `now_ms`
+    /// and is judged later: its age is what it was when it arrived, so a
+    /// venue that answered late delays an admission and never turns a
+    /// timely entry stale.
+    pub async fn resolve_at(
+        &self,
+        route: &ProfileId,
+        signal: &ExternalSignal,
+        venue: &dyn InstrumentConnector,
+        limit: SignalAgeLimit,
+        now_ms: TimestampMs,
+    ) -> Result<ResolvedSignal, SignalError> {
         let policy = self.policies.policy(route)?;
-        let now_ms = self.clock.now_ms();
         signal
             .addressed_to(policy.identity())
             .map_err(SignalError::Refused)?;

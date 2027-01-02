@@ -6,7 +6,8 @@ ledger of intents, orders, fills, position cycles, the venue's own ledger
 entries and margin reservations, the incidents, the event outbox, and the
 leases that say who may act on a position. This page is its contract: what a store keeps, the one kind of
 write it takes, the order that write is checked in, who holds a lease, and
-what is never deleted. It is what the webhook route (ALG-743) and the entry
+what is never deleted. It is what the webhook route
+([webhook-admission.md](webhook-admission.md)) and the entry
 executor (ALG-745) are written against, and it stands without them: the
 `ExecutionStore` port, `automation::ExecutionLedger` over it, and the shared
 cases of
@@ -605,7 +606,12 @@ records, each step one unit.
   waits for; any other exit has nothing to do and is recorded as `noop`.
   Another profile's position on the same account is never an exit's to
   close, whatever its alerts are named. `receive` records a delivery
-  without judging it.
+  without judging it, `refuse` records one that is refused as it arrives
+  and leaves a signal the inbox already holds as it stands, and
+  `judge_received` judges a signal recorded as `received` later, in
+  place and once, with no delivery of its own: what the webhook route's
+  inbox does after it has answered
+  ([webhook-admission.md](webhook-admission.md#after-the-answer)).
 
   Admission holds no lease, so it looks at a position that may be
   changing. It reads the position's unsettled intents first and its open
@@ -857,9 +863,11 @@ where the position's protection stands, and to why its cycle closed.
 
 ## What this leaves to later stories
 
-- The webhook route that authenticates a delivery and answers it with a
-  receipt (ALG-743), and the notification transport that empties the outbox
-  (ALG-749).
+- The notification transport that empties the outbox (ALG-749). The
+  webhook route that authenticates a delivery, records it through `receive`
+  and `admit` and answers it with a receipt is
+  [webhook-admission.md](webhook-admission.md)'s, and so is the pass that
+  judges a `received` signal in place afterwards (`judge_received`).
 - Sizing an entry, sending it and confirming its fill (ALG-745), the stop
   (ALG-746), exits and their races (ALG-747), and recovery drills against
   real venues (ALG-748). They record what they do through this store.

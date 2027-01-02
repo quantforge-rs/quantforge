@@ -68,7 +68,8 @@ clap = { version = "4", features = ["derive", "env"] }
 deadpool-postgres = { version = "0.14", optional = true }
 # Reads WebSocket streams, a remote job's log and an exchange's candles, and
 # closes them; in the lock already, with the sink tokio-tungstenite enables.
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# alloc: the judge of recorded signals judges several profiles at once.
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 hex = "0.4"
 hmac = "0.12"
 percent-encoding = "2"

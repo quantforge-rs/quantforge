@@ -27,13 +27,16 @@
 //! never sends it again. A [`Publisher`] is where a market's closed bars go
 //! once a store has them: the seam an ingester hands them on through, to a
 //! server's sessions or to an adapter written against it (`publisher`). An
-//! [`AccessPolicy`] decides who may ask a server for what (`access`).
+//! [`AccessPolicy`] decides who may ask a server for what (`access`), and a
+//! [`SignalInbox`] records the deliveries a webhook route takes, each for
+//! the profile its [`WebhookRoutes`] selected (`inbox`).
 
 pub mod futures;
 
 mod access;
 mod clock;
 mod execution;
+mod inbox;
 mod jobs;
 pub(crate) mod klines;
 mod policy;
@@ -48,6 +51,7 @@ pub use access::{
 };
 pub use clock::{Clock, SystemClock};
 pub use execution::ExecutionStore;
+pub use inbox::{Delivered, InboxError, InvalidWebhookRoute, SignalInbox, WebhookRoutes};
 pub use jobs::JobStore;
 pub use klines::KlinePages;
 pub use policy::PolicyStore;

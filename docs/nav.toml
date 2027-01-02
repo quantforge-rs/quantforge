@@ -108,6 +108,7 @@ pages = [
   { file = "docs/automation-policy.md", audience = "operators" },
   { file = "docs/risk-sizing.md", audience = "operators" },
   { file = "docs/signal-payload.md", audience = "operators" },
+  { file = "docs/webhook-admission.md", audience = "operators" },
   { file = "docs/execution-store.md", audience = "contributors" },
   { file = "docs/futures-venues.md", audience = "contributors" },
 ]

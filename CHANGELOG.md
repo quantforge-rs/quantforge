@@ -6,6 +6,36 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `server::serve_webhooks` answers TradingView's alerts at `POST /hooks/{token}`, on a listener of its own behind a TLS edge; no command starts it yet
+- a delivery is answered `200` with its receipt only once `ports::SignalInbox` has recorded it, and a recorded signal is judged after its answer, so an acknowledgement never means that an order exists
+- `automation::InboxService` records a delivery in one durable commit without asking a venue, as `received`, or as `rejected` where its signal names another profile than its URL's or its entry is too old as it arrives
+- every wait of a delivery ends by its deadline, 2 s after it arrives unless `WebhookLimits::budget` says otherwise: the wait for a turn at the store, and each store call, which is bounded by what is left of it
+- a delivery that is not known to be recorded by its deadline is answered `503` with `Retry-After`, which TradingView sends again, and never `504`, which it does not
+- a commit whose answer was lost is looked up by its profile, its signal ID and its payload's hash, and acknowledged as a `duplicate` only where that record is found
+- `InboxService::open` refuses a store whose settings fall short of a durable commit
+- `ports::WebhookRoutes` selects a delivery's profile by the token in its URL, 32 to 128 characters of `A-Z`, `a-z`, `0-9`, `-` and `_`, and keeps each token's SHA-256 alone
+- a URL of no profile is answered `404` in words that name no path, and no log line of a delivery holds a URL, a token or a body
+- `server::EdgeRule` holds every delivery to the subject its TLS edge verified and forwards in one header, before its URL is read; a delivery without it, with it twice, or with another organization's is answered `403`
+- the identity a delivery's certificate is held to is the subject's organization, `TradingView, Inc.`, as TradingView's documentation says to rely on
+- one delivery more than `WebhookLimits::max_deliveries_per_min`, 120 unless a host says otherwise, is answered `429 rate_limited` for its profile's address, naming the limit `max_deliveries_per_min`
+- a body that is not a signal is answered `400` naming every problem, and is recorded nowhere
+- `InboxService::judge` resolves the signals recorded as `received`, oldest first and by the time each arrived, and admits, refuses or ends each in place; a signal whose venue cannot be asked waits with every later one of its profile
+- a resend that arrives after its entry has grown too old is answered as the `duplicate` it is, and never judges the delivery it repeats
+- a delivery whose body has not arrived by its deadline is answered `503`, to be sent again
+- the reference edge answers `503` at once where the listener takes no connection (`retries 0`), so TradingView delivers again
+- the reference edge forwards a delivery once its head has arrived and waits for no body, so a body that is slow is the listener's `503` at the delivery's deadline, and not the edge's `408`
+- an entry's age is measured, as its delivery arrives, at the time its record is dated with, so the judge never refuses as stale an entry that was taken in time
+- `InboxService::judge` judges the profiles beside each other and waits 5 seconds for a venue's list (`VENUE_WAIT`), so a venue that does not answer holds up no other profile while a place among the profiles judged at once is free
+- `InboxService::judge` reads what waits whole before it asks any venue, as far as 4,096 signals (`READ_AHEAD`), so a profile whose signals lie behind many of another's is not held up by that one's venue
+- `InboxService::judge` judges at most 16 profiles at once (`PROFILES_AT_ONCE`), the next beginning as one ends
+- `InboxService::judge` asks a venue for its list once for a profile in a pass, however many of the profile's signals wait and however often the pass reads the store
+- `InboxService::with_read_ahead` sets how many recorded signals a pass reads before it asks any venue, 64 at least
+- `InboxService::follow` goes on with a pass a second for a minute after a commit lost its answer, so a write that lands late is judged without a resend
+- `InboxService::follow` told to stop leaves a pass in progress where it is
+- `InboxService::follow` judges a signal right after its delivery is recorded, and takes up what an earlier process recorded and did not judge
+- `Webhooks::counts` says how many deliveries a listener answered, by what each came to
+- `deploy/edge/haproxy.cfg` is a reference TLS edge for HAProxy: it requires TradingView's client certificate, verifies it against the authorities its operator names, holds it to the organization, and forwards its subject in a header it sets itself
+- the reference edge passes over one verification error, a certificate issued for another purpose than TLS client authentication, since TradingView's documentation gives its certificate email protection alone
 - `serve run --metrics-listen <addr>`, or `QF_METRICS_LISTEN`, gives a server a listener of its own that answers `GET /metrics`: what the server counts, in Prometheus' text format
 - the metrics listener asks no token, so whoever scrapes a server holds none of its clients' rights: bind it where only the scraper reaches it
 - the metrics listener answers nothing but `GET /metrics`, and the server's own listener answers no such path

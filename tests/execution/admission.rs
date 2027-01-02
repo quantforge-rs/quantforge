@@ -139,6 +139,79 @@ fn a_refused_signal_is_recorded_with_its_refusal_and_refused_the_same_way_again<
     );
 }
 
+fn a_delivery_refused_as_it_arrives_never_judges_the_signal_it_repeats<B: Backend>(backend: &B) {
+    let store = backend.open();
+    let clock = Manual::at(T + 6_000);
+    let ledger = ExecutionLedger::new(&store, &clock);
+    let line = line("bybit linear");
+    let delivered = line.delivery("entry", "trend", 0, "234.23");
+    let stale = SignalRefusal {
+        refusal: Refusal::Stale,
+        message: "the alert fired 75 s ago".to_string(),
+    };
+
+    // In time: recorded, and not judged yet.
+    let first = ledger
+        .receive(&line.identity, &delivered.signal, &delivered.payload)
+        .expect("recorded");
+    assert_eq!(first.record().state(), SignalState::Received);
+    // The same delivery again, too late by now: the duplicate it is. The
+    // refusal is about when this one arrived, and says nothing of the first.
+    clock.advance(70_000);
+    let again = ledger
+        .refuse(
+            &line.identity,
+            &delivered.signal,
+            &delivered.payload,
+            &stale,
+        )
+        .expect("answered");
+    assert_eq!(again.delivery(), Delivery::Duplicate);
+    assert_eq!(again.record(), first.record());
+    assert_eq!(again.record().state(), SignalState::Received);
+    assert_eq!(store.received_signals(10).expect("a read").len(), 1);
+    assert_eq!(kinds(&store), []);
+    // Another payload under its ID is the conflict it is, and is told.
+    let other = line.delivery("entry", "trend", 0, "235.00");
+    let conflict = ledger
+        .refuse(&line.identity, &other.signal, &other.payload, &stale)
+        .expect("answered");
+    assert_eq!(conflict.delivery(), Delivery::Conflict);
+    assert_eq!(conflict.record(), first.record());
+    assert_eq!(kinds(&store), [EventKind::SignalConflict]);
+
+    // A signal the inbox does not hold is recorded as refused, in the one
+    // write, with the event that tells of it.
+    let late = line.delivery("entry", "trend", 1, "234.23");
+    let refused = ledger
+        .refuse(&line.identity, &late.signal, &late.payload, &stale)
+        .expect("recorded");
+    assert_eq!(refused.delivery(), Delivery::New);
+    assert_eq!(refused.record().state(), SignalState::Rejected);
+    assert_eq!(refused.record().refusal(), Some(&stale));
+    assert_eq!(
+        kinds(&store),
+        [EventKind::SignalConflict, EventKind::SignalRejected]
+    );
+    assert_eq!(count(backend, "execution_intents"), 0);
+    // And refused the same way again, whatever it is refused with.
+    let sent_again = ledger
+        .refuse(&line.identity, &late.signal, &late.payload, &stale)
+        .expect("answered");
+    assert_eq!(sent_again.delivery(), Delivery::Duplicate);
+    assert_eq!(sent_again.record(), refused.record());
+    // The first delivery is still there to be judged, as timely as it was.
+    let judged = ledger
+        .admit(
+            &line.identity,
+            &delivered.signal,
+            &delivered.payload,
+            &line.resolved(&delivered),
+        )
+        .expect("judged");
+    assert_eq!(judged.record().state(), SignalState::Admitted);
+}
+
 fn a_signal_recorded_first_is_judged_once_in_place<B: Backend>(backend: &B) {
     let store = backend.open();
     let clock = Manual::at(T + 6_000);
@@ -461,6 +534,7 @@ fn an_exit_never_closes_another_profiles_position_on_its_account<B: Backend>(bac
 on_each_backend!(
     a_delivery_is_recorded_once_whatever_is_sent_after_it,
     a_refused_signal_is_recorded_with_its_refusal_and_refused_the_same_way_again,
+    a_delivery_refused_as_it_arrives_never_judges_the_signal_it_repeats,
     a_signal_recorded_first_is_judged_once_in_place,
     a_judgment_is_written_only_over_the_record_it_read,
     what_the_store_holds_refuses_an_entry_and_decides_what_an_exit_is_for,

@@ -17,7 +17,7 @@ OBS-R017, OBS-R025, OBS-R029, OBS-R037 and OBS-R038 with the decisions D07,
 D08 and D13 (the automation PRD (iteration 3), §2.1 on p.4 and §3 to §3.3 on
 pp.5–7). Sizing an entry from a policy is [risk-sizing.md](risk-sizing.md)'s
 (ALG-736), arming a profile and the commands are ALG-750's, and admitting a
-signal is ALG-743's.
+signal is [webhook-admission.md](webhook-admission.md)'s.
 
 ## Contents
 
@@ -641,6 +641,7 @@ restart, and `docs.rs` holds this page.
   reads the newest policy once, and resolves the ticker and the entry's
   snapshot from that one revision.
 - **Admission and the execution store.** Choosing the profile by its route
-  is ALG-743's. Recording the intent with its snapshot, and everything
+  is [webhook-admission.md](webhook-admission.md)'s, by the token in the
+  URL. Recording the intent with its snapshot, and everything
   after it, is the execution store's
   ([execution-store.md](execution-store.md)).

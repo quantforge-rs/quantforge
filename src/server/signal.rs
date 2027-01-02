@@ -1,7 +1,7 @@
 //! A delivery's body as the model's signal, and a refusal as the receipt
 //! that answers it: the one place the wire's signal becomes the model's.
-//! The webhook route that authenticates a delivery, records it and answers
-//! it has a story of its own; this is what it reads a body with.
+//! It is what the webhook route (`webhook`) reads a body with, and writes
+//! a refused signal's receipt with.
 
 use crate::model::futures::{
     ExternalSignal, ProfileId, SignalAction, SignalHash, SignalId, SignalRefusal,
@@ -15,6 +15,12 @@ use crate::protocol::{ErrorBody, ErrorCode, ErrorEnvelope, ExactDecimal};
 /// `invalid_request`, which TradingView does not send again, and its
 /// message names everything wrong with the body.
 pub fn read_signal(body: &[u8]) -> Result<ExternalSignal, ErrorEnvelope> {
+    read_delivery(body).map(|(signal, _)| signal)
+}
+
+/// [`read_signal`], with the signal's canonical payload: what an inbox
+/// records beside the signal, and what the signal's hash names.
+pub fn read_delivery(body: &[u8]) -> Result<(ExternalSignal, String), ErrorEnvelope> {
     let refuse = |message: String| ErrorEnvelope {
         error: ErrorBody {
             code: ErrorCode::InvalidRequest,
@@ -26,7 +32,9 @@ pub fn read_signal(body: &[u8]) -> Result<ExternalSignal, ErrorEnvelope> {
     let signal = Signal::read(body).map_err(|problems| refuse(problems.to_string()))?;
     // The format's rules are the model's, so this does not fail; if they
     // ever part, the body is refused rather than half read.
-    external_signal(&signal).map_err(|error| refuse(format!("the signal cannot be read: {error}")))
+    let read = external_signal(&signal)
+        .map_err(|error| refuse(format!("the signal cannot be read: {error}")))?;
+    Ok((read, signal.canonical()))
 }
 
 /// The model's signal for the wire's: the same alert, with its prices as

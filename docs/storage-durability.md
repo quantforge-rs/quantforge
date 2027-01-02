@@ -3,7 +3,8 @@
 What an acknowledgement from a store means, how long a call may take to
 give one, and what a caller does when it doesn't get one. SQLite and
 PostgreSQL mean the same by all of it, so the code above the storage ports
-never asks which backend it has. Webhook admission (ALG-743) and the
+never asks which backend it has. Webhook admission
+([webhook-admission.md](webhook-admission.md)) and the
 execution store ([execution-store.md](execution-store.md)) build on this
 contract; the store's own inbox and fencing semantics are verified on top
 of it, by the `execution` group of the conformance suite.
@@ -129,9 +130,12 @@ with a failure; it never answers `Ok` for a write it could not prove.
 `StorageLimits.route_budget` is 2 s, for webhook admission: TradingView drops
 a delivery after 3 s, and the other second is for TLS, authentication and
 the answer. A host sets another in `StorageRequest.route_budget` and reads it
-from `StorageSettings::limits`; ALG-743 passes it to `within` and decides
-whether an operator may change it. A budget only ever tightens a store's
-limits. `serve run`'s history routes already use it: each store call they
+from `StorageSettings::limits`. Webhook admission holds a whole delivery to
+it, and not each call: the inbox hands `within` what is left of the
+delivery's deadline before every call it makes
+([webhook-admission.md](webhook-admission.md#the-record-before-the-answer)).
+Whether an operator may change it is the command's that hosts the listener
+(ALG-752). A budget only ever tightens a store's limits. `serve run`'s history routes already use it: each store call they
 make is bounded by `route_budget`, on a blocking thread, behind as many
 turns at the store as its pool has connections, and a request that finds no
 turn within `route_budget` is answered `503` with `Retry-After`.
