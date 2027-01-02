@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use quantforge::ExecutionStore;
 use quantforge::automation::{
-    ExecutionLedger, JUDGE_BATCH, PROFILES_AT_ONCE, PolicyService, SignalVenues, VENUE_WAIT,
+    ExecutionLedger, InboxService, JUDGE_BATCH, PROFILES_AT_ONCE, PolicyService, SignalVenues,
+    VENUE_WAIT,
 };
 use quantforge::model::execution::{ExecutionScope, SignalState};
 use quantforge::model::futures::ProfileId;
@@ -28,6 +29,7 @@ on_each_backend!(
     a_venue_that_is_down_delays_an_admission_and_never_changes_one,
     a_venue_that_never_answers_holds_up_its_own_profile_alone,
     a_profile_that_takes_long_keeps_no_other_profile_from_its_turn,
+    a_venue_is_asked_once_in_a_pass_however_often_the_pass_reads_the_store,
     a_follower_told_to_stop_leaves_a_pass_that_waits_for_a_venue,
     an_entry_is_recorded_at_the_time_its_age_was_measured_at,
     however_many_of_one_profiles_signals_wait_another_profiles_is_judged,
@@ -294,6 +296,39 @@ async fn however_many_of_one_profiles_signals_wait_another_profiles_is_judged<B:
     let (venues, asked) = receiver.venues_counted(&["bn-linear"]);
     let pass = receiver.inbox.judge(&venues).await.expect("a pass");
     assert_eq!((pass.admitted, pass.waiting), (alerts, 0), "{pass:?}");
+    assert_eq!(asked.times(), 1);
+}
+
+async fn a_venue_is_asked_once_in_a_pass_however_often_the_pass_reads_the_store<B: Backend>(
+    backend: &B,
+) where
+    B::Store: Opened,
+{
+    let receiver = Receiver::start(backend).await;
+    // More of one profile's exits than the pass below reads before it asks
+    // a venue, so it reads the store a second time for the rest.
+    let alerts = JUDGE_BATCH + 6;
+    let exit = receiver.fixture.payload("bn-linear-long-exit").bytes();
+    let exit = String::from_utf8(exit).expect("a body that is text");
+    for alert in 0..alerts {
+        let named = exit.replace(
+            "\"source\": \"trend\"",
+            &format!("\"source\": \"alert-{alert}\""),
+        );
+        assert_ne!(named, exit);
+        let (_, receipt) = receiver.delivered("bn-linear", named).await;
+        assert_eq!(said(&receipt), ("received", None), "alert {alert}");
+    }
+    let store = receiver.store.within(Duration::from_secs(5));
+    let within = move |left: Duration| store.within(left);
+    let inbox = InboxService::open(within, Arc::new(SystemClock), Duration::from_secs(5))
+        .expect("an inbox")
+        .with_read_ahead(JUDGE_BATCH);
+    let (venues, asked) = receiver.venues_counted(&["bn-linear"]);
+    let pass = inbox.judge(&venues).await.expect("a pass");
+    assert_eq!((pass.noop, pass.waiting), (alerts, 0), "{pass:?}");
+    // The list the venue gave for the first of them answered the rest,
+    // those of the second read among them.
     assert_eq!(asked.times(), 1);
 }
 

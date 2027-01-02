@@ -5,9 +5,10 @@
 //! - **A profile's signals one after another, the profiles beside each
 //!   other,** [`PROFILES_AT_ONCE`] of them at a time. A signal that cannot
 //!   be judged stays `received`, and so does every later one of its
-//!   profile. Another profile's are judged meanwhile, so a venue that is
-//!   slow holds up its own profile alone: what waits is read whole before
-//!   any venue is asked, as far as [`READ_AHEAD`] signals.
+//!   profile. Another profile's are judged meanwhile: a venue that is slow
+//!   holds its profile's place until it answers or its wait is over, and
+//!   holds up no other profile while a place is free. What waits is read
+//!   whole before any venue is asked, as far as [`READ_AHEAD`] signals.
 //! - **A venue is asked once for a profile in a pass, and waited for
 //!   [`VENUE_WAIT`] and no longer.** Its list answers every signal of the
 //!   profile in that pass, however many wait. A venue that has not
@@ -17,7 +18,7 @@
 //!   there:** a signal that waits, a store that could not be read, or a
 //!   commit whose answer was lost and whose record was not found.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -47,8 +48,9 @@ pub const JUDGE_BATCH: usize = 64;
 /// waiting.
 pub const VENUE_WAIT: Duration = Duration::from_secs(5);
 
-/// How many recorded signals a pass reads before it asks any venue. Past
-/// that many, it judges what it has read and reads on.
+/// How many recorded signals a pass reads before it asks any venue,
+/// unless its host says otherwise ([`InboxService::with_read_ahead`]).
+/// Past that many, it judges what it has read and reads on.
 pub const READ_AHEAD: usize = 4_096;
 
 /// How many profiles a pass judges at once. As one ends, the next begins.
@@ -98,6 +100,10 @@ enum Waits {
 /// One profile's signals that a pass has not looked at yet, in the order
 /// they were recorded.
 type Recorded = (ProfileId, Vec<Stored<SignalRecord>>);
+
+/// What a profile's signals came to, each in its place, and the profile's
+/// venue as the pass has asked it.
+type Judgments = (Vec<SignalState>, Option<ListedOnce>);
 
 /// A venue as one pass asks it for one profile: its list is read once,
 /// and that reading answers every later signal of the profile in the
@@ -154,8 +160,8 @@ where
     /// says what they came to. A signal that could not be judged stays
     /// `received`, with every later one of its profile, so a profile's
     /// signals are never judged out of order; the other profiles' go on
-    /// beside it, however many of the first one's wait before them and
-    /// however long its venue takes.
+    /// beside it, however many of the first one's wait before them,
+    /// while one of the [`PROFILES_AT_ONCE`] places is free.
     ///
     /// It blocks on the store between its requests to the venues, so a
     /// host gives it a thread of its own, and never a task beside the
@@ -165,12 +171,15 @@ where
         let mut judged = Judged::default();
         let mut behind: HashSet<ProfileId> = HashSet::new();
         let mut waiting: HashSet<(ProfileId, SignalId)> = HashSet::new();
+        // Each profile's venue, with the list it gave this pass: kept from
+        // one read of the store to the next.
+        let mut asked: HashMap<ProfileId, ListedOnce> = HashMap::new();
         let mut page = JUDGE_BATCH;
         let mut received = store.received_signals(page)?;
         // What waits is read whole before any venue is asked, as far as
-        // READ_AHEAD: a profile whose signals lie behind many of another's
+        // the read-ahead: a profile whose signals lie behind many of another's
         // is then judged beside it, and not after its venue has answered.
-        while received.len() >= page && page < READ_AHEAD {
+        while received.len() >= page && page < self.read_ahead {
             page = page.saturating_mul(2);
             received = store.received_signals(page)?;
         }
@@ -190,19 +199,24 @@ where
             let mut passes = Vec::with_capacity(profiles.len());
             for (at, (profile, signals)) in profiles.iter().enumerate() {
                 let behind = behind.contains(profile);
-                let pass = self.judge_profile(&store, signals, behind, venues);
+                // The venue the pass has already asked for this profile.
+                let asked = asked.remove(profile);
+                let pass = self.judge_profile(&store, signals, behind, venues, asked);
                 passes.push(async move { (at, pass.await) });
             }
             // As each profile ends, the next one begins: a profile that
             // takes long keeps its own place, and no other's.
-            let came_to: Vec<(usize, Vec<SignalState>)> = stream::iter(passes)
+            let came_to: Vec<(usize, Judgments)> = stream::iter(passes)
                 .buffer_unordered(PROFILES_AT_ONCE)
                 .collect()
                 .await;
-            for (at, states) in came_to {
+            for (at, (states, venue)) in came_to {
                 let Some((profile, signals)) = profiles.get(at) else {
                     continue;
                 };
+                if let Some(venue) = venue {
+                    asked.insert(profile.clone(), venue);
+                }
                 for (held, state) in signals.iter().zip(states) {
                     match state {
                         SignalState::Admitted => judged.admitted += 1,
@@ -264,16 +278,18 @@ where
     }
 
     /// One profile's signals in their order: each judged until one cannot
-    /// be, and that one and those after it left as they are.
+    /// be, and that one and those after it left as they are. `venue` is
+    /// the profile's venue where the pass has asked it already, and is
+    /// handed back for the signals the pass reads next.
     async fn judge_profile(
         &self,
         store: &S,
         signals: &[Stored<SignalRecord>],
         mut behind: bool,
         venues: &SignalVenues,
-    ) -> Vec<SignalState> {
+        mut venue: Option<ListedOnce>,
+    ) -> Judgments {
         let mut came_to = Vec::with_capacity(signals.len());
-        let mut venue = None;
         for held in signals {
             let state = if behind {
                 SignalState::Received
@@ -292,7 +308,7 @@ where
             behind = state == SignalState::Received;
             came_to.push(state);
         }
-        came_to
+        (came_to, venue)
     }
 
     /// Judges one signal. `venue` is its profile's venue for this pass,

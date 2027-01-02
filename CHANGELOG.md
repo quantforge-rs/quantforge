@@ -25,10 +25,11 @@ All notable changes to this project will be documented in this file.
 - the reference edge answers `503` at once where the listener takes no connection (`retries 0`), so TradingView delivers again
 - the reference edge forwards a delivery once its head has arrived and waits for no body, so a body that is slow is the listener's `503` at the delivery's deadline, and not the edge's `408`
 - an entry's age is measured, as its delivery arrives, at the time its record is dated with, so the judge never refuses as stale an entry that was taken in time
-- `InboxService::judge` judges the profiles beside each other and waits 5 seconds for a venue's list (`VENUE_WAIT`), so a venue that does not answer holds up its own profile alone
+- `InboxService::judge` judges the profiles beside each other and waits 5 seconds for a venue's list (`VENUE_WAIT`), so a venue that does not answer holds up no other profile while a place among the profiles judged at once is free
 - `InboxService::judge` reads what waits whole before it asks any venue, as far as 4,096 signals (`READ_AHEAD`), so a profile whose signals lie behind many of another's is not held up by that one's venue
 - `InboxService::judge` judges at most 16 profiles at once (`PROFILES_AT_ONCE`), the next beginning as one ends
-- `InboxService::judge` asks a venue for its list once for a profile in a pass, however many of the profile's signals wait
+- `InboxService::judge` asks a venue for its list once for a profile in a pass, however many of the profile's signals wait and however often the pass reads the store
+- `InboxService::with_read_ahead` sets how many recorded signals a pass reads before it asks any venue, 64 at least
 - `InboxService::follow` goes on with a pass a second for a minute after a commit lost its answer, so a write that lands late is judged without a resend
 - `InboxService::follow` told to stop leaves a pass in progress where it is
 - `InboxService::follow` judges a signal right after its delivery is recorded, and takes up what an earlier process recorded and did not judge

@@ -68,6 +68,8 @@ pub struct InboxService<S> {
     within: Box<dyn Fn(Duration) -> S + Send + Sync>,
     clock: Arc<dyn Clock>,
     age_limit: SignalAgeLimit,
+    /// How many recorded signals a pass reads before it asks any venue.
+    read_ahead: usize,
     /// What a store call outside a delivery is held to.
     budget: Duration,
     recorded: Notify,
@@ -105,6 +107,7 @@ where
             within: Box::new(within),
             clock,
             age_limit: SignalAgeLimit::DEFAULT,
+            read_ahead: READ_AHEAD,
             budget,
             recorded: Notify::new(),
             unproven_until: Mutex::new(None),
@@ -115,6 +118,16 @@ where
     /// of 60 seconds.
     pub fn with_age_limit(self, age_limit: SignalAgeLimit) -> Self {
         Self { age_limit, ..self }
+    }
+
+    /// The same inbox, whose passes read `signals` recorded signals before
+    /// they ask any venue, and not [`READ_AHEAD`]: fewer where a host has
+    /// little memory for a long backlog. No fewer than [`JUDGE_BATCH`].
+    pub fn with_read_ahead(self, signals: usize) -> Self {
+        Self {
+            read_ahead: signals.max(JUDGE_BATCH),
+            ..self
+        }
     }
 
     /// Holds `routes` to the store: every profile a route selects is one

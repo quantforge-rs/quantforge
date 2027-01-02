@@ -498,21 +498,27 @@ once (`ExecutionLedger::judge_received`).
   its profile.** A venue that is down, or a store that cannot answer,
   leaves the signal `received`. Its profile's signals are never judged out
   of order, and the other profiles' go on, however many of the first one's
-  wait before them.
+  wait before them, while a place among the profiles judged at once is
+  free (next).
 - **The profiles beside each other.** A pass judges one profile's signals
   one after another and the profiles at once, sixteen of them at a time
-  (`PROFILES_AT_ONCE`), the next beginning as one ends, so a venue that is
-  slow to answer holds up its own profile alone. What waits is read whole
-  before any venue is asked, as far as 4,096 signals (`READ_AHEAD`), so
-  that holds for a profile whose signals lie behind many of another's too;
-  past that many, a pass judges what it has read and reads on.
+  (`PROFILES_AT_ONCE`), the next beginning as one ends. A venue that is
+  slow to answer holds its profile's place until it answers or its wait is
+  over, and holds up no other profile while a place is free. Once all
+  sixteen are held by such venues, the next profile waits for one of them.
+  What waits is read whole before any venue is asked, as far as 4,096
+  signals (`READ_AHEAD`, which a host may lower), so a profile whose
+  signals lie behind many of another's has its place too; past that many,
+  a pass judges what it has read and reads on.
 - **A venue is asked once for a profile in a pass,** and its list answers
-  every signal of the profile in that pass. It is waited for 5 seconds
-  (`VENUE_WAIT`); a venue that has not answered by then leaves the
-  profile's signals waiting for the next pass. So a profile costs a pass
-  that wait at most, however many of its signals wait, and a pass is as
-  long as the slowest of the profiles it judges at once. A signal recorded
-  while a pass is in progress is judged by the next one.
+  every signal of the profile in that pass, however often the pass reads
+  the store. It is waited for 5 seconds (`VENUE_WAIT`); a venue that has
+  not answered by then leaves the profile's signals waiting for the next
+  pass. So a profile costs a pass that wait at most, however many of its
+  signals wait. A pass is at least as long as its slowest profile, and
+  longer where more than sixteen profiles wait on their venues: seventeen
+  venues that each take the whole 5 seconds make a pass of about 10. A
+  signal recorded while a pass is in progress is judged by the next one.
 - **By whoever follows the inbox.** `InboxService::follow` runs a pass as
   its process starts, which takes up what an earlier process recorded and
   did not judge, one after each delivery recorded as `received`, and one a
@@ -639,6 +645,7 @@ account, environment and product family before any delivery is answered.
 | An entry exactly as old as it may be, on a clock that moves on between readings | Recorded at the time its age was measured at, and admitted by the judge | `judging`, both backends |
 | More of one profile's signals waiting than a pass reads at a time | Another profile's signal, recorded after all of them, is judged in the same pass; once the venue answers, all of them are judged with one request to it | `judging`, both backends |
 | One profile more than a pass judges at once, the first with a venue that takes 4.5 seconds | The last profile's signal is judged while the first is still waited for; each venue is asked once | `judging`, both backends |
+| More of one profile's signals than a pass reads before it asks a venue, so the pass reads the store twice | All judged with one request to the venue | `judging`, both backends |
 | A process that ends before it judged a signal | The next one judges it | `judging`, both backends |
 | The reference edge, as shipped, in front of the route | Below | `edge`, with HAProxy |
 
