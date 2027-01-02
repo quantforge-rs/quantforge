@@ -1,5 +1,6 @@
 //! The jobs a server counts: each under the state it ended in, once, with
-//! how long it ran and waited; the ones that wait and the one that runs,
+//! how long it ran and waited, two cancels at once and a cancel that comes
+//! as the job ends among them; the ones that wait and the one that runs,
 //! as they stand; a job the server failed as it started; and the workers
 //! of a pool, where what runs the jobs keeps one.
 
@@ -9,6 +10,7 @@ use super::super::backtesting::ended;
 use super::super::jobs::{bundle, data, queued, runtime, submission, submit, upload};
 use super::super::queue;
 use super::*;
+use crate::model::{JobId, JobPhase, now_utc_ms};
 use crate::ports::JobStore;
 use crate::protocol::bundle::Runtime;
 use crate::protocol::{ErrorBody, ErrorCode};
@@ -20,6 +22,9 @@ enum Work {
     /// Says when a job begins, and runs it until it is cancelled, ten
     /// seconds at most.
     UntilCancelled(Mutex<mpsc::Sender<()>>),
+    /// Says when a job begins, and succeeds once it is let go, whatever
+    /// became of the job meanwhile.
+    UntilReleased(Mutex<mpsc::Sender<()>>, Mutex<mpsc::Receiver<()>>),
 }
 
 impl JobWorker for Work {
@@ -44,6 +49,12 @@ impl JobWorker for Work {
                     WorkerOutcome::Succeeded(Vec::new())
                 }
             }
+            Self::UntilReleased(began, release) => {
+                let _ = began.lock().expect("the worker's sender").send(());
+                let release = release.lock().expect("the worker's release");
+                let _ = release.recv_timeout(Duration::from_secs(10));
+                WorkerOutcome::Succeeded(Vec::new())
+            }
         }
     }
 
@@ -61,12 +72,18 @@ impl JobWorker for Work {
 /// A server that runs one job at a time on `worker`, over ten `1m` candles
 /// from `T`, its queue not started, and a submission it takes.
 async fn running(bed: &Bed, worker: Work) -> (Counted, Jobs, Value) {
+    running_over(bed, bed.server_store(), worker).await
+}
+
+/// [`running`], its jobs kept in `store`, which is the bed's own or one
+/// that holds its calls back.
+async fn running_over(bed: &Bed, store: ServerStore, worker: Work) -> (Counted, Jobs, Value) {
     let candles: Vec<Candle> = (0..10).map(|i| candle(T + i * MINUTE, "1", None)).collect();
     bed.store
         .upsert_candles(&market(Category::Spot), &candles)
         .expect("the candles");
     let jobs = Jobs::new(
-        bed.server_store(),
+        store,
         worker,
         JobLimits {
             concurrency: 1,
@@ -200,6 +217,81 @@ async fn a_job_cancelled_while_it_runs_is_counted_by_its_run_and_never_twice() {
         let ended_as = state("quantforge_jobs_ended_total", end);
         assert_eq!(sample(&text, &ended_as), Some(0), "{end}");
     }
+    jobs.stop().await;
+}
+
+#[tokio::test]
+async fn two_cancels_of_one_waiting_job_at_once_count_it_once() {
+    let bed = Bed::new();
+    let (began, begun) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let held = Faulty::holding_calls(
+        bed.store.within(Duration::from_secs(2)),
+        "cancel_job",
+        began,
+        released,
+    );
+    // The queue is not started: the job waits.
+    let (served, _jobs, body) = running_over(&bed, served(held), Work::Succeeds).await;
+    let job = submitted(&served, &body).await;
+    let url = format!("http://{}/v1/backtests/{job}/cancel", served.address);
+    let cancels: Vec<_> = (0..2)
+        .map(|_| tokio::spawn(client().post(url.as_str()).send()))
+        .collect();
+    // One cancel has read the job as waiting, and is held as it cancels
+    // it. The other is given the time to read it as waiting too, which it
+    // would were nothing to keep the two apart.
+    tokio::task::spawn_blocking(move || begun.recv_timeout(Duration::from_secs(10)))
+        .await
+        .expect("the wait")
+        .expect("a cancel began");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(release);
+    for cancel in cancels {
+        let response = within("a cancel", cancel)
+            .await
+            .expect("the cancel's task")
+            .expect("a response");
+        assert_eq!(response.status(), 200);
+        let status: Value = response.json().await.expect("a status");
+        assert_eq!(status["state"]["kind"], "cancelled", "{status}");
+    }
+    let text = served.metrics.render().await;
+    let cancelled = state("quantforge_jobs_ended_total", "cancelled");
+    assert_eq!(sample(&text, &cancelled), Some(1));
+    assert_eq!(sample(&text, &state("quantforge_jobs", "queued")), Some(0));
+}
+
+#[tokio::test]
+async fn a_job_cancelled_as_its_worker_ends_it_is_counted_as_the_store_holds_it() {
+    let bed = Bed::new();
+    let (began, begun) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let worker = Work::UntilReleased(Mutex::new(began), Mutex::new(released));
+    let (served, jobs, body) = running(&bed, worker).await;
+    assert_eq!(jobs.start().await.expect("a started queue"), 0);
+    let job = submitted(&served, &body).await;
+    tokio::task::spawn_blocking(move || begun.recv_timeout(Duration::from_secs(10)))
+        .await
+        .expect("the wait")
+        .expect("the job began");
+
+    // A cancel's write, and not yet its signal: where a cancel stands once
+    // the store has answered it. The worker then ends the job, succeeded.
+    let job_id = JobId::new(job.as_str()).expect("a job id");
+    let written = bed.store.cancel_job(&job_id, now_utc_ms());
+    let written = written.expect("a cancel").expect("the job");
+    assert_eq!(written.phase, JobPhase::Cancelled);
+    drop(release);
+
+    let cancelled = state("quantforge_jobs_ended_total", "cancelled");
+    let text = once(&served, &cancelled, 1).await;
+    let succeeded = state("quantforge_jobs_ended_total", "succeeded");
+    assert_eq!(sample(&text, &succeeded), Some(0));
+    let ran = |end: &str| sample(&text, &state("quantforge_job_run_seconds_count", end));
+    assert_eq!((ran("cancelled"), ran("succeeded")), (Some(1), Some(0)));
+    let stored = bed.store.job(&job_id).expect("a read").expect("the job");
+    assert_eq!(stored.phase, JobPhase::Cancelled);
     jobs.stop().await;
 }
 

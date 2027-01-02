@@ -233,25 +233,70 @@ fn a_job_is_followed_through_the_servers_log_from_its_submission_to_its_worker()
     }
 }
 
+/// How a server with a listener for its metrics stops: on unix, which has
+/// the signals.
 #[cfg(unix)]
-#[test]
-fn serve_run_answers_scrapes_until_it_has_stopped_and_then_lets_its_listener_go() {
-    let bed = TestBed::new();
-    let mut served = Served::start_with(&bed, |cmd| {
-        cmd.args(["--metrics-listen", "127.0.0.1:0"]);
-    });
-    let metrics = served.metrics.expect("a `metrics:` line");
-    assert!(scrape(metrics).contains("quantforge_start_time_seconds"));
-    served.signal("TERM");
-    assert!(served.wait().success());
-    let rest = served.rest_of_stdout();
-    assert_eq!(
-        rest,
-        [
-            "shutdown: SIGTERM",
-            "stopped: requests in progress finished"
-        ]
-    );
-    assert_eq!(served.stderr(), "");
-    assert!(std::net::TcpStream::connect(metrics).is_err());
+mod stopping {
+    use std::io::Write;
+    use std::net::TcpStream;
+
+    use super::*;
+    use crate::serve::{response, signals::unfinished_request};
+
+    #[test]
+    fn serve_run_answers_scrapes_while_it_stops_and_lets_their_listener_go_last() {
+        let bed = TestBed::new();
+        let mut served = Served::start_with(&bed, |cmd| {
+            cmd.args(["--metrics-listen", "127.0.0.1:0"]);
+        });
+        let metrics = served.metrics.expect("a `metrics:` line");
+        // A request in progress holds the server in its shutdown.
+        let mut request = served.start_request();
+        served.signal("TERM");
+        served.wait_until_refused();
+        assert!(served.runs(), "the server exited before its request");
+        // Its own listener takes no one, and a scrape is answered still,
+        // with the request that waits counted among nothing yet.
+        let text = scrape(metrics);
+        assert_eq!(sample(&text, "quantforge_store_up"), Some(1));
+        assert!(text.contains("quantforge_start_time_seconds"), "{text}");
+
+        request.write_all(b"\r\n").expect("finish the request");
+        assert_eq!(response(request), (200, "ok".to_string()));
+        assert!(served.wait().success());
+        assert_eq!(
+            served.rest_of_stdout(),
+            [
+                "shutdown: SIGTERM",
+                "stopped: requests in progress finished"
+            ]
+        );
+        assert_eq!(served.stderr(), "");
+        assert!(TcpStream::connect(metrics).is_err());
+    }
+
+    #[test]
+    fn a_second_signal_stops_a_server_that_waits_for_a_scrape_in_progress() {
+        let bed = TestBed::new();
+        let mut served = Served::start_with(&bed, |cmd| {
+            cmd.args(["--metrics-listen", "127.0.0.1:0"]);
+        });
+        let metrics = served.metrics.expect("a `metrics:` line");
+        // A scrape in progress: everything else of the server stops, and
+        // its metrics listener, which goes last, waits for this one.
+        let _scrape = unfinished_request(metrics, "/metrics");
+        served.signal("TERM");
+        served.wait_until_refused();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(served.runs(), "the server did not wait for its scrape");
+
+        served.signal("INT");
+        assert_eq!(served.wait().code(), Some(1));
+        assert_eq!(served.rest_of_stdout(), ["shutdown: SIGTERM"]);
+        assert_eq!(
+            served.stderr().trim_end(),
+            "Error: SIGINT received while finishing requests in progress; stopped without \
+             waiting for them"
+        );
+    }
 }

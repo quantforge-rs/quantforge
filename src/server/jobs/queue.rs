@@ -5,9 +5,9 @@
 //! job's result files in the same change, and then what is kept of its
 //! log. A cancelled job's end is the cancel: the store already says so.
 //!
-//! A run is one `job` span, which names its `job_id`: every line the
-//! server logs for the job while it runs carries it, a store's failure
-//! among them, and the worker's lines carry the same one (`workers::pool`).
+//! A run is one `job` span, which names its `job_id` (`server::spans`):
+//! every line the server logs for the job while it runs carries it, a
+//! store's failure among them, and the worker's lines carry the same one.
 //! As it ends, the run counts the job under the state it ended in, with
 //! how long it ran (`counts`).
 
@@ -15,9 +15,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::OwnedSemaphorePermit;
-use tracing::{Instrument, error, info, info_span, warn};
+use tracing::{Instrument, error, info, warn};
 
 use super::Jobs;
+use super::counts::{millis, waited};
 use super::inputs::read_input;
 use super::log::JobLog;
 use super::worker::{Cancel, NO_RUNTIME, WorkerOutcome};
@@ -87,7 +88,7 @@ pub(super) async fn dispatch(jobs: Jobs) {
             .await;
         match claimed {
             Ok(Some(record)) => {
-                let span = info_span!("job", job_id = %record.job_id);
+                let span = crate::server::spans::job(&record.job_id);
                 tokio::spawn(run(jobs.clone(), record, slot).instrument(span));
                 continue;
             }
@@ -122,10 +123,7 @@ async fn run(jobs: Jobs, record: JobRecord, slot: OwnedSemaphorePermit) {
     let started = Instant::now();
     let waited = waited(&record);
     jobs.counts().waited(waited);
-    info!(
-        waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
-        "a job started"
-    );
+    info!(waited_ms = millis(waited), "a job started");
     let (cancel, log) = jobs.register(&job_id);
     let outcome = match execute(&jobs, record, &cancel, &log).await {
         Ended::Finished(outcome) => Some(outcome),
@@ -175,20 +173,6 @@ async fn keep_log(jobs: &Jobs, job_id: &JobId, log: &JobLog, cancel: &Cancel) {
     if let Err(refusal) = stored {
         error!(error = %refusal.message, "a job's log could not be stored, and is lost");
     }
-}
-
-/// How long a claimed job waited: from its submission to its start, as the
-/// store stamped both, and no time at all where it says neither.
-fn waited(record: &JobRecord) -> Duration {
-    let waited_ms = record
-        .started_at_ms
-        .map_or(0, |started| started.saturating_sub(record.submitted_at_ms));
-    Duration::from_millis(u64::try_from(waited_ms).unwrap_or(0))
-}
-
-/// A time in whole milliseconds, as a log line says it.
-fn millis(time: Duration) -> u64 {
-    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Reads the job's input and runs it on the worker, which writes what the
@@ -290,15 +274,19 @@ async fn finish(
             info!(state = %phase, ran_ms, "a job ended");
             Some(phase)
         }
-        // A cancel that came as the job ended wrote its end first.
-        Ok(false) if cancelled() => {
-            info!(ran_ms, "a job was cancelled as it ended");
-            Some(JobPhase::Cancelled)
-        }
-        // An attempt whose answer was lost wrote it.
+        // Whoever ended the job first said how it ended, and the store
+        // holds that: a cancel that came as the job ended, whose signal
+        // may not have been sent yet, or an attempt at this end whose
+        // answer was lost.
         Ok(false) => {
-            info!(state = %phase, ran_ms, "a job's end was written already");
-            Some(phase)
+            let stored = ended_as(jobs, job_id).await;
+            let state = stored.unwrap_or(if cancelled() {
+                JobPhase::Cancelled
+            } else {
+                phase
+            });
+            info!(%state, ran_ms, "a job's end was written already");
+            Some(state)
         }
         // A client's cancel, which the store holds: that is the job's end.
         Err(_) if cancelled() => {
@@ -316,6 +304,20 @@ async fn finish(
             None
         }
     }
+}
+
+/// The final state the store holds a job in, or `None` where it holds the
+/// job in none, or does not answer. It is asked once: the job's end is
+/// written, and its slot does not wait on a store for the sake of a count.
+async fn ended_as(jobs: &Jobs, job_id: &JobId) -> Option<JobPhase> {
+    let id = job_id.clone();
+    let reading = |failure| Refusal::storage("reading a job's end", failure);
+    let read = jobs
+        .inner
+        .store
+        .call(move |store| store.job(&id).map_err(reading));
+    let phase = read.await.ok().flatten()?.phase;
+    phase.is_final().then_some(phase)
 }
 
 /// Makes `work`'s store call, and makes it again, a second apart, while the

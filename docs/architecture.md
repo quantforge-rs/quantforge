@@ -709,7 +709,7 @@ src/
     │   ├── mod.rs              the queue's state, its start after a restart, and its stop
     │   ├── routes.rs           the runtime, upload, submission, status, list and cancel routes
     │   ├── submission.rs       what an upload and a submission must pass before anything is stored
-    │   ├── queue.rs            the dispatcher, a job's run on its worker as one span that names its job_id, its log and its end written, and the job counted as it ends
+    │   ├── queue.rs            the dispatcher, a job's run on its worker as one span that names its job_id, its log and its end written, and the job counted as it ends, by the state the store holds it in where its end was written already
     │   ├── inputs.rs           a job's input read as it starts, and its provenance recorded before it runs
     │   ├── bars.rs             a job's bars: from the segments that hold them, the rest packed into segments of its own
     │   ├── provenance.rs       the provenance route, and the ledger a rerun reads, checked against its identity
@@ -782,6 +782,7 @@ src/
     │       └── linux.rs        Landlock for files; seccomp for sockets, processes of a job's own, signals and limits for any other, and process groups; not dumpable; and the kernel asked whether it has Landlock, with nothing restricted
     ├── rate.rs                 Rate: how many requests of one kind pass in a minute, a minute's worth at once, and one too many refused with the seconds to wait
     ├── refusal.rs              every failed answer as an error envelope, the limit a request ran into, and what a storage failure may say
+    ├── spans.rs                the spans that name a job, its worker and a session on every line logged in them, opened at the level of an error so that every log level keeps them
     ├── metrics/                Metrics: what a server counts, and the listener of its own that a scrape reads it on
     │   ├── mod.rs              the metrics and what each counts, the text of a scrape's answer, and serve_metrics: GET /metrics and nothing else, to whoever reaches it
     │   ├── histogram.rs        times counted in buckets without a lock, read as a Prometheus histogram writes them

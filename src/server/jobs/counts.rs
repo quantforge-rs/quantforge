@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use super::worker::WorkerLoad;
 use super::{JobLimits, Jobs, rerun};
-use crate::model::JobPhase;
+use crate::model::{JobPhase, JobRecord};
 use crate::server::metrics::{Histogram, Times};
 use crate::server::refusal::Refusal;
 
@@ -119,6 +119,20 @@ impl JobCounts {
     pub(in crate::server) fn waits(&self) -> Times {
         self.waited.read()
     }
+}
+
+/// How long a claimed job waited: from its submission to its start, as the
+/// store stamped both, and no time at all where it says neither.
+pub(super) fn waited(record: &JobRecord) -> Duration {
+    let waited_ms = record
+        .started_at_ms
+        .map_or(0, |started| started.saturating_sub(record.submitted_at_ms));
+    Duration::from_millis(u64::try_from(waited_ms).unwrap_or(0))
+}
+
+/// A time in whole milliseconds, as a log line says it.
+pub(super) fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// What the server's metrics read of its jobs as they stand now.

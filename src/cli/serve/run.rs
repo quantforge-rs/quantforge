@@ -278,21 +278,32 @@ pub(crate) async fn handle_serve_run(ctx: &AppContext, args: ServeRunArgs) -> Re
                 info!(stopped, "stopped the jobs that ran; each failed, to be submitted again");
             }
         }
-        again = signals.recv() => bail!(
-            "{again} received while finishing requests in progress; stopped without waiting \
-             for them"
-        ),
+        again = signals.recv() => return Err(unwaited(again)),
     }
     // Every job has ended: the idle workers go, and the scratch directories.
     tokio::task::spawn_blocking(move || pool.stop())
         .await
         .context("failed to stop the job workers")?;
-    // Last: the counts were there to read while the server stopped.
+    // Last: the counts were there to read while the server stopped. A
+    // scrape in progress is finished as any request is, and a second
+    // signal waits for it no more than for one.
     if let Some(scraped) = scraped {
-        scraped.stop().await?;
+        tokio::select! {
+            stopped = scraped.stop() => stopped?,
+            again = signals.recv() => return Err(unwaited(again)),
+        }
     }
     println!("stopped: requests in progress finished");
     Ok(())
+}
+
+/// The end of a server that a second signal, `again`, stopped while it
+/// finished what it had in progress.
+fn unwaited(again: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{again} received while finishing requests in progress; stopped without waiting for \
+         them"
+    )
 }
 
 /// The signals that stop the server: SIGINT, which Ctrl-C sends, and

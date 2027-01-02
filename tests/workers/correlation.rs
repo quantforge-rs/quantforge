@@ -83,9 +83,10 @@ fn field<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The lines whose field `name` is `value`, once one of them says `last`:
-/// a job's run logs its end just after the store has it.
+/// a job's run logs its end just after the store has it. A wait that fails
+/// names the field and never its value: a test's output is a log too.
 fn lines_through(name: &str, value: &str, last: &str) -> Vec<String> {
-    until(&format!("a line of {value} that says {last:?}"), || {
+    until(&format!("a line of that {name} that says {last:?}"), || {
         let lines = lines_of(name, value);
         lines
             .iter()

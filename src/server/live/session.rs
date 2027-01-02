@@ -12,8 +12,9 @@
 //! pings the client as well.
 //!
 //! From its welcome on, a session is one `session` span, which names the
-//! `session_id` its client was given: every line the server logs for the
-//! session carries it, and the client's own lines name the same one.
+//! `session_id` its client was given (`server::spans`): every line the
+//! server logs for the session carries it, and the client's own lines name
+//! the same one.
 
 mod ending;
 mod hello;
@@ -28,7 +29,7 @@ use axum::extract::ws::{Message, WebSocket};
 use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
-use tracing::{Instrument, Span, debug, error, info, info_span};
+use tracing::{Instrument, Span, debug, error, info};
 
 use super::LiveBars;
 use super::counts::Ending;
@@ -137,7 +138,7 @@ pub(super) async fn run(socket: WebSocket, live: LiveBars, caller: Caller) {
     // A session has a name, and a span that says it, once it is welcomed.
     let (end, span) = match session.open().await {
         Ok(session_id) => {
-            let span = info_span!("session", %session_id);
+            let span = crate::server::spans::session(&session_id);
             let followed = async {
                 info!("a session opened");
                 session.follow().await

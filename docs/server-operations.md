@@ -77,7 +77,8 @@ the signal, and then:
 - stores the page or the bar each `--ingest` market has in hand, and asks
   for no more;
 - removes its workers and their scratch directories, and lets the metrics
-  listener go last, so a scrape is answered while all of that happens.
+  listener go last, so a scrape is answered while all of that happens. A
+  scrape in progress then is finished as any request is.
 
 It then prints `stopped: requests in progress finished` and exits with
 status 0.
@@ -154,9 +155,13 @@ consistent state of the file while the server runs and writes:
 sqlite3 data/market.sqlite ".backup backups/market-$(date -u +%Y%m%dT%H%M%SZ).sqlite"
 ```
 
-Never copy `market.sqlite` by itself while a process has it open: the
-newest writes are in `market.sqlite-wal`. With the server stopped, copying
-the file together with its `-wal` and `-shm` files is a backup too.
+That is the one way to copy a store that is in use. Never copy
+`market.sqlite` while any process has it open, by itself or with its
+`-wal` and `-shm` files: the newest writes are in `market.sqlite-wal`, and
+a write under way makes the copy one no store ever was. Copying the three
+files is a backup only once every process that uses the store has ended:
+the server, and a `data sync`, a `trade run` or a `monitor watch` beside
+it, as before an upgrade ([upgrading.md](upgrading.md#before-the-first-start)).
 
 **PostgreSQL.** The store is one database: back it up as any other, with
 `pg_dump`, or with the base backups and the write-ahead log of the server
@@ -164,10 +169,13 @@ it is on. `data migrate` copies a SQLite store into PostgreSQL and verifies
 it ([storage-migration.md](storage-migration.md)); it is a move, not a
 backup.
 
-**Restoring.** Stop the server, and put the copy where the store was. On
-SQLite, remove the `market.sqlite-wal` and `market.sqlite-shm` left beside
-the old file first: they belong to it, and SQLite would read them into the
-copy. Look at the store before starting, then start:
+**Restoring.** Stop every process that uses the store, the server and
+whatever runs beside it on the same file, and only then put the copy where
+the store was: a file replaced under a process that has it open is
+corrupted. On SQLite, remove the `market.sqlite-wal` and
+`market.sqlite-shm` left beside the old file as well, once nothing has them
+open: they belong to it, and SQLite would read them into the copy. Look at
+the store before starting, then start:
 
 ```bash
 quantforge --db data/market.sqlite store status
@@ -304,13 +312,13 @@ Grafana's.
 | Version | Stat | `quantforge_build_info` |
 | Store | Stat | `quantforge_store_up` |
 | Jobs by state | Time series, stacked | `quantforge_jobs` |
-| Queue, of its limit | Gauge | `quantforge_jobs{state="queued"} / quantforge_jobs_queued_limit` |
+| Queue, of its limit | Gauge | `quantforge_jobs{state="queued"} / ignoring(state) quantforge_jobs_queued_limit` |
 | Jobs ended a minute, by state | Time series | `sum by (state) (rate(quantforge_jobs_ended_total[$__rate_interval])) * 60` |
 | Share of jobs that failed | Stat | `sum(rate(quantforge_jobs_ended_total{state="failed"}[$__rate_interval])) / sum(rate(quantforge_jobs_ended_total[$__rate_interval]))` |
 | Job run time, p50 and p95 | Time series | `histogram_quantile(0.95, sum by (le) (rate(quantforge_job_run_seconds_bucket[$__rate_interval])))` |
 | Job wait, p95 | Time series | `histogram_quantile(0.95, sum by (le) (rate(quantforge_job_wait_seconds_bucket[$__rate_interval])))` |
 | Workers by state | Time series, stacked | `quantforge_workers` |
-| Worker pool in use | Gauge | `quantforge_workers{state="busy"} / quantforge_worker_pool_size` |
+| Worker pool in use | Gauge | `quantforge_workers{state="busy"} / ignoring(state) quantforge_worker_pool_size` |
 | Sessions and subscriptions | Time series | `quantforge_stream_sessions` and `quantforge_stream_subscriptions` |
 | Sessions opened a minute | Time series | `rate(quantforge_stream_sessions_opened_total[$__rate_interval]) * 60` |
 | Sessions ended, by reason | Time series | `sum by (reason) (increase(quantforge_stream_sessions_ended_total[$__rate_interval]))` |
@@ -321,12 +329,24 @@ Grafana's.
 | Requests a second, by route | Time series | `sum by (route) (rate(quantforge_http_requests_total[$__rate_interval]))` |
 | Requests by status | Time series | `sum by (status) (rate(quantforge_http_requests_total[$__rate_interval]))` |
 | History requests a second | Time series | `sum by (route) (rate(quantforge_http_requests_total{route=~"/v1/(markets\|candles\|segments/.*)"}[$__rate_interval]))` |
-| Segments a cache already held | Stat | `sum(rate(quantforge_http_requests_total{route="/v1/segments/{hash}",status="304"}[$__rate_interval])) / sum(rate(quantforge_http_requests_total{route="/v1/segments/{hash}",status=~"200\|304"}[$__rate_interval]))` |
+| Segments a cache already held | Stat | `(sum(rate(quantforge_http_requests_total{route="/v1/segments/{hash}",status="304"}[$__rate_interval])) or vector(0)) / sum(rate(quantforge_http_requests_total{route="/v1/segments/{hash}",status=~"200\|304"}[$__rate_interval]))` |
 | Bytes served a second, by route | Time series | `sum by (route) (rate(quantforge_http_response_bytes_total[$__rate_interval]))` |
 | Request time, p95 by route | Time series | `histogram_quantile(0.95, sum by (le, route) (rate(quantforge_http_request_seconds_bucket[$__rate_interval])))` |
 
 Where a panel names two quantiles, the second is the same query with the
-other number.
+other number. Where a ratio's two sides are not the same metric, the one
+that has a `state` is divided `ignoring(state)`: the other has no such
+label, and a division matches its sides by their labels. And a request's
+counts begin with its first answer, so the share of `304`s takes none yet
+for zero, `or vector(0)`, and shows nothing only while no segment was
+asked for at all.
+
+What was run for this table, on 2027-01-02: every query, against
+Prometheus 3.17, which scraped a server each second that answered
+requests and ran no job, followed no session and held no segment. Each
+was taken and answered with a series, but for the share of `304`s, whose
+form was checked on a route that had answers. None was drawn in a
+Grafana.
 
 ## The log
 
@@ -337,7 +357,9 @@ default is `info`. A line carries colour only where standard output is a
 terminal, so a log kept in a file, a journal or a container's is plain
 text, and a field is found by searching for it.
 
-Three fields are spelled the same on every line that has them:
+Three fields are spelled the same on every line that has them, at every
+log level: `--log-level warn` and `error` show a job's failures with its
+`job_id` as `info` does.
 
 | Field | Names | On |
 | --- | --- | --- |
@@ -379,5 +401,11 @@ journalctl --unit quantforge | grep 'job_id=99d920d267db450aab19f5ca610802a8'
   with the `reason` its count is kept under
   ([metrics](#metrics)). A client of this build logs the same
   `session_id` at `debug`, so one search finds both ends.
+- **A filter of your own keeps the fields** as long as it leaves
+  `quantforge::server::spans`, the module the three spans are opened in, at
+  `error` or above. `--log-level warn,quantforge::server::jobs=debug` does;
+  `off,quantforge::server::jobs=info` shows the lines of the jobs without
+  their `job_id`, and `off,quantforge::server::spans=error,quantforge::server::jobs=info`
+  has it again.
 - **No line holds a token.** The server logs that a caller was refused,
   never what the caller sent ([server-access.md](server-access.md)).

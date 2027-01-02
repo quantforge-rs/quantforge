@@ -1,6 +1,8 @@
 //! The job routes: the runtime, an upload, a submission, a job's status,
 //! the list, and a cancel. Every answer says how things stand now, so no cache keeps it.
 
+use std::sync::PoisonError;
+
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
@@ -171,13 +173,17 @@ pub(in crate::server) async fn cancel(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Response, Refusal> {
     let job_id = named(id)?;
-    let id = job_id.clone();
+    let (id, cancelling) = (job_id.clone(), jobs.clone());
     let (waited, record) = jobs
         .inner
         .store
         .call(move |store| {
             // Whether it waits to run, read before it is cancelled: a job
-            // cancelled again is one this cancel did not end.
+            // cancelled again is one this cancel did not end. One cancel
+            // reads and cancels at a time, so that two of one job never
+            // both find it waiting.
+            let one = cancelling.inner.cancelling.lock();
+            let _one = one.unwrap_or_else(PoisonError::into_inner);
             let waited = store
                 .job(&id)
                 .map_err(|failure| Refusal::storage("reading a job", failure))?

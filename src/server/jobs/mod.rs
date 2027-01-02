@@ -140,6 +140,9 @@ struct Inner {
     /// Held while a submission counts the queue and joins it, so that two
     /// submissions never both take its last place.
     admission: Mutex<()>,
+    /// Held while a cancel reads where its job stands and cancels it, so
+    /// that of two cancels of one job the second finds the first's done.
+    cancelling: Mutex<()>,
     /// One for each job that can run now.
     slots: Arc<Semaphore>,
     /// Told when a job is queued, so that the dispatcher looks at once.
@@ -183,6 +186,7 @@ impl Jobs {
                 },
                 submissions,
                 admission: Mutex::new(()),
+                cancelling: Mutex::new(()),
                 slots: Arc::new(Semaphore::new(concurrency)),
                 wake: Notify::new(),
                 running: Mutex::new(HashMap::new()),

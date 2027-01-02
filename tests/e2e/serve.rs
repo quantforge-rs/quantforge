@@ -503,7 +503,7 @@ mod selected {
 }
 
 #[cfg(unix)]
-mod signals {
+pub(crate) mod signals {
     use std::process::Command;
 
     use super::*;
@@ -531,24 +531,37 @@ mod signals {
         /// A request still in progress: a fresh connection whose headers
         /// lack the blank line that ends them. The server keeps such a
         /// connection open through its shutdown, until it can answer.
-        fn start_request(&self) -> TcpStream {
-            let mut stream = connect(self.address);
-            stream
-                .write_all(b"GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n")
-                .expect("send the headers");
-            thread::sleep(SETTLE);
-            stream
+        pub(crate) fn start_request(&self) -> TcpStream {
+            unfinished_request(self.address, "/healthz")
+        }
+
+        /// Whether the process still runs.
+        pub(crate) fn runs(&mut self) -> bool {
+            let status = self.child.try_wait().expect("the process status");
+            status.is_none()
         }
 
         /// Waits until the server refuses new connections: it has stopped
         /// accepting them.
-        fn wait_until_refused(&self) {
+        pub(crate) fn wait_until_refused(&self) {
             let deadline = Instant::now() + PATIENCE;
             while TcpStream::connect(self.address).is_ok() {
                 assert!(Instant::now() < deadline, "serve run kept accepting");
                 thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+
+    /// `GET path` at `address`, its headers sent but for the blank line
+    /// that ends them: a request in progress until that line is sent.
+    pub(crate) fn unfinished_request(address: SocketAddr, path: &str) -> TcpStream {
+        let mut stream = connect(address);
+        let headers = format!("GET {path} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n");
+        stream
+            .write_all(headers.as_bytes())
+            .expect("send the headers");
+        thread::sleep(SETTLE);
+        stream
     }
 
     fn stops_cleanly_on(signal: &str, reported: &str) {

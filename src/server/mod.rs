@@ -107,6 +107,8 @@
 //!   each takes.
 //! - `metrics`: what the server counts, the requests among it, and the
 //!   listener a scrape reads it on.
+//! - `spans`: the spans that name a job, its worker and a session on every
+//!   line logged in them, at every log level.
 //! - `refusal`: every failed answer, the limit one names, and what a
 //!   storage failure tells a client.
 
@@ -121,6 +123,7 @@ mod results;
 mod segment;
 mod selection;
 mod signal;
+mod spans;
 mod store;
 #[cfg(test)]
 mod tests;

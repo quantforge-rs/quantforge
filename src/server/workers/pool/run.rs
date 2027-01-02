@@ -3,11 +3,11 @@
 //! idle, starting and busy, which the server's metrics show.
 //!
 //! A run is one `worker` span, which names the job's `job_id` and the
-//! worker's `worker_pid`: every line logged of that worker while it runs
-//! the job carries both, so the job a server's queue names is found again
-//! here, with the process that ran it.
+//! worker's `worker_pid` (`server::spans`): every line logged of that
+//! worker while it runs the job carries both, so the job a server's queue
+//! names is found again here, with the process that ran it.
 
-use tracing::{debug, info, info_span};
+use tracing::{debug, info};
 
 use super::WorkerPool;
 use crate::protocol::bundle::Runtime;
@@ -63,8 +63,7 @@ impl WorkerPool {
             self.state().stopping = true;
         }
         let pid = worker.process.pid;
-        // Written as the queue writes it, bare: one search finds both.
-        let span = info_span!("worker", job_id = %job, worker_pid = pid);
+        let span = crate::server::spans::worker(&job, pid);
         let outcome = span.in_scope(|| {
             // A server says which worker ran each of its jobs. A command
             // that runs one job of its own prints that job's report.
