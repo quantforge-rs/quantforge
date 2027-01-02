@@ -47,6 +47,8 @@ pub(crate) struct Faults {
     weakened: AtomicBool,
     /// How many commits the store was asked for.
     commits: AtomicUsize,
+    /// How many recorded signals each read of them asked for, in order.
+    read_limits: Mutex<Vec<usize>>,
 }
 
 impl Faults {
@@ -88,6 +90,16 @@ impl Faults {
 
     pub(crate) fn weaken(&self) {
         self.weakened.store(true, Ordering::SeqCst);
+    }
+
+    /// How many recorded signals each read of them asked for so far, and
+    /// forgets them.
+    pub(crate) fn read_limits(&self) -> Vec<usize> {
+        let mut limits = self
+            .read_limits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *limits)
     }
 
     pub(crate) fn commits(&self) -> usize {
@@ -198,13 +210,24 @@ impl ExecutionStore for Faulty {
         self.store.signal(scope, signal)
     }
 
+    fn received_signals(&self, limit: usize) -> Result<Vec<Stored<SignalRecord>>, StorageError> {
+        self.up()?;
+        let mut limits = self
+            .faults
+            .read_limits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        limits.push(limit);
+        drop(limits);
+        self.store.received_signals(limit)
+    }
+
     forwarded! {
         begin_operation(operation: &NewOperation, at_ms: TimestampMs) -> Stored<OperationRecord>;
         acquire_lease(request: &LeaseRequest) -> LeaseAnswer;
         renew_lease(fence: &Fence, ttl_ms: i64, now_ms: TimestampMs) -> Option<Lease>;
         release_lease(fence: &Fence) -> bool;
         lease(key: &PositionKey) -> Option<Lease>;
-        received_signals(limit: usize) -> Vec<Stored<SignalRecord>>;
         deliveries(scope: &ExecutionScope, signal: &SignalId) -> Vec<SignalDelivery>;
         intent(scope: &ExecutionScope, signal: &SignalId) -> Option<Stored<IntentRecord>>;
         position_intents(key: &PositionKey) -> Vec<Stored<IntentRecord>>;

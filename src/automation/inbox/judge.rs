@@ -180,7 +180,7 @@ where
         // the read-ahead: a profile whose signals lie behind many of another's
         // is then judged beside it, and not after its venue has answered.
         while received.len() >= page && page < self.read_ahead {
-            page = page.saturating_mul(2);
+            page = page.saturating_mul(2).min(self.read_ahead);
             received = store.received_signals(page)?;
         }
         loop {

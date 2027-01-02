@@ -19,6 +19,7 @@ use quantforge::ports::futures::InstrumentConnector;
 use quantforge::server::{WebhookLimits, read_delivery};
 use serde_json::json;
 
+use crate::faulty::Faulty;
 use crate::receiver::{Asked, DELIVERED_MS, Opened, Pace, Paced, Receiver, said};
 use crate::support::{Backend, on_each_backend};
 
@@ -29,6 +30,7 @@ on_each_backend!(
     a_venue_that_is_down_delays_an_admission_and_never_changes_one,
     a_venue_that_never_answers_holds_up_its_own_profile_alone,
     a_profile_that_takes_long_keeps_no_other_profile_from_its_turn,
+    a_pass_reads_no_further_ahead_than_its_host_allows,
     a_venue_is_asked_once_in_a_pass_however_often_the_pass_reads_the_store,
     a_follower_told_to_stop_leaves_a_pass_that_waits_for_a_venue,
     an_entry_is_recorded_at_the_time_its_age_was_measured_at,
@@ -330,6 +332,38 @@ async fn a_venue_is_asked_once_in_a_pass_however_often_the_pass_reads_the_store<
     // The list the venue gave for the first of them answered the rest,
     // those of the second read among them.
     assert_eq!(asked.times(), 1);
+}
+
+async fn a_pass_reads_no_further_ahead_than_its_host_allows<B: Backend>(backend: &B)
+where
+    B::Store: Opened,
+{
+    let receiver = Receiver::start(backend).await;
+    let alerts = 80;
+    let exit = receiver.fixture.payload("bn-linear-long-exit").bytes();
+    let exit = String::from_utf8(exit).expect("a body that is text");
+    for alert in 0..alerts {
+        let named = exit.replace(
+            "\"source\": \"trend\"",
+            &format!("\"source\": \"alert-{alert}\""),
+        );
+        let (_, receipt) = receiver.delivered("bn-linear", named).await;
+        assert_eq!(said(&receipt), ("received", None), "alert {alert}");
+    }
+    // A read-ahead that is no multiple of a pass's first read, over a store
+    // that notes how many signals each read asks for.
+    let faults = Arc::clone(&receiver.faults);
+    let store = Faulty::new(receiver.store.within(Duration::from_secs(5)), faults);
+    let within = move |left: Duration| store.within(left);
+    let inbox = InboxService::open(within, Arc::new(SystemClock), Duration::from_secs(5))
+        .expect("an inbox")
+        .with_read_ahead(70);
+    receiver.faults.read_limits();
+    let pass = inbox.judge(&receiver.venues()).await.expect("a pass");
+    assert_eq!((pass.noop, pass.waiting), (alerts, 0), "{pass:?}");
+    // The first read, then one as far as the read-ahead and no further,
+    // and, once those are judged, one past them for the rest.
+    assert_eq!(receiver.faults.read_limits(), [JUDGE_BATCH, 70, 140]);
 }
 
 async fn a_profile_that_takes_long_keeps_no_other_profile_from_its_turn<B: Backend>(backend: &B)
