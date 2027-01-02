@@ -233,6 +233,61 @@ fn a_job_is_followed_through_the_servers_log_from_its_submission_to_its_worker()
     }
 }
 
+#[test]
+fn a_filter_that_shows_one_modules_lines_shows_them_with_their_job_and_their_session() {
+    use quantforge::protocol::stream::ServerFrame;
+
+    let bed = TestBed::new();
+    seed(&bed);
+    // Everything off but the lines of the jobs and of the stream: the spans
+    // that name a job and a session are in neither module.
+    let filter = "off,quantforge::server::jobs=info,quantforge::server::live=info";
+    let served = Served::start_logging(bed.dir(), filter, |cmd| {
+        cmd.arg("--db")
+            .arg(bed.db_path())
+            .args(["--job-python", &stand_in::python()])
+            .args(["--job-concurrency", "1"]);
+    });
+    let elsewhere = tempfile::tempdir().expect("a directory");
+    let output = isolated_cmd()
+        .current_dir(elsewhere.path())
+        .args(["--log-level", "error", "backtest", "--symbol", "BTCUSDT"])
+        .args(["--remote", &format!("http://{}", served.address)])
+        .args(stand_in::bundle(&golden_trades()))
+        .output()
+        .expect("a remote run");
+    assert!(output.status.success(), "{output:?}");
+    let printed = stdout_lines(&output);
+    let job = value(&printed, "job_id");
+
+    let mut session = crate::live::Session::greeting(served.address, "test-token");
+    let ServerFrame::Welcome(welcome) = session.frame() else {
+        panic!("no welcome");
+    };
+    drop(session);
+
+    let logged = served.logged_through("a session ended");
+    let said = |words: &str| {
+        let found = logged.iter().find(|line| line.contains(words));
+        found.unwrap_or_else(|| panic!("no line says {words:?}: {logged:#?}"))
+    };
+    // The queue's lines, which name their job by its span alone, and none
+    // of the worker's, whose module the filter leaves off.
+    for words in ["a job started", "a job ended"] {
+        assert_eq!(field(said(words), "job_id"), Some(job), "{words}");
+    }
+    assert!(
+        !logged.iter().any(|line| line.contains("a worker took")),
+        "{logged:#?}"
+    );
+    // And the session's, which name it as its client was told.
+    let named = welcome.session_id.as_str();
+    for words in ["a session opened", "a session ended"] {
+        let names_it = field(said(words), "session_id") == Some(named);
+        assert!(names_it, "the line that says {words:?} names another");
+    }
+}
+
 /// How a server with a listener for its metrics stops: on unix, which has
 /// the signals.
 #[cfg(unix)]

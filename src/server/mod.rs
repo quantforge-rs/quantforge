@@ -158,6 +158,7 @@ pub use live::{DEFAULT_MAX_SUBSCRIPTIONS, LatencyHistogram, LiveBars, LiveLimits
 pub use metrics::{METRICS_PATH, Metrics, serve_metrics};
 pub use results::{BacktestOutput, ResultFile};
 pub use signal::{external_signal, read_signal, refusal_receipt};
+pub use spans::TARGET as SPANS_TARGET;
 pub use store::{ServedStore, ServerStore, StoreLimits};
 pub use workers::{
     CONTAINER_SCRATCH, ContainerProfile, DEFAULT_JOB_CPU_SECS, DEFAULT_JOB_MEMORY_MIB,

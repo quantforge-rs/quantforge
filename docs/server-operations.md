@@ -429,11 +429,9 @@ journalctl --unit quantforge | grep 'job_id=99d920d267db450aab19f5ca610802a8'
   with the `reason` its count is kept under
   ([metrics](#metrics)). A client of this build logs the same
   `session_id` at `debug`, so one search finds both ends.
-- **A filter of your own keeps the fields** as long as it leaves
-  `quantforge::server::spans`, the module the three spans are opened in, at
-  `error` or above. `--log-level warn,quantforge::server::jobs=debug` does;
-  `off,quantforge::server::jobs=info` shows the lines of the jobs without
-  their `job_id`, and `off,quantforge::server::spans=error,quantforge::server::jobs=info`
-  has it again.
+- **A filter of your own keeps the fields too.** Whatever `--log-level` is
+  given, the command keeps the three spans on, which write no line of
+  their own: `off,quantforge::server::jobs=info` shows the lines of the
+  jobs and no other, each with its `job_id`.
 - **No line holds a token.** The server logs that a caller was refused,
   never what the caller sent ([server-access.md](server-access.md)).

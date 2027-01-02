@@ -7,31 +7,39 @@
 //! A span that a log filter leaves out takes its fields with it, and the
 //! lines logged in it then name nothing. So these are opened at the level
 //! of an error, whatever their lines are logged at: `--log-level warn` and
-//! `error` show a job's failures with its `job_id` as `info` does. Under a
-//! filter of an operator's own they are there as long as it leaves this
-//! module, their target, at `error` or above.
+//! `error` show a job's failures with its `job_id` as `info` does. And they
+//! share one target, [`TARGET`], which whoever sets the filter keeps at
+//! `error`, as the `quantforge` command does under any filter it is given:
+//! a filter of an operator's own, which may turn every module off but one,
+//! then shows that module's lines with their fields. A span writes no line
+//! of its own, so keeping it on shows nothing more.
 
 use tracing::{Span, error_span};
 
 use crate::model::JobId;
 use crate::protocol::stream::SessionId;
 
+/// The target of the spans that name a job, its worker and a session. A
+/// log filter that leaves it at `error` keeps `job_id`, `worker_pid` and
+/// `session_id` on every line it shows.
+pub const TARGET: &str = "quantforge::server::spans";
+
 /// The span of a job's run in the queue: every line logged in it names the
 /// job.
 pub(in crate::server) fn job(job_id: &JobId) -> Span {
-    error_span!("job", %job_id)
+    error_span!(target: TARGET, "job", %job_id)
 }
 
 /// The span of a job's run on its worker: every line logged in it names
 /// the job, as the queue's lines do, and the worker's process.
 pub(in crate::server) fn worker(job_id: &str, worker_pid: u32) -> Span {
-    error_span!("worker", %job_id, worker_pid)
+    error_span!(target: TARGET, "worker", %job_id, worker_pid)
 }
 
 /// The span of a session of the stream, from its welcome to its end: every
 /// line logged in it names the session as its client knows it.
 pub(in crate::server) fn session(session_id: &SessionId) -> Span {
-    error_span!("session", %session_id)
+    error_span!(target: TARGET, "session", %session_id)
 }
 
 #[cfg(test)]
@@ -126,7 +134,12 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_of_an_operators_own_keeps_the_spans_while_it_leaves_their_module_on() {
+    fn the_spans_target_is_the_module_they_are_opened_in() {
+        assert_eq!(TARGET, module_path!().trim_end_matches("::tests"));
+    }
+
+    #[test]
+    fn a_filter_of_an_operators_own_keeps_the_spans_while_it_leaves_their_target_on() {
         let job_id = JobId::generate();
         // A line of another module, as a store's failure is.
         let elsewhere = "quantforge::server::refusal";
@@ -137,16 +150,17 @@ mod tests {
         let named = format!("failed job_id={job_id}");
         for kept in [
             "off,quantforge::server=error".to_string(),
-            format!("off,quantforge::server::spans=error,{elsewhere}=error"),
+            format!("off,{TARGET}=error,{elsewhere}=error"),
         ] {
             let text = logged(&kept, logs);
             assert!(text.trim_end().ends_with(&named), "{kept}: {text}");
         }
         // Everything off but that one module, or the spans turned off by
-        // name: the line is shown, and names nothing.
+        // name: the line is shown, and names nothing. So the command adds
+        // the target to whatever filter it is given.
         for lost in [
             format!("off,{elsewhere}=error"),
-            "error,quantforge::server::spans=off".to_string(),
+            format!("error,{TARGET}=off"),
         ] {
             let text = logged(&lost, logs);
             assert_eq!(text.lines().count(), 1, "{lost}: {text}");

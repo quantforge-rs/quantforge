@@ -33,7 +33,8 @@ All notable changes to this project will be documented in this file.
 - a server logs every line of a session of `/stream`, from its welcome to its end, in a `session` span that names the session as `session_id`
 - a server logs `a session opened`, `a session follows a market` and `a session ended` for each session, at `info`
 - the `job`, `worker` and `session` spans are there at every log level, so `--log-level warn` and `error` show a job's or a session's failures with its `job_id` or `session_id`
-- a log filter of an operator's own keeps those fields as long as it leaves `quantforge::server::spans` at `error` or above
+- the command keeps those spans on under any `--log-level` filter, so one that shows a single module's lines, such as `off,quantforge::server::jobs=info`, shows them with their `job_id` or `session_id`
+- `server::SPANS_TARGET` names the target of those spans, for a program that sets a log filter of its own to keep at `error`
 - a second signal stops a server that waits for a scrape in progress, as it stops one that waits for a request
 - what a store call logs for a job or a session, such as a failure of the store, carries that job's `job_id` or that session's `session_id`
 - `docs/server-operations.md` is the page for whoever runs a server: starting and stopping, what a restart does with its jobs, what is on disk, backups, each metric with its healthy range, the panels of a dashboard, and how to follow a job through the log
