@@ -7,11 +7,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use quantforge::ExecutionStore;
-use quantforge::automation::{JUDGE_BATCH, VENUE_WAIT};
-use quantforge::model::execution::SignalState;
-use quantforge::server::WebhookLimits;
+use quantforge::automation::{
+    ExecutionLedger, JUDGE_BATCH, PROFILES_AT_ONCE, PolicyService, SignalVenues, VENUE_WAIT,
+};
+use quantforge::model::execution::{ExecutionScope, SignalState};
+use quantforge::model::futures::ProfileId;
+use quantforge::model::{AccountRef, Category, VenueAccountId};
+use quantforge::ports::SystemClock;
+use quantforge::ports::futures::InstrumentConnector;
+use quantforge::server::{WebhookLimits, read_delivery};
+use serde_json::json;
 
-use crate::receiver::{DELIVERED_MS, Opened, Receiver, said};
+use crate::receiver::{Asked, DELIVERED_MS, Opened, Pace, Paced, Receiver, said};
 use crate::support::{Backend, on_each_backend};
 
 const ENTRY: &str = "trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z";
@@ -20,6 +27,7 @@ on_each_backend!(
     a_recorded_signal_is_judged_right_after_its_answer,
     a_venue_that_is_down_delays_an_admission_and_never_changes_one,
     a_venue_that_never_answers_holds_up_its_own_profile_alone,
+    a_profile_that_takes_long_keeps_no_other_profile_from_its_turn,
     a_follower_told_to_stop_leaves_a_pass_that_waits_for_a_venue,
     an_entry_is_recorded_at_the_time_its_age_was_measured_at,
     however_many_of_one_profiles_signals_wait_another_profiles_is_judged,
@@ -203,7 +211,7 @@ where
         inbox.follow(hung.as_ref(), stopped).await;
     });
     // Its first pass has asked the venue, and waits for an answer.
-    tokio::time::timeout(VENUE_WAIT, asked.notified())
+    tokio::time::timeout(VENUE_WAIT, asked.now.notified())
         .await
         .expect("the pass asks the venue");
     assert!(!following.is_finished());
@@ -281,13 +289,115 @@ async fn however_many_of_one_profiles_signals_wait_another_profiles_is_judged<B:
     let pass = receiver.inbox.judge(&down).await.expect("a pass");
     assert_eq!((pass.admitted, pass.waiting), (1, alerts), "{pass:?}");
     assert_eq!(judged(&receiver, "by-linear").await, SignalState::Admitted);
-    // The venue answers: every alert that waited is judged, in one pass.
-    let pass = receiver
-        .inbox
-        .judge(&receiver.venues())
-        .await
-        .expect("a pass");
+    // The venue answers: every alert that waited is judged, in one pass,
+    // and the venue was asked for its list once for all of them.
+    let (venues, asked) = receiver.venues_counted(&["bn-linear"]);
+    let pass = receiver.inbox.judge(&venues).await.expect("a pass");
     assert_eq!((pass.admitted, pass.waiting), (alerts, 0), "{pass:?}");
+    assert_eq!(asked.times(), 1);
+}
+
+async fn a_profile_that_takes_long_keeps_no_other_profile_from_its_turn<B: Backend>(backend: &B)
+where
+    B::Store: Opened,
+{
+    let receiver = Receiver::start(backend).await;
+    let line = receiver.fixture.line("binance linear");
+    let clock = SystemClock;
+    let policies = PolicyService::new(&receiver.store, &clock);
+    let ledger = ExecutionLedger::new(&receiver.store, &clock);
+    // One profile more than a pass judges at once, each on an account of
+    // its own. The first is slow: two of its exits wait, and its venue
+    // takes nearly as long over its list as a venue is given.
+    let account = line.identity.account_ref();
+    let asked = Arc::new(Asked::default());
+    let mut listed: Vec<(ProfileId, Arc<dyn InstrumentConnector>)> = Vec::new();
+    let mut first = None;
+    let mut last = None;
+    for number in 0..=PROFILES_AT_ONCE {
+        let id = ProfileId::new(format!("extra-{number}")).expect("a profile id");
+        let issued = VenueAccountId::issued(format!("77{number:04}")).expect("an account id");
+        let of_its_own = AccountRef::new(account.venue(), account.environment(), issued);
+        policies
+            .create_profile(
+                id.clone(),
+                of_its_own.expect("an account"),
+                Category::Linear,
+            )
+            .expect("a profile");
+        let identity = policies.policy(&id).expect("its policy").identity().clone();
+        let pace = match number {
+            0 => Pace::After(VENUE_WAIT - Duration::from_millis(500)),
+            _ => Pace::After(Duration::ZERO),
+        };
+        let venue = Paced {
+            venue: receiver.venue_of(line),
+            pace,
+            asked: Arc::clone(&asked),
+        };
+        listed.push((id.clone(), Arc::new(venue)));
+        for alert in 0..if number == 0 { 2 } else { 1 } {
+            let body = json!({
+                "version": 1,
+                "kind": "exit",
+                "profile": id,
+                "source": format!("alert-{alert}"),
+                "ticker": "SOLUSDT.P",
+                "side": "long",
+                "bar_time": "2026-10-20T00:00:00Z",
+                "fire_time": "2026-10-20T00:15:00Z",
+            });
+            let (signal, payload) = read_delivery(body.to_string().as_bytes()).expect("a signal");
+            let recorded = ledger
+                .receive(&identity, &signal, &payload)
+                .expect("recorded");
+            let known = (
+                ExecutionScope::of_profile(&identity),
+                recorded.record().id().clone(),
+            );
+            first.get_or_insert_with(|| known.clone());
+            last = Some(known);
+        }
+    }
+    let (slow, waited_for) = first.expect("the first profile's exit");
+    let (scope, exit) = last.expect("the last profile's exit");
+    let venues: Box<SignalVenues> = Box::new(move |identity| {
+        let found = listed.iter().find(|(profile, _)| profile == identity.id());
+        found.map(|(_, venue)| Arc::clone(venue))
+    });
+    let inbox = Arc::clone(&receiver.inbox);
+    let began = Instant::now();
+    let pass = tokio::spawn(async move { inbox.judge(venues.as_ref()).await });
+    // The last profile's exit is judged while the first profile is still
+    // waiting for its venue: the fifteen that ended beside it kept no
+    // place of the sixteen.
+    let mut state = SignalState::Received;
+    for _ in 0..1_000 {
+        let held = receiver.store.signal(&scope, &exit).expect("the inbox");
+        state = held.expect("recorded").record.state();
+        if state.is_judged() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(state, SignalState::Noop);
+    let still = receiver.store.signal(&slow, &waited_for);
+    let still = still.expect("the inbox").expect("recorded").record.state();
+    assert_eq!(still, SignalState::Received);
+    assert!(!pass.is_finished(), "after {:?}", began.elapsed());
+    let came_to = tokio::time::timeout(VENUE_WAIT * 3, pass)
+        .await
+        .expect("a pass ends")
+        .expect("it ends")
+        .expect("a pass");
+    // Every exit found nothing to close, and each venue was asked once,
+    // the slow one for both of its profile's exits.
+    assert_eq!(
+        (came_to.noop, came_to.waiting),
+        (PROFILES_AT_ONCE + 2, 0),
+        "{came_to:?}"
+    );
+    assert_eq!(asked.times(), PROFILES_AT_ONCE + 1);
 }
 
 async fn what_an_earlier_process_recorded_is_judged_by_the_next<B: Backend>(backend: &B)

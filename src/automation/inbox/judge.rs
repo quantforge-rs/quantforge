@@ -8,8 +8,10 @@
 //!   profile. Another profile's are judged meanwhile, so a venue that is
 //!   slow holds up its own profile alone: what waits is read whole before
 //!   any venue is asked, as far as [`READ_AHEAD`] signals.
-//! - **A venue is waited for [`VENUE_WAIT`] and no longer.** A venue that
-//!   has not answered by then leaves its signal waiting, for the next
+//! - **A venue is asked once for a profile in a pass, and waited for
+//!   [`VENUE_WAIT`] and no longer.** Its list answers every signal of the
+//!   profile in that pass, however many wait. A venue that has not
+//!   answered by then leaves the profile's signals waiting, for the next
 //!   pass.
 //! - **The follower looks again on a timer while something may still be
 //!   there:** a signal that waits, a store that could not be read, or a
@@ -19,8 +21,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use futures_util::stream::{self, StreamExt};
 use thiserror::Error;
+use tokio::sync::OnceCell;
 use tracing::{debug, warn};
 
 use super::InboxService;
@@ -28,9 +32,12 @@ use crate::automation::ledger::{ExecutionLedger, LedgerError};
 use crate::automation::policy::{PolicyError, PolicyService};
 use crate::automation::signal::{SignalError, SignalService};
 use crate::model::execution::{SignalRecord, SignalState, Stored};
-use crate::model::futures::{ProfileId, ProfileIdentity, SignalId};
-use crate::ports::futures::InstrumentConnector;
-use crate::ports::{ExecutionStore, PolicyStore, StorageError, StoreControl};
+use crate::model::futures::{
+    FuturesInstrument, PriceSnapshot, ProfileId, ProfileIdentity, SignalId, UsdIndex,
+};
+use crate::model::{Asset, Environment, ExchangeId, InstrumentId};
+use crate::ports::futures::{FuturesCapabilities, FuturesConnector, InstrumentConnector};
+use crate::ports::{ExchangeError, ExecutionStore, PolicyStore, StorageError, StoreControl};
 
 /// How many recorded signals [`InboxService::judge`] reads at first: as
 /// many again each time the ones it has read leave some waiting.
@@ -44,8 +51,7 @@ pub const VENUE_WAIT: Duration = Duration::from_secs(5);
 /// that many, it judges what it has read and reads on.
 pub const READ_AHEAD: usize = 4_096;
 
-/// How many profiles a pass judges at once, each asking its venue one
-/// request at a time.
+/// How many profiles a pass judges at once. As one ends, the next begins.
 pub const PROFILES_AT_ONCE: usize = 16;
 
 /// How long [`InboxService::follow`] waits before it looks again.
@@ -93,6 +99,53 @@ enum Waits {
 /// they were recorded.
 type Recorded = (ProfileId, Vec<Stored<SignalRecord>>);
 
+/// A venue as one pass asks it for one profile: its list is read once,
+/// and that reading answers every later signal of the profile in the
+/// pass. A reading that failed is not kept.
+struct ListedOnce {
+    venue: Arc<dyn InstrumentConnector>,
+    listed: OnceCell<Vec<FuturesInstrument>>,
+}
+
+impl ListedOnce {
+    fn new(venue: Arc<dyn InstrumentConnector>) -> Self {
+        Self {
+            venue,
+            listed: OnceCell::new(),
+        }
+    }
+}
+
+impl FuturesConnector for ListedOnce {
+    fn exchange_id(&self) -> ExchangeId {
+        self.venue.exchange_id()
+    }
+
+    fn environment(&self) -> Environment {
+        self.venue.environment()
+    }
+
+    fn capabilities(&self) -> FuturesCapabilities {
+        self.venue.capabilities()
+    }
+}
+
+#[async_trait]
+impl InstrumentConnector for ListedOnce {
+    async fn instruments(&self) -> Result<Vec<FuturesInstrument>, ExchangeError> {
+        let listed = self.listed.get_or_try_init(|| self.venue.instruments());
+        listed.await.cloned()
+    }
+
+    async fn prices(&self, instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError> {
+        self.venue.prices(instrument).await
+    }
+
+    async fn usd_index(&self, asset: &Asset) -> Result<UsdIndex, ExchangeError> {
+        self.venue.usd_index(asset).await
+    }
+}
+
 impl<S> InboxService<S>
 where
     S: ExecutionStore + PolicyStore + StoreControl,
@@ -135,15 +188,21 @@ where
                 }
             }
             let mut passes = Vec::with_capacity(profiles.len());
-            for (profile, signals) in &profiles {
+            for (at, (profile, signals)) in profiles.iter().enumerate() {
                 let behind = behind.contains(profile);
-                passes.push(self.judge_profile(&store, signals, behind, venues));
+                let pass = self.judge_profile(&store, signals, behind, venues);
+                passes.push(async move { (at, pass.await) });
             }
-            let came_to: Vec<Vec<SignalState>> = stream::iter(passes)
-                .buffered(PROFILES_AT_ONCE)
+            // As each profile ends, the next one begins: a profile that
+            // takes long keeps its own place, and no other's.
+            let came_to: Vec<(usize, Vec<SignalState>)> = stream::iter(passes)
+                .buffer_unordered(PROFILES_AT_ONCE)
                 .collect()
                 .await;
-            for ((profile, signals), states) in profiles.iter().zip(came_to) {
+            for (at, states) in came_to {
+                let Some((profile, signals)) = profiles.get(at) else {
+                    continue;
+                };
                 for (held, state) in signals.iter().zip(states) {
                     match state {
                         SignalState::Admitted => judged.admitted += 1,
@@ -214,11 +273,12 @@ where
         venues: &SignalVenues,
     ) -> Vec<SignalState> {
         let mut came_to = Vec::with_capacity(signals.len());
+        let mut venue = None;
         for held in signals {
             let state = if behind {
                 SignalState::Received
             } else {
-                let judged = self.judge_one(store, held, venues).await;
+                let judged = self.judge_one(store, held, venues, &mut venue).await;
                 judged.unwrap_or_else(|error| {
                     warn!(
                         profile = %held.record.profile(),
@@ -235,21 +295,30 @@ where
         came_to
     }
 
+    /// Judges one signal. `venue` is its profile's venue for this pass,
+    /// found at the profile's first signal and asked for its list once.
     async fn judge_one(
         &self,
         store: &S,
         held: &Stored<SignalRecord>,
         venues: &SignalVenues,
+        venue: &mut Option<ListedOnce>,
     ) -> Result<SignalState, Waits> {
         let record = &held.record;
         let clock = self.clock.as_ref();
         let policy = PolicyService::new(store, clock).policy(record.profile())?;
-        let venue = venues(policy.identity()).ok_or(Waits::NoVenue)?;
+        if venue.is_none() {
+            let found = venues(policy.identity()).ok_or(Waits::NoVenue)?;
+            *venue = Some(ListedOnce::new(found));
+        }
+        let Some(venue) = venue.as_ref() else {
+            return Err(Waits::NoVenue);
+        };
         let signals = SignalService::new(store, clock);
         let resolving = signals.resolve_at(
             record.profile(),
             record.signal(),
-            venue.as_ref(),
+            venue,
             self.age_limit,
             record.received_at_ms(),
         );

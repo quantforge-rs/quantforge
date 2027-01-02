@@ -6,7 +6,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -83,18 +83,44 @@ impl Clock for Manual {
     }
 }
 
-/// A venue that takes a request and never answers it, and tells its test
-/// when one has come.
-#[derive(Debug)]
-struct Hung(Venue, Arc<Notify>);
+/// How a test's venue answers a request for its list.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Pace {
+    /// After this long.
+    After(Duration),
+    /// Never.
+    Never,
+}
 
-impl FuturesConnector for Hung {
+/// What a test's venues were asked: how often, and a word each time.
+#[derive(Debug, Default)]
+pub(crate) struct Asked {
+    times: AtomicUsize,
+    pub(crate) now: Notify,
+}
+
+impl Asked {
+    pub(crate) fn times(&self) -> usize {
+        self.times.load(Ordering::SeqCst)
+    }
+}
+
+/// A venue that answers at its test's pace, and tells its test of every
+/// request for its list.
+#[derive(Debug)]
+pub(crate) struct Paced {
+    pub(crate) venue: Venue,
+    pub(crate) pace: Pace,
+    pub(crate) asked: Arc<Asked>,
+}
+
+impl FuturesConnector for Paced {
     fn exchange_id(&self) -> ExchangeId {
-        self.0.exchange
+        self.venue.exchange
     }
 
     fn environment(&self) -> Environment {
-        self.0.environment
+        self.venue.environment
     }
 
     fn capabilities(&self) -> FuturesCapabilities {
@@ -103,18 +129,23 @@ impl FuturesConnector for Hung {
 }
 
 #[async_trait]
-impl InstrumentConnector for Hung {
+impl InstrumentConnector for Paced {
     async fn instruments(&self) -> Result<Vec<FuturesInstrument>, ExchangeError> {
-        self.1.notify_one();
-        std::future::pending().await
+        self.asked.times.fetch_add(1, Ordering::SeqCst);
+        self.asked.now.notify_one();
+        match self.pace {
+            Pace::After(wait) => tokio::time::sleep(wait).await,
+            Pace::Never => std::future::pending().await,
+        }
+        self.venue.instruments().await
     }
 
     async fn prices(&self, instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError> {
-        self.0.prices(instrument).await
+        self.venue.prices(instrument).await
     }
 
     async fn usd_index(&self, asset: &Asset) -> Result<UsdIndex, ExchangeError> {
-        self.0.usd_index(asset).await
+        self.venue.usd_index(asset).await
     }
 }
 
@@ -292,35 +323,54 @@ impl Receiver {
 
     /// The same, with no connector for the venues of `down`'s profiles.
     pub(crate) fn venues_but(&self, down: &[&str]) -> Box<SignalVenues> {
-        self.venues_with(down, &[], &Arc::new(Notify::new()))
+        self.venues_with(down, &[], Pace::Never).0
     }
 
     /// The same, with venues that never answer for `hung`'s profiles, and
-    /// what is notified each time one of them is asked.
-    pub(crate) fn venues_hung(&self, hung: &[&str]) -> (Box<SignalVenues>, Arc<Notify>) {
-        let asked = Arc::new(Notify::new());
-        (self.venues_with(&[], hung, &asked), asked)
+    /// what they were asked.
+    pub(crate) fn venues_hung(&self, hung: &[&str]) -> (Box<SignalVenues>, Arc<Asked>) {
+        self.venues_with(&[], hung, Pace::Never)
     }
 
-    fn venues_with(&self, down: &[&str], hung: &[&str], asked: &Arc<Notify>) -> Box<SignalVenues> {
+    /// The same, with `counted`'s profiles' venues answering at once, and
+    /// what they were asked.
+    pub(crate) fn venues_counted(&self, counted: &[&str]) -> (Box<SignalVenues>, Arc<Asked>) {
+        self.venues_with(&[], counted, Pace::After(Duration::ZERO))
+    }
+
+    /// What `line`'s venue lists, with every other product's instruments.
+    pub(crate) fn venue_of(&self, line: &crate::cases::Line) -> Venue {
+        Venue {
+            exchange: line.policy().exchange(),
+            environment: line.identity.account_ref().environment(),
+            instruments: self.fixture.listed_with_others(line),
+        }
+    }
+
+    fn venues_with(
+        &self,
+        down: &[&str],
+        paced: &[&str],
+        pace: Pace,
+    ) -> (Box<SignalVenues>, Arc<Asked>) {
+        let asked = Arc::new(Asked::default());
         let mut listed: Vec<(ProfileId, Arc<dyn InstrumentConnector>)> = Vec::new();
         for line in &self.fixture.lines {
             let profile = line.profile();
-            let venue = Venue {
-                exchange: line.policy().exchange(),
-                environment: line.identity.account_ref().environment(),
-                instruments: self.fixture.listed_with_others(line),
-            };
-            if hung.contains(&profile.as_str()) {
-                listed.push((profile.clone(), Arc::new(Hung(venue, Arc::clone(asked)))));
+            let venue = self.venue_of(line);
+            if paced.contains(&profile.as_str()) {
+                let asked = Arc::clone(&asked);
+                let venue = Paced { venue, pace, asked };
+                listed.push((profile.clone(), Arc::new(venue)));
             } else if !down.contains(&profile.as_str()) {
                 listed.push((profile.clone(), Arc::new(venue)));
             }
         }
-        Box::new(move |identity| {
+        let venues: Box<SignalVenues> = Box::new(move |identity| {
             let found = listed.iter().find(|(profile, _)| profile == identity.id());
             found.map(|(_, venue)| Arc::clone(venue))
-        })
+        });
+        (venues, asked)
     }
 
     /// The scope of everything `profile` does.

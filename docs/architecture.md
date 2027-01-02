@@ -648,7 +648,7 @@ src/
 │   ├── signal.rs               SignalService: a signal resolved for the profile its URL selected, from its policy
 │   ├── inbox.rs                InboxService: a delivery recorded before its answer, by the store alone and within its deadline, at one reading of the clock, and a lost answer looked up
 │   ├── inbox/                  what becomes of a recorded signal after its answer
-│   │   └── judge.rs            a pass over the signals not judged yet, read ahead of any venue, a profile's one after another and sixteen profiles beside each other, a venue waited for 5 seconds, and the follower that runs a pass whenever there may be something to judge
+│   │   └── judge.rs            a pass over the signals not judged yet, read ahead of any venue, a profile's one after another and sixteen profiles beside each other, a venue asked once for a profile and waited for 5 seconds, and the follower that runs a pass whenever there may be something to judge
 │   ├── readiness.rs            prompt_of and Readiness: what an event of an account's stream asks to be read back, and entries held until the position was read since
 │   └── ledger/                 ExecutionLedger: what an executor records in the execution store, each step one unit
 │       ├── mod.rs              the ledger, LedgerError, and a unit applied or answered
