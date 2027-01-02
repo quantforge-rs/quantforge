@@ -518,8 +518,11 @@ once (`ExecutionLedger::judge_received`).
   signals wait. A pass is at least as long as its slowest profile, and
   longer where more than sixteen profiles wait on their venues: seventeen
   venues that each take the whole 5 seconds make a pass of about 10. A
-  signal recorded while a pass is in progress is judged by that pass where
-  a later read of the store reaches it, and by the next pass otherwise.
+  signal recorded while a pass is in progress is taken up by that pass
+  where a later read of the store reaches it, and is then judged or left
+  waiting as every signal is: behind an earlier one of its profile that
+  waits, it waits too. Where no later read reaches it, it is the next
+  pass's.
 - **By whoever follows the inbox.** `InboxService::follow` runs a pass as
   its process starts, which takes up what an earlier process recorded and
   did not judge, one after each delivery recorded as `received`, and one a
