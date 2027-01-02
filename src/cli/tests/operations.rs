@@ -22,8 +22,9 @@ fn every_quantforge_command_of_the_operations_page_parses() {
         }
         commands.push(words);
     }
-    // The server, and the look at a store before a restored one starts.
-    assert_eq!(commands.len(), 2, "the page's `quantforge` commands");
+    // The server, and the look at a store before a restored one starts,
+    // on each backend.
+    assert_eq!(commands.len(), 3, "the page's `quantforge` commands");
     let serve = &commands[0];
     let value_of = |flag: &str| {
         let at = serve.iter().position(|word| word == flag);
@@ -31,5 +32,8 @@ fn every_quantforge_command_of_the_operations_page_parses() {
     };
     assert_eq!(value_of("--listen"), Some("127.0.0.1:9600"));
     assert_eq!(value_of("--metrics-listen"), Some("127.0.0.1:9601"));
-    assert_eq!(commands[1][commands[1].len() - 2..], ["store", "status"]);
+    for looked_at in &commands[1..] {
+        assert_eq!(looked_at[looked_at.len() - 2..], ["store", "status"]);
+    }
+    assert_eq!(commands[2][1..3], ["--storage", "postgres"]);
 }

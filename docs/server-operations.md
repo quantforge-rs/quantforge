@@ -169,17 +169,39 @@ it is on. `data migrate` copies a SQLite store into PostgreSQL and verifies
 it ([storage-migration.md](storage-migration.md)); it is a move, not a
 backup.
 
-**Restoring.** Stop every process that uses the store, the server and
-whatever runs beside it on the same file, and only then put the copy where
-the store was: a file replaced under a process that has it open is
-corrupted. On SQLite, remove the `market.sqlite-wal` and
-`market.sqlite-shm` left beside the old file as well, once nothing has them
-open: they belong to it, and SQLite would read them into the copy. Look at
-the store before starting, then start:
+**Restoring.** Stop every process that uses the store first, the server
+and whatever runs beside it on the same store. What follows differs by
+backend.
+
+- **SQLite**: only then put the copy where the store was: a file replaced
+  under a process that has it open is corrupted. Remove the
+  `market.sqlite-wal` and `market.sqlite-shm` left beside the old file as
+  well, once nothing has them open: they belong to it, and SQLite would
+  read them into the copy.
+- **PostgreSQL**: a dump is loaded, never copied into place. Load it into
+  an empty database: an archive, which `pg_dump --format=custom` wrote,
+  with `pg_restore --dbname <database>`, and a plain dump, which is SQL,
+  with `psql --dbname <database> --file <dump>`. Then give the server that
+  database in `QF_POSTGRES_URL`. A base backup is another matter: it
+  restores the whole PostgreSQL server it was taken of, every database on
+  it, by that server's own recovery, as PostgreSQL's documentation for its
+  version says.
+
+Look at the store before starting, then start:
 
 ```bash
+# SQLite
 quantforge --db data/market.sqlite store status
 ```
+
+```bash
+# PostgreSQL
+export QF_POSTGRES_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE
+quantforge --storage postgres store status
+```
+
+`store status` prints the `store_id`, which is the same in a store and in
+every copy of it, and the schema the copy is at.
 
 - A job the copy holds as `running` is failed as the server starts, and one
   it holds as `queued` runs: both were true when the copy was taken. A job
@@ -191,10 +213,14 @@ quantforge --db data/market.sqlite store status
   environment: never run two servers on a store and its copy as if they
   were one.
 
-What was run for this page, on 2027-01-02 (macOS 26, SQLite 3.51): the
-`.backup` above against a running server, `store status` on the copy, and
-a server started on the copy, which answered its routes and a scrape. The
-store held no jobs: a restore of one with jobs in every state was not run.
+What was run for this page, on 2027-01-02, on macOS 26: on SQLite 3.51,
+the `.backup` above against a running server, `store status` on the copy,
+and a server started on the copy, which answered its routes and a scrape.
+On PostgreSQL 16, `pg_dump` against a running server, as an archive and as
+SQL, each loaded into an empty database as above, `store status` on both,
+which printed the source's `store_id`, and a server started on one. Neither
+store held jobs: a restore of one with jobs in every state was not run, and
+no base backup was.
 
 ## Metrics
 
@@ -338,8 +364,10 @@ other number. Where a ratio's two sides are not the same metric, the one
 that has a `state` is divided `ignoring(state)`: the other has no such
 label, and a division matches its sides by their labels. And a request's
 counts begin with its first answer, so the share of `304`s takes none yet
-for zero, `or vector(0)`, and shows nothing only while no segment was
-asked for at all.
+for zero, `or vector(0)`. That share is of the segments asked for within
+the interval: where none was, it is a share of nothing, no series before
+the first was ever asked for and `NaN` after, and the panel shows no
+value.
 
 What was run for this table, on 2027-01-02: every query, against
 Prometheus 3.17, which scraped a server each second that answered
