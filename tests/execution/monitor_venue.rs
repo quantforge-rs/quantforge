@@ -4,6 +4,7 @@
 //! it was asked, and anything that would send is kept as sent, so a test
 //! can show that nothing was.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -58,6 +59,11 @@ pub(crate) struct Played {
     silent: Mutex<Option<Silent>>,
     /// While set, the ledger cannot be read.
     ledger_down: AtomicBool,
+    /// Whether each of the next reads of the ledger fails, in their
+    /// order, whatever `ledger_down` says.
+    ledger_next: Mutex<VecDeque<bool>>,
+    /// Every request since the venue began, with none taken away.
+    seen: Mutex<Vec<String>>,
     asked: Mutex<Vec<String>>,
     sent: Mutex<Vec<String>>,
 }
@@ -80,6 +86,8 @@ impl Played {
             down: AtomicBool::new(false),
             silent: Mutex::default(),
             ledger_down: AtomicBool::new(false),
+            ledger_next: Mutex::default(),
+            seen: Mutex::default(),
             asked: Mutex::default(),
             sent: Mutex::default(),
         })
@@ -144,6 +152,18 @@ impl Played {
         self.ledger_down.store(down, Ordering::SeqCst);
     }
 
+    /// The next reads of the ledger fail or answer as `fails` says, one
+    /// after another, and those after them as before.
+    pub(crate) fn ledger_next(&self, fails: &[bool]) {
+        let mut next = self.ledger_next.lock().expect("the plan");
+        *next = fails.iter().copied().collect();
+    }
+
+    /// Every request the venue was ever sent, in the order it came.
+    pub(crate) fn seen(&self) -> Vec<String> {
+        self.seen.lock().expect("what was seen").clone()
+    }
+
     /// Never answers while the venue is silent on `read`.
     async fn answers(&self, read: Silent) {
         let silent = *self.silent.lock().expect("the silence") == Some(read);
@@ -170,6 +190,7 @@ impl Played {
     }
 
     fn read(&self, what: String) -> Result<(), ExchangeError> {
+        self.seen.lock().expect("what was seen").push(what.clone());
         self.asked.lock().expect("what was asked").push(what);
         if self.down.load(Ordering::SeqCst) {
             let kind = ExchangeErrorKind::Unavailable;
@@ -360,7 +381,8 @@ impl OrderQueryConnector for Played {
         window: TimeWindow,
     ) -> Result<Vec<LedgerRecord>, ExchangeError> {
         self.read(format!("ledger {}", instrument.symbol))?;
-        if self.ledger_down.load(Ordering::SeqCst) {
+        let planned = self.ledger_next.lock().expect("the plan").pop_front();
+        if planned.unwrap_or_else(|| self.ledger_down.load(Ordering::SeqCst)) {
             let kind = ExchangeErrorKind::Unavailable;
             return Err(ExchangeError::api(kind, None, "the played ledger is down"));
         }

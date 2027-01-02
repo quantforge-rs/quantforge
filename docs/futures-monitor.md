@@ -226,8 +226,8 @@ until its protector decides (ALG-746).
 | a close an exit signal asked for | the fills that took the last of it | `cycle_closed`, reason `exit_signal` |
 | a close by hand | the fills that took the last of it | `cycle_closed`, reason `manual` |
 | a liquidation, or a deleveraging | the venue's own fills | `cycle_closed`, reason `liquidation` or `adl` |
-| a stop cancelled, or moved or replaced so that another stop covers the position, or none | the stop's newest report where it is the store's own, and where the cycle's protection then stands | `protection_changed` |
-| an operator's stop moved to another price, which still covers the position | nothing: the view shows the stop at its new price | nothing |
+| a stop cancelled, moved or replaced, where that moves the cycle's protection: to the other owner's stop, or to none | the stop's newest report where it is the store's own, and where the cycle's protection then stands | `protection_changed` |
+| a stop moved or replaced, where the cycle's protection stands as it did: an operator's stop at another price, or another stop of the operator's that covers the position | nothing: the view shows the stop that covers it now | nothing |
 | an instrument's leverage or margin mode | nothing in the store: the snapshot shown has the new leverage, margin and liquidation price | `settings_changed` |
 | the account's position mode or multi-asset mode | nothing | `settings_changed` |
 | a margin call | nothing in the store: each position it names is read again | `margin_call` |
@@ -304,8 +304,9 @@ event once under its key. A notifier delivers them (ALG-749).
 - **`protection_changed` tells of the protection's state, never of a
   price.** Its `from` and `to` always differ. A stop that is the
   operator's is not kept in the store, so one that moves and still covers
-  the position leaves the cycle as it was, writes nothing and tells
-  nothing: the view shows it at its new price. Whether such a move is
+  the position, or that another of the operator's takes the place of,
+  leaves the cycle as it was, writes nothing and tells nothing: the view
+  shows the stop that covers it now. Whether such a move is
   warned of, as against the liquidation price, is the protector's
   (ALG-746).
 - **One difference is not told at once.** A snapshot read a moment before

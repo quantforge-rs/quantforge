@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use quantforge::automation::{
     Coverage, Difference, Evidence, ExecutionLedger, Hold, Monitor, MonitorError, Monitors,
-    Ownership,
+    Ownership, RETRY_AFTER,
 };
 use quantforge::model::execution::{EventKind, LeaseHolder, OutboxEvent};
 use quantforge::model::futures::{
@@ -915,6 +915,78 @@ fn a_closed_cycles_ledger_that_could_not_be_read_is_read_again_by_itself<B: Back
     });
 }
 
+// The loop a host runs reads a closed cycle's ledger again once the retry
+// wait is over, and not before: by itself, with no whole-account reading,
+// and long before the timer would have asked for the account.
+fn a_followed_accounts_unread_ledger_is_read_again_after_the_retry_wait_and_by_itself<
+    B: Backend,
+>(
+    backend: &B,
+) {
+    let store = backend.open();
+    store.activate(T).expect("activated");
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    followed.clock.set(T + 20_000);
+    // Closed by hand while nothing ran: the first reading closes the
+    // cycle, whose ledger it reads, and the closed cycle is then taken up
+    // in the same pass, by a reading of its ledger that fails.
+    let closing = by_hand(&followed.line, "1002", Side::Sell, "4.38", T + 15_000);
+    followed
+        .venue
+        .fills
+        .lock()
+        .expect("the fills")
+        .push(closing);
+    followed.venue.ledger_next(&[false, true]);
+    let ledgers = || {
+        let seen = followed.venue.seen();
+        seen.iter()
+            .filter(|asked| asked.starts_with("ledger"))
+            .count()
+    };
+    block_on(async {
+        // The loop's waits run on a clock this test moves: the retry wait
+        // is measured, and never sat through.
+        tokio::time::pause();
+        // The timer asks for the account once an hour: it is not what
+        // reads the ledger again.
+        let monitor = followed
+            .monitor(&store, "monitor-a")
+            .reading_every(Duration::from_secs(3_600));
+        let stop = Notify::new();
+        let following = monitor.follow(stop.notified());
+        let scenario = async {
+            followed.venue.push(connection(ConnectionChange::Connected));
+            until("the closed cycle's ledger could not be read", || {
+                ledgers() == 2
+            })
+            .await;
+            let failed_at = Instant::now();
+            let before = followed.venue.seen().len();
+            assert_eq!(told(&store, EventKind::CycleClosed).len(), 1);
+            until("the ledger is read again", || ledgers() == 3).await;
+            let waited = failed_at.elapsed();
+            // Within one look of this test at the venue, 10 ms.
+            let look = Duration::from_millis(20);
+            assert!(
+                waited + look >= RETRY_AFTER && waited <= RETRY_AFTER + look,
+                "read again {waited:?} after it failed, and the wait is {RETRY_AFTER:?}"
+            );
+            assert_eq!(
+                followed.venue.seen()[before..],
+                ["ledger SOLUSDT"],
+                "the ledger alone, and no reading of the account"
+            );
+            stop.notify_waiters();
+        };
+        tokio::join!(following, scenario);
+        // Nothing of the cycle is left to ask for.
+        let held = store.cycle(cycle).expect("a read").expect("the cycle");
+        assert!(held.record.cycle().pnl().is_some());
+    });
+}
+
 // A position sold through flat by hand: the cycle closes as `manual`, and
 // what is left on the other side is no cycle's. It is shown read-only at
 // once, with the stop its operator placed over it.
@@ -1045,6 +1117,30 @@ fn an_operators_stop_is_told_as_a_cycles_protection_and_its_move_is_shown_and_no
             "the protection stands where it was, so nothing is told"
         );
         assert_eq!(monitor.hold(&sol), None);
+
+        // Another stop of the operator's takes its place, and covers the
+        // position too: the protection still stands where it was.
+        followed.clock.set(T + 35_000);
+        let another = StopOrder {
+            stop: StopRef::Algo {
+                algo_id: VenueAlgoId::new("4400000010").expect("an algo id"),
+                client_id: Some("web_stop_2".to_string()),
+            },
+            ..operators_stop(&sol, PositionSide::Long, "226.00", T + 34_000)
+        };
+        *followed.venue.stops.lock().expect("the stops") = vec![another];
+        followed.venue.push(moved(&sol));
+        monitor.listen().await.expect("an event");
+        followed.clock.set(T + 36_000);
+        monitor.reconcile().await;
+        assert_eq!(
+            trigger(&monitor),
+            (
+                "226.00".to_string(),
+                Some(ProtectionState::ProtectedByOperator)
+            )
+        );
+        assert_eq!(told(&store, EventKind::ProtectionChanged).len(), 1);
 
         // The stop is taken away: no stop covers the position.
         followed.clock.set(T + 40_000);
@@ -1276,6 +1372,7 @@ on_each_backend!(
     a_pass_dropped_before_its_end_leaves_what_it_had_not_read_to_the_next,
     a_ready_position_waits_again_once_a_reading_of_it_fails,
     a_closed_cycles_ledger_that_could_not_be_read_is_read_again_by_itself,
+    a_followed_accounts_unread_ledger_is_read_again_after_the_retry_wait_and_by_itself,
     a_position_sold_through_flat_is_shown_with_the_stop_that_covers_what_is_left,
     an_operators_stop_is_told_as_a_cycles_protection_and_its_move_is_shown_and_not_told,
     the_same_symbol_on_two_accounts_is_monitored_owned_and_held_apart,
