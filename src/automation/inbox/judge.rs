@@ -169,8 +169,9 @@ where
                 }
             };
             // A commit that lost its answer lands within the minute, or
-            // never: until then a pass looks for it each second.
-            let unproven = self.take_unproven();
+            // never: until then a pass looks for it each second, whatever
+            // else woke this one.
+            let unproven = self.expects_a_late_commit();
             tokio::select! {
                 biased;
                 () = &mut stop => return,

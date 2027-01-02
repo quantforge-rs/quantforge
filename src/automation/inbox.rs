@@ -25,8 +25,7 @@
 mod judge;
 
 use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
@@ -42,10 +41,11 @@ use crate::ports::{
     StorageErrorKind, StoreControl, WebhookRoutes,
 };
 
-/// How many passes of [`InboxService::follow`], a second apart, go on
-/// looking for a signal whose commit lost its answer: a minute of them,
-/// longer than a store lets any call take to land.
-const UNPROVEN_PASSES: u32 = 60;
+/// How long [`InboxService::follow`] goes on looking, a pass a second, for
+/// a signal whose commit lost its answer: a minute by the clock, whatever
+/// else wakes it meanwhile, and longer than a store lets any call take to
+/// land.
+const UNPROVEN_WINDOW: Duration = Duration::from_secs(60);
 
 /// The one reading of the clock a delivery is held to: the time an
 /// entry's age is measured at as it arrives, which is the time its record
@@ -71,8 +71,8 @@ pub struct InboxService<S> {
     /// What a store call outside a delivery is held to.
     budget: Duration,
     recorded: Notify,
-    /// How many more passes look for a commit that may still land.
-    unproven: AtomicU32,
+    /// Until when passes look for a commit that may still land.
+    unproven_until: Mutex<Option<Instant>>,
 }
 
 impl<S> fmt::Debug for InboxService<S> {
@@ -107,7 +107,7 @@ where
             age_limit: SignalAgeLimit::DEFAULT,
             budget,
             recorded: Notify::new(),
-            unproven: AtomicU32::new(0),
+            unproven_until: Mutex::new(None),
         })
     }
 
@@ -128,23 +128,28 @@ where
         Ok(())
     }
 
-    /// Takes one of the passes that look for a commit that may still
-    /// land, where any is left.
-    fn take_unproven(&self) -> bool {
-        let mut left = self.unproven.load(Ordering::Relaxed);
-        while left > 0 {
-            let taken = self.unproven.compare_exchange_weak(
-                left,
-                left - 1,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            );
-            match taken {
-                Ok(_) => return true,
-                Err(now) => left = now,
-            }
+    /// From now on, and for [`UNPROVEN_WINDOW`], a commit that lost its
+    /// answer may still land.
+    fn expect_a_late_commit(&self) {
+        let until = Instant::now() + UNPROVEN_WINDOW;
+        let mut held = self
+            .unproven_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *held = Some(until);
+    }
+
+    /// Whether a commit that lost its answer may still land.
+    fn expects_a_late_commit(&self) -> bool {
+        let mut held = self
+            .unproven_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let expected = held.is_some_and(|until| Instant::now() < until);
+        if !expected {
+            *held = None;
         }
-        false
+        expected
     }
 
     /// The store, with each call through it held to what is left until
@@ -240,7 +245,7 @@ where
                 // proven of it now. Whoever judges is told to go on looking
                 // before it is woken: woken first, it could find nothing
                 // and sleep before it was told.
-                self.unproven.store(UNPROVEN_PASSES, Ordering::Relaxed);
+                self.expect_a_late_commit();
                 self.recorded.notify_one();
                 self.found(&scope, signal, deadline, &lost)?
             }

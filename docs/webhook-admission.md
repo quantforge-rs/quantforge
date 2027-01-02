@@ -512,9 +512,10 @@ once (`ExecutionLedger::judge_received`).
   store between its requests to a venue, so it runs on a thread of its
   own, and never as a task beside the ones that answer deliveries.
 - **Also where a write lands late.** After a commit that lost its answer,
-  the follower goes on with a pass a second for a minute, so a write that
-  lands after its delivery was refused is judged without waiting for the
-  delivery to come again.
+  the follower goes on with a pass a second for a minute by the clock,
+  whatever else wakes it meanwhile, so a write that lands after its
+  delivery was refused is judged without waiting for the delivery to come
+  again.
 - **Until it is told to stop.** A follower told to stop leaves a pass in
   progress where it is: what that pass had not judged stays `received`,
   for the next process.
@@ -620,6 +621,7 @@ account, environment and product family before any delivery is answered.
 | A lost answer whose commit did not land | `503`; the resend is recorded once | `failures`, both backends |
 | A commit that landed, lost its answer, and could not be looked up in time | `503`, and the signal judged all the same by whoever follows the inbox, with no other delivery to wake it | `failures`, both backends |
 | A commit that lost its answer and landed a second and a half after its delivery was refused | Judged without a resend | `failures`, both backends |
+| The same, with seventy of another profile's deliveries recorded and judged before it lands | Judged without a resend: the follower looks for it by the clock, whatever else woke it | `failures`, both backends |
 | A writer that holds SQLite's lock past the budget | `503` within the budget; recorded when it comes again | `failures`, SQLite |
 | More deliveries at once than turns at the store, and an inbox slower than the deadline | One recorded, the rest `503` within the deadline | `src/server/webhook/` |
 | A body still on its way at the deadline, and limits no listener can keep | `503`, not the delivery's fault; the limits held to ones it can | `src/server/webhook/` |

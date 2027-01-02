@@ -147,7 +147,7 @@ where
         assert_eq!(said(&receipt), ("received", None), "{payload}");
     }
     let inbox = Arc::clone(&receiver.inbox);
-    let hung = receiver.venues_hung(&["bn-linear"]);
+    let (hung, _) = receiver.venues_hung(&["bn-linear"]);
     let began = Instant::now();
     let pass = tokio::spawn(async move { inbox.judge(hung.as_ref()).await });
     // The other profile's entry is admitted while the first one's venue is
@@ -178,15 +178,17 @@ where
     assert_eq!(said(&receipt), ("received", None));
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let inbox = Arc::clone(&receiver.inbox);
-    let hung = receiver.venues_hung(&["bn-linear"]);
+    let (hung, asked) = receiver.venues_hung(&["bn-linear"]);
     let following = tokio::spawn(async move {
         let stopped = async {
             let _ = stopped.await;
         };
         inbox.follow(hung.as_ref(), stopped).await;
     });
-    // Its first pass is waiting for the venue.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Its first pass has asked the venue, and waits for an answer.
+    tokio::time::timeout(VENUE_WAIT, asked.notified())
+        .await
+        .expect("the pass asks the venue");
     assert!(!following.is_finished());
     let told = Instant::now();
     stop.send(()).expect("still following");

@@ -3,8 +3,8 @@
 //! with its commit, and settings that fall short, each switched on by the
 //! test and counted as it is met.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use quantforge::model::execution::{
@@ -25,7 +25,7 @@ use quantforge::model::{
 use quantforge::{AnyStore, ExecutionStore, PolicyStore, StorageError, StoreControl};
 
 /// What a test has switched on.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Faults {
     /// No call is answered: the store cannot be reached.
     down: AtomicBool,
@@ -36,6 +36,11 @@ pub(crate) struct Faults {
     /// How many of the next commits lose their answers at once and land
     /// a second and a half later.
     late: AtomicUsize,
+    /// How many of the next commits lose their answers at once and land
+    /// when the test says.
+    held_back: AtomicUsize,
+    /// The commits that wait for the test's word.
+    waiting: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     /// How many of the next reads of a signal's record are not answered.
     unread: AtomicUsize,
     /// The store reports a setting short of a durable commit.
@@ -59,6 +64,22 @@ impl Faults {
 
     pub(crate) fn land_late(&self, commits: usize) {
         self.late.store(commits, Ordering::SeqCst);
+    }
+
+    pub(crate) fn hold_back(&self, commits: usize) {
+        self.held_back.store(commits, Ordering::SeqCst);
+    }
+
+    /// Lets every commit that was held back land, and says how many did.
+    pub(crate) fn land_held(&self) -> usize {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let held: Vec<_> = waiting.drain(..).collect();
+        drop(waiting);
+        let landed = held.len();
+        for commit in held {
+            commit();
+        }
+        landed
     }
 
     pub(crate) fn fail_signal_reads(&self, reads: usize) {
@@ -131,6 +152,19 @@ impl ExecutionStore for Faulty {
         self.faults.commits.fetch_add(1, Ordering::SeqCst);
         let lost = || StorageError::OutcomeUnknown("the test's connection was lost".to_string());
         if Faults::take(&self.faults.lost_before) {
+            return Err(lost());
+        }
+        if Faults::take(&self.faults.held_back) {
+            let store = self.store.within(Duration::from_secs(5));
+            let unit = unit.clone();
+            let commit = Box::new(move || {
+                store.commit(&unit).expect("the held commit");
+            });
+            let mut waiting = self.faults.waiting.lock();
+            waiting
+                .as_deref_mut()
+                .unwrap_or_else(|poisoned| poisoned.get_mut())
+                .push(commit);
             return Err(lost());
         }
         if Faults::take(&self.faults.late) {

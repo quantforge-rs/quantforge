@@ -27,6 +27,7 @@ on_each_backend!(
     a_commit_whose_answer_was_lost_is_acknowledged_only_once_its_record_is_found,
     a_record_that_landed_and_could_not_be_proven_is_judged_all_the_same,
     a_commit_that_lands_after_its_delivery_was_refused_is_judged_without_a_resend,
+    a_commit_that_lands_late_is_judged_however_many_deliveries_came_meanwhile,
     a_lost_answer_whose_commit_did_not_land_is_not_acknowledged,
     a_store_that_cannot_keep_a_commit_takes_no_delivery,
 );
@@ -178,6 +179,78 @@ async fn a_commit_that_lands_after_its_delivery_was_refused_is_judged_without_a_
     assert!(receiver.recorded("bn-linear", exit.as_str()).is_none());
     // No delivery follows, and the signal is judged all the same: whoever
     // follows the inbox goes on looking while such a write may still land.
+    let mut state = None;
+    for _ in 0..1_000 {
+        let record = receiver.recorded("bn-linear", exit.as_str());
+        state = record.map(|record| record.state());
+        if state.is_some_and(SignalState::is_judged) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(state, Some(SignalState::Noop));
+    stop.send(()).expect("still following");
+    tokio::time::timeout(Duration::from_secs(10), following)
+        .await
+        .expect("it stops when told")
+        .expect("it ends");
+}
+
+async fn a_commit_that_lands_late_is_judged_however_many_deliveries_came_meanwhile<B: Backend>(
+    backend: &B,
+) where
+    B::Store: Opened,
+{
+    let limits = WebhookLimits {
+        max_deliveries_per_min: 1_000,
+        ..WebhookLimits::default()
+    };
+    let receiver = Receiver::start_with(backend, limits, true).await;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let inbox = Arc::clone(&receiver.inbox);
+    let venues = receiver.venues();
+    let following = tokio::spawn(async move {
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        inbox.follow(venues.as_ref(), stopped).await;
+    });
+    // The store gives no answer for an exit's write, and holds the write
+    // back until the test lets it land.
+    receiver.faults.hold_back(1);
+    not_recorded(&receiver, "bn-linear", "bn-linear-long-exit").await;
+    // Meanwhile another profile's alerts keep coming, each judged before
+    // the next is sent, so each is a pass of its own: more passes than a
+    // minute has seconds.
+    let entry = receiver.fixture.payload("by-linear-long-entry").bytes();
+    let entry = String::from_utf8(entry).expect("a body that is text");
+    for alert in 0..70 {
+        let named = entry.replace(
+            "\"source\": \"trend\"",
+            &format!("\"source\": \"alert-{alert}\""),
+        );
+        let (status, receipt) = receiver.delivered("by-linear", named).await;
+        assert_eq!(
+            (status, said(&receipt)),
+            (200, ("received", None)),
+            "alert {alert}"
+        );
+        let id = format!("alert-{alert}:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z");
+        let mut judged = false;
+        for _ in 0..1_000 {
+            let record = receiver.recorded("by-linear", &id).expect("recorded");
+            judged = record.state().is_judged();
+            if judged {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(judged, "alert {alert} is judged");
+    }
+    // The write lands now, with no delivery after it, and is judged: the
+    // follower looks for it by the clock, whatever else woke it.
+    assert_eq!(receiver.faults.land_held(), 1);
+    let exit = receiver.fixture.signal("bn-linear-long-exit").id;
     let mut state = None;
     for _ in 0..1_000 {
         let record = receiver.recorded("bn-linear", exit.as_str());

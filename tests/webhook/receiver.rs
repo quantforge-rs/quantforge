@@ -22,6 +22,7 @@ use quantforge::server::{EdgeRule, WebhookLimits, Webhooks, serve_webhooks};
 use quantforge::{AnyStore, ExecutionStore, PolicyStore, SqliteStore};
 use serde_json::Value;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 use crate::cases::{Fixture, fixture};
 use crate::faulty::{Faults, Faulty};
@@ -82,9 +83,10 @@ impl Clock for Manual {
     }
 }
 
-/// A venue that takes a request and never answers it.
+/// A venue that takes a request and never answers it, and tells its test
+/// when one has come.
 #[derive(Debug)]
-struct Hung(Venue);
+struct Hung(Venue, Arc<Notify>);
 
 impl FuturesConnector for Hung {
     fn exchange_id(&self) -> ExchangeId {
@@ -103,6 +105,7 @@ impl FuturesConnector for Hung {
 #[async_trait]
 impl InstrumentConnector for Hung {
     async fn instruments(&self) -> Result<Vec<FuturesInstrument>, ExchangeError> {
+        self.1.notify_one();
         std::future::pending().await
     }
 
@@ -289,15 +292,17 @@ impl Receiver {
 
     /// The same, with no connector for the venues of `down`'s profiles.
     pub(crate) fn venues_but(&self, down: &[&str]) -> Box<SignalVenues> {
-        self.venues_with(down, &[])
+        self.venues_with(down, &[], &Arc::new(Notify::new()))
     }
 
-    /// The same, with venues that never answer for `hung`'s profiles.
-    pub(crate) fn venues_hung(&self, hung: &[&str]) -> Box<SignalVenues> {
-        self.venues_with(&[], hung)
+    /// The same, with venues that never answer for `hung`'s profiles, and
+    /// what is notified each time one of them is asked.
+    pub(crate) fn venues_hung(&self, hung: &[&str]) -> (Box<SignalVenues>, Arc<Notify>) {
+        let asked = Arc::new(Notify::new());
+        (self.venues_with(&[], hung, &asked), asked)
     }
 
-    fn venues_with(&self, down: &[&str], hung: &[&str]) -> Box<SignalVenues> {
+    fn venues_with(&self, down: &[&str], hung: &[&str], asked: &Arc<Notify>) -> Box<SignalVenues> {
         let mut listed: Vec<(ProfileId, Arc<dyn InstrumentConnector>)> = Vec::new();
         for line in &self.fixture.lines {
             let profile = line.profile();
@@ -307,7 +312,7 @@ impl Receiver {
                 instruments: self.fixture.listed_with_others(line),
             };
             if hung.contains(&profile.as_str()) {
-                listed.push((profile.clone(), Arc::new(Hung(venue))));
+                listed.push((profile.clone(), Arc::new(Hung(venue, Arc::clone(asked)))));
             } else if !down.contains(&profile.as_str()) {
                 listed.push((profile.clone(), Arc::new(venue)));
             }
