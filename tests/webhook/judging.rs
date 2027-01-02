@@ -138,7 +138,20 @@ where
     B::Store: Opened,
 {
     let receiver = Receiver::start(backend).await;
-    // The profile whose venue hangs is the one recorded first.
+    // The profile whose venue hangs is the one recorded first, with more
+    // alerts than a pass reads at first: the other profile's entry lies
+    // behind all of them.
+    let alerts = JUDGE_BATCH + 6;
+    let entry = receiver.fixture.payload("bn-linear-long-entry").bytes();
+    let entry = String::from_utf8(entry).expect("a body that is text");
+    for alert in 1..alerts {
+        let named = entry.replace(
+            "\"source\": \"trend\"",
+            &format!("\"source\": \"alert-{alert}\""),
+        );
+        let (_, receipt) = receiver.delivered("bn-linear", named).await;
+        assert_eq!(said(&receipt), ("received", None), "alert {alert}");
+    }
     for (profile, payload) in [
         ("bn-linear", "bn-linear-long-entry"),
         ("by-linear", "by-linear-long-entry"),
@@ -162,7 +175,11 @@ where
         .expect("a pass ends")
         .expect("it ends")
         .expect("a pass");
-    assert_eq!((came_to.admitted, came_to.waiting), (1, 1), "{came_to:?}");
+    assert_eq!(
+        (came_to.admitted, came_to.waiting),
+        (1, alerts),
+        "{came_to:?}"
+    );
     let took = began.elapsed();
     assert!(took >= VENUE_WAIT, "the pass ended after {took:?}");
     let waiting = receiver.recorded("bn-linear", ENTRY).expect("recorded");

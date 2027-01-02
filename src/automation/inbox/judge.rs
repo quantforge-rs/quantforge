@@ -3,9 +3,11 @@
 //! whenever there may be something to judge.
 //!
 //! - **A profile's signals one after another, the profiles beside each
-//!   other.** A signal that cannot be judged stays `received`, and so does
-//!   every later one of its profile. Another profile's are judged
-//!   meanwhile, so a venue that is slow holds up its own profile alone.
+//!   other,** [`PROFILES_AT_ONCE`] of them at a time. A signal that cannot
+//!   be judged stays `received`, and so does every later one of its
+//!   profile. Another profile's are judged meanwhile, so a venue that is
+//!   slow holds up its own profile alone: what waits is read whole before
+//!   any venue is asked, as far as [`READ_AHEAD`] signals.
 //! - **A venue is waited for [`VENUE_WAIT`] and no longer.** A venue that
 //!   has not answered by then leaves its signal waiting, for the next
 //!   pass.
@@ -17,7 +19,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt};
 use thiserror::Error;
 use tracing::{debug, warn};
 
@@ -37,6 +39,14 @@ pub const JUDGE_BATCH: usize = 64;
 /// How long a pass waits for a venue's list before it leaves the signal
 /// waiting.
 pub const VENUE_WAIT: Duration = Duration::from_secs(5);
+
+/// How many recorded signals a pass reads before it asks any venue. Past
+/// that many, it judges what it has read and reads on.
+pub const READ_AHEAD: usize = 4_096;
+
+/// How many profiles a pass judges at once, each asking its venue one
+/// request at a time.
+pub const PROFILES_AT_ONCE: usize = 16;
 
 /// How long [`InboxService::follow`] waits before it looks again.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -103,8 +113,15 @@ where
         let mut behind: HashSet<ProfileId> = HashSet::new();
         let mut waiting: HashSet<(ProfileId, SignalId)> = HashSet::new();
         let mut page = JUDGE_BATCH;
+        let mut received = store.received_signals(page)?;
+        // What waits is read whole before any venue is asked, as far as
+        // READ_AHEAD: a profile whose signals lie behind many of another's
+        // is then judged beside it, and not after its venue has answered.
+        while received.len() >= page && page < READ_AHEAD {
+            page = page.saturating_mul(2);
+            received = store.received_signals(page)?;
+        }
         loop {
-            let received = store.received_signals(page)?;
             let all = received.len() < page;
             let mut profiles: Vec<Recorded> = Vec::new();
             for held in received {
@@ -117,10 +134,15 @@ where
                     None => profiles.push((profile.clone(), vec![held])),
                 }
             }
-            let passes = profiles.iter().map(|(profile, signals)| {
-                self.judge_profile(&store, signals, behind.contains(profile), venues)
-            });
-            let came_to = join_all(passes).await;
+            let mut passes = Vec::with_capacity(profiles.len());
+            for (profile, signals) in &profiles {
+                let behind = behind.contains(profile);
+                passes.push(self.judge_profile(&store, signals, behind, venues));
+            }
+            let came_to: Vec<Vec<SignalState>> = stream::iter(passes)
+                .buffered(PROFILES_AT_ONCE)
+                .collect()
+                .await;
             for ((profile, signals), states) in profiles.iter().zip(came_to) {
                 for (held, state) in signals.iter().zip(states) {
                     match state {
@@ -141,6 +163,7 @@ where
             // What waits is still the oldest there is, and a read begins
             // with it: the next one reaches twice as far.
             page = page.saturating_mul(2);
+            received = store.received_signals(page)?;
         }
     }
 

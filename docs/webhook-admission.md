@@ -500,8 +500,12 @@ once (`ExecutionLedger::judge_received`).
   of order, and the other profiles' go on, however many of the first one's
   wait before them.
 - **The profiles beside each other.** A pass judges one profile's signals
-  one after another and the profiles at once, so a venue that is slow to
-  answer holds up its own profile alone. A venue is waited for 5 seconds
+  one after another and the profiles at once, sixteen of them at a time
+  (`PROFILES_AT_ONCE`), so a venue that is slow to answer holds up its own
+  profile alone. What waits is read whole before any venue is asked, as
+  far as 4,096 signals (`READ_AHEAD`), so that holds for a profile whose
+  signals lie behind many of another's too; past that many, a pass judges
+  what it has read and reads on. A venue is waited for 5 seconds
   (`VENUE_WAIT`); one that has not answered by then leaves its signal
   waiting for the next pass, so a pass ends within that wait of its last
   request, whatever a venue does.
@@ -627,7 +631,7 @@ account, environment and product family before any delivery is answered.
 | A body still on its way at the deadline, and limits no listener can keep | `503`, not the delivery's fault; the limits held to ones it can | `src/server/webhook/` |
 | A store whose settings cannot keep a commit | No inbox opens over it | `failures`, both backends |
 | A venue that is down | Its profile's signals wait in order, another profile's are judged, and the entry is admitted ten minutes later as timely | `judging`, both backends |
-| A venue that takes a request and never answers | Another profile's signal, recorded later, is admitted while it is waited for; the pass ends after the 5 seconds a venue is given; a follower told to stop meanwhile stops at once | `judging`, both backends |
+| A venue that takes a request and never answers, with seventy of its profile's signals recorded first | Another profile's signal, recorded after all of them, is admitted while the venue is waited for; the pass ends after the 5 seconds a venue is given; a follower told to stop meanwhile stops at once | `judging`, both backends |
 | An entry exactly as old as it may be, on a clock that moves on between readings | Recorded at the time its age was measured at, and admitted by the judge | `judging`, both backends |
 | More of one profile's signals waiting than a pass reads at a time | Another profile's signal, recorded after all of them, is judged in the same pass | `judging`, both backends |
 | A process that ends before it judged a signal | The next one judges it | `judging`, both backends |

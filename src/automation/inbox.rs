@@ -59,7 +59,7 @@ impl Clock for At {
     }
 }
 
-pub use judge::{JUDGE_BATCH, Judged, SignalVenues, VENUE_WAIT};
+pub use judge::{JUDGE_BATCH, Judged, PROFILES_AT_ONCE, READ_AHEAD, SignalVenues, VENUE_WAIT};
 
 /// The inbox over one store, which it reaches bounded: `within(budget)` is
 /// the store with every call through it held to `budget`, its file or its
