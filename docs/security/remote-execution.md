@@ -564,6 +564,9 @@ file guard holds. *Give it as `QF_POSTGRES_URL`.*
 7. Bundles from people you do not trust: with `--worker-profile container`,
    on Linux, and on gVisor where a job is not to make its system calls to
    the machine's kernel ([server-deployment.md](../server-deployment.md)).
+8. `--metrics-listen`, where it is set, on this machine or on an interface
+   only the scraper reaches: that listener asks no token
+   ([server-operations.md](../server-operations.md#metrics)).
 
 [SECURITY.md](../../SECURITY.md) says which of this is a vulnerability to
 report, and how.

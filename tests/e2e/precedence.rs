@@ -488,6 +488,23 @@ fn rust_log_never_sets_the_log_filter() {
     );
 }
 
+// A log line is plain where stdout is no terminal, as here, with no
+// variable set: a log kept in a file, a journal or a container's is searched
+// for its fields, which colour's escape codes would split.
+#[test]
+fn log_lines_written_to_no_terminal_carry_no_colour_and_their_fields_read_whole() {
+    let bed = TestBed::new();
+    let mut cmd = log_level_cmd(&bed);
+    cmd.args(DATA_VALIDATE);
+    let assert = cmd.assert().success();
+    let stdout = String::from_utf8_lossy(&assert.get_output().stdout);
+    assert!(stdout.contains(STARTUP_INFO), "{stdout}");
+    assert!(!stdout.contains('\u{1b}'), "{stdout:?}");
+    // A field is its name, `=` and its value, and nothing between them.
+    let field = format!(" base_url={UNROUTABLE_URL}");
+    assert!(stdout.contains(&field), "{stdout}");
+}
+
 // serve run: the address a failed bind names, and the limit a refused range
 // names, show which source won.
 

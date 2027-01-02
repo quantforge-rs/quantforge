@@ -46,6 +46,17 @@ pub enum WorkerOutcome {
     Cancelled,
 }
 
+impl WorkerOutcome {
+    /// How the run ended, as a log line names it.
+    pub(in crate::server) const fn name(&self) -> &'static str {
+        match self {
+            Self::Succeeded(_) => "succeeded",
+            Self::Failed(_) => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
 /// The signal a cancel sends a running job. Cloned, it is the same signal.
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<(Mutex<bool>, Condvar)>);
@@ -105,6 +116,27 @@ pub trait JobWorker: Send + Sync {
     /// writes and how far it has come into `log`, which the job's clients
     /// follow.
     fn run(&self, input: JobInput, cancel: &Cancel, log: &JobLog) -> WorkerOutcome;
+
+    /// How many workers it keeps and what they are doing now, which a
+    /// server's metrics show; `None`, as it is unless a worker says
+    /// otherwise, where it keeps none to count.
+    fn load(&self) -> Option<WorkerLoad> {
+        None
+    }
+}
+
+/// The workers a [`JobWorker`] keeps, by what each is doing: every one of
+/// them is idle, starting or busy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkerLoad {
+    /// How many workers it keeps: as many as jobs run at once.
+    pub size: usize,
+    /// Started, and waiting for a job.
+    pub idle: usize,
+    /// On their way, and not yet ready for a job.
+    pub starting: usize,
+    /// Running a job each.
+    pub busy: usize,
 }
 
 /// The worker of a server that runs no Python bundles: it offers no

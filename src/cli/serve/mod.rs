@@ -7,6 +7,7 @@ use clap::Subcommand;
 mod access;
 mod ingest;
 mod limits;
+mod metrics;
 mod run;
 mod workers;
 

@@ -129,11 +129,13 @@ async fn serve<B: Backend>(backend: &B, pool: &WorkerPool, concurrency: usize) -
     let address = listener.local_addr().expect("its address");
     let live = LiveBars::new(store.clone(), LiveLimits::default());
     let history = History::new(store, HistoryLimits::default());
+    let metrics = server::Metrics::new(&jobs, &live);
     tokio::spawn(server::serve(
         listener,
         history,
         jobs,
         live,
+        metrics,
         std::sync::Arc::new(quantforge::AllowAll),
         std::future::pending(),
     ));
@@ -212,7 +214,7 @@ pub(crate) async fn ended(address: SocketAddr, job: &str) -> Value {
 }
 
 /// A job that succeeds only on exactly `candles`.
-fn expecting(candles: &[quantforge::Candle]) -> Bundle {
+pub(crate) fn expecting(candles: &[quantforge::Candle]) -> Bundle {
     bundle(&format!(
         "workload = \"expect\"\ndigest = \"{}\"",
         digest(candles)

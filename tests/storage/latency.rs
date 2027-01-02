@@ -26,7 +26,7 @@ use futures_util::{SinkExt, StreamExt};
 use quantforge::protocol::stream::ServerFrame;
 use quantforge::server::{
     DEFAULT_MAX_SPAN_BARS, History, HistoryLimits, JobLimits, Jobs, LiveBars, LiveLimits,
-    LogLimits, NoRuntime, ServedStore, ServerStore, StoreLimits, serve,
+    LogLimits, Metrics, NoRuntime, ServedStore, ServerStore, StoreLimits, serve,
 };
 use quantforge::{
     Candle, CandleStore, CommittedBar, DataSyncConfig, DataSyncEngine, ExchangeCapabilities,
@@ -271,7 +271,16 @@ where
         std::sync::Arc::new(quantforge::AllowAll),
         std::future::pending(),
     );
-    tokio::spawn(serve(listener, history, jobs, live.clone(), open, pending));
+    let metrics = Metrics::new(&jobs, &live);
+    tokio::spawn(serve(
+        listener,
+        history,
+        jobs,
+        live.clone(),
+        metrics,
+        open,
+        pending,
+    ));
 
     let (following, mut followed) = tokio::sync::mpsc::channel(SESSIONS);
     let sessions: Vec<_> = (0..SESSIONS)

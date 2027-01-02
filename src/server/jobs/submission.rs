@@ -165,6 +165,7 @@ pub(super) async fn submit(
             store
                 .submit_job(&job)
                 .map_err(|failure| Refusal::storage("queuing a job", failure))?;
+            tracing::info!(job_id = %job.job_id, %market, bundle = %job.bundle, "a job was queued");
             store
                 .job(&job.job_id)
                 .map_err(|failure| Refusal::storage("reading a job", failure))?

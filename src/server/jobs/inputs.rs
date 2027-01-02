@@ -40,7 +40,7 @@ pub(super) async fn read_input(
     cancel: &Cancel,
 ) -> Result<Option<JobInput>, Ended> {
     let unreadable = |what: &str, why: String| {
-        error!(job = %record.job_id, %why, "a job's {what} cannot be read");
+        error!(%why, "a job's {what} cannot be read");
         Ended::Finished(failed(
             ErrorCode::Internal,
             format!("the server cannot read the job's {what}"),
@@ -121,7 +121,7 @@ pub(super) async fn read_input(
         },
     };
     let unrecorded = |why: String| {
-        error!(job = %record.job_id, %why, "a job's provenance cannot be recorded");
+        error!(%why, "a job's provenance cannot be recorded");
         Ended::Finished(failed(
             ErrorCode::Internal,
             "the server cannot record the job's provenance",

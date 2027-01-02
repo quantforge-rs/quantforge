@@ -26,9 +26,12 @@
 //! - `status`: a job's record as the protocol shows it.
 //! - `log`: a job's log, kept within its limits while the job runs.
 //! - `worker`: what runs a job, and the signal a cancel sends it.
+//! - `counts`: the jobs that ended since the server started, and their
+//!   times, as its metrics show them.
 
 mod bars;
 mod compare;
+mod counts;
 mod follow;
 mod inputs;
 mod log;
@@ -52,10 +55,11 @@ use tracing::warn;
 
 use super::rate::Rate;
 use super::store::ServerStore;
-use crate::model::{JobId, now_utc_ms};
+use crate::model::{JobId, JobPhase, now_utc_ms};
 use crate::protocol::bundle::BundleLimits;
 use crate::protocol::{ErrorBody, ErrorCode, Limit};
 
+pub(in crate::server) use counts::{FINAL, JobCounts};
 pub(super) use follow::logs;
 pub(in crate::server) use log::start_of;
 pub use log::{DEFAULT_LOG_BYTES, DEFAULT_LOG_LINE_BYTES, DEFAULT_LOG_LINES, JobLog, LogLimits};
@@ -64,7 +68,7 @@ pub(super) use rerun::rerun;
 pub(super) use results::{result, result_file};
 pub(super) use routes::{cancel, job, list, runtime, submit, upload};
 pub(in crate::server) use worker::NO_RUNTIME;
-pub use worker::{Cancel, JobInput, JobWorker, NoRuntime, WorkerOutcome};
+pub use worker::{Cancel, JobInput, JobWorker, NoRuntime, WorkerLoad, WorkerOutcome};
 
 /// How long a stopping server waits for the log streams it has open to say
 /// their last and close.
@@ -136,6 +140,9 @@ struct Inner {
     /// Held while a submission counts the queue and joins it, so that two
     /// submissions never both take its last place.
     admission: Mutex<()>,
+    /// Held while a cancel reads where its job stands and cancels it, so
+    /// that of two cancels of one job the second finds the first's done.
+    cancelling: Mutex<()>,
     /// One for each job that can run now.
     slots: Arc<Semaphore>,
     /// Told when a job is queued, so that the dispatcher looks at once.
@@ -150,6 +157,8 @@ struct Inner {
     moved: watch::Sender<u64>,
     /// How many log streams are open.
     streams: watch::Sender<usize>,
+    /// The jobs that ended since the server started, and their times.
+    counts: JobCounts,
 }
 
 impl Jobs {
@@ -177,12 +186,14 @@ impl Jobs {
                 },
                 submissions,
                 admission: Mutex::new(()),
+                cancelling: Mutex::new(()),
                 slots: Arc::new(Semaphore::new(concurrency)),
                 wake: Notify::new(),
                 running: Mutex::new(HashMap::new()),
                 stopping: watch::channel(false).0,
                 moved: watch::channel(0).0,
                 streams: watch::channel(0).0,
+                counts: JobCounts::default(),
             }),
         }
     }
@@ -216,6 +227,8 @@ impl Jobs {
                 failed,
                 "failed the jobs that were running when the server last stopped"
             );
+            let failed = u64::try_from(failed).unwrap_or(u64::MAX);
+            self.inner.counts.ended(JobPhase::Failed, failed);
         }
         tokio::spawn(queue::dispatch(self.clone()));
         Ok(failed)
@@ -312,6 +325,11 @@ impl Jobs {
         if let Some(job) = self.running().get(job_id.as_str()) {
             job.cancel.cancel();
         }
+    }
+
+    /// The jobs that ended since the server started, and their times.
+    pub(in crate::server) fn counts(&self) -> &JobCounts {
+        &self.inner.counts
     }
 
     /// The log of a job that runs here, or has just ended here and whose

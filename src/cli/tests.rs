@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 mod deployment;
 mod help;
 mod limits;
+mod operations;
 mod snapshot;
 
 // clap's own consistency self-check, on the command `parse()` runs:

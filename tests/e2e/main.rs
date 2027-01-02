@@ -23,7 +23,8 @@
 //! the store, and [`jobs`] submits jobs to it, each on each backend as
 //! [`backends`] does. [`access`] gives it a token, which every surface
 //! then asks for, and has it say so where it listens beyond this machine
-//! without one.
+//! without one. [`metrics`] gives it a listener for its counts, scrapes
+//! it, and follows one job through what the server logs, by its `job_id`.
 //!
 //! [`stand_in`] is the Python of these tests, which have none that holds
 //! `quantforge-py`: a program of the crate's own that `--python` names,
@@ -147,6 +148,7 @@ mod layout;
 mod limit_orders;
 mod live;
 mod local;
+mod metrics;
 mod migrate;
 mod mock_binance;
 mod offline;

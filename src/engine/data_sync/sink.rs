@@ -75,9 +75,7 @@ impl<'a> Sink<'a> {
             if let Err(error) = publisher.publish(&bar) {
                 warn!(
                     %error,
-                    exchange = %market.exchange,
-                    symbol = %market.symbol,
-                    interval = %market.interval,
+                    %market,
                     open_time_ms = candle.open_time_ms,
                     "a stored candle was not published; whoever follows its market finds it in \
                      the store"

@@ -18,8 +18,8 @@ use crate::net::client::server_url;
 use crate::ports::{AccessPolicy, AllowAll, Arrival, CommittedBar, Publisher, SegmentStore};
 use crate::protocol::stream::AuthToken;
 use crate::server::{
-    DEFAULT_MAX_SPAN_BARS, History, JobLimits, Jobs, LiveBars, LogLimits, NoRuntime, ServerStore,
-    StoreLimits, serve,
+    DEFAULT_MAX_SPAN_BARS, History, JobLimits, Jobs, LiveBars, LogLimits, Metrics, NoRuntime,
+    ServerStore, StoreLimits, serve,
 };
 
 /// A server of this crate on a loopback port, and its store, which a test
@@ -178,9 +178,19 @@ fn serving(
     );
     let live = LiveBars::new(served, live);
     let (stop, stopped) = oneshot::channel::<()>();
-    let serving = serve(listener, history, jobs, live.clone(), access, async move {
+    let metrics = Metrics::new(&jobs, &live);
+    let stopping = async move {
         let _ = stopped.await;
-    });
+    };
+    let serving = serve(
+        listener,
+        history,
+        jobs,
+        live.clone(),
+        metrics,
+        access,
+        stopping,
+    );
     let served = tokio::spawn(async move { serving.await.expect("the server") });
     (live, (stop, served))
 }

@@ -138,7 +138,7 @@ fn produced<'a>(rerun: &'a [ResultFile], reference: &ResultRef) -> Option<&'a Re
 /// The refusal of two files that cannot be compared: neither is damaged,
 /// since both were checked against their names, so this build fails.
 fn unreadable(job_id: &JobId, result: &str, why: &str) -> Refusal {
-    error!(job = %job_id, result, why, "a rerun's result cannot be compared with its job's");
+    error!(%job_id, result, why, "a rerun's result cannot be compared with its job's");
     Refusal::internal(format!(
         "the server cannot compare job {job_id}'s {result} result with the rerun's"
     ))

@@ -84,11 +84,13 @@ impl Served {
         let live = LiveBars::new(store.clone(), LiveLimits::default());
         let history = History::new(store, HistoryLimits::default());
         let (shutdown, stopped) = oneshot::channel();
+        let metrics = server::Metrics::new(&jobs, &live);
         let serving = tokio::spawn(server::serve(
             listener,
             history,
             jobs.clone(),
             live,
+            metrics,
             std::sync::Arc::new(quantforge::AllowAll),
             async {
                 let _ = stopped.await;

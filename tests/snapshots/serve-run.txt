@@ -36,6 +36,9 @@ Request limits:
       --max-subscriptions <COUNT>
           Most markets one /stream session follows at once; a subscribe beyond it is refused [env: QF_MAX_SUBSCRIPTIONS=] [default: 16]
 
+Metrics:
+      --metrics-listen <ADDR>  IP address and port that answer GET /metrics, what the server counts in Prometheus' text format, to whoever reaches them and with no token; port 0 picks a free port. Omitted, the counts are served nowhere [env: QF_METRICS_LISTEN=]
+
 Ingestion:
       --ingest <SYMBOL:INTERVAL>      Market to take in from the exchange and publish on /stream as each bar closes, as SYMBOL:INTERVAL; repeat it, or separate markets with commas [env: QF_INGEST=]
       --ingest-category <CATEGORY>    Product line of the exchange that the --ingest markets trade on [env: QF_INGEST_CATEGORY=] [default: spot] [possible values: spot, linear, inverse]

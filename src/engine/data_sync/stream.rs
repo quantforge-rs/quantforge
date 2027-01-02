@@ -142,7 +142,7 @@ impl DataSyncEngine<'_> {
             Err(err) => return Err(err.into()),
         };
         let opened = Instant::now();
-        debug!(symbol = %market.symbol, interval = %market.interval, "candle stream open");
+        debug!(%market, "candle stream open");
 
         if let Some(err) = waited_out(self.pass(cfg, progress).await)? {
             return Ok(failed(err));

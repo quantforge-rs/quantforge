@@ -28,7 +28,8 @@ struct Named {
 
 impl Session {
     /// Waits for the hello, agrees on a version, and welcomes the client.
-    pub(super) async fn open(&mut self) -> Result<(), End> {
+    /// Answers the ID the session was welcomed under.
+    pub(super) async fn open(&mut self) -> Result<SessionId, End> {
         let limits = self.live.limits();
         let mut stopping = self.live.stopping();
         let late = Instant::now() + Duration::from_millis(limits.idle_timeout_ms.into());
@@ -82,7 +83,7 @@ impl Session {
         })?;
         let welcome = ServerFrame::Welcome(Welcome {
             negotiated_version,
-            session_id,
+            session_id: session_id.clone(),
             server_time_ms: now_utc_ms(),
             limits: SessionLimits {
                 max_subscriptions: limits.max_subscriptions,
@@ -91,7 +92,8 @@ impl Session {
                 idle_timeout_ms: limits.idle_timeout_ms,
             },
         });
-        say(&mut self.socket, self.silent_at, &welcome).await
+        say(&mut self.socket, self.silent_at, &welcome).await?;
+        Ok(session_id)
     }
 }
 

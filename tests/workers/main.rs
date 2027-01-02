@@ -31,6 +31,9 @@
 //! - `docs`: the threat model, held to the tests it names and to what a
 //!   worker started here enforces.
 //! - `backends`: jobs through the queue to real workers on each backend.
+//! - `correlation`: one job followed through the server's log by its
+//!   `job_id`, from its submission to its worker's end, and the pool's
+//!   workers as a scrape counts them.
 //! - `provenance`: what a job records it ran on, and its rerun, on each
 //!   backend, across both, and on a store copied or restored.
 //! - `frozen`: the goldens' frozen day through a server on each backend,
@@ -49,6 +52,7 @@ use quantforge::{Candle, Strategy, StrategyContext, StrategyError, TargetPositio
 mod artifacts;
 mod backends;
 mod container;
+mod correlation;
 mod docs;
 #[path = "../../src/sdk/double.rs"]
 mod double;

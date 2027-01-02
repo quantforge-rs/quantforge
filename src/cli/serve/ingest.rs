@@ -207,9 +207,7 @@ impl Plan {
                 cfg.market.exchange, cfg.market.symbol, cfg.market.interval
             );
             info!(
-                exchange = %cfg.market.exchange,
-                symbol = %cfg.market.symbol,
-                interval = %cfg.market.interval,
+                market = %cfg.market,
                 from = %cfg.start_time_ms.map_or_else(
                     || "the next bar to open".to_string(),
                     ms_to_rfc3339
@@ -261,18 +259,14 @@ impl Syncing {
             .await;
         match synced {
             Ok(summary) => info!(
-                exchange = %market.exchange,
-                symbol = %market.symbol,
-                interval = %market.interval,
+                %market,
                 written = summary.written,
                 "stopped taking the market in"
             ),
             // The plan refused what the engine refuses, before it started.
             Err(refused) => error!(
                 %refused,
-                exchange = %market.exchange,
-                symbol = %market.symbol,
-                interval = %market.interval,
+                %market,
                 "the market is not taken in"
             ),
         }

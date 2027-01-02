@@ -39,9 +39,7 @@ impl DataSyncEngine<'_> {
             };
             warn!(
                 error = %chain(&error),
-                exchange = %cfg.market.exchange,
-                symbol = %cfg.market.symbol,
-                interval = %cfg.market.interval,
+                market = %cfg.market,
                 next_start_time_ms = progress.next_start_time_ms,
                 wait_ms = wait.as_millis(),
                 "data sync failed; it goes on after the wait, from the candle after the last \

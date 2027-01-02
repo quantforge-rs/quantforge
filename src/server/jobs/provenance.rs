@@ -89,7 +89,7 @@ pub(super) fn ledger(store: &dyn ServedStore, job_id: &JobId) -> Result<Ledger, 
         return Err(Refusal::conflict(format!("job {job_id} {why}")));
     };
     let damaged = |why: String| {
-        error!(job = %job_id, %why, "a stored provenance does not match its identity");
+        error!(%job_id, %why, "a stored provenance does not match its identity");
         Refusal::internal(format!(
             "the server's copy of job {job_id}'s provenance is damaged"
         ))

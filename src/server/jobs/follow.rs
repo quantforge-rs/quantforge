@@ -134,7 +134,7 @@ async fn stored(jobs: &Jobs, job_id: &JobId) -> Result<(Kept, JobPhase), Refusal
             let kept = match log_json {
                 None => Kept::default(),
                 Some(log_json) => Kept::from_stored(&log_json).map_err(|why| {
-                    error!(job = %id, %why, "a stored job's log cannot be read");
+                    error!(job_id = %id, %why, "a stored job's log cannot be read");
                     Refusal::internal(format!("the server cannot read the log of job {id}"))
                 })?,
             };

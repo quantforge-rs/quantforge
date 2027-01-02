@@ -784,6 +784,28 @@ ingest: binance_spot ETHUSDT 1m
 listening: http://127.0.0.1:9600
 ```
 
+What a server counts is read on a listener of its own, which
+`--metrics-listen` names, as `GET /metrics` in Prometheus' text format:
+its jobs by state, how long they waited and ran, the workers in use, the
+sessions of `/stream`, how long a bar took to reach them, and every request
+by route and status. That listener asks no token and answers nothing else,
+so bind it where only the scraper reaches it:
+
+```bash
+cargo run -- serve run --metrics-listen 127.0.0.1:9601
+```
+
+```text
+metrics: http://127.0.0.1:9601/metrics
+```
+
+A server's log names each job as `job_id` and each session as
+`session_id`, on every line from its start to its end.
+[server-operations.md](https://github.com/quantforge-rs/quantforge/blob/main/docs/server-operations.md)
+is the page for whoever runs a server: starting and stopping, what a
+restart does with its jobs, what to back up, what each metric means, the
+panels they make, and how to follow a job through the log.
+
 | Route | Answers |
 | --- | --- |
 | `GET /healthz` | `ok` |

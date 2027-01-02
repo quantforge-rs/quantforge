@@ -99,6 +99,7 @@ pages = [
   { file = "docs/worker-isolation.md", audience = "operators" },
   { file = "docs/security/remote-execution.md", audience = "operators" },
   { file = "docs/server-deployment.md", audience = "operators" },
+  { file = "docs/server-operations.md", audience = "operators" },
 ]
 
 [[sections]]

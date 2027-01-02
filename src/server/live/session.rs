@@ -10,6 +10,11 @@
 //! client is heard, pinged when it says nothing, and given up in time. The
 //! one wait that is not the client's, for the store to answer a subscribe,
 //! pings the client as well.
+//!
+//! From its welcome on, a session is one `session` span, which names the
+//! `session_id` its client was given (`server::spans`): every line the
+//! server logs for the session carries it, and the client's own lines name
+//! the same one.
 
 mod ending;
 mod hello;
@@ -24,9 +29,10 @@ use axum::extract::ws::{Message, WebSocket};
 use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
-use tracing::error;
+use tracing::{Instrument, Span, debug, error, info};
 
 use super::LiveBars;
+use super::counts::Ending;
 use super::hub::{BarFrame, Lag, Queued};
 use super::subscription::{Subscription, Turn};
 use crate::model::Candle;
@@ -57,6 +63,21 @@ enum End {
     Away,
     /// The server failed.
     Failed,
+}
+
+impl End {
+    /// The ending as the server counts it.
+    const fn counted(&self) -> Ending {
+        match self {
+            Self::Gone => Ending::Gone,
+            Self::Left => Ending::Left,
+            Self::Refused(..) => Ending::Refused,
+            Self::Idle => Ending::Idle,
+            Self::Slow => Ending::SlowConsumer,
+            Self::Away => Ending::GoingAway,
+            Self::Failed => Ending::Failed,
+        }
+    }
 }
 
 /// The stored bars a subscription starts with, on their way to the client.
@@ -113,11 +134,32 @@ pub(super) async fn run(socket: WebSocket, live: LiveBars, caller: Caller) {
         ping,
         nonce: 0,
     };
-    let end = match session.open().await {
-        Ok(()) => session.follow().await,
-        Err(end) => end,
+    session.live.counts().open();
+    // A session has a name, and a span that says it, once it is welcomed.
+    let (end, span) = match session.open().await {
+        Ok(session_id) => {
+            let span = crate::server::spans::session(&session_id);
+            let followed = async {
+                info!("a session opened");
+                session.follow().await
+            };
+            (followed.instrument(span.clone()).await, Some(span))
+        }
+        Err(end) => (end, None),
     };
-    session.close(end).await;
+    let ending = end.counted();
+    session.live.counts().end(ending);
+    let opened = span.is_some();
+    let closing = async {
+        let (reason, markets) = (ending.as_str(), session.subscriptions.len());
+        if opened {
+            info!(%reason, markets, "a session ended");
+        } else {
+            debug!(%reason, "a session ended before it opened");
+        }
+        session.close(end).await;
+    };
+    closing.instrument(span.unwrap_or_else(Span::none)).await;
 }
 
 impl Session {

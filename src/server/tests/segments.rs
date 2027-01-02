@@ -10,7 +10,7 @@ use crate::storage::segments;
 
 /// A bed with one packed window of the Spot market, and that segment's
 /// name.
-fn packed() -> (Bed, SegmentHash) {
+pub(super) fn packed() -> (Bed, SegmentHash) {
     let bed = Bed::new();
     let spot = market(Category::Spot);
     let candles: Vec<Candle> = (0..3)
@@ -29,7 +29,11 @@ fn packed() -> (Bed, SegmentHash) {
     (bed, hash)
 }
 
-async fn get_segment(address: SocketAddr, name: &str, if_none_match: &[&str]) -> reqwest::Response {
+pub(super) async fn get_segment(
+    address: SocketAddr,
+    name: &str,
+    if_none_match: &[&str],
+) -> reqwest::Response {
     let mut request = client().get(format!("http://{address}/v1/segments/{name}"));
     for tag in if_none_match {
         request = request.header(IF_NONE_MATCH, *tag);
