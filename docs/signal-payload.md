@@ -24,9 +24,9 @@ requirements [automation-requirements.md](automation-requirements.md) lists
 as OBS-R004 and OBS-R008, with its part of OBS-R005 and OBS-R024 and the
 decisions D02 and D06 (the automation PRD (iteration 3), §2 to §2.2 on
 pp.3–4, §3.2 on pp.5–6 and §7 on p.13). The webhook route that
-authenticates a delivery, records it and answers it is ALG-743's; the store
-that keeps a signal and its orders is
-[execution-store.md](execution-store.md)'s.
+authenticates a delivery, records it and answers it is
+[webhook-admission.md](webhook-admission.md)'s; the store that keeps a
+signal and its orders is [execution-store.md](execution-store.md)'s.
 
 ## Contents
 
@@ -422,7 +422,8 @@ What is not a signal has no receipt:
 
 `server::read_signal` reads a body into the model's signal or that `400`,
 and `server::refusal_receipt` writes the receipt of a refusal; the route
-around them is ALG-743's.
+around them, with every answer it gives and what TradingView does after
+each, is [webhook-admission.md](webhook-admission.md#the-answers)'s.
 
 ## The alert templates
 
@@ -539,8 +540,9 @@ To set one up:
    first one's ID.
 3. Paste the template as the message, with its `profile` and `source`
    changed.
-4. Use the profile's webhook URL. The URL is the profile's secret; the
-   message never holds one.
+4. Use the profile's webhook URL
+   ([webhook-admission.md](webhook-admission.md#the-address-and-its-token)).
+   The URL is the profile's secret; the message never holds one.
 
 A template with a stop takes it from a plot of the indicator. A template
 without one leaves the stop to the profile's fallback percentage; an entry
@@ -1156,7 +1158,8 @@ position of its side that was entered since the first send, at most about
 
 - **The webhook route.** Authenticating a delivery by its URL's token and
   TradingView's certificate, recording it before the answer, and the
-  answers themselves are ALG-743's.
+  answers themselves are [webhook-admission.md](webhook-admission.md)'s
+  (ALG-743).
 - **The store.** Keeping a signal with its ID, its hash and its state, and
   finding a duplicate or a conflict, are the execution store's
   ([execution-store.md](execution-store.md#the-inbox)), which is also where

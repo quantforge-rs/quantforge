@@ -85,8 +85,10 @@ without a key on 2026-12-29, asked through the gateway itself, is kept by
 the conformance gate ([futures-conformance.md](futures-conformance.md#evidence)).
 
 The [TradingView section](#tradingview-webhooks) was read again on 2026-11-12,
-for the alert payload of [signal-payload.md](signal-payload.md). Nothing in it
-was tried against a live alert.
+for the alert payload of [signal-payload.md](signal-payload.md), and on
+2027-01-02, for [webhook admission](webhook-admission.md), when its
+certificate's description and its resends were found to say more. Nothing in
+it was tried against a live alert.
 
 ## Product universe
 
@@ -1457,15 +1459,37 @@ a venue that exceeds the bounds).
 - **Body:** a `POST` whose body is the alert's message, whole.
 - **Content type:** `application/json` when the alert message is valid JSON,
   `text/plain` otherwise.
-- **Limits:** a request is cancelled after 3 seconds. Only ports 80 and 443,
-  IPv4 only, and only for accounts with two-factor authentication.
-- **Retries:** an HTTP 5xx response other than 504 is resent after 5 s, up to 3
-  times, so a receiver can see 4 deliveries. The documentation does not say
-  whether a resend carries the first send's text (item 16).
+- **Limits:** a request is cancelled after 3 seconds, its connection and its
+  answer included. Only ports 80 and 443, IPv4 only, and only for accounts
+  with two-factor authentication. An alert that fires more than 15 times in
+  3 minutes is stopped.
+- **Resends:** an HTTP 5xx response other than 504 is resent after 5 s, up to 3
+  times, so a receiver can see 4 deliveries. Nothing is resent after a 2xx, a
+  3xx, a 4xx (429 among them) or a 504, after a request that got no answer
+  within the 3 seconds, or after a dropped connection, and a failed delivery
+  is not sent later. A connection that cannot be set up in time is tried
+  twice more at once. The documentation does not say whether a resend carries
+  the first send's text (item 16).
 
 **Authentication:**
-- TradingView presents a TLS client certificate with subject CN
-  `webhook-server@tradingview.com`, which the receiver verifies.
+- TradingView presents a TLS client certificate, which the receiver verifies
+  ([webhook-admission.md](webhook-admission.md#the-edge)). It is the same for
+  every user's webhooks: it says a delivery came from TradingView, and not
+  from which account or alert.
+- As its documentation described the certificate on 2027-01-02: subject
+  `C = US, ST = Ohio, L = Westerville, O = TradingView, Inc., CN = TradingView
+  Webhooks`; subject alternative name `email:webhook-server@tradingview.com`;
+  issuer `DigiCert Assured G2 SMIME RSA4096 SHA384 2024 CA1`, under the root
+  `DigiCert Assured ID Root G2`; extended key usage `Email Protection`, and no
+  other; valid until 17 February 2027. ADR 0002 §15 has the address as the
+  subject's common name, which it was when that record was written.
+- The documentation says to check that the certificate is issued by a trusted
+  authority, and to rely on `O = TradingView, Inc.` beyond that: the common
+  name, the alternative name, the issuer and the chain may change when the
+  certificate is renewed. It gives no place to download the certificate or its
+  authorities from.
+- The certificate is sent in the first handshake alone: TradingView supports
+  neither renegotiation nor authentication after the handshake.
 - There is no signature or custom header, and the documentation tells users to
   keep credentials out of the message. So the alert payload carries no secret:
   the webhook URL does (ADR 0002 §15).
@@ -1517,6 +1541,9 @@ their numbers are not reused.
 | 18 | What `{{plot_0}}` or `{{plot("name")}}` renders on a bar where the plot has no value | A stop that is not a price above zero refuses the alert as `invalid_value`. Nothing is read as "no stop", which would put the profile's fallback percentage in its place | ALG-754 |
 | 19 | Whether a strategy script can render a payload's ticker, times and prices exactly as the placeholders do, in the text it passes as `alert_message` | The payload is the same and is held to the same rules: a text that differs in any character is refused, or names nothing | ALG-754 |
 | 20 | That `{{time}}` is a bar's opening time on every chart type, and so never later than `{{timenow}}` | A payload whose bar time is after its fire time is refused as `bar_after_fire`: nothing is executed on times that are out of order | ALG-754 |
+| 21 | That the client certificate TradingView presents is as its documentation describes it: the subject's organization `TradingView, Inc.`, and email protection as its one extended key usage, under DigiCert's S/MIME intermediate and the `Assured ID Root G2` | The reference edge verifies the chain against the authorities its operator names, passes over the one error of a purpose other than client authentication, and holds the subject to the organization alone; the listener holds the forwarded subject to the same ([webhook-admission.md](webhook-admission.md#the-edge)). A look-alike chain with that usage was verified through it; TradingView's own was not. A certificate that also carries client authentication passes the same way | ALG-754 |
+| 22 | Whether TradingView sends its intermediate with its certificate in the handshake | The edge's file of authorities holds the root and the intermediate, so the chain verifies either way | ALG-754 |
+| 23 | What the certificate is once it is renewed, due by 17 February 2027: its issuer, its chain and its names | The operator replaces the edge's file of authorities when the issuer changes. The organization is the one name TradingView says will stay; if it changes, `EdgeRule::new` names what a subject must hold | ALG-754 |
 | 21 | How a symbol outside ASCII is signed on the futures APIs, such as `币安人生USDT`: neither line's General Info says whether a parameter is percent-encoded before it is signed, as Spot's does | Both lines sign the encoded query they send, as Spot does ([the signing cases](../spikes/binance-signing/README.md)): a case of [`binance_futures_account_cases.json`](../tests/fixtures/binance_futures_account_cases.json) holds the adapter to `symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT`. A refused signature is an error, and nothing is executed on it. ALG-760's demo test reads a position by such a symbol, signed, and has not run yet | ALG-760 |
 | 22 | Whether `isPortfolioMarginRetailEnabled` is set for every account with portfolio margin: `GET /sapi/v1/portfolio/account` tells a Portfolio Margin Pro account (`accountType` `PM_1`, `PM_3`) from a Portfolio Margin one (`PM_2`), and no page says which of them the wallet API's flag covers, nor what either portfolio read answers an account without portfolio margin | What the wallet API flags is refused, and nothing else is. A read that cannot tell "none" from a refusal is not used to tell. It needs a mainnet account of each kind | ALG-760 |
 | 23 | Whether the caps of `leverageBracket` already include an account's `notionalCoef`, the multiplier Binance lists where it adjusted an account's brackets: neither line's page says | The caps are taken as listed, and the multiplier is not applied. Where it is above 1 and not included, an entry Binance would take is refused as `above_leverage_bracket`; where a listed cap is too large, Binance's own refusal stands. It needs an account with adjusted brackets | ALG-760 |

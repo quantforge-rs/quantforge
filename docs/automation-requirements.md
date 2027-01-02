@@ -142,7 +142,7 @@ from it.
 | --- | --- | --- | --- | --- |
 | D01 | Contracts and the instrument universe | Settled | §3 | ALG-756, ALG-760, ALG-765 |
 | D02 | Signal schema and identity | Settled: [signal-payload.md](signal-payload.md) is the schema and its contract | §9 | ALG-737, ALG-743, ALG-767 |
-| D03 | Webhook authentication | The mechanism is settled; ALG-743 and ALG-754 deploy it | §15 | ALG-743, ALG-754 |
+| D03 | Webhook authentication | Settled: [webhook-admission.md](webhook-admission.md) is the mechanism, TradingView's client certificate verified at the TLS edge and held to its organization, and the profile's token in the URL; ALG-754 deploys it | §15 | ALG-743, ALG-754 |
 | D04 | The inverse formula and monetary units | Settled | §6 | ALG-733, ALG-736, ALG-760, ALG-765 |
 | D05 | Account, position mode and ownership | Settled | §2, §4, §10 | ALG-733, ALG-744, ALG-756, ALG-759, ALG-760, ALG-764, ALG-767 |
 | D06 | Duplicate versus new exposure | Settled | §5, §9 | ALG-737, ALG-738, ALG-745, ALG-767 |

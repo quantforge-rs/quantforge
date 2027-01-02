@@ -6,6 +6,8 @@
 //!   admitted with its intent and the policy it was admitted under. The
 //!   same delivery again changes nothing, and another payload under its
 //!   signal's ID is refused as a conflict, for good.
+//!   A delivery refused as it arrives ([`ExecutionLedger::refuse`]) is
+//!   recorded the same way, and never judges a signal the inbox holds.
 //! - **An order's identity comes first**
 //!   ([`ExecutionLedger::record_attempt`]): the client order ID an order
 //!   will carry is recorded, under the position's lease, before the order
@@ -42,6 +44,7 @@
 mod admission;
 mod orders;
 mod read_back;
+mod refuse;
 mod replace;
 mod resume;
 

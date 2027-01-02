@@ -317,6 +317,7 @@ src/
 │   ├── jobs.rs                 JobStore: a server's bundles, jobs and their results, each move of a job one guarded change
 │   ├── policy.rs               PolicyStore: automation profiles and every revision of their policies, appended
 │   ├── execution.rs            ExecutionStore: the signal inbox, the ledger, the outbox and the leases, each write one unit
+│   ├── inbox.rs                SignalInbox: where a webhook route's deliveries are recorded, each by its deadline, and WebhookRoutes, the tokens that select a profile
 │   ├── transfer.rs             TransferSource, TransferSnapshot, TransferTarget: a store's rows for a copy
 │   ├── futures.rs              futures ports by capability, a USD index among the prices, the orders a venue placed itself, FuturesCapabilities, FuturesConnectors
 │   └── futures/                the two of them with a file of their own
@@ -641,15 +642,17 @@ src/
 │       │   ├── journal.rs      an order moved by a report, and the account log's rows, each tried once
 │       │   └── loss.rs         Loss: why the stream was lost, as the log and a warning say it
 │       └── state.rs            run identity: create, resume, and resume checks
-├── automation/                 automation on external signals: the policy service, the signal service, the ledger, and whether a position's entries may go
+├── automation/                 automation on external signals: the policy service, the signal service, the inbox, the ledger, and whether a position's entries may go
 │   ├── mod.rs                  what the module is for, and the re-exports
 │   ├── policy.rs               PolicyService: profiles, changes checked with the venue, and an entry's policy
 │   ├── signal.rs               SignalService: a signal resolved for the profile its URL selected, from its policy
+│   ├── inbox.rs                InboxService: a delivery recorded before its answer, by the store alone and within its deadline, a lost answer looked up, and the signal judged right after
 │   ├── readiness.rs            prompt_of and Readiness: what an event of an account's stream asks to be read back, and entries held until the position was read since
 │   └── ledger/                 ExecutionLedger: what an executor records in the execution store, each step one unit
 │       ├── mod.rs              the ledger, LedgerError, and a unit applied or answered
 │       ├── admission.rs        a delivery recorded and judged: admitted, rejected, a no-op, a duplicate or a conflict
 │       ├── orders.rs           an attempt recorded before it is sent, and the venue's evidence that settles it
+│       ├── refuse.rs           a delivery refused as it arrives, recorded with its refusal in one write, and a signal the inbox holds left as it stands
 │       ├── read_back.rs        a position read back from its venue in one write and what the reading came to, and a closed cycle's ledger read until its accounting is final
 │       ├── read_back/          the pass over one position, whose order a fill is of, and its stops
 │       │   ├── pass.rs         the snapshot, the orders and, apart from them, the stops, a cycle's history, and a cycle moved only where the snapshot and the fills agree
@@ -704,7 +707,16 @@ src/
     ├── selection.rs            a candles query or a job's data read into a market and a range, every value canonical
     ├── segment.rs              the segment route: stored bytes, cached for a year, checked before they go
     ├── results.rs              a job's result as its three files, and as the store keeps and returns them
-    ├── signal.rs               a delivery's body as the model's signal, and a refusal as its receipt
+    ├── signal.rs               a delivery's body as the model's signal with its canonical payload, and a refusal as its receipt
+    ├── webhook/                the webhook route, on a listener of its own behind the TLS edge
+    │   ├── mod.rs              serve_webhooks: POST /hooks/{token}, the limits a delivery is held to, its record before its answer, and the receipt
+    │   ├── counts.rs           DeliveryCounts: every delivery a listener answered, by what it came to
+    │   ├── edge.rs             EdgeRule: the header an edge forwards a verified certificate's subject in, once, and what the subject must hold
+    │   ├── subject.rs          a certificate's subject read strictly as a distinguished name, every escape undone
+    │   ├── tests.rs            the route over an inbox a test scripts: the inbox, and what is refused before it is asked
+    │   └── tests/              the rest of its unit tests, beside it for the line budget
+    │       ├── answers.rs      each answer's receipt, a delivery that could not be recorded, a record not known by its deadline, and more deliveries at once than the store takes
+    │       └── logs.rs         the lines logged of a delivery, none with its address, its token or its body
     ├── jobs/                   Jobs: the backtest job routes and the queue behind them
     │   ├── mod.rs              the queue's state, its start after a restart, and its stop
     │   ├── routes.rs           the runtime, upload, submission, status, list and cancel routes
@@ -1194,6 +1206,18 @@ code.
   `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL; exits against entries,
   deliveries sent again and in conflict, the receipts; and the document and
   [`signal-schema.json`](signal-schema.json) held to the code
+- `tests/webhook/`: webhook admission against
+  [webhook-admission.md](webhook-admission.md): the route over the inbox
+  service and a store, run as the controlled receiver on SQLite and, with
+  `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL: the alert templates as
+  TradingView renders them, the fixture's delivery cases, one alert to two
+  profiles and one at another profile's address, a stale entry and a late
+  resend; a signal judged right after its answer, a venue that is down, and
+  a restart; a store that cannot be reached, a commit whose answer is lost,
+  a writer that holds SQLite's lock, and a store that cannot keep a commit;
+  with `QUANTFORGE_TEST_HAPROXY`, the reference edge of
+  `deploy/edge/haproxy.cfg` in front of it, with look-alike certificates;
+  and the document and that configuration held to the code
 - `tests/execution/`: the execution store against
   [execution-store.md](execution-store.md), through the ledger service on
   SQLite and, with `QUANTFORGE_TEST_POSTGRES_URL`, on PostgreSQL, against a

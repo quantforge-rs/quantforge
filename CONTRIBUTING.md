@@ -295,6 +295,18 @@ QUANTFORGE_TEST_FUTURES_GATE_LIVE=1 QUANTFORGE_TEST_FUTURES_DEMO=1 \
   cargo test --test futures_gate live:: -- --nocapture
 ```
 
+One test needs no exchange and no key, and a program most machines lack: the
+reference TLS edge of [docs/webhook-admission.md](docs/webhook-admission.md#the-reference-edge),
+`deploy/edge/haproxy.cfg` as it is shipped, in front of the webhook route
+(`tests/webhook/edge.rs`). It runs where `QUANTFORGE_TEST_HAPROXY` names an
+`haproxy` of 2.2 or later and `openssl` is on the path, makes its own
+certificates for the run, and is skipped elsewhere:
+
+```bash
+QUANTFORGE_TEST_HAPROXY="$(command -v haproxy)" \
+  cargo test --test webhook edge:: -- --nocapture
+```
+
 ## The conformance suite
 
 `src/exchange/conformance/` holds every exchange connector to one contract,

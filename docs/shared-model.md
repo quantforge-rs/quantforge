@@ -11,8 +11,9 @@ ALG-733 built the Rust side of the identity and the futures contract,
 QUA-37 (ALG-734 in the previous workspace) the storage, the wire's
 `category` and the migrations, QUA-36 (ALG-735 in the parity matrix) a
 profile's policy and its store, QUA-35 (ALG-736) the sizing of an entry
-from it, and QUA-207 (ALG-737) the payload of an alert and what its signal
-resolves to. QUA-469 (ALG-377) bound to Python what the tables below say
+from it, QUA-207 (ALG-737) the payload of an alert and what its signal
+resolves to, and QUA-205 (ALG-743) the inbox port a webhook route records
+its deliveries through. QUA-469 (ALG-377) bound to Python what the tables below say
 reaches it, QUA-464 (ALG-378) the candle strategy itself, and QUA-470
 (ALG-379) the function that runs one, with the backtest's refusal of a
 series that is not Spot, QUA-475 (ALG-380) a batch of candles as NumPy
@@ -148,6 +149,19 @@ venue.
 | `CycleFills` and `CycleAccounting` derive what a position cycle made from its fills and its ledger entries (ADR 0002 §12): the fills from its first until the position is back at nothing, how each ledger entry counts to them (`Counted`), and gross, fees, funding and net with each `AccountingGap` that keeps them provisional. `HistoryRead` says what of a venue's history they were read from | `quantforge::model::futures` | No |
 | `LedgerEntryRecord` is how the execution store keeps a `LedgerEntry`, with the cycle it counts to, and `Record::LedgerEntry` its change in a unit. `ExecutionStore` reads them (`ledger_entry`, `ledger_entries`), lists the operations of a cycle (`cycle_operations`) and the closed cycles whose accounting is not final (`provisional_cycles`) ([execution-store.md](execution-store.md#ledger-entries-and-accounting)) | `quantforge::model::execution`, `quantforge::ports` | No |
 | `ExecutionLedger::read_back` and `ExecutionLedger::account` read a position, and a closed cycle's ledger, back from a venue into the store, and `Readiness` with `prompt_of` say what a stream's event asks for and whether a position's entries may go ([execution-store.md](execution-store.md#the-ledger-service)) | `quantforge::automation` | No |
+
+## Changed by QUA-205
+
+| Change | Where | Reaches the Python FFI |
+| --- | --- | --- |
+| `SignalInbox`, the server's only view of what keeps and executes a signal ([webhook-admission.md](webhook-admission.md)): one delivery recorded for the profile its URL selected, by its deadline, answered with `Delivered` or an `InboxError` that is never an acknowledgement | `quantforge::ports` | No |
+| `WebhookRoutes`, the tokens that select a profile: each kept as its SHA-256, one for a profile and one profile for each | `quantforge::ports` | No |
+| `InboxService`, the port over the execution store and the policy store: a delivery recorded before its answer with no venue asked, each store call bounded by what is left of the delivery's deadline, a commit whose answer was lost looked up by its identity, and a recorded signal judged right after (`judge`, `follow`) | `quantforge::automation` | No |
+| `ExecutionLedger::refuse` records a delivery refused as it arrives and leaves a signal the inbox already holds as it stands, `ExecutionLedger::judge_received` judges a signal recorded as `received` in place, with no delivery of its own, and `SignalService::resolve_at` resolves a signal at the time its delivery arrived | `quantforge::automation` | No |
+| `serve_webhooks`, the route `POST /hooks/{token}` on a listener of its own, with `Webhooks`, `WebhookLimits`, `DeliveryCounts`, and `EdgeRule`, what the listener takes from the TLS edge in front of it; `read_delivery` reads a body into its signal and its canonical payload | `quantforge::server` | No |
+
+Nothing of the model changed for it, and no wire type: a delivery's body
+and its receipt are `protocol::signal`'s, as QUA-207 left them.
 
 ## Bound to Python by QUA-469
 
@@ -323,7 +337,6 @@ database, from an exchange that answers on the test's own machine.
 | Change | Story | Consumers |
 | --- | --- | --- |
 | `trade run` refuses a linear or inverse series, and a remote job on one is refused when it is submitted. A submission for one is still taken today; the engine's refusal waits for it in the job's worker, once workers run backtests | QUA-37's successors: ALG-532, ALG-509 | `trade run`, remote jobs |
-| `SignalInbox`, the server's only view of the executor | ALG-743 | The webhook route |
 | `Notifier`, which delivers from the outbox | ALG-749 | ALG-751 |
 
 ## Not changing

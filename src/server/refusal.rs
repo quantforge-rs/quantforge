@@ -127,6 +127,11 @@ impl Refusal {
         }
     }
 
+    /// The path does not take the request's method.
+    pub(super) fn method_not_allowed(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::MethodNotAllowed, message)
+    }
+
     /// The server failed.
     pub(super) fn internal(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Internal, message)
@@ -227,11 +232,8 @@ pub(super) async fn no_route(method: Method, uri: Uri) -> Refusal {
 /// A known path asked with a method it does not take. The router adds the
 /// `Allow` header that lists the ones it does.
 pub(super) async fn wrong_method(method: Method, uri: Uri) -> Refusal {
-    Refusal::new(
-        ErrorCode::MethodNotAllowed,
-        format!(
-            "{} does not take {method}; the Allow header lists what it takes",
-            uri.path()
-        ),
-    )
+    Refusal::method_not_allowed(format!(
+        "{} does not take {method}; the Allow header lists what it takes",
+        uri.path()
+    ))
 }

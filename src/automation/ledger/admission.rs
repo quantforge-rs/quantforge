@@ -50,8 +50,8 @@ impl Admission {
 
 /// What a signal comes to: its record once judged, the intent recorded
 /// with an admission, and the event that tells of it.
-struct Judgment {
-    signal: SignalRecord,
+pub(super) struct Judgment {
+    pub(super) signal: SignalRecord,
     intent: Option<IntentRecord>,
     event: OutboxEvent,
 }
@@ -138,7 +138,7 @@ impl ExecutionLedger<'_> {
             if held.record.state().is_judged() {
                 return Ok(Admission::Duplicate(held.record));
             }
-            match self.judge_recorded(&held, resolved) {
+            match self.judge_received(&held, resolved) {
                 Ok(judged) => return Ok(Admission::Duplicate(judged)),
                 // Another writer judged it meanwhile: read what it came to.
                 Err(LedgerError::Stale(_)) => continue,
@@ -148,8 +148,11 @@ impl ExecutionLedger<'_> {
         Err(LedgerError::Busy)
     }
 
-    /// Judges a signal the inbox holds as `received`, in place.
-    fn judge_recorded(
+    /// Judges a signal the inbox holds as `received`, in place and once:
+    /// what whoever recorded a delivery before its signal was resolved
+    /// calls afterwards, with no delivery of its own. A record another
+    /// writer judged meanwhile is [`LedgerError::Stale`].
+    pub fn judge_received(
         &self,
         held: &Stored<SignalRecord>,
         resolved: &Result<ResolvedSignal, SignalRefusal>,
@@ -167,7 +170,7 @@ impl ExecutionLedger<'_> {
 
     /// What `received` comes to, by what it resolved to and what the
     /// store holds.
-    fn judge(
+    pub(super) fn judge(
         &self,
         received: &SignalRecord,
         resolved: &Result<ResolvedSignal, SignalRefusal>,
@@ -352,7 +355,7 @@ impl ExecutionLedger<'_> {
 
 impl Judgment {
     /// What the judgment writes beside the signal's own record.
-    fn changes(&self) -> Vec<Change> {
+    pub(super) fn changes(&self) -> Vec<Change> {
         let intent = self.intent.clone().map(Record::Intent);
         intent
             .into_iter()
@@ -371,7 +374,7 @@ const fn kind_word(kind: &IntentKind) -> &'static str {
 
 /// What the outbox is told if `arrived`'s delivery conflicts with the
 /// signal recorded under its ID: once for each payload that does.
-fn conflict_event(arrived: &SignalRecord) -> OutboxEvent {
+pub(super) fn conflict_event(arrived: &SignalRecord) -> OutboxEvent {
     let word = format!("conflict:{}", arrived.payload_hash());
     OutboxEvent::pending(
         arrived.scope().clone(),

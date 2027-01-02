@@ -101,8 +101,12 @@
 //!   them.
 //! - `workers`: the processes that run jobs, one per job, and their limits.
 //! - `signal`: a TradingView alert's body read into the model's signal, and
-//!   a refused signal's receipt ([`read_signal`], [`refusal_receipt`]). No
-//!   route answers alerts yet: the webhook route has a story of its own.
+//!   a refused signal's receipt ([`read_signal`], [`refusal_receipt`]).
+//! - `webhook`: the route that answers alerts, `POST /hooks/{token}`, on a
+//!   listener of its own behind the TLS edge that verifies the sender's
+//!   certificate ([`serve_webhooks`]): none of the routes above, and no
+//!   part of the protocol. `serve run` does not start it; the command that
+//!   hosts the automation does.
 //! - `rate`: how many requests of one kind pass in a minute, and the turn
 //!   each takes.
 //! - `metrics`: what the server counts, the requests among it, and the
@@ -127,6 +131,7 @@ mod spans;
 mod store;
 #[cfg(test)]
 mod tests;
+mod webhook;
 mod workers;
 
 use std::fmt::Debug;
@@ -157,9 +162,13 @@ pub use jobs::{
 pub use live::{DEFAULT_MAX_SUBSCRIPTIONS, LatencyHistogram, LiveBars, LiveLimits, PublishLatency};
 pub use metrics::{METRICS_PATH, Metrics, serve_metrics};
 pub use results::{BacktestOutput, ResultFile};
-pub use signal::{external_signal, read_signal, refusal_receipt};
+pub use signal::{external_signal, read_delivery, read_signal, refusal_receipt};
 pub use spans::TARGET as SPANS_TARGET;
 pub use store::{ServedStore, ServerStore, StoreLimits};
+pub use webhook::{
+    DEFAULT_DELIVERY_BUDGET, DEFAULT_MAX_DELIVERIES_PER_MIN, DeliveryCounts, EdgeRule, HOOKS_PATH,
+    InvalidEdgeRule, MAX_DELIVERIES_PER_MIN, WebhookLimits, Webhooks, serve_webhooks,
+};
 pub use workers::{
     CONTAINER_SCRATCH, ContainerProfile, DEFAULT_JOB_CPU_SECS, DEFAULT_JOB_MEMORY_MIB,
     DEFAULT_JOB_WALL_SECS, DEFAULT_WORKER_ENGINE, Execution, Guard, JOB_PACKAGES, JobEnd,
