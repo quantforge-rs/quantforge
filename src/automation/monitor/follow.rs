@@ -2,13 +2,22 @@
 //! is asked for, and the whole account on a timer.
 
 use std::future::Future;
+use std::time::Duration;
 
 use tokio::time::{Instant, sleep_until};
 use tracing::{debug, warn};
 
-use super::{Monitor, RETRY_AFTER};
+use super::Monitor;
 use crate::model::futures::PrivateEvent;
 use crate::ports::ExchangeError;
+
+/// How often a monitor reads its whole account back with nothing asking
+/// for it: what finds an event that never came.
+pub const READ_EVERY: Duration = Duration::from_secs(60);
+
+/// How long a monitor waits before it reads again what it could not
+/// read, so that a venue that is down is not asked in a loop.
+pub const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 impl Monitor<'_> {
     /// Asks for the whole account to be read by the next pass.
@@ -38,8 +47,6 @@ impl Monitor<'_> {
     /// stream and then at least every [`READ_EVERY`], or as often as
     /// [`Monitor::reading_every`] said. What a pass could not read is read
     /// again no sooner than [`RETRY_AFTER`] later.
-    ///
-    /// [`READ_EVERY`]: super::READ_EVERY
     pub async fn follow(&self, stop: impl Future<Output = ()>) {
         tokio::pin!(stop);
         // The stream is given a moment to come up, which asks for the

@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file.
 - `Monitor::follow` reads its whole account back at least every 60 s (`READ_EVERY`) whatever its stream brings, which finds an event that never came
 - a position a monitor could not read stays to be read, and is read again no sooner than 5 s later (`RETRY_AFTER`)
 - `Monitor::reconcile` dropped before its end leaves whatever it had not read to be read by the next pass
+- a position whose last reading failed holds its entries back as `unreconciled` until a reading of it succeeds, whatever an earlier reading found
+- a closed cycle's ledger that a monitor could not read is read again by the next pass with the other closed cycles', and the whole account is not read again for it
+- what is left of a position sold or bought through flat by hand is shown with the stop that covers it, where one does
 - `Monitor::hold` says why a position's entries are held back, as `stream_down`, `stream_stale`, `settings_changed`, `unreconciled` or `differs`, or that they may go
 - a process that starts holds every entry back until its account's stream is up and the position was read back after that
 - a stream that is connected and brought nothing for longer than its venue keeps one quiet holds its account's entries back as `stream_stale`

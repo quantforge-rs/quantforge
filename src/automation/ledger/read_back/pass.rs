@@ -304,7 +304,11 @@ impl ExecutionLedger<'_> {
                 next.close(snapshot, reason)?;
                 told.closed = Some(reason);
                 if held_side.is_some() {
+                    // Sold or bought through flat: what is left is no
+                    // cycle's, and is shown with the stop that covers it,
+                    // as a position no cycle is of is.
                     told.differences.push(Difference::UnownedPosition);
+                    told.stop = covering(others, snapshot).cloned();
                 }
                 if !ours.is_empty() {
                     told.differences.push(Difference::StopLeftOpen);

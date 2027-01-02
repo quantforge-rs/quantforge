@@ -10,12 +10,16 @@ pub(super) struct Due {
     /// whose accounting is not final.
     pub(super) account: bool,
     pub(super) balances: bool,
+    /// The closed cycles whose accounting is not final, by themselves:
+    /// what is left of the account where only their ledgers could not be
+    /// read.
+    pub(super) settle: bool,
     pub(super) positions: Vec<InstrumentId>,
 }
 
 impl Due {
     pub(super) fn is_any(&self) -> bool {
-        self.account || self.balances || !self.positions.is_empty()
+        self.account || self.balances || self.settle || !self.positions.is_empty()
     }
 
     pub(super) fn position(&mut self, instrument: &InstrumentId) {
@@ -47,6 +51,7 @@ impl Drop for Taken<'_, '_> {
         let mut state = self.monitor.state();
         state.due.account |= left.account;
         state.due.balances |= left.balances;
+        state.due.settle |= left.settle;
         for instrument in &left.positions {
             state.due.position(instrument);
         }

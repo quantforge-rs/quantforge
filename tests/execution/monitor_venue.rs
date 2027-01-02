@@ -30,6 +30,15 @@ use crate::support::Manual;
 /// How long the played venue keeps a stream quiet before it is stale.
 pub(crate) const QUIET_MS: i64 = 540_000;
 
+/// A read of the played venue that a test can leave unanswered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Silent {
+    /// The list of every open position.
+    Listing,
+    /// One instrument's position.
+    Position,
+}
+
 /// See the module docs.
 pub(crate) struct Played {
     identity: ProfileIdentity,
@@ -45,8 +54,10 @@ pub(crate) struct Played {
     pub(crate) ledger: Mutex<Vec<LedgerRecord>>,
     /// While set, every read fails as a venue that is down.
     down: AtomicBool,
-    /// While set, a read of the account or of a position never answers.
-    silent: AtomicBool,
+    /// The read that never answers, while one is set.
+    silent: Mutex<Option<Silent>>,
+    /// While set, the ledger cannot be read.
+    ledger_down: AtomicBool,
     asked: Mutex<Vec<String>>,
     sent: Mutex<Vec<String>>,
 }
@@ -67,7 +78,8 @@ impl Played {
             fills: Mutex::default(),
             ledger: Mutex::default(),
             down: AtomicBool::new(false),
-            silent: AtomicBool::new(false),
+            silent: Mutex::default(),
+            ledger_down: AtomicBool::new(false),
             asked: Mutex::default(),
             sent: Mutex::default(),
         })
@@ -122,15 +134,20 @@ impl Played {
         self.down.store(down, Ordering::SeqCst);
     }
 
-    /// From now on a read of the account or of a position never
-    /// answers, or answers again.
-    pub(crate) fn silent(&self, silent: bool) {
-        self.silent.store(silent, Ordering::SeqCst);
+    /// From now on `read` never answers, or every read answers again.
+    pub(crate) fn silent(&self, read: Option<Silent>) {
+        *self.silent.lock().expect("the silence") = read;
     }
 
-    /// Never answers while the venue is silent.
-    async fn answers(&self) {
-        if self.silent.load(Ordering::SeqCst) {
+    /// From now on the ledger cannot be read, or can be again.
+    pub(crate) fn ledger_down(&self, down: bool) {
+        self.ledger_down.store(down, Ordering::SeqCst);
+    }
+
+    /// Never answers while the venue is silent on `read`.
+    async fn answers(&self, read: Silent) {
+        let silent = *self.silent.lock().expect("the silence") == Some(read);
+        if silent {
             std::future::pending::<()>().await;
         }
     }
@@ -249,13 +266,13 @@ impl AccountStateConnector for Played {
 
     async fn positions(&self) -> Result<Vec<PositionSnapshot>, ExchangeError> {
         self.read("positions".to_string())?;
-        self.answers().await;
+        self.answers(Silent::Listing).await;
         Ok(self.held.lock().expect("the positions").clone())
     }
 
     async fn position(&self, instrument: &InstrumentId) -> Result<PositionSnapshot, ExchangeError> {
         self.read(format!("position {}", instrument.symbol))?;
-        self.answers().await;
+        self.answers(Silent::Position).await;
         let held = self.held.lock().expect("the positions");
         let found = held
             .iter()
@@ -343,6 +360,10 @@ impl OrderQueryConnector for Played {
         window: TimeWindow,
     ) -> Result<Vec<LedgerRecord>, ExchangeError> {
         self.read(format!("ledger {}", instrument.symbol))?;
+        if self.ledger_down.load(Ordering::SeqCst) {
+            let kind = ExchangeErrorKind::Unavailable;
+            return Err(ExchangeError::api(kind, None, "the played ledger is down"));
+        }
         let ledger = self.ledger.lock().expect("the ledger");
         Ok(ledger
             .iter()

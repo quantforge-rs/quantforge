@@ -124,11 +124,20 @@ while the stream is down, which keeps the store in step and makes nothing
 ready.
 
 One thing that cannot be read holds up nothing else. It stays to be read,
-its position's entries wait, and the next pass reads it again, no sooner
-than a few seconds later, so that a venue that is down is not asked in a
-loop. A pass that is dropped before its end, as a host that stops waiting
-for a silent venue drops one, forgets nothing either: whatever it had not
-read is still asked for.
+and the next pass reads it again, no sooner than a few seconds later, so
+that a venue that is down is not asked in a loop:
+
+- **a position** is asked for by itself, and its entries wait until a
+  reading of it succeeds, whatever an earlier reading found: its venue
+  could not be asked since, or another writer is at work on it;
+- **a closed cycle's ledger** is asked for with the other closed cycles',
+  and the whole account is not read again for it;
+- **the balances, and the list of the account's positions,** are asked for
+  again as they were.
+
+A pass that is dropped before its end, as a host that stops waiting for a
+silent venue drops one, forgets nothing either: whatever it had not read is
+still asked for.
 
 <!-- begin: defaults -->
 | What | Default | Where |
@@ -150,7 +159,7 @@ before the order is recorded.
 | `stream_down` | the account's stream is not connected |
 | `stream_stale` | the stream is connected, and nothing has come on it for longer than its venue keeps one quiet, or its subscription has run out |
 | `settings_changed` | the account's own modes changed since it was proven |
-| `unreconciled` | the position was not read back since the stream came up, or since the last event that asked for it |
+| `unreconciled` | the position was not read back since the stream came up, or since the last event that asked for it, or the last attempt to read it failed |
 | `differs` | its last reading found the account and the store out of step |
 <!-- end: holds -->
 
@@ -217,7 +226,8 @@ until its protector decides (ALG-746).
 | a close an exit signal asked for | the fills that took the last of it | `cycle_closed`, reason `exit_signal` |
 | a close by hand | the fills that took the last of it | `cycle_closed`, reason `manual` |
 | a liquidation, or a deleveraging | the venue's own fills | `cycle_closed`, reason `liquidation` or `adl` |
-| a stop moved, cancelled or replaced | the stop's newest report, and where the cycle's protection then stands | `protection_changed` |
+| a stop cancelled, or moved or replaced so that another stop covers the position, or none | the stop's newest report where it is the store's own, and where the cycle's protection then stands | `protection_changed` |
+| an operator's stop moved to another price, which still covers the position | nothing: the view shows the stop at its new price | nothing |
 | an instrument's leverage or margin mode | nothing in the store: the snapshot shown has the new leverage, margin and liquidation price | `settings_changed` |
 | the account's position mode or multi-asset mode | nothing | `settings_changed` |
 | a margin call | nothing in the store: each position it names is read again | `margin_call` |
@@ -291,6 +301,13 @@ event once under its key. A notifier delivers them (ALG-749).
   instrument.
 - **An amount is the exact text its record holds,** and a figure nobody
   knows is left out of an event, never written as nothing.
+- **`protection_changed` tells of the protection's state, never of a
+  price.** Its `from` and `to` always differ. A stop that is the
+  operator's is not kept in the store, so one that moves and still covers
+  the position leaves the cycle as it was, writes nothing and tells
+  nothing: the view shows it at its new price. Whether such a move is
+  warned of, as against the liquidation price, is the protector's
+  (ALG-746).
 - **One difference is not told at once.** A snapshot read a moment before
   the fills it is compared with differs from them, and the next reading
   finds them agreed. The first reading holds the entries back; the second
@@ -382,12 +399,16 @@ recovery scenario run on a SQLite file and, where
 - **`tests/execution/monitor.rs`,** on both stores, against an account
   played in memory: a monitor that starts; a position that is nobody's,
   shown read-only, told once it stands and once it is gone; a position
-  reduced and then closed by hand; a stream lost, with what moved meanwhile
-  read back after it is restored; a stream gone quiet; a venue that is down
-  and a position another writer leases; a pass given up part-way; the same
-  symbol on two accounts,
-  and the two lines of one account; and the monitors of a store's profiles
-  followed together, read on their timer with no event.
+  reduced and then closed by hand, and one sold through flat, with the
+  stop over what is left; an operator's stop that protects a cycle, is
+  moved and is taken away; a stream lost, with what moved meanwhile read
+  back after it is restored; a stream gone quiet; a venue that is down and
+  a position another writer leases; a position that was ready and whose
+  next reading fails; a closed cycle's ledger that could not be read; a
+  pass given up before the positions were listed and inside one position's
+  reading; the same symbol on two accounts, and the two lines of one
+  account; and the monitors of a store's profiles followed together, read
+  on their timer with no event.
 - **`tests/execution/recovery.rs`,** on both stores, through a profile's
   own route to a venue played on this machine: every scenario of
   [`binance_futures_recovery_cases.json`](../tests/fixtures/binance_futures_recovery_cases.json),

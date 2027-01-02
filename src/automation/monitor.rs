@@ -20,8 +20,9 @@
 //!   on a timer, which is what finds an event that never came.
 //! - **Entries wait.** [`Monitor::hold`] says why a position's entries are
 //!   held back: the stream is down or stale, the account's modes changed,
-//!   the position was not read since something asked for it, or its last
-//!   reading found the account and the store out of step. A monitor that
+//!   the position was not read since something asked for it or its last
+//!   reading failed, or that reading found the account and the store out
+//!   of step. A monitor that
 //!   starts knows nothing, so nothing is ready before its first readings.
 //! - **What is not the profile's is shown, and left alone.** A position
 //!   no cycle of the store's is of, and one another profile's cycle is
@@ -58,7 +59,8 @@ use crate::model::{InstrumentId, ModelError, TimestampMs};
 use crate::ports::{Clock, ExchangeError, ExecutionStore, StorageError};
 
 use due::Due;
-pub use pass::{Pass, READ_EVERY, READ_LEASE_MS, RETRY_AFTER};
+pub use follow::{READ_EVERY, RETRY_AFTER};
+pub use pass::{Pass, READ_LEASE_MS};
 pub use ports::{MonitorPorts, MonitorVenues};
 pub use set::Monitors;
 pub use view::{AccountView, Ownership, PositionView, Unrealized};
@@ -138,6 +140,20 @@ struct State {
     lost_at_ms: Option<TimestampMs>,
     /// Closed cycles whose accounting no later reading can complete.
     given_up: HashSet<PositionCycleId>,
+}
+
+impl State {
+    /// Why entries on `instrument` are held back, where the stream is
+    /// `stale` or not. A position whose last attempt to be read failed
+    /// waits for a reading that succeeds, whatever an earlier one found.
+    fn hold(&self, instrument: &InstrumentId, stale: bool) -> Option<Hold> {
+        let unread = self
+            .positions
+            .get(instrument)
+            .is_some_and(|seen| seen.view.unread.is_some());
+        let held = self.readiness.hold(instrument);
+        by_health(held.or(unread.then_some(Hold::Unreconciled)), stale)
+    }
 }
 
 /// What a position's readings say of its entries, with what only its
@@ -334,10 +350,11 @@ impl<'a> Monitor<'a> {
 
     /// Why entries on `instrument` are held back, or `None` where they
     /// may go: what whoever sends an entry asks under the position's
-    /// lease, before it records the order.
+    /// lease, before it records the order. A position whose last reading
+    /// failed is unreconciled until one succeeds.
     pub fn hold(&self, instrument: &InstrumentId) -> Option<Hold> {
-        let held = self.state().readiness.hold(instrument);
-        by_health(held, self.is_stale())
+        let stale = self.is_stale();
+        self.state().hold(instrument, stale)
     }
 
     /// The account as the monitor last read it, every position with why
@@ -348,12 +365,9 @@ impl<'a> Monitor<'a> {
         let mut positions: Vec<PositionView> = state
             .positions
             .values()
-            .map(|seen| {
-                let hold = state.readiness.hold(&seen.view.instrument);
-                PositionView {
-                    hold: by_health(hold, stale),
-                    ..seen.view.clone()
-                }
+            .map(|seen| PositionView {
+                hold: state.hold(&seen.view.instrument, stale),
+                ..seen.view.clone()
             })
             .collect();
         positions.sort_by(|a, b| {

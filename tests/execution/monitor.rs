@@ -10,14 +10,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use quantforge::automation::{
-    Difference, Evidence, ExecutionLedger, Hold, Monitor, MonitorError, Monitors, Ownership,
+    Coverage, Difference, Evidence, ExecutionLedger, Hold, Monitor, MonitorError, Monitors,
+    Ownership,
 };
 use quantforge::model::execution::{EventKind, LeaseHolder, OutboxEvent};
 use quantforge::model::futures::{
     ConnectionChange, Exposure, FuturesFill, FuturesOrderStatus, Liquidation, LiquidationGap,
     MarginMode, OrderOrigin, PoolScope, PositionCycleId, PositionSnapshot, PositionUpdate,
-    PriceProtection, PrivateEventKind, ProfileIdentity, ProfilePolicy, RecordSource, StopOrder,
-    StopRef, StopScope, StopStatus, TriggerBasis, WalletCause, WalletUpdate,
+    PriceProtection, PrivateEventKind, ProfileIdentity, ProfilePolicy, ProtectionState,
+    RecordSource, StopOrder, StopRef, StopScope, StopStatus, TriggerBasis, WalletCause,
+    WalletUpdate,
 };
 use quantforge::model::{
     Asset, InstrumentId, Leverage, Money, PositionSide, Price, Quantity, VenueAlgoId, VenueOrderId,
@@ -31,7 +33,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep};
 
 use crate::fixtures::{Line, line, reported};
-use crate::monitor_venue::{Played, QUIET_MS};
+use crate::monitor_venue::{Played, QUIET_MS, Silent};
 use crate::orders::started;
 use crate::support::{Backend, Manual, T, block_on, on_each_backend};
 
@@ -94,7 +96,12 @@ fn by_hand(line: &Line, trade: &str, side: Side, quantity: &str, time_ms: i64) -
 
 /// A stop the account's operator placed, which covers all of a `side`
 /// position on `instrument`.
-fn operators_stop(instrument: &InstrumentId, side: PositionSide, at_ms: i64) -> StopOrder {
+fn operators_stop(
+    instrument: &InstrumentId,
+    side: PositionSide,
+    trigger: &str,
+    at_ms: i64,
+) -> StopOrder {
     StopOrder {
         stop: StopRef::Algo {
             algo_id: VenueAlgoId::new("4400000009").expect("an algo id"),
@@ -102,7 +109,7 @@ fn operators_stop(instrument: &InstrumentId, side: PositionSide, at_ms: i64) -> 
         },
         instrument: instrument.clone(),
         position_side: side,
-        trigger_price: Price::new(decimal("251.00")).expect("a price"),
+        trigger_price: Price::new(decimal(trigger)).expect("a price"),
         basis: Some(TriggerBasis::Mark),
         price_protection: PriceProtection::Disabled,
         scope: StopScope::WholePosition,
@@ -190,14 +197,15 @@ fn fact<'e>(event: &'e OutboxEvent, name: &str) -> &'e str {
         .unwrap_or_else(|| panic!("{} states no {name}: {:?}", event.kind(), event.facts()))
 }
 
-/// One account and its monitor's clock, ready at `T + 20 s`.
-struct Account {
+/// One profile's line as a monitor follows it: its clock, and the venue
+/// that plays its account.
+struct Followed {
     line: Line,
     clock: Arc<Manual>,
     venue: Arc<Played>,
 }
 
-impl Account {
+impl Followed {
     fn of(line: Line) -> Self {
         let clock = Arc::new(Manual::at(T + 6_000));
         let venue = Played::new(&line.identity, clock.clone());
@@ -233,26 +241,26 @@ fn a_monitor_that_starts_holds_every_entry_until_its_stream_is_up_and_its_accoun
 ) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    let cycle = opened(&store, &account.clock, &account.line, &account.venue);
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
     let (sol, btc) = (
-        account.line.instrument(),
-        account.line.trading("BTCUSDT").instrument(),
+        followed.line.instrument(),
+        followed.line.trading("BTCUSDT").instrument(),
     );
-    account.clock.set(T + 20_000);
-    let held = holding(&account.line, PositionSide::Long, "4.38", "234.25");
-    account.venue.holds(&sol, Some(held));
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Long, "4.38", "234.25");
+    followed.venue.holds(&sol, Some(held));
     block_on(async {
-        let monitor = account
+        let monitor = followed
             .monitor(&store, "monitor-a")
             .watching([btc.clone()])
             .expect("watched");
         assert_eq!(monitor.hold(&sol), Some(Hold::StreamDown));
         assert!(monitor.view().stale && monitor.view().positions.is_empty());
 
-        account.connect(&monitor).await;
+        followed.connect(&monitor).await;
         assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
-        account.clock.set(T + 21_000);
+        followed.clock.set(T + 21_000);
         let pass = monitor.reconcile().await;
         assert!(pass.whole && pass.unread.is_empty(), "{:?}", pass.unread);
         let read: Vec<&str> = pass
@@ -270,7 +278,7 @@ fn a_monitor_that_starts_holds_every_entry_until_its_stream_is_up_and_its_accoun
 
         let view = monitor.view();
         assert!(!view.stale);
-        assert_eq!(view.profile, account.line.identity);
+        assert_eq!(view.profile, followed.line.identity);
         let balances = view.balances.as_ref().expect("the balances");
         assert_eq!(balances.observed_at_ms, T + 21_000);
         let shown = view.position(&sol).expect("the position");
@@ -307,7 +315,7 @@ fn a_monitor_that_starts_holds_every_entry_until_its_stream_is_up_and_its_accoun
         assert_eq!(unrealized.len(), 1);
         assert_eq!(unrealized[0].total, usdt("-0.0876"));
         assert_eq!(unrealized[0].unreported, 0);
-        assert_eq!(account.venue.sent(), Vec::<String>::new());
+        assert_eq!(followed.venue.sent(), Vec::<String>::new());
     });
 }
 
@@ -321,17 +329,17 @@ fn a_position_that_is_nobodys_is_shown_read_only_holds_its_entries_and_is_told_o
 ) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    let sol = account.line.instrument();
-    account.clock.set(T + 20_000);
-    let held = holding(&account.line, PositionSide::Short, "3", "240.00");
-    account.venue.holds(&sol, Some(held));
-    let stop = operators_stop(&sol, PositionSide::Short, T + 15_000);
-    account.venue.stops.lock().expect("the stops").push(stop);
+    let followed = Followed::of(line("binance linear"));
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Short, "3", "240.00");
+    followed.venue.holds(&sol, Some(held));
+    let stop = operators_stop(&sol, PositionSide::Short, "251.00", T + 15_000);
+    followed.venue.stops.lock().expect("the stops").push(stop);
     block_on(async {
-        let monitor = account.monitor(&store, "monitor-a");
-        account.connect(&monitor).await;
-        account.clock.set(T + 21_000);
+        let monitor = followed.monitor(&store, "monitor-a");
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
         let pass = monitor.reconcile().await;
         let [(_, read)] = pass.read.as_slice() else {
             panic!("the one position the account holds: {:?}", pass.read);
@@ -358,7 +366,7 @@ fn a_position_that_is_nobodys_is_shown_read_only_holds_its_entries_and_is_told_o
 
         // A second reading finds it again: it stands, and is told once.
         for at_ms in [T + 22_000, T + 23_000] {
-            account.clock.set(at_ms);
+            followed.clock.set(at_ms);
             monitor.ask_account();
             monitor.reconcile().await;
         }
@@ -379,13 +387,13 @@ fn a_position_that_is_nobodys_is_shown_read_only_holds_its_entries_and_is_told_o
 
         // Its operator closes it: the event asks for a reading, which
         // finds the account and the store in step again.
-        account.clock.set(T + 30_000);
-        account.venue.holds(&sol, None);
-        account.venue.stops.lock().expect("the stops").clear();
-        account.venue.push(moved(&sol));
+        followed.clock.set(T + 30_000);
+        followed.venue.holds(&sol, None);
+        followed.venue.stops.lock().expect("the stops").clear();
+        followed.venue.push(moved(&sol));
         monitor.listen().await.expect("an event");
         assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
-        account.clock.set(T + 31_000);
+        followed.clock.set(T + 31_000);
         monitor.reconcile().await;
         assert_eq!(monitor.hold(&sol), None);
         assert_eq!(
@@ -393,7 +401,7 @@ fn a_position_that_is_nobodys_is_shown_read_only_holds_its_entries_and_is_told_o
             Ownership::Flat
         );
         assert_eq!(told(&store, EventKind::PositionInStep).len(), 1);
-        assert_eq!(account.venue.sent(), Vec::<String>::new());
+        assert_eq!(followed.venue.sent(), Vec::<String>::new());
     });
 }
 
@@ -405,19 +413,24 @@ fn a_position_reduced_and_then_closed_by_hand_is_recorded_and_told_with_its_cycl
 ) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    let cycle = opened(&store, &account.clock, &account.line, &account.venue);
-    let sol = account.line.instrument();
-    account.clock.set(T + 20_000);
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
     block_on(async {
-        let monitor = account.monitor(&store, "monitor-a");
+        let monitor = followed.monitor(&store, "monitor-a");
         // Sold by hand while nothing ran: no event ever told of it.
-        let reduced = by_hand(&account.line, "1002", Side::Sell, "2", T + 15_000);
-        account.venue.fills.lock().expect("the fills").push(reduced);
-        let left = holding(&account.line, PositionSide::Long, "2.38", "234.25");
-        account.venue.holds(&sol, Some(left));
-        account.connect(&monitor).await;
-        account.clock.set(T + 21_000);
+        let reduced = by_hand(&followed.line, "1002", Side::Sell, "2", T + 15_000);
+        followed
+            .venue
+            .fills
+            .lock()
+            .expect("the fills")
+            .push(reduced);
+        let left = holding(&followed.line, PositionSide::Long, "2.38", "234.25");
+        followed.venue.holds(&sol, Some(left));
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
         let pass = monitor.reconcile().await;
         let [(_, read)] = pass.read.as_slice() else {
             panic!("the one position: {:?}", pass.read);
@@ -450,20 +463,25 @@ fn a_position_reduced_and_then_closed_by_hand_is_recorded_and_told_with_its_cycl
         );
 
         // The same account read again records and tells nothing twice.
-        account.clock.set(T + 22_000);
+        followed.clock.set(T + 22_000);
         monitor.ask_account();
         let again = monitor.reconcile().await;
         assert_eq!(again.read[0].1.recorded.fills, 0);
         assert_eq!(told(&store, EventKind::PositionChanged).len(), 1);
 
         // The rest is sold by hand, and this time the stream says so.
-        account.clock.set(T + 30_000);
-        let closing = by_hand(&account.line, "1003", Side::Sell, "2.38", T + 29_000);
-        account.venue.fills.lock().expect("the fills").push(closing);
-        account.venue.holds(&sol, None);
-        account.venue.push(moved(&sol));
+        followed.clock.set(T + 30_000);
+        let closing = by_hand(&followed.line, "1003", Side::Sell, "2.38", T + 29_000);
+        followed
+            .venue
+            .fills
+            .lock()
+            .expect("the fills")
+            .push(closing);
+        followed.venue.holds(&sol, None);
+        followed.venue.push(moved(&sol));
         monitor.listen().await.expect("an event");
-        account.clock.set(T + 31_000);
+        followed.clock.set(T + 31_000);
         let pass = monitor.reconcile().await;
         assert!(!pass.whole, "an event asks for its own position alone");
         let closed = told(&store, EventKind::CycleClosed);
@@ -477,7 +495,7 @@ fn a_position_reduced_and_then_closed_by_hand_is_recorded_and_told_with_its_cycl
         assert_eq!(fact(event, "accounting"), "provisional");
         assert!(
             store
-                .open_cycle(&account.line.key())
+                .open_cycle(&followed.line.key())
                 .expect("a read")
                 .is_none()
         );
@@ -488,14 +506,14 @@ fn a_position_reduced_and_then_closed_by_hand_is_recorded_and_told_with_its_cycl
         assert_eq!(monitor.hold(&sol), None);
 
         // A closed cycle that is not final is taken up with the account.
-        account.clock.set(T + 32_000);
+        followed.clock.set(T + 32_000);
         monitor.ask_account();
         let pass = monitor.reconcile().await;
         let [(settled, _)] = pass.settled.as_slice() else {
             panic!("the closed cycle's ledger is read on: {:?}", pass.settled);
         };
         assert_eq!(*settled, cycle);
-        assert_eq!(account.venue.sent(), Vec::<String>::new());
+        assert_eq!(followed.venue.sent(), Vec::<String>::new());
     });
 }
 
@@ -507,22 +525,22 @@ fn a_lost_stream_holds_entries_and_a_restored_one_is_read_back_before_they_go_on
 ) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    let cycle = opened(&store, &account.clock, &account.line, &account.venue);
-    let sol = account.line.instrument();
-    account.clock.set(T + 20_000);
-    let held = holding(&account.line, PositionSide::Long, "4.38", "234.25");
-    account.venue.holds(&sol, Some(held));
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Long, "4.38", "234.25");
+    followed.venue.holds(&sol, Some(held));
     block_on(async {
-        let monitor = account.monitor(&store, "monitor-a");
-        account.connect(&monitor).await;
-        account.clock.set(T + 21_000);
+        let monitor = followed.monitor(&store, "monitor-a");
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
         monitor.reconcile().await;
         assert_eq!(monitor.hold(&sol), None);
         assert!(told(&store, EventKind::StreamRestored).is_empty());
 
-        account.clock.set(T + 30_000);
-        account.venue.push(connection(ConnectionChange::Lost));
+        followed.clock.set(T + 30_000);
+        followed.venue.push(connection(ConnectionChange::Lost));
         monitor.listen().await.expect("the loss");
         assert_eq!(monitor.hold(&sol), Some(Hold::StreamDown));
         let lost = told(&store, EventKind::StreamLost);
@@ -535,18 +553,23 @@ fn a_lost_stream_holds_entries_and_a_restored_one_is_read_back_before_they_go_on
         );
         // A reading made while the stream is down keeps the store in
         // step, and makes nothing ready.
-        account.clock.set(T + 31_000);
+        followed.clock.set(T + 31_000);
         monitor.ask_account();
         monitor.reconcile().await;
         assert_eq!(monitor.hold(&sol), Some(Hold::StreamDown));
 
         // Sold by hand while the stream was down.
-        let reduced = by_hand(&account.line, "1002", Side::Sell, "2", T + 33_000);
-        account.venue.fills.lock().expect("the fills").push(reduced);
-        let left = holding(&account.line, PositionSide::Long, "2.38", "234.25");
-        account.venue.holds(&sol, Some(left));
-        account.clock.set(T + 40_000);
-        account.venue.push(connection(ConnectionChange::Restored));
+        let reduced = by_hand(&followed.line, "1002", Side::Sell, "2", T + 33_000);
+        followed
+            .venue
+            .fills
+            .lock()
+            .expect("the fills")
+            .push(reduced);
+        let left = holding(&followed.line, PositionSide::Long, "2.38", "234.25");
+        followed.venue.holds(&sol, Some(left));
+        followed.clock.set(T + 40_000);
+        followed.venue.push(connection(ConnectionChange::Restored));
         monitor.listen().await.expect("the restoration");
         assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
         let restored = told(&store, EventKind::StreamRestored);
@@ -557,7 +580,7 @@ fn a_lost_stream_holds_entries_and_a_restored_one_is_read_back_before_they_go_on
             (fact(event, "lost_at_ms"), fact(event, "down_ms")),
             ((T + 30_000).to_string().as_str(), "10000")
         );
-        account.clock.set(T + 41_000);
+        followed.clock.set(T + 41_000);
         let pass = monitor.reconcile().await;
         assert!(pass.whole, "a stream that came up asks for the account");
         assert_eq!(pass.read[0].1.differences, [Difference::ManualReduction]);
@@ -572,26 +595,26 @@ fn a_lost_stream_holds_entries_and_a_restored_one_is_read_back_before_they_go_on
 fn a_stream_gone_quiet_marks_the_account_stale_and_holds_its_entries<B: Backend>(backend: &B) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    let sol = account.line.instrument();
-    account.clock.set(T + 20_000);
+    let followed = Followed::of(line("binance linear"));
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
     block_on(async {
-        let monitor = account
+        let monitor = followed
             .monitor(&store, "monitor-a")
             .watching([sol.clone()])
             .expect("watched");
-        account.connect(&monitor).await;
-        account.clock.set(T + 21_000);
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
         monitor.reconcile().await;
         assert_eq!(monitor.hold(&sol), None);
 
-        account.clock.set(T + 20_000 + QUIET_MS);
+        followed.clock.set(T + 20_000 + QUIET_MS);
         assert_eq!(
             monitor.hold(&sol),
             None,
             "as long as a venue keeps one quiet"
         );
-        account.clock.advance(1);
+        followed.clock.advance(1);
         assert!(monitor.is_stale());
         assert_eq!(monitor.hold(&sol), Some(Hold::StreamStale));
         let view = monitor.view();
@@ -609,15 +632,15 @@ fn a_stream_gone_quiet_marks_the_account_stale_and_holds_its_entries<B: Backend>
             change: None,
             cause: WalletCause::Other("TRANSFER".to_string()),
         };
-        account
+        followed
             .venue
             .push(PrivateEventKind::Wallet(Box::new(wallet)));
         monitor.listen().await.expect("an event");
         assert_eq!(monitor.hold(&sol), None);
-        account.venue.asked();
+        followed.venue.asked();
         let pass = monitor.reconcile().await;
         assert!(!pass.whole && pass.read.is_empty());
-        assert_eq!(account.venue.asked(), ["account"]);
+        assert_eq!(followed.venue.asked(), ["account"]);
     });
 }
 
@@ -627,20 +650,20 @@ fn a_stream_gone_quiet_marks_the_account_stale_and_holds_its_entries<B: Backend>
 fn a_position_that_cannot_be_read_stays_unreconciled_and_is_read_again<B: Backend>(backend: &B) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    opened(&store, &account.clock, &account.line, &account.venue);
-    let sol = account.line.instrument();
-    account.clock.set(T + 20_000);
-    let held = holding(&account.line, PositionSide::Long, "4.38", "234.25");
-    account.venue.holds(&sol, Some(held));
+    let followed = Followed::of(line("binance linear"));
+    opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Long, "4.38", "234.25");
+    followed.venue.holds(&sol, Some(held));
     block_on(async {
-        let monitor = account
+        let monitor = followed
             .monitor(&store, "monitor-a")
             .watching([sol.clone()])
             .expect("watched");
-        account.connect(&monitor).await;
-        account.venue.down(true);
-        account.clock.set(T + 21_000);
+        followed.connect(&monitor).await;
+        followed.venue.down(true);
+        followed.clock.set(T + 21_000);
         let pass = monitor.reconcile().await;
         assert!(pass.read.is_empty());
         let unread: Vec<&str> = pass.unread.iter().map(|(what, _)| what.as_str()).collect();
@@ -648,10 +671,10 @@ fn a_position_that_cannot_be_read_stays_unreconciled_and_is_read_again<B: Backen
         assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
 
         // The venue answers again, and the account is still asked for.
-        account.venue.down(false);
+        followed.venue.down(false);
         // Its executor is at work on the position meanwhile.
-        let lease = account.line.lease(&store, "executor-a", T + 22_000);
-        account.clock.set(T + 22_000);
+        let lease = followed.line.lease(&store, "executor-a", T + 22_000);
+        followed.clock.set(T + 22_000);
         let pass = monitor.reconcile().await;
         let [(what, why)] = pass.unread.as_slice() else {
             panic!("the leased position alone: {:?}", pass.unread);
@@ -671,14 +694,14 @@ fn a_position_that_cannot_be_read_stays_unreconciled_and_is_read_again<B: Backen
         assert!(matches!(refused, MonitorError::Leased { .. }), "{refused}");
 
         assert!(store.release_lease(&lease.fence()).expect("released"));
-        account.clock.set(T + 23_000);
+        followed.clock.set(T + 23_000);
         let pass = monitor.reconcile().await;
         assert!(pass.unread.is_empty() && !pass.whole, "{:?}", pass.unread);
         assert_eq!(monitor.hold(&sol), None);
         let shown = monitor.view();
         assert_eq!(shown.position(&sol).expect("shown").unread, None);
         // The monitor gives each reading's lease back.
-        let lease = store.lease(&account.line.key()).expect("a read");
+        let lease = store.lease(&followed.line.key()).expect("a read");
         assert!(
             lease
                 .as_ref()
@@ -689,41 +712,59 @@ fn a_position_that_cannot_be_read_stays_unreconciled_and_is_read_again<B: Backen
 }
 
 // A pass that is dropped before its end, as a host that stops waiting for
-// a silent venue drops one, forgets nothing it was asked for: the next
-// pass reads the whole account all the same.
+// a silent venue drops one, forgets nothing it was asked for, wherever it
+// was given up: before the account's positions were listed, or part-way
+// through one position's reading, whose lease it then still holds. The
+// next pass reads the whole account all the same.
 fn a_pass_dropped_before_its_end_leaves_what_it_had_not_read_to_the_next<B: Backend>(backend: &B) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let account = Account::of(line("binance linear"));
-    let cycle = opened(&store, &account.clock, &account.line, &account.venue);
-    let (sol, btc) = (
-        account.line.instrument(),
-        account.line.trading("BTCUSDT").instrument(),
-    );
-    account.clock.set(T + 20_000);
-    let held = holding(&account.line, PositionSide::Long, "4.38", "234.25");
-    account.venue.holds(&sol, Some(held));
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let btc_line = followed.line.trading("BTCUSDT");
+    let (sol, btc) = (followed.line.instrument(), btc_line.instrument());
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Long, "4.38", "234.25");
+    followed.venue.holds(&sol, Some(held));
     block_on(async {
-        let monitor = account
+        let monitor = followed
             .monitor(&store, "monitor-a")
             .watching([btc.clone()])
             .expect("watched");
-        account.connect(&monitor).await;
+        followed.connect(&monitor).await;
         // One position is named by an event of its own as well.
-        account.venue.push(moved(&btc));
+        followed.venue.push(moved(&btc));
         monitor.listen().await.expect("an event");
-        account.clock.set(T + 21_000);
+        followed.clock.set(T + 21_000);
+        let given_up = |monitor| tokio::time::timeout(Duration::from_millis(100), monitor);
 
-        // The venue lists the positions and then says nothing more: the
-        // pass is given up part-way, its first position not yet read.
-        account.venue.silent(true);
-        let given_up = tokio::time::timeout(Duration::from_millis(100), monitor.reconcile());
-        assert!(given_up.await.is_err(), "a venue that never answers");
+        // The venue never lists the positions: nothing of them was read.
+        followed.venue.asked();
+        followed.venue.silent(Some(Silent::Listing));
+        let pass = given_up(monitor.reconcile()).await;
+        assert!(pass.is_err(), "a venue that never answers");
+        assert_eq!(followed.venue.asked(), ["account", "positions"]);
         assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
         assert_eq!(monitor.hold(&btc), Some(Hold::Unreconciled));
 
-        account.venue.silent(false);
-        account.clock.set(T + 22_000);
+        // It lists them, and never answers for the first: the pass is
+        // given up inside that position's reading, under its lease.
+        followed.venue.silent(Some(Silent::Position));
+        let pass = given_up(monitor.reconcile()).await;
+        assert!(pass.is_err(), "a venue that never answers");
+        assert_eq!(
+            followed.venue.asked(),
+            ["account", "positions", "position BTCUSDT"]
+        );
+        let lease = store.lease(&btc_line.key()).expect("a read");
+        let lease = lease.expect("the reading's lease, not given back");
+        assert_eq!(lease.holder, holder("monitor-a"));
+        assert_eq!(monitor.hold(&btc), Some(Hold::Unreconciled));
+
+        // The venue answers again: the account is still asked for, and
+        // the monitor's own lease does not keep it from its position.
+        followed.venue.silent(None);
+        followed.clock.set(T + 22_000);
         let pass = monitor.reconcile().await;
         assert!(
             pass.whole && pass.unread.is_empty(),
@@ -747,9 +788,286 @@ fn a_pass_dropped_before_its_end_leaves_what_it_had_not_read_to_the_next<B: Back
     });
 }
 
+// A position that was read and ready waits again once a reading of it
+// fails: whatever was read of it before, its venue could not be asked
+// since, or another writer is at work on it.
+fn a_ready_position_waits_again_once_a_reading_of_it_fails<B: Backend>(backend: &B) {
+    let store = backend.open();
+    store.activate(T).expect("activated");
+    let followed = Followed::of(line("binance linear"));
+    opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Long, "4.38", "234.25");
+    followed.venue.holds(&sol, Some(held));
+    block_on(async {
+        let monitor = followed.monitor(&store, "monitor-a");
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
+        monitor.reconcile().await;
+        assert_eq!(monitor.hold(&sol), None);
+
+        // Its executor takes the position, and the timer asks for the
+        // account: no event asked for the position, and its reading fails.
+        let lease = followed.line.lease(&store, "executor-a", T + 22_000);
+        followed.clock.set(T + 22_000);
+        monitor.ask_account();
+        let pass = monitor.reconcile().await;
+        let unread: Vec<&str> = pass.unread.iter().map(|(what, _)| what.as_str()).collect();
+        assert_eq!(unread, ["SOLUSDT"]);
+        assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
+        let view = monitor.view();
+        let shown = view.position(&sol).expect("shown");
+        assert_eq!(shown.hold, Some(Hold::Unreconciled));
+        assert_eq!(
+            shown.read_at_ms,
+            Some(T + 21_000),
+            "what was read stays shown"
+        );
+        assert!(shown.unread.is_some());
+
+        // The position is asked for by itself, and a reading that
+        // succeeds lets its entries go again.
+        assert!(store.release_lease(&lease.fence()).expect("released"));
+        followed.clock.set(T + 23_000);
+        let pass = monitor.reconcile().await;
+        assert!(!pass.whole && pass.unread.is_empty(), "{:?}", pass.unread);
+        assert_eq!(monitor.hold(&sol), None);
+        // A reading asked for by name that fails holds entries back too.
+        let lease = followed.line.lease(&store, "executor-a", T + 24_000);
+        monitor.read(&sol).await.expect_err("leased");
+        assert_eq!(monitor.hold(&sol), Some(Hold::Unreconciled));
+        assert!(store.release_lease(&lease.fence()).expect("released"));
+    });
+}
+
+// A closed cycle's ledger that could not be read is read again by itself,
+// by the next pass: the whole account is not read again for it, and it
+// does not wait for the timer.
+fn a_closed_cycles_ledger_that_could_not_be_read_is_read_again_by_itself<B: Backend>(backend: &B) {
+    let store = backend.open();
+    store.activate(T).expect("activated");
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    // Closed by hand while nothing ran.
+    let closing = by_hand(&followed.line, "1002", Side::Sell, "4.38", T + 15_000);
+    followed
+        .venue
+        .fills
+        .lock()
+        .expect("the fills")
+        .push(closing);
+    block_on(async {
+        let monitor = followed.monitor(&store, "monitor-a");
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
+        // The reading that closes the cycle reads its ledger; the one
+        // that takes the closed cycle up afterwards cannot.
+        followed.venue.push(moved(&sol));
+        monitor.listen().await.expect("an event");
+        followed.venue.ledger_down(true);
+        let pass = monitor.reconcile().await;
+        assert!(pass.whole);
+        let unread: Vec<&str> = pass.unread.iter().map(|(what, _)| what.as_str()).collect();
+        assert_eq!(
+            unread,
+            ["SOLUSDT"],
+            "the cycle's own reading reads its ledger"
+        );
+        assert!(
+            store
+                .open_cycle(&followed.line.key())
+                .expect("a read")
+                .is_some()
+        );
+
+        // The ledger answers for the position's reading, which closes
+        // the cycle, and then not for the closed cycle.
+        followed.venue.ledger_down(false);
+        followed.clock.set(T + 22_000);
+        let pass = monitor.reconcile().await;
+        assert!(pass.unread.is_empty(), "{:?}", pass.unread);
+        assert_eq!(told(&store, EventKind::CycleClosed).len(), 1);
+        followed.venue.ledger_down(true);
+        followed.clock.set(T + 23_000);
+        monitor.ask_account();
+        let pass = monitor.reconcile().await;
+        assert!(pass.whole && pass.settled.is_empty());
+        let unread: Vec<&str> = pass.unread.iter().map(|(what, _)| what.as_str()).collect();
+        assert_eq!(unread, [format!("cycle {}", cycle.get())]);
+
+        // The next pass reads that ledger, and nothing else.
+        followed.venue.ledger_down(false);
+        followed.venue.asked();
+        followed.clock.set(T + 24_000);
+        let pass = monitor.reconcile().await;
+        assert!(!pass.whole && pass.read.is_empty() && pass.unread.is_empty());
+        let [(settled, _)] = pass.settled.as_slice() else {
+            panic!("the closed cycle's ledger is read: {:?}", pass.settled);
+        };
+        assert_eq!(*settled, cycle);
+        assert_eq!(followed.venue.asked(), ["ledger SOLUSDT"]);
+        // It was asked for once: nothing is left.
+        let pass = monitor.reconcile().await;
+        assert!(pass.settled.is_empty() && followed.venue.asked().is_empty());
+    });
+}
+
+// A position sold through flat by hand: the cycle closes as `manual`, and
+// what is left on the other side is no cycle's. It is shown read-only at
+// once, with the stop its operator placed over it.
+fn a_position_sold_through_flat_is_shown_with_the_stop_that_covers_what_is_left<B: Backend>(
+    backend: &B,
+) {
+    let store = backend.open();
+    store.activate(T).expect("activated");
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    let through = by_hand(&followed.line, "1002", Side::Sell, "7.38", T + 15_000);
+    followed
+        .venue
+        .fills
+        .lock()
+        .expect("the fills")
+        .push(through);
+    let left = holding(&followed.line, PositionSide::Short, "3", "236.10");
+    followed.venue.holds(&sol, Some(left));
+    let stop = operators_stop(&sol, PositionSide::Short, "251.00", T + 16_000);
+    followed.venue.stops.lock().expect("the stops").push(stop);
+    block_on(async {
+        let monitor = followed.monitor(&store, "monitor-a");
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
+        let pass = monitor.reconcile().await;
+        let [(_, read)] = pass.read.as_slice() else {
+            panic!("the one position: {:?}", pass.read);
+        };
+        assert_eq!(read.cycle, Some(cycle));
+        assert_eq!(read.closed.map(|reason| reason.as_str()), Some("manual"));
+        assert_eq!(read.differences, [Difference::UnownedPosition]);
+        let covering = read.stop.as_ref().expect("the stop over what is left");
+        assert_eq!(covering.trigger_price.to_string(), "251.00");
+        let view = monitor.view();
+        let shown = view.position(&sol).expect("shown");
+        assert_eq!(shown.ownership, Ownership::Unowned);
+        assert_eq!(
+            shown.protection, None,
+            "a closed cycle's is not the remainder's"
+        );
+        let covering = shown.stop.as_ref().expect("shown with its stop");
+        assert_eq!(covering.position_side, PositionSide::Short);
+        assert_eq!(monitor.hold(&sol), Some(Hold::Differs));
+        assert!(
+            store
+                .open_cycle(&followed.line.key())
+                .expect("a read")
+                .is_none()
+        );
+    });
+}
+
+// ADR 0002 §10: a stop the account's operator placed over an owned
+// position protects it, and that is told. The same stop moved to another
+// price still covers it: the view shows the new price, the cycle's
+// protection stands where it was, and nothing is told. Taken away, the
+// protection is unknown, and that is told.
+fn an_operators_stop_is_told_as_a_cycles_protection_and_its_move_is_shown_and_not_told<
+    B: Backend,
+>(
+    backend: &B,
+) {
+    let store = backend.open();
+    store.activate(T).expect("activated");
+    let followed = Followed::of(line("binance linear"));
+    let cycle = opened(&store, &followed.clock, &followed.line, &followed.venue);
+    let sol = followed.line.instrument();
+    followed.clock.set(T + 20_000);
+    let held = holding(&followed.line, PositionSide::Long, "4.38", "234.25");
+    followed.venue.holds(&sol, Some(held));
+    let placed = operators_stop(&sol, PositionSide::Long, "220.00", T + 15_000);
+    followed.venue.stops.lock().expect("the stops").push(placed);
+    let protection = |store: &B::Store| {
+        let open = store.open_cycle(&followed.line.key()).expect("a read");
+        open.expect("the open cycle").record.cycle().protection()
+    };
+    block_on(async {
+        let monitor = followed.monitor(&store, "monitor-a");
+        followed.connect(&monitor).await;
+        followed.clock.set(T + 21_000);
+        let pass = monitor.reconcile().await;
+        assert_eq!(pass.read[0].1.coverage, Some(Coverage::Operators));
+        assert_eq!(protection(&store), ProtectionState::ProtectedByOperator);
+        let moves = told(&store, EventKind::ProtectionChanged);
+        let [event] = moves.as_slice() else {
+            panic!("a protection that moved is told: {moves:?}");
+        };
+        assert_eq!(
+            (fact(event, "from"), fact(event, "to"), event.cycle()),
+            ("protection_pending", "protected_by_operator", Some(cycle))
+        );
+        let trigger = |monitor: &Monitor<'_>| {
+            let view = monitor.view();
+            let shown = view.position(&sol).expect("shown");
+            let stop = shown.stop.as_ref().expect("a covering stop");
+            (stop.trigger_price.to_string(), shown.protection)
+        };
+        assert_eq!(
+            trigger(&monitor),
+            (
+                "220.00".to_string(),
+                Some(ProtectionState::ProtectedByOperator)
+            )
+        );
+
+        // Its operator moves the stop: only its trigger price changes.
+        followed.clock.set(T + 30_000);
+        let moved_to = operators_stop(&sol, PositionSide::Long, "225.00", T + 29_000);
+        *followed.venue.stops.lock().expect("the stops") = vec![moved_to];
+        followed.venue.push(moved(&sol));
+        monitor.listen().await.expect("an event");
+        followed.clock.set(T + 31_000);
+        monitor.reconcile().await;
+        assert_eq!(
+            trigger(&monitor),
+            (
+                "225.00".to_string(),
+                Some(ProtectionState::ProtectedByOperator)
+            )
+        );
+        assert_eq!(protection(&store), ProtectionState::ProtectedByOperator);
+        assert_eq!(
+            told(&store, EventKind::ProtectionChanged).len(),
+            1,
+            "the protection stands where it was, so nothing is told"
+        );
+        assert_eq!(monitor.hold(&sol), None);
+
+        // The stop is taken away: no stop covers the position.
+        followed.clock.set(T + 40_000);
+        followed.venue.stops.lock().expect("the stops").clear();
+        followed.venue.push(moved(&sol));
+        monitor.listen().await.expect("an event");
+        followed.clock.set(T + 41_000);
+        let pass = monitor.reconcile().await;
+        assert_eq!(pass.read[0].1.coverage, Some(Coverage::Gap(None)));
+        assert_eq!(protection(&store), ProtectionState::ProtectionUnknown);
+        let moves = told(&store, EventKind::ProtectionChanged);
+        assert_eq!(moves.len(), 2);
+        assert_eq!(
+            (fact(&moves[1], "from"), fact(&moves[1], "to")),
+            ("protected_by_operator", "protection_unknown")
+        );
+        assert!(monitor.view().position(&sol).expect("shown").stop.is_none());
+    });
+}
+
 /// `line`'s profile on another account of the same venue, under another
 /// name.
-fn second_account(line: &Line) -> Line {
+fn second_profile(line: &Line) -> Line {
     let identity = json!({
         "id": "second",
         "account_ref": {
@@ -774,14 +1092,14 @@ fn second_account(line: &Line) -> Line {
 fn the_same_symbol_on_two_accounts_is_monitored_owned_and_held_apart<B: Backend>(backend: &B) {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let first = Account::of(line("binance linear"));
-    let second = Account::of(second_account(&first.line));
-    let inverse = Account::of(line("binance inverse").trading("BTCUSD_PERP"));
+    let first = Followed::of(line("binance linear"));
+    let second = Followed::of(second_profile(&first.line));
+    let inverse = Followed::of(line("binance inverse").trading("BTCUSD_PERP"));
     let cycle = opened(&store, &first.clock, &first.line, &first.venue);
     let sol = first.line.instrument();
     assert_eq!(sol, second.line.instrument(), "one symbol on one line");
-    for account in [&first, &second, &inverse] {
-        account.clock.set(T + 20_000);
+    for followed in [&first, &second, &inverse] {
+        followed.clock.set(T + 20_000);
     }
     let held = holding(&first.line, PositionSide::Long, "4.38", "234.25");
     first.venue.holds(&sol, Some(held));
@@ -793,9 +1111,9 @@ fn the_same_symbol_on_two_accounts_is_monitored_owned_and_held_apart<B: Backend>
             first.monitor(&store, "monitor-a"),
             second.monitor(&store, "monitor-b"),
         );
-        for (account, monitor) in [(&first, &a), (&second, &b)] {
-            account.connect(monitor).await;
-            account.clock.set(T + 21_000);
+        for (followed, monitor) in [(&first, &a), (&second, &b)] {
+            followed.connect(monitor).await;
+            followed.clock.set(T + 21_000);
             let pass = monitor.reconcile().await;
             assert!(pass.unread.is_empty(), "{:?}", pass.unread);
         }
@@ -868,8 +1186,8 @@ fn the_same_symbol_on_two_accounts_is_monitored_owned_and_held_apart<B: Backend>
             "profile main trades binance_linear demo, and its monitor was given the stream of \
              binance_inverse demo: a monitor follows its own profile's route alone"
         );
-        for account in [&first, &second, &inverse] {
-            assert_eq!(account.venue.sent(), Vec::<String>::new());
+        for followed in [&first, &second, &inverse] {
+            assert_eq!(followed.venue.sent(), Vec::<String>::new());
         }
     });
 }
@@ -893,8 +1211,8 @@ where
 {
     let store = backend.open();
     store.activate(T).expect("activated");
-    let first = Account::of(line("binance linear"));
-    let unrouted = second_account(&first.line);
+    let first = Followed::of(line("binance linear"));
+    let unrouted = second_profile(&first.line);
     for identity in [&first.line.identity, &unrouted.identity] {
         let policy = ProfilePolicy::new(identity.clone());
         store.create_profile(&policy, T).expect("a profile");
@@ -956,6 +1274,10 @@ on_each_backend!(
     a_stream_gone_quiet_marks_the_account_stale_and_holds_its_entries,
     a_position_that_cannot_be_read_stays_unreconciled_and_is_read_again,
     a_pass_dropped_before_its_end_leaves_what_it_had_not_read_to_the_next,
+    a_ready_position_waits_again_once_a_reading_of_it_fails,
+    a_closed_cycles_ledger_that_could_not_be_read_is_read_again_by_itself,
+    a_position_sold_through_flat_is_shown_with_the_stop_that_covers_what_is_left,
+    an_operators_stop_is_told_as_a_cycles_protection_and_its_move_is_shown_and_not_told,
     the_same_symbol_on_two_accounts_is_monitored_owned_and_held_apart,
     monitors_follow_each_stored_profile_on_its_own_route_and_read_on_a_timer,
 );

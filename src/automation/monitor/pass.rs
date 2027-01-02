@@ -2,8 +2,6 @@
 //! cycle's ledger read until its accounting is final, and the pass that
 //! reads whatever is asked for.
 
-use std::time::Duration;
-
 use tracing::warn;
 
 use super::due::Taken;
@@ -20,14 +18,6 @@ use crate::model::{InstrumentId, ModelError};
 /// reading that takes longer leaves the position to whoever asks next.
 pub const READ_LEASE_MS: i64 = 30_000;
 
-/// How often a monitor reads its whole account back with nothing asking
-/// for it: what finds an event that never came.
-pub const READ_EVERY: Duration = Duration::from_secs(60);
-
-/// How long a monitor waits before it reads again what it could not
-/// read, so that a venue that is down is not asked in a loop.
-pub const RETRY_AFTER: Duration = Duration::from_secs(5);
-
 /// What one pass came to.
 #[derive(Debug, Default)]
 pub struct Pass {
@@ -38,8 +28,9 @@ pub struct Pass {
     pub read: Vec<(InstrumentId, Reconciled)>,
     /// Each closed cycle whose ledger was read once more.
     pub settled: Vec<(PositionCycleId, Accounted)>,
-    /// What could not be read, and why. A position among it stays to be
-    /// read, and its entries wait.
+    /// What could not be read, and why. Each stays to be read, and the
+    /// entries of a position among it wait until a reading of it
+    /// succeeds.
     pub unread: Vec<(String, String)>,
 }
 
@@ -113,9 +104,19 @@ impl Monitor<'_> {
     ///
     /// A position another writer holds the lease of is not read
     /// ([`MonitorError::Leased`]). One that an open cycle of another
-    /// profile is of is looked at, and not written.
+    /// profile is of is looked at, and not written. A position that could
+    /// not be read waits: its entries are held back until a reading of it
+    /// succeeds.
     pub async fn read(&self, instrument: &InstrumentId) -> Result<Reconciled, MonitorError> {
         self.on_line(instrument)?;
+        let read = self.read_once(instrument).await;
+        if let Err(error) = &read {
+            self.missed(instrument, error);
+        }
+        read
+    }
+
+    async fn read_once(&self, instrument: &InstrumentId) -> Result<Reconciled, MonitorError> {
         let key = self.scope.position_key(instrument)?;
         let other = self
             .store
@@ -213,7 +214,9 @@ impl Monitor<'_> {
         }
     }
 
-    /// A position that could not be read says why.
+    /// A position that could not be read says why, and its entries wait
+    /// until a reading of it succeeds: whatever was read of it before,
+    /// its venue could not be asked since.
     fn missed(&self, instrument: &InstrumentId, error: &MonitorError) {
         let mut state = self.state();
         let seen = state
@@ -290,16 +293,18 @@ impl Monitor<'_> {
     }
 
     /// Reads the ledger of each of the profile's closed cycles whose
-    /// accounting is not final once more.
-    async fn settle_all(&self, pass: &mut Pass) {
+    /// accounting is not final once more, and says whether every one of
+    /// them could be read.
+    async fn settle_all(&self, pass: &mut Pass) -> bool {
         let provisional = match self.store.provisional_cycles() {
             Ok(provisional) => provisional,
             Err(error) => {
                 let unread = ("the closed cycles".to_string(), error.to_string());
                 pass.unread.push(unread);
-                return;
+                return false;
             }
         };
+        let mut all = true;
         for held in provisional {
             let cycle = held.record.cycle();
             let own = cycle.profile() == self.identity.id() && self.scope.covers(cycle.key());
@@ -309,11 +314,13 @@ impl Monitor<'_> {
             match self.settle(cycle.id()).await {
                 Ok(made) => pass.settled.push((cycle.id(), made)),
                 Err(error) => {
+                    all = false;
                     let what = format!("cycle {}", cycle.id().get());
                     pass.unread.push((what, error.to_string()));
                 }
             }
         }
+        all
     }
 
     /// Reads back whatever was asked for since the last pass: the
@@ -321,8 +328,10 @@ impl Monitor<'_> {
     /// named none or the timer asked, the balances, every position the
     /// monitor follows, and the closed cycles that are not final. One
     /// thing that cannot be read holds up nothing else, and stays to be
-    /// read. Dropped before it ends, a pass leaves whatever it had not
-    /// read to be read by the next. **It sends and cancels nothing.**
+    /// read: a position by itself, and a closed cycle's ledger with the
+    /// other closed cycles'. Dropped before it ends, a pass leaves whatever
+    /// it had not read to be read by the next. **It sends and cancels
+    /// nothing.**
     pub async fn reconcile(&self) -> Pass {
         let mut taken = Taken::by(self);
         let whole = taken.left.account;
@@ -367,15 +376,15 @@ impl Monitor<'_> {
                     taken.left.positions.retain(|left| left != &instrument);
                     pass.read.push((instrument, read));
                 }
-                Err(error) => {
-                    self.missed(&instrument, &error);
-                    pass.unread
-                        .push((instrument.symbol.to_string(), error.to_string()));
-                }
+                Err(error) => pass
+                    .unread
+                    .push((instrument.symbol.to_string(), error.to_string())),
             }
         }
-        if whole {
-            self.settle_all(&mut pass).await;
+        if whole || taken.left.settle {
+            // A ledger that could not be read is asked for again by
+            // itself, and never the whole account for it.
+            taken.left.settle = !self.settle_all(&mut pass).await;
         }
         // The account is asked for again only where its positions could
         // not be listed: a position that could not be read is asked for
