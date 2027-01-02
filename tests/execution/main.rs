@@ -42,6 +42,12 @@
 //!   backend, and what a cycle made. They stand apart from the harnesses,
 //!   which the futures conformance gate (`tests/futures_gate/`) compiles
 //!   too.
+//! - `monitor`: the monitor of one profile's account, against an account
+//!   `monitor_venue` plays in memory: what a process that starts holds
+//!   back, a stream lost, restored and gone quiet, a position changed and
+//!   closed by hand, one that is nobody's shown and left alone, a reading
+//!   that fails, and the same symbol on two accounts kept apart.
+//! - `monitor_docs`: `docs/futures-monitor.md` held to the code.
 //! - `isolation`: the same alert on two venues.
 //! - `crash`: a writer that dies right after each step of a signal's
 //!   life, and one killed at no step in particular, with what each left
@@ -58,6 +64,9 @@ mod docs;
 mod fixtures;
 mod isolation;
 mod lives;
+mod monitor;
+mod monitor_docs;
+mod monitor_venue;
 mod orders;
 mod recovery;
 mod replace;

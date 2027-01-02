@@ -72,6 +72,9 @@ pub fn prompt_of(event: &PrivateEventKind) -> Option<Prompt> {
 pub enum Hold {
     /// The account's stream is not connected.
     StreamDown,
+    /// The stream is up, and went quiet or lost its subscription. Whoever
+    /// follows it answers this, by its health: a [`Readiness`] does not.
+    StreamStale,
     /// The account's modes changed since it was proven.
     SettingsChanged,
     /// The position was not read back since the stream came up, or since
@@ -85,6 +88,7 @@ impl Hold {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::StreamDown => "stream_down",
+            Self::StreamStale => "stream_stale",
             Self::SettingsChanged => "settings_changed",
             Self::Unreconciled => "unreconciled",
             Self::Differs => "differs",
@@ -383,15 +387,14 @@ mod tests {
         assert_eq!(prompt_of(&lost), None);
         let back = PrivateEventKind::Connection(ConnectionChange::Restored);
         assert_eq!(prompt_of(&back), Some(Prompt::Account));
-        assert_eq!(
-            [
-                Hold::StreamDown,
-                Hold::SettingsChanged,
-                Hold::Unreconciled,
-                Hold::Differs
-            ]
-            .map(Hold::as_str),
-            ["stream_down", "settings_changed", "unreconciled", "differs"]
-        );
+        let holds = [
+            Hold::StreamDown,
+            Hold::StreamStale,
+            Hold::SettingsChanged,
+            Hold::Unreconciled,
+            Hold::Differs,
+        ];
+        let words = "stream_down stream_stale settings_changed unreconciled differs";
+        assert_eq!(holds.map(Hold::as_str).join(" "), words);
     }
 }

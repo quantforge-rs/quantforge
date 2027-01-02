@@ -110,6 +110,7 @@ pages = [
   { file = "docs/signal-payload.md", audience = "operators" },
   { file = "docs/webhook-admission.md", audience = "operators" },
   { file = "docs/execution-store.md", audience = "contributors" },
+  { file = "docs/futures-monitor.md", audience = "operators" },
   { file = "docs/futures-venues.md", audience = "contributors" },
 ]
 

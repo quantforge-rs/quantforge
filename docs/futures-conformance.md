@@ -67,9 +67,12 @@ passed.
 whole of its capability's statement in the matrix. Where the gate's cases
 are the whole of it, a passing run may be recorded in
 [`parity/evidence.jsonl`](parity/evidence.jsonl). Where the statement also
-holds a part that is not written yet, an executor, a protector or a
-monitor, the gate still runs the cell and shows what it came to, and no
-record claims it: the table below says what each such cell waits for.
+holds a part that is not written yet, an executor or a protector, the
+gate still runs the cell and shows what it came to, and no record claims
+it: the table below says what each such cell waits for. The monitor is
+written ([futures-monitor.md](futures-monitor.md)): the lives of
+`futures.monitoring` run through it, each event heard and each position
+read back by the profile's own monitor, so its cells may be recorded.
 
 ## Running it
 
@@ -164,7 +167,7 @@ live evidence comes from, and whether a passing run is recorded:
 | `futures.entry` | 8 | `entry`: 32 that show it done and 2 beside them, of `matched_lives`, `orders` | replay, live, real_store | `tests/policy/orders.rs`, with an account's keys | no: ALG-745's executor is not written: what plays it in these lives does the least an executor does |
 | `futures.exit` | 8 | `close`: 22 that show it done and 20 beside them, of `matched_lives`, `orders`, `stops` | replay, live, real_store | `tests/policy/orders.rs`, with an account's keys | no: ALG-747's exits are not written: what plays the executor in these lives does the least one does |
 | `futures.leverage` | 2 | `leverage`: 8 that show it done and 16 beside them, of `reads` | replay, live | `tests/policy/account.rs`, with an account's keys | yes: replay 0 of 2, live 0 of 2 |
-| `futures.monitoring` | 8 | `private_recovery`: 14 that show it done and 25 beside them, of `recovery` | replay, live, real_store | `tests/policy/stream.rs`, with an account's keys | no: ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time |
+| `futures.monitoring` | 8 | `private_recovery`: 14 that show it done and 25 beside them, of `recovery` | replay, live, real_store | `tests/policy/stream.rs`, with an account's keys | yes: replay 0 of 8, live 0 of 8, real_store 0 of 8 |
 | `futures.native_stop` | 8 | `stop_inspect`: 16 that show it done and 26 beside them, of `stops`; `stop_replace`: 4 that show it done, of `stops`; `stop_recover`: 4 that show it done, of `stops` | replay, live, real_store | `tests/policy/stops.rs`, with an account's keys | no: ALG-746's protector is not written: what plays it in these lives does the least one does |
 | `futures.position` | 4 | `position`: 6 that show it done and 17 beside them, of `reads`; `liquidation`: 10 that show it done, of `reads`, `stops` | replay, live | `tests/policy/account.rs, tests/policy/orders.rs`, with an account's keys | yes: replay 0 of 4, live 0 of 4 |
 | `futures.sizing` | 4 | `sizing`: 49 that show it done and 77 beside them, of `matched_fills`, `matched_sizing`, `sizing` | replay | none is required | yes: replay 0 of 4 |
@@ -279,13 +282,13 @@ quantity formula cannot pass. The gate then holds five things of each life:
 
 <!-- begin: evidence revision -->
 - The matrix: revision 2, of `docs/parity/matrix.toml`.
-- The plan: `tests/fixtures/binance_futures_conformance_cases.json`, `sha256:50e83cd5d8110863cc3d6a1941c1f49258063d55838e5ff9886c6bb382b4afdd`.
+- The plan: `tests/fixtures/binance_futures_conformance_cases.json`, `sha256:edfd60acdc5f461475c2950351389d615d9f679c9afd05c860551252d8018620`.
 - The cases of `reads`: `tests/fixtures/binance_futures_account_cases.json`, `sha256:acc9c2ad7af6dcd06ebce986841a58cbb975e8266d850301c34dd613512acc84`.
 - The cases of `orders`: `tests/fixtures/binance_futures_order_cases.json`, `sha256:aa48142392277004b422bbc0296d98ffbf01a8b1efa7fa98d55a98fc1934e541`.
 - The cases of `stops`: `tests/fixtures/binance_futures_stop_cases.json`, `sha256:44fcec15dd881cee1d98a532f2f3e0590d78d43523037815fd00809e7f402381`.
 - The cases of `recovery`: `tests/fixtures/binance_futures_recovery_cases.json`, `sha256:e0bc27f91a289370d428c03a807d285349dc72a158156a768531db70c4312531`.
 - The cases of `sizing`: `tests/fixtures/sizing_cases.json`, `sha256:ca3ba04c511acf1a2bd0afd88a0df3d5bbf5498952a90cf52bef00c733f68097`.
-- The ledger: no record of ALG-765 yet, for any of the 28 cells it may record.
+- The ledger: no record of ALG-765 yet, for any of the 36 cells it may record.
 - Blocked by unverified item 1: `futures.native_stop` (family inverse, venue binance). These cells cannot pass until ALG-763 proves COIN-M algo stops on demo; if it cannot, the release waits on Marko's decision.
 - Blocked by unverified item 11: `futures.monitoring` (venue binance). These cells cannot pass until ALG-764 finds a working private-stream route on demo.
 <!-- end: evidence revision -->
@@ -300,10 +303,11 @@ served where
 `BTCUSD_PERP` at 100 USD a contract and `ETHUSD_PERP` at 10.
 
 **What needs an account's keys has not run.** The second test above, and
-the five demo tests of `tests/policy/`, which read the account, set a
+the six demo tests of `tests/policy/`, which read the account, set a
 leverage and put it back, place and close an entry, place, replace and
-trigger a stop, and follow the account's stream, wait for the keys of a
-futures demo account and the maintainer's word. Until they have run, no
+trigger a stop, follow the account's stream, and run a profile's monitor
+on it, wait for the keys of a futures demo account and the maintainer's
+word. Until they have run, no
 cell that requires live evidence of an account passes, and the two
 blockers above stand.
 
@@ -317,10 +321,12 @@ in for it, is the maintainer's to say before those cells can pass.
 ## What is left
 
 - **The parts that are not written.** The executor (ALG-745), the protector
-  (ALG-746), exits (ALG-747), the monitor (ALG-744) and routing by a stored
-  profile (ALG-767). Each widens the plan as it lands: its cases are added
-  to `conformance_cases.py`, its capability is marked as recorded there,
-  and the gate is run again.
+  (ALG-746), exits (ALG-747) and routing by a stored profile (ALG-767).
+  Each widens the plan as it lands: its cases are added to
+  `conformance_cases.py`, its capability is marked as recorded there, and
+  the gate is run again. The monitor (ALG-744) did so: `futures.monitoring`
+  is recorded, and the cases that show it are the recovery model's, which
+  its lives now carry through the monitor.
 - **The cells the gate does not run,** above.
 - **Spot's cells of the same story,** which the Spot suite's replays and
   its daily run on the testnet hold. No record is written for them yet.

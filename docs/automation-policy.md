@@ -627,7 +627,8 @@ restart, and `docs.rs` holds this page.
   [futures-venues.md](futures-venues.md#a-positions-stop)). It follows the
   account's own events and reads its income records (ALG-764,
   [futures-venues.md](futures-venues.md#an-accounts-stream-and-its-ledger)).
-  The monitor that runs them is ALG-744's.
+  The monitor that runs them is built from a route's ports, and from none
+  that sends ([futures-monitor.md](futures-monitor.md)).
 - **The account checks.** The reads and the model's refusals are there;
   running them before a profile arms, at start and after every reconnect,
   and blocking entries on one that fails, is ALG-750's and ALG-767's.

@@ -236,6 +236,8 @@ src/
 │   │   │   └── tests.rs        a pool's total: exact, with the places of its longest amount, or refused
 │   │   ├── incident.rs         Incident, Halt, IncidentKind: what halts entries until an operator has looked
 │   │   ├── outbox.rs           OutboxEvent, EventKind, DeliveryState: what is told, and whether it was
+│   │   ├── outbox/             what an event is known by
+│   │   │   └── key.rs          EventKey: the key an event is told once under, of a signal, an operation, a cycle, a trade, or what a monitor saw
 │   │   ├── lease.rs            Lease, Fence, FenceToken, LeaseRequest: who may act on a position
 │   │   ├── record.rs           Record, RecordKind, Stored, Expect: a record of any kind, and what a change expects to find
 │   │   ├── unit.rs             ExecutionUnit, Change, DeliveryWrite, PoolGuard: everything one write changes
@@ -642,7 +644,7 @@ src/
 │       │   ├── journal.rs      an order moved by a report, and the account log's rows, each tried once
 │       │   └── loss.rs         Loss: why the stream was lost, as the log and a warning say it
 │       └── state.rs            run identity: create, resume, and resume checks
-├── automation/                 automation on external signals: the policy service, the signal service, the inbox, the ledger, and whether a position's entries may go
+├── automation/                 automation on external signals: the policy service, the signal service, the inbox, the ledger, whether a position's entries may go, and the monitor of an account
 │   ├── mod.rs                  what the module is for, and the re-exports
 │   ├── policy.rs               PolicyService: profiles, changes checked with the venue, and an entry's policy
 │   ├── signal.rs               SignalService: a signal resolved for the profile its URL selected, from its policy
@@ -650,14 +652,25 @@ src/
 │   ├── inbox/                  what becomes of a recorded signal after its answer
 │   │   └── judge.rs            a pass over the signals not judged yet, read ahead of any venue, a profile's one after another and sixteen profiles beside each other, a venue asked once for a profile and waited for 5 seconds, and the follower that runs a pass whenever there may be something to judge
 │   ├── readiness.rs            prompt_of and Readiness: what an event of an account's stream asks to be read back, and entries held until the position was read since
+│   ├── monitor.rs              Monitor: one profile's account followed, an event heard for what it asks, and why a position's entries are held back
+│   ├── monitor/                what a monitor reads through, its readings, what it shows and what it tells
+│   │   ├── due.rs              what a monitor is asked to read back, and what a pass took of it given back where it was not read
+│   │   ├── follow.rs           the loop a host runs: the stream followed, a pass whenever something is asked for, the whole account on a timer
+│   │   ├── pass.rs             one position read back under its lease, a closed cycle's ledger read on, and the pass that reads whatever is asked for
+│   │   ├── ports.rs            MonitorPorts and MonitorVenues: the ports of a profile's own route, the protection port left its reads alone
+│   │   ├── set.rs              Monitors: one monitor for each profile a store holds, each on its own route, followed beside the others
+│   │   ├── tell.rs             what a monitor tells the outbox of its own: a stream lost and restored, a setting changed, a margin call, a position that stays out of step
+│   │   └── view.rs             AccountView and PositionView: an account as it was last read, each figure the venue's own with its unit and time
 │   └── ledger/                 ExecutionLedger: what an executor records in the execution store, each step one unit
 │       ├── mod.rs              the ledger, LedgerError, and a unit applied or answered
 │       ├── admission.rs        a delivery recorded and judged: admitted, rejected, a no-op, a duplicate or a conflict
 │       ├── orders.rs           an attempt recorded before it is sent, and the venue's evidence that settles it
 │       ├── refuse.rs           a delivery refused as it arrives, recorded with its refusal in one write, and a signal the inbox holds left as it stands
-│       ├── read_back.rs        a position read back from its venue in one write and what the reading came to, and a closed cycle's ledger read until its accounting is final
-│       ├── read_back/          the pass over one position, whose order a fill is of, and its stops
+│       ├── read_back.rs        a position read back from its venue in one write, and a closed cycle's ledger read until its accounting is final
+│       ├── read_back/          the pass over one position, what it came to and what it tells, whose order a fill is of, and its stops
+│       │   ├── events.rs       what a reading tells the outbox in its own write: a fill by hand, a protection that moved, a close, and a figure that is final
 │       │   ├── pass.rs         the snapshot, the orders and, apart from them, the stops, a cycle's history, and a cycle moved only where the snapshot and the fills agree
+│       │   ├── reading.rs      Reconciled and Accounted: what a reading found held, by whose stop, what differs, and where the accounting stands
 │       │   ├── roles.rs        Roles: the operation a fill is of and who made it, by the venue's ID for its order, and why a cycle then closed
 │       │   └── stops.rs        which stop a record is of, a report that says more than the store holds, and a held cycle's protection on the stops read with it
 │       ├── replace.rs          a Spot replacement: one operation, the venue's cancel-replace or a controlled cancel-then-new
@@ -973,7 +986,11 @@ bounds, and reads its income records, the ledger a cycle's PnL is derived
 from ([futures-venues.md](futures-venues.md#an-accounts-stream-and-its-ledger)).
 `automation::ExecutionLedger` reads a position back through those ports
 into the execution store, and `automation::Readiness` says whether its
-entries may go; the monitor that runs them is ALG-744's. What a
+entries may go. `automation::Monitor` runs them for one profile's account:
+it hears the stream, reads back what each event asks for and the whole
+account on a timer, shows what it read and tells the outbox what it found,
+through the ports of that profile's own route and with none that sends
+([futures-monitor.md](futures-monitor.md)). What a
 connector must do for the engines is written down once, as the checks in
 `exchange::conformance`; every registered Spot line passes them, and
 [exchange-feature-matrix.md](exchange-feature-matrix.md) shows the results

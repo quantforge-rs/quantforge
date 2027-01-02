@@ -23,7 +23,8 @@
 //! - `stops`: a position's stop on Binance's futures demo, on a run told to
 //!   twice, and what cleans up after it.
 //! - `stream`: an account's stream and its ledger on Binance's futures
-//!   demo, on a run told to, with its orders' events on one told twice.
+//!   demo, on a run told to, with its orders' events on one told twice,
+//!   and a profile's monitor on the same demo, which sends no order.
 //! - `docs`: `docs/automation-policy.md` held to the code and to the cases.
 
 mod account;

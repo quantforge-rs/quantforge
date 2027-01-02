@@ -1746,7 +1746,7 @@ time under `cargo test` can be used by two at once under nextest:
 | `restart-server` | The PostgreSQL server they stop and crash |
 | `weak-server` | The PostgreSQL server with `fsync = off`, which one of them turns on for a while |
 | `testnet-orders` | The testnet account they place orders on, which no pull request does |
-| `futures-demo-account` | The futures demo account whose leverage one of them changes and another reads, and whose positions three of them open, one under a stop and one beside the account's stream, which no pull request does |
+| `futures-demo-account` | The futures demo account whose leverage one of them changes and another reads, whose positions three of them open, one under a stop and one beside the account's stream, and whose positions a monitor reads, which no pull request does |
 
 A test that takes what a group shares asks for the group by name, and fails
 under nextest where the group's filter does not name it. So in a leg that has

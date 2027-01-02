@@ -1084,8 +1084,9 @@ report older than the store's own, a stop listed after it ended, a stop
 its operator moved, a liquidation and a deleveraging, readings cut short
 where Binance does not answer, the protector's own close, a position sold
 through flat, one closed and opened again by hand, and one older than
-Binance keeps. The monitor that runs the stream, the readings and the
-readiness together is ALG-744's.
+Binance keeps. Each is carried through the monitor that runs the stream,
+the readings and the readiness together
+([futures-monitor.md](futures-monitor.md)).
 
 ## Candles
 

@@ -3,10 +3,10 @@
 use rust_decimal::Decimal;
 
 use super::roles::{Role, Roles};
-use super::stops::{client_id, current, newer, protect, venue_id};
+use super::stops::{client_id, covering, current, newer, protect, venue_id};
 use super::{
-    Accounting, Booking, Difference, PositionReaders, Reconciled, Recorded, entries_of, history,
-    invalid,
+    Accounting, Booking, Difference, PositionReaders, Reconciled, Recorded, entries_of, events,
+    history, invalid,
 };
 use crate::automation::ledger::{ExecutionLedger, LedgerError};
 use crate::model::execution::{
@@ -97,6 +97,8 @@ impl ExecutionLedger<'_> {
         told.held = snapshot
             .exposure
             .filter(|exposure| !exposure.size.is_zero());
+        told.snapshot = Some(snapshot.clone());
+        (told.open_orders, told.open_stops) = (open_orders.len(), stops.len());
         let mut unrecorded = Vec::new();
         for order in &open_orders {
             if self.recorded(scope, order.client_id.as_deref())?.is_none() {
@@ -121,6 +123,9 @@ impl ExecutionLedger<'_> {
         let Some(open) = open else {
             if told.held.is_some() {
                 told.differences.push(Difference::UnownedPosition);
+                // Shown, and nothing more: a position no cycle is of has
+                // no protection of the store's to judge.
+                told.stop = covering(&others, &snapshot).cloned();
             }
             if !ours.is_empty() {
                 told.differences.push(Difference::StopLeftOpen);
@@ -267,6 +272,8 @@ impl ExecutionLedger<'_> {
                 if !told.differences.contains(&word) {
                     told.differences.push(word);
                 }
+                let event = events::changed(scope, cycle, fill, word, now_ms);
+                unit.changes.push(Change::new(Record::Event(event)));
             }
         }
         let settle_ms = capabilities.ledger_settle_ms;
@@ -310,7 +317,9 @@ impl ExecutionLedger<'_> {
             // they differ, one of them is the older, and nothing is judged
             // on a snapshot the fills contradict: a stop for a quantity
             // covers one size and not the other.
-            told.coverage = Some(protect(&mut next, fresh, others, snapshot)?);
+            let (coverage, stop) = protect(&mut next, fresh, others, snapshot)?;
+            told.coverage = Some(coverage);
+            told.stop = stop.cloned();
         }
         let taken: Vec<FuturesFill> = walked.taken.iter().map(|fill| (*fill).clone()).collect();
         let read = HistoryRead {
@@ -329,11 +338,26 @@ impl ExecutionLedger<'_> {
         )?;
         next.set_pnl(made.pnl.clone())?;
         told.accounting = Some(Accounting::of(&made));
+        told.protection = Some(next.protection());
+        // What the write makes true is told in it: a close, a protection
+        // that moved while the cycle is held, and a figure that is final.
+        let mut tells = Vec::new();
+        if let Some(reason) = told.closed {
+            tells.push(events::closed(scope, &next, reason, now_ms));
+        } else if next.protection() != cycle.protection() {
+            let (from, to) = (cycle.protection(), next.protection());
+            tells.push(events::protection(scope, cycle, from, to, now_ms));
+        }
+        if events::becomes_final(cycle.pnl(), &made.pnl) {
+            tells.push(events::settled(scope, cycle, &made.pnl, now_ms));
+        }
         if &next != cycle {
             unit.changes.push(Change::replace(
                 Record::Cycle(open.record.with_cycle(next)?),
                 open.revision,
             ));
+            let tells = tells.into_iter().map(Record::Event).map(Change::new);
+            unit.changes.extend(tells);
         }
         if !unit.changes.is_empty() {
             self.apply(&unit)?;

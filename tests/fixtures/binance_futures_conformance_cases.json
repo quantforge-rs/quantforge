@@ -1829,8 +1829,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -1858,8 +1858,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -1903,8 +1903,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -1949,8 +1949,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -1978,8 +1978,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -2007,8 +2007,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -2052,8 +2052,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
@@ -2098,8 +2098,8 @@
     "live",
     "real_store"
    ],
-   "records": false,
-   "waits_for": "ALG-744's monitor is not written: these lives call the stream, the readings and the readiness one at a time",
+   "records": true,
+   "waits_for": null,
    "checks": [
     {
      "operation": "private_recovery",
