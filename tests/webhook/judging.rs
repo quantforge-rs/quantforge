@@ -4,10 +4,10 @@
 //! process.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use quantforge::ExecutionStore;
-use quantforge::automation::JUDGE_BATCH;
+use quantforge::automation::{JUDGE_BATCH, VENUE_WAIT};
 use quantforge::model::execution::SignalState;
 use quantforge::server::WebhookLimits;
 
@@ -19,6 +19,9 @@ const ENTRY: &str = "trend:entry:long:SOLUSDT.P:2026-10-20T00:00:00Z";
 on_each_backend!(
     a_recorded_signal_is_judged_right_after_its_answer,
     a_venue_that_is_down_delays_an_admission_and_never_changes_one,
+    a_venue_that_never_answers_holds_up_its_own_profile_alone,
+    a_follower_told_to_stop_leaves_a_pass_that_waits_for_a_venue,
+    an_entry_is_recorded_at_the_time_its_age_was_measured_at,
     however_many_of_one_profiles_signals_wait_another_profiles_is_judged,
     what_an_earlier_process_recorded_is_judged_by_the_next,
 );
@@ -128,6 +131,98 @@ where
         .await
         .expect("a pass");
     assert_eq!(pass.read(), 0);
+}
+
+async fn a_venue_that_never_answers_holds_up_its_own_profile_alone<B: Backend>(backend: &B)
+where
+    B::Store: Opened,
+{
+    let receiver = Receiver::start(backend).await;
+    // The profile whose venue hangs is the one recorded first.
+    for (profile, payload) in [
+        ("bn-linear", "bn-linear-long-entry"),
+        ("by-linear", "by-linear-long-entry"),
+    ] {
+        let (_, receipt) = receiver.payload(profile, payload).await;
+        assert_eq!(said(&receipt), ("received", None), "{payload}");
+    }
+    let inbox = Arc::clone(&receiver.inbox);
+    let hung = receiver.venues_hung(&["bn-linear"]);
+    let began = Instant::now();
+    let pass = tokio::spawn(async move { inbox.judge(hung.as_ref()).await });
+    // The other profile's entry is admitted while the first one's venue is
+    // still being waited for.
+    assert_eq!(judged(&receiver, "by-linear").await, SignalState::Admitted);
+    assert!(began.elapsed() < VENUE_WAIT / 2, "{:?}", began.elapsed());
+    assert!(!pass.is_finished());
+    // The pass gives the venue its wait and no more, and leaves the signal
+    // as it was.
+    let came_to = tokio::time::timeout(VENUE_WAIT * 3, pass)
+        .await
+        .expect("a pass ends")
+        .expect("it ends")
+        .expect("a pass");
+    assert_eq!((came_to.admitted, came_to.waiting), (1, 1), "{came_to:?}");
+    let took = began.elapsed();
+    assert!(took >= VENUE_WAIT, "the pass ended after {took:?}");
+    let waiting = receiver.recorded("bn-linear", ENTRY).expect("recorded");
+    assert_eq!(waiting.state(), SignalState::Received);
+}
+
+async fn a_follower_told_to_stop_leaves_a_pass_that_waits_for_a_venue<B: Backend>(backend: &B)
+where
+    B::Store: Opened,
+{
+    let receiver = Receiver::start(backend).await;
+    let (_, receipt) = receiver.payload("bn-linear", "bn-linear-long-entry").await;
+    assert_eq!(said(&receipt), ("received", None));
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let inbox = Arc::clone(&receiver.inbox);
+    let hung = receiver.venues_hung(&["bn-linear"]);
+    let following = tokio::spawn(async move {
+        let stopped = async {
+            let _ = stopped.await;
+        };
+        inbox.follow(hung.as_ref(), stopped).await;
+    });
+    // Its first pass is waiting for the venue.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!following.is_finished());
+    let told = Instant::now();
+    stop.send(()).expect("still following");
+    tokio::time::timeout(VENUE_WAIT, following)
+        .await
+        .expect("it stops before the venue's wait is over")
+        .expect("it ends");
+    assert!(told.elapsed() < VENUE_WAIT / 2, "{:?}", told.elapsed());
+    // What the pass was on is as it was, for the next process to judge.
+    let left = receiver.recorded("bn-linear", ENTRY).expect("recorded");
+    assert_eq!(left.state(), SignalState::Received);
+}
+
+async fn an_entry_is_recorded_at_the_time_its_age_was_measured_at<B: Backend>(backend: &B)
+where
+    B::Store: Opened,
+{
+    let receiver = Receiver::start(backend).await;
+    // The alert fired 60 seconds ago to the millisecond, which is in time,
+    // and every later reading of the clock is past the limit.
+    let fired_ms = receiver.fixture.signal("bn-linear-long-entry").fire_time_ms;
+    receiver.clock.set(fired_ms + 60_000);
+    receiver.clock.step(1);
+    let (status, receipt) = receiver.payload("bn-linear", "bn-linear-long-entry").await;
+    assert_eq!((status, said(&receipt)), (200, ("received", None)));
+    receiver.clock.step(0);
+    // Its record says it arrived when its age was measured, so the judge
+    // measures the same age, and does not refuse what was taken.
+    let record = receiver.recorded("bn-linear", ENTRY).expect("recorded");
+    assert_eq!(record.received_at_ms(), fired_ms + 60_000);
+    let pass = receiver
+        .inbox
+        .judge(&receiver.venues())
+        .await
+        .expect("a pass");
+    assert_eq!((pass.admitted, pass.rejected), (1, 0), "{pass:?}");
 }
 
 async fn however_many_of_one_profiles_signals_wait_another_profiles_is_judged<B: Backend>(

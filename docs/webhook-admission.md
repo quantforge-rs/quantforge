@@ -141,6 +141,11 @@ to.
 #   export QF_EDGE_UPSTREAM=127.0.0.1:9601      # the webhook listener
 #   haproxy -f deploy/edge/haproxy.cfg
 #
+# The hop to QF_EDGE_UPSTREAM is plain HTTP, and a delivery's path holds its
+# profile's token. Keep the listener on this machine, or on a network that
+# holds this edge and the listener and nothing else: anything wider needs a
+# tunnel that encrypts the hop and lets no one else onto it.
+#
 # QF_EDGE_CLIENT_CA holds the authorities TradingView's certificate is
 # trusted under: the root its documentation names, and the intermediate
 # under it. Nothing else is trusted, a public authority least of all.
@@ -155,9 +160,11 @@ defaults
     # No line names a URL: a delivery's path holds its profile's token.
     log-format "%ci [%tr] %ft %b %ST %B bytes %Ta ms verify=%[ssl_c_verify] organization=%{+Q}[ssl_c_s_dn(O)]"
     option dontlognull
-    # A delivery is read whole before it is forwarded, within 2 seconds.
-    option http-buffer-request
-    timeout http-request 2s
+    # A request's head arrives within half a second. Its body is not waited
+    # for here: it goes on as it arrives, and the listener holds it to the
+    # delivery's deadline, which it answers 503 at for TradingView to deliver
+    # again. A body waited for here would be a 408, which TradingView does not.
+    timeout http-request 500ms
     timeout client 5s
     timeout connect 1s
     # Past the listener's own deadline of 2 seconds, by which it answers 503
@@ -184,7 +191,7 @@ frontend tradingview
     # Only deliveries go on: a POST under /hooks/, of a signal's size at most.
     http-request deny deny_status 404 unless { path -m beg /hooks/ }
     http-request deny deny_status 405 unless METH_POST
-    http-request deny deny_status 413 if { req.body_size gt 4096 }
+    http-request deny deny_status 413 if { req.hdr_val(content-length) gt 4096 }
 
     # TradingView's four addresses, for an edge that takes no one else's
     # connection. They are its documentation's, and can change.
@@ -217,7 +224,8 @@ What it refuses, and how a sender sees it:
 | A certificate under an authority it does not trust, or signed by itself, whatever its subject | Ends the handshake |
 | A certificate that ran out, or is not valid yet | Ends the handshake |
 | A verified certificate of another organization | `403` |
-| Anything but a `POST` under `/hooks/` of at most 4096 bytes | `405`, `404` or `413` |
+| Anything but a `POST` under `/hooks/` that says it brings at most 4096 bytes | `405`, `404` or `413` |
+| A request whose head has not arrived half a second after its connection | `408` |
 | A verified certificate of `TradingView, Inc.` | Forwards it, with the subject in `X-Client-Cert-Subject` |
 
 Its log names the sender's address, the status, the verification result and
@@ -232,6 +240,22 @@ Where the listener does not answer within `timeout server`, HAProxy answers
 up on the request anyway, and sends a timed-out request no second time
 either. So the listener answers `503` by its own deadline, well inside
 both.
+
+**The edge does not wait for a body.** It forwards a delivery once its head
+has arrived, and the body goes on as it arrives, so the listener's deadline
+covers it: a body still on its way then is the listener's `503`, which
+TradingView sends again. Had the edge read the body itself, a slow one
+would have been its `408`, which TradingView does not send again, and the
+time it took would have come on top of the listener's budget. What the
+edge does wait for is a request's head, half a second, and a head that
+takes longer is a `408`. A body's size is held here to what its head says
+of it, and at the listener to what arrives.
+
+**The hop to the listener is plain HTTP.** A delivery's path holds its
+profile's token, and the header holds the subject, so both cross that hop
+as they are. On the machine that runs the edge and the listener, they
+never leave it. On a network, it holds the two and nothing else; anything
+wider needs a tunnel that encrypts the hop and lets no one else onto it.
 
 ### Another edge
 
@@ -337,7 +361,7 @@ In this order, and each before the next is looked at:
 | The body's size | A signal's 4096 bytes, arrived whole by the delivery's deadline | `400 invalid_request`; a body still on its way at the deadline, `503 unavailable` |
 | The body | Signal version 1, strictly: every problem is named ([signal-payload.md](signal-payload.md#strict-by-design)) | `400 invalid_request` |
 | The signal's profile, exchange and family | What the URL's profile is | Recorded as `rejected`, `ambiguous_selection` |
-| An entry's age | The fire time no older than 60 seconds and no more than 5 seconds ahead, as the delivery arrives; an exit never expires | Recorded as `rejected`, `stale` or `future_timestamp` |
+| An entry's age | The fire time no older than 60 seconds and no more than 5 seconds ahead, as the delivery arrives, by the one reading of the clock its record is then dated with; an exit never expires | Recorded as `rejected`, `stale` or `future_timestamp` |
 | The signal's ID | One record for a profile and an ID, for good | `duplicate`, or `rejected` as a `conflict` where the payload differs |
 | The instrument, and the policy an entry is admitted under | The venue's list and the profile's newest policy | Judged [after the answer](#after-the-answer) |
 
@@ -393,9 +417,11 @@ answered, and the inbox answers only with a record it can prove.
   ([storage-durability.md](storage-durability.md#how-long-a-call-may-take)),
   so this bound is the route's own.
 
-With the default budget a delivery is answered within 2.1 seconds of
-reaching the listener, which leaves the rest of TradingView's three for
-the connection, its TLS, and the edge.
+With the default budget a delivery is answered within 2.1 seconds of its
+head reaching the listener, its body's way there included. That leaves 0.9
+seconds of TradingView's three for the connection, its TLS handshake, the
+head's way to the edge and the answer's way back. An edge that is farther
+from TradingView than that has its listener given a smaller budget.
 
 **A delivery that was answered `503` may still have been recorded.** The
 write can land after its deadline. Nothing is lost by that: TradingView
@@ -416,7 +442,8 @@ The inbox neither assumes the commit nor makes it again:
 3. **Not found, found with another payload, or not read before the
    deadline,** it is answered `503`. TradingView sends it again, and that
    delivery is the first, a duplicate or a conflict, as the inbox then
-   holds it.
+   holds it. The write may still land, so whoever follows the inbox looks
+   for it for a minute ([after the answer](#after-the-answer)).
 
 Admission sends nothing to an exchange, so nothing of an order is ever
 repeated to mend an answer.
@@ -472,12 +499,25 @@ once (`ExecutionLedger::judge_received`).
   leaves the signal `received`. Its profile's signals are never judged out
   of order, and the other profiles' go on, however many of the first one's
   wait before them.
+- **The profiles beside each other.** A pass judges one profile's signals
+  one after another and the profiles at once, so a venue that is slow to
+  answer holds up its own profile alone. A venue is waited for 5 seconds
+  (`VENUE_WAIT`); one that has not answered by then leaves its signal
+  waiting for the next pass, so a pass ends within that wait of its last
+  request, whatever a venue does.
 - **By whoever follows the inbox.** `InboxService::follow` runs a pass as
   its process starts, which takes up what an earlier process recorded and
   did not judge, one after each delivery recorded as `received`, and one a
   second after a pass that left a signal waiting. A pass blocks on the
   store between its requests to a venue, so it runs on a thread of its
   own, and never as a task beside the ones that answer deliveries.
+- **Also where a write lands late.** After a commit that lost its answer,
+  the follower goes on with a pass a second for a minute, so a write that
+  lands after its delivery was refused is judged without waiting for the
+  delivery to come again.
+- **Until it is told to stop.** A follower told to stop leaves a pass in
+  progress where it is: what that pass had not judged stays `received`,
+  for the next process.
 
 What the store holds decides the rest, as for every admission
 ([execution-store.md](execution-store.md#the-ledger-service)): an entry is
@@ -579,11 +619,14 @@ account, environment and product family before any delivery is answered.
 | A commit that landed and lost its answer | Found by its identity and acknowledged as a duplicate; written once | `failures`, both backends |
 | A lost answer whose commit did not land | `503`; the resend is recorded once | `failures`, both backends |
 | A commit that landed, lost its answer, and could not be looked up in time | `503`, and the signal judged all the same by whoever follows the inbox, with no other delivery to wake it | `failures`, both backends |
+| A commit that lost its answer and landed a second and a half after its delivery was refused | Judged without a resend | `failures`, both backends |
 | A writer that holds SQLite's lock past the budget | `503` within the budget; recorded when it comes again | `failures`, SQLite |
 | More deliveries at once than turns at the store, and an inbox slower than the deadline | One recorded, the rest `503` within the deadline | `src/server/webhook/` |
 | A body still on its way at the deadline, and limits no listener can keep | `503`, not the delivery's fault; the limits held to ones it can | `src/server/webhook/` |
 | A store whose settings cannot keep a commit | No inbox opens over it | `failures`, both backends |
 | A venue that is down | Its profile's signals wait in order, another profile's are judged, and the entry is admitted ten minutes later as timely | `judging`, both backends |
+| A venue that takes a request and never answers | Another profile's signal, recorded later, is admitted while it is waited for; the pass ends after the 5 seconds a venue is given; a follower told to stop meanwhile stops at once | `judging`, both backends |
+| An entry exactly as old as it may be, on a clock that moves on between readings | Recorded at the time its age was measured at, and admitted by the judge | `judging`, both backends |
 | More of one profile's signals waiting than a pass reads at a time | Another profile's signal, recorded after all of them, is judged in the same pass | `judging`, both backends |
 | A process that ends before it judged a signal | The next one judges it | `judging`, both backends |
 | The reference edge, as shipped, in front of the route | Below | `edge`, with HAProxy |
@@ -596,9 +639,11 @@ was recorded; one with three forged subject headers was recorded as the
 duplicate it was, the route seeing one header; a store that was down was a
 `503`; a verified certificate of another organization was refused `403`;
 no certificate, the same subject under an untrusted authority or signed by
-itself, and a certificate that had run out each ended at the handshake; an
-edge whose listener took no connection answered `503` within a second and
-a half; and the edge's log held no path. Without the edge's `crt-ignore-err 26
+itself, and a certificate that had run out each ended at the handshake; a
+delivery whose body stopped halfway was answered `503` by the listener two
+seconds on, through the edge; an edge whose listener took no connection
+answered `503` within a second and a half; and the edge's log held no
+path. Without the edge's `crt-ignore-err 26
 ca-ignore-err 26` the look-alike certificate is refused as an unsupported
 certificate, which is what the setting is for.
 
@@ -612,10 +657,10 @@ None of this was tried against a real alert. The open points are items of
 deployment story (ALG-754):
 
 <!-- begin: unverified items -->
-- 21: that the certificate TradingView presents is as its documentation
+- 44: that the certificate TradingView presents is as its documentation
   describes: issued for email protection alone, under the named root
-- 22: whether TradingView sends the intermediate with its certificate
-- 23: what the certificate is after its renewal, due by 17 February 2027
+- 45: whether TradingView sends the intermediate with its certificate
+- 46: what the certificate is after its renewal, due by 17 February 2027
 <!-- end: unverified items -->
 
 The contract holds whichever way each resolves. If the certificate carries

@@ -1,0 +1,247 @@
+//! What becomes of a recorded signal after its delivery was answered: a
+//! pass over the signals not judged yet, and the follower that runs one
+//! whenever there may be something to judge.
+//!
+//! - **A profile's signals one after another, the profiles beside each
+//!   other.** A signal that cannot be judged stays `received`, and so does
+//!   every later one of its profile. Another profile's are judged
+//!   meanwhile, so a venue that is slow holds up its own profile alone.
+//! - **A venue is waited for [`VENUE_WAIT`] and no longer.** A venue that
+//!   has not answered by then leaves its signal waiting, for the next
+//!   pass.
+//! - **The follower looks again on a timer while something may still be
+//!   there:** a signal that waits, a store that could not be read, or a
+//!   commit whose answer was lost and whose record was not found.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::join_all;
+use thiserror::Error;
+use tracing::{debug, warn};
+
+use super::InboxService;
+use crate::automation::ledger::{ExecutionLedger, LedgerError};
+use crate::automation::policy::{PolicyError, PolicyService};
+use crate::automation::signal::{SignalError, SignalService};
+use crate::model::execution::{SignalRecord, SignalState, Stored};
+use crate::model::futures::{ProfileId, ProfileIdentity, SignalId};
+use crate::ports::futures::InstrumentConnector;
+use crate::ports::{ExecutionStore, PolicyStore, StorageError, StoreControl};
+
+/// How many recorded signals [`InboxService::judge`] reads at first: as
+/// many again each time the ones it has read leave some waiting.
+pub const JUDGE_BATCH: usize = 64;
+
+/// How long a pass waits for a venue's list before it leaves the signal
+/// waiting.
+pub const VENUE_WAIT: Duration = Duration::from_secs(5);
+
+/// How long [`InboxService::follow`] waits before it looks again.
+const LOOK_AGAIN: Duration = Duration::from_secs(1);
+
+/// The connector that lists a profile's venue, on the profile's own
+/// product line and environment, or `None` where its host has none.
+pub type SignalVenues =
+    dyn Fn(&ProfileIdentity) -> Option<Arc<dyn InstrumentConnector>> + Send + Sync;
+
+/// What one pass over the recorded signals came to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Judged {
+    pub admitted: usize,
+    pub rejected: usize,
+    pub noop: usize,
+    /// Recorded and still not judged: a venue or the store could not be
+    /// asked, or an earlier signal of the same profile waits.
+    pub waiting: usize,
+}
+
+impl Judged {
+    /// How many signals the pass read.
+    pub const fn read(&self) -> usize {
+        self.admitted + self.rejected + self.noop + self.waiting
+    }
+}
+
+/// Why a recorded signal was not judged in a pass. Nothing was decided.
+#[derive(Debug, Error)]
+enum Waits {
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+    #[error(transparent)]
+    Ledger(#[from] LedgerError),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error("its host has no connector for the profile's venue")]
+    NoVenue,
+    #[error("its venue did not answer in {} s", VENUE_WAIT.as_secs())]
+    VenueSilent,
+}
+
+/// One profile's signals that a pass has not looked at yet, in the order
+/// they were recorded.
+type Recorded = (ProfileId, Vec<Stored<SignalRecord>>);
+
+impl<S> InboxService<S>
+where
+    S: ExecutionStore + PolicyStore + StoreControl,
+{
+    /// Judges every signal recorded and not judged yet, oldest first, and
+    /// says what they came to. A signal that could not be judged stays
+    /// `received`, with every later one of its profile, so a profile's
+    /// signals are never judged out of order; the other profiles' go on
+    /// beside it, however many of the first one's wait before them and
+    /// however long its venue takes.
+    ///
+    /// It blocks on the store between its requests to the venues, so a
+    /// host gives it a thread of its own, and never a task beside the
+    /// ones that answer deliveries.
+    pub async fn judge(&self, venues: &SignalVenues) -> Result<Judged, StorageError> {
+        let store = (self.within)(self.budget);
+        let mut judged = Judged::default();
+        let mut behind: HashSet<ProfileId> = HashSet::new();
+        let mut waiting: HashSet<(ProfileId, SignalId)> = HashSet::new();
+        let mut page = JUDGE_BATCH;
+        loop {
+            let received = store.received_signals(page)?;
+            let all = received.len() < page;
+            let mut profiles: Vec<Recorded> = Vec::new();
+            for held in received {
+                let profile = held.record.profile();
+                if waiting.contains(&(profile.clone(), held.record.id().clone())) {
+                    continue;
+                }
+                match profiles.iter_mut().find(|(of, _)| of == profile) {
+                    Some((_, signals)) => signals.push(held),
+                    None => profiles.push((profile.clone(), vec![held])),
+                }
+            }
+            let passes = profiles.iter().map(|(profile, signals)| {
+                self.judge_profile(&store, signals, behind.contains(profile), venues)
+            });
+            let came_to = join_all(passes).await;
+            for ((profile, signals), states) in profiles.iter().zip(came_to) {
+                for (held, state) in signals.iter().zip(states) {
+                    match state {
+                        SignalState::Admitted => judged.admitted += 1,
+                        SignalState::Rejected => judged.rejected += 1,
+                        SignalState::Noop => judged.noop += 1,
+                        SignalState::Received => {
+                            judged.waiting += 1;
+                            behind.insert(profile.clone());
+                            waiting.insert((profile.clone(), held.record.id().clone()));
+                        }
+                    }
+                }
+            }
+            if all {
+                return Ok(judged);
+            }
+            // What waits is still the oldest there is, and a read begins
+            // with it: the next one reaches twice as far.
+            page = page.saturating_mul(2);
+        }
+    }
+
+    /// Judges recorded signals as they are recorded, until `stop`
+    /// resolves, a pass in progress left where it is: a pass when it
+    /// starts, which takes up what an earlier process left, one after each
+    /// delivery recorded as `received`, and one a second after a pass that
+    /// left a signal waiting or could not read the store, or while a
+    /// commit whose answer was lost may still land.
+    pub async fn follow(&self, venues: &SignalVenues, stop: impl Future<Output = ()>) {
+        tokio::pin!(stop);
+        loop {
+            let pass = tokio::select! {
+                biased;
+                () = &mut stop => return,
+                pass = self.judge(venues) => pass,
+            };
+            let look_again = match pass {
+                Ok(judged) => {
+                    debug!(?judged, "a pass over the recorded signals");
+                    judged.waiting > 0
+                }
+                Err(error) => {
+                    warn!(kind = %error.kind(), %error, "the recorded signals could not be read");
+                    true
+                }
+            };
+            // A commit that lost its answer lands within the minute, or
+            // never: until then a pass looks for it each second.
+            let unproven = self.take_unproven();
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                () = self.recorded.notified() => {}
+                () = tokio::time::sleep(LOOK_AGAIN), if look_again || unproven => {}
+            }
+        }
+    }
+
+    /// One profile's signals in their order: each judged until one cannot
+    /// be, and that one and those after it left as they are.
+    async fn judge_profile(
+        &self,
+        store: &S,
+        signals: &[Stored<SignalRecord>],
+        mut behind: bool,
+        venues: &SignalVenues,
+    ) -> Vec<SignalState> {
+        let mut came_to = Vec::with_capacity(signals.len());
+        for held in signals {
+            let state = if behind {
+                SignalState::Received
+            } else {
+                let judged = self.judge_one(store, held, venues).await;
+                judged.unwrap_or_else(|error| {
+                    warn!(
+                        profile = %held.record.profile(),
+                        signal_id = %held.record.id(),
+                        %error,
+                        "a recorded signal is not judged yet, and its profile's later ones wait"
+                    );
+                    SignalState::Received
+                })
+            };
+            behind = state == SignalState::Received;
+            came_to.push(state);
+        }
+        came_to
+    }
+
+    async fn judge_one(
+        &self,
+        store: &S,
+        held: &Stored<SignalRecord>,
+        venues: &SignalVenues,
+    ) -> Result<SignalState, Waits> {
+        let record = &held.record;
+        let clock = self.clock.as_ref();
+        let policy = PolicyService::new(store, clock).policy(record.profile())?;
+        let venue = venues(policy.identity()).ok_or(Waits::NoVenue)?;
+        let signals = SignalService::new(store, clock);
+        let resolving = signals.resolve_at(
+            record.profile(),
+            record.signal(),
+            venue.as_ref(),
+            self.age_limit,
+            record.received_at_ms(),
+        );
+        let resolved = match tokio::time::timeout(VENUE_WAIT, resolving).await {
+            Ok(Ok(resolved)) => Ok(resolved),
+            Ok(Err(SignalError::Refused(refusal))) => Err(refusal),
+            Ok(Err(SignalError::Policy(error))) => return Err(error.into()),
+            Err(_) => return Err(Waits::VenueSilent),
+        };
+        match ExecutionLedger::new(store, clock).judge_received(held, &resolved) {
+            Ok(judged) => Ok(judged.state()),
+            // Another writer judged it meanwhile: it is what that one made it.
+            Err(LedgerError::Stale(_)) => Ok(store
+                .signal(record.scope(), record.id())?
+                .map_or(SignalState::Received, |now| now.record.state())),
+            Err(error) => Err(error.into()),
+        }
+    }
+}

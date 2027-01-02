@@ -146,6 +146,8 @@ async fn start(inbox: Arc<Scripted>, limits: WebhookLimits) -> (SocketAddr, Webh
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
+        // Far past any budget a test gives a listener.
+        .timeout(Duration::from_secs(30))
         .build()
         .expect("an HTTP client")
 }

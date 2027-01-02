@@ -10,7 +10,7 @@
 //! and the one extended key usage TradingView's documentation gives its
 //! own, email protection, and beside them what an edge must refuse.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -48,6 +48,25 @@ subjectAltName=email:webhook-server@tradingview.com
 basicConstraints=CA:FALSE
 extendedKeyUsage=serverAuth
 subjectAltName=DNS:localhost
+";
+
+/// What `openssl ca` is told of the authority it signs as.
+const AUTHORITY: &str = "\
+[ca]
+default_ca = issuer
+[issuer]
+database = issued.txt
+serial = next-serial
+new_certs_dir = .
+default_md = sha256
+unique_subject = no
+policy = as_asked
+[as_asked]
+countryName = optional
+stateOrProvinceName = optional
+localityName = optional
+organizationName = optional
+commonName = supplied
 ";
 
 /// The certificates of one run, as files in a directory of its own.
@@ -134,6 +153,41 @@ impl Issued {
         self.openssl(&arguments);
     }
 
+    /// `<name>.pem`, the request `<name>.csr` signed by `issuer` with the
+    /// extensions of `section`, valid from `start` to `end`: by `openssl
+    /// ca`, which takes two dates in every release, where `openssl x509`
+    /// takes them from OpenSSL 3.4 on.
+    fn sign_for(&self, name: &str, issuer: &str, section: &str, start: &str, end: &str) {
+        std::fs::write(self.path("authority.cnf"), AUTHORITY).expect("the authority");
+        std::fs::write(self.path("issued.txt"), "").expect("the list of what was issued");
+        std::fs::write(self.path("next-serial"), "1000\n").expect("the next serial number");
+        let (csr, pem) = (format!("{name}.csr"), format!("{name}.pem"));
+        let (authority, key) = (format!("{issuer}.pem"), format!("{issuer}.key"));
+        self.openssl(&[
+            "ca",
+            "-batch",
+            "-notext",
+            "-config",
+            "authority.cnf",
+            "-cert",
+            &authority,
+            "-keyfile",
+            &key,
+            "-in",
+            &csr,
+            "-out",
+            &pem,
+            "-startdate",
+            start,
+            "-enddate",
+            end,
+            "-extfile",
+            "extensions.cnf",
+            "-extensions",
+            section,
+        ]);
+    }
+
     /// `<name>-identity.pem`: what a sender presents, its key and its
     /// certificate with the intermediate over it.
     fn identity(&self, name: &str, chain: &[&str]) -> Identity {
@@ -168,13 +222,13 @@ impl Issued {
         issued.authority("self-signed", TRADINGVIEW);
         // TradingView's certificate, a year after it ran out.
         issued.request("expired", TRADINGVIEW);
-        let past = [
-            "-not_before",
+        issued.sign_for(
+            "expired",
+            "intermediate",
+            "email",
             "20250101000000Z",
-            "-not_after",
             "20250201000000Z",
-        ];
-        issued.sign("expired", "intermediate", "email", &past);
+        );
         // The edge's own certificate, and what the edge trusts.
         issued.authority("site-root", "/CN=The test's own authority");
         issued.request("site", "/CN=localhost");
@@ -254,6 +308,64 @@ impl Drop for Edge {
     }
 }
 
+/// The `haproxy` the variable names, where `openssl` runs too: what the
+/// test needs. Without either it is skipped, and says which it lacks. A
+/// variable that names something that is no program is neither: the test
+/// was asked for, and fails as it starts its edge.
+fn prerequisites() -> Option<String> {
+    let named = std::env::var(VARIABLE).ok();
+    let Some(haproxy) = named.filter(|path| !path.trim().is_empty()) else {
+        eprintln!("skipping: {VARIABLE} is unset, or names nothing");
+        return None;
+    };
+    let openssl = Command::new("openssl").arg("version").output();
+    if !openssl.is_ok_and(|ran| ran.status.success()) {
+        eprintln!("skipping: {VARIABLE} is set, and no openssl is on the path");
+        return None;
+    }
+    Some(haproxy)
+}
+
+/// What a sender whose body stops halfway is answered through the edge,
+/// and after how long: TradingView's certificate presented by `openssl
+/// s_client`, a delivery's head, and half of the body it says it brings.
+fn answered_half_a_body(issued: &Issued, port: u16, path: &str) -> (String, Duration) {
+    let mut sender = Command::new("openssl")
+        .args(["s_client", "-quiet", "-servername", "localhost"])
+        .args(["-connect", &format!("localhost:{port}")])
+        .args(["-CAfile", "site-root.pem", "-verify_return_error"])
+        .args(["-cert", "tradingview.pem", "-key", "tradingview.key"])
+        .current_dir(issued.dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("openssl on the path");
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
+         content-length: 400\r\n\r\n{{\"version\": 1, "
+    );
+    let mut input = sender.stdin.take().expect("its input");
+    let mut output = sender.stdout.take().expect("its output");
+    let asked = std::time::Instant::now();
+    input.write_all(head.as_bytes()).expect("sent");
+    input.flush().expect("sent");
+    // The answer is read on a thread of its own, so that the wait for it
+    // is bounded whatever the edge does.
+    let (answer, read) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut first = vec![0; 256];
+        let bytes = output.read(&mut first).unwrap_or(0);
+        let _ = answer.send(String::from_utf8_lossy(&first[..bytes]).into_owned());
+    });
+    let answer = read.recv_timeout(Duration::from_secs(10));
+    let took = asked.elapsed();
+    let _ = sender.kill();
+    let _ = sender.wait();
+    drop(input);
+    (answer.expect("an answer within ten seconds"), took)
+}
+
 /// A sender that trusts the edge's own authority, and presents `identity`.
 fn sender(issued: &Issued, identity: Option<Identity>) -> Client {
     let trusted = Certificate::from_pem(&issued.read("site-root.pem")).expect("a certificate");
@@ -273,8 +385,7 @@ fn sender(issued: &Issued, identity: Option<Identity>) -> Client {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_reference_edge_forwards_tradingviews_deliveries_and_no_one_elses() {
-    let Ok(haproxy) = std::env::var(VARIABLE) else {
-        eprintln!("skipping: {VARIABLE} is unset");
+    let Some(haproxy) = prerequisites() else {
         return;
     };
     let issued = Issued::all();
@@ -414,6 +525,22 @@ async fn the_reference_edge_forwards_tradingviews_deliveries_and_no_one_elses() 
     );
     drop(alone);
 
+    // A body that stops halfway is not waited for at the edge, which would
+    // answer 408: it goes on as it arrives, and the listener answers 503 at
+    // the delivery's deadline, 2 seconds on, for TradingView to deliver
+    // again, inside the 3 seconds it waits.
+    let path = format!("/hooks/{}", token("bn-linear"));
+    let (answer, took) = answered_half_a_body(&issued, edge.port, &path);
+    assert!(answer.starts_with("HTTP/1.1 503 "), "an answer of 503");
+    assert!(
+        took >= Duration::from_millis(1_800),
+        "answered after {took:?}"
+    );
+    assert!(
+        took < Duration::from_millis(2_900),
+        "answered after {took:?}"
+    );
+
     // What is no delivery does not go on either.
     let get = tradingview.get(&url).send().await.expect("an answer");
     assert_eq!(get.status(), 405);
@@ -426,14 +553,14 @@ async fn the_reference_edge_forwards_tradingviews_deliveries_and_no_one_elses() 
         .expect("an answer");
     assert_eq!(large.status(), 413);
 
-    // Of everything sent, the route took three deliveries, and the store
-    // holds one signal.
+    // Of everything sent, the route took four deliveries, one of them a
+    // body that never came whole, and the store holds one signal.
     let short = receiver.fixture.signal("bn-linear-short-entry").id;
     assert!(receiver.recorded("bn-linear", short.as_str()).is_none());
     let counts = receiver.webhooks.counts();
     assert_eq!(
         (counts.recorded, counts.duplicate, counts.not_recorded),
-        (1, 1, 1)
+        (1, 1, 2)
     );
     assert_eq!(counts.unverified + counts.unknown_route + counts.invalid, 0);
 

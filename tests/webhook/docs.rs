@@ -127,8 +127,14 @@ fn the_edge_passes_deliveries_alone_within_the_routes_own_deadline() {
     let lines = directives();
     let path = format!("unless {{ path -m beg {HOOKS_PATH} }}");
     assert!(lines.iter().any(|line| line.ends_with(&path)), "{lines:?}");
-    let size = format!("if {{ req.body_size gt {MAX_SIGNAL_BYTES} }}");
+    let size = format!("if {{ req.hdr_val(content-length) gt {MAX_SIGNAL_BYTES} }}");
     assert!(lines.iter().any(|line| line.ends_with(&size)), "{lines:?}");
+    // It waits for no body, which would make a slow one its own 408: the
+    // body is the listener's, and its deadline's.
+    let buffers = lines
+        .iter()
+        .any(|line| line.contains("http-buffer-request"));
+    assert!(!buffers, "{lines:?}");
     assert!(lines.iter().any(|line| line.ends_with("unless METH_POST")));
     assert!(lines.contains(&"option httpchk GET /healthz".to_string()));
     // A listener that takes no connection is a 503 at once, and not a
@@ -141,8 +147,17 @@ fn the_edge_passes_deliveries_alone_within_the_routes_own_deadline() {
         .trim_start_matches("timeout server ")
         .trim_end_matches("ms");
     let waits = Duration::from_millis(millis.parse().expect("milliseconds"));
-    assert!(waits > DEFAULT_DELIVERY_BUDGET + Duration::from_millis(100));
+    let handover = Duration::from_millis(100);
+    assert!(waits > DEFAULT_DELIVERY_BUDGET + handover);
     assert!(waits < Duration::from_secs(3));
+    // A request's head, at its slowest, and the listener's answer, at its
+    // latest, are together inside the three seconds TradingView waits.
+    let head = directive("timeout http-request ");
+    let millis = head
+        .trim_start_matches("timeout http-request ")
+        .trim_end_matches("ms");
+    let head = Duration::from_millis(millis.parse().expect("milliseconds"));
+    assert!(head + DEFAULT_DELIVERY_BUDGET + handover < Duration::from_secs(3));
     // Its log names no request line, no path and no header of a delivery.
     let format = directive("log-format ");
     for names_a_url in [
@@ -226,10 +241,13 @@ fn every_open_point_about_tradingviews_certificate_is_an_unverified_item_with_it
     let open = items("unverified items");
     assert_eq!(open.len(), 3);
     for (number, _) in open {
-        let row = venues
+        // One row has the number, and no other: an item is named by it.
+        let rows: Vec<&str> = venues
             .lines()
-            .find(|row| row.starts_with(&format!("| {number} | ")))
-            .unwrap_or_else(|| panic!("docs/futures-venues.md has no unverified item {number}"));
+            .filter(|row| row.starts_with(&format!("| {number} | ")))
+            .collect();
+        assert_eq!(rows.len(), 1, "unverified item {number}");
+        let row = rows[0];
         // The deployment story owns it, and it says what holds meanwhile.
         let cells: Vec<&str> = row.split(" | ").collect();
         assert_eq!(cells.len(), 4, "{row}");

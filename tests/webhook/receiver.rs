@@ -9,12 +9,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use quantforge::automation::{InboxService, PolicyService, SignalVenues};
-use quantforge::model::TimestampMs;
 use quantforge::model::execution::{ExecutionScope, SignalRecord};
-use quantforge::model::futures::{ProfileId, ProfilePolicy, SignalId};
-use quantforge::ports::futures::InstrumentConnector;
-use quantforge::ports::{Clock, WebhookRoutes};
+use quantforge::model::futures::{
+    FuturesInstrument, PriceSnapshot, ProfileId, ProfilePolicy, SignalId, UsdIndex,
+};
+use quantforge::model::{Asset, Environment, ExchangeId, InstrumentId, TimestampMs};
+use quantforge::ports::futures::{FuturesCapabilities, FuturesConnector, InstrumentConnector};
+use quantforge::ports::{Clock, ExchangeError, WebhookRoutes};
 use quantforge::server::{EdgeRule, WebhookLimits, Webhooks, serve_webhooks};
 use quantforge::{AnyStore, ExecutionStore, PolicyStore, SqliteStore};
 use serde_json::Value;
@@ -53,19 +56,62 @@ impl Opened for quantforge::storage::postgres::PostgresStore {
     }
 }
 
-/// A clock a test sets.
+/// A clock a test sets, and may have move on by itself each time it is
+/// read.
 #[derive(Debug)]
-pub(crate) struct Manual(AtomicI64);
+pub(crate) struct Manual {
+    now_ms: AtomicI64,
+    step_ms: AtomicI64,
+}
 
 impl Manual {
     pub(crate) fn set(&self, now_ms: TimestampMs) {
-        self.0.store(now_ms, Ordering::SeqCst);
+        self.now_ms.store(now_ms, Ordering::SeqCst);
+    }
+
+    /// From now on, each reading is `step_ms` later than the one before.
+    pub(crate) fn step(&self, step_ms: i64) {
+        self.step_ms.store(step_ms, Ordering::SeqCst);
     }
 }
 
 impl Clock for Manual {
     fn now_ms(&self) -> TimestampMs {
-        self.0.load(Ordering::SeqCst)
+        let step_ms = self.step_ms.load(Ordering::SeqCst);
+        self.now_ms.fetch_add(step_ms, Ordering::SeqCst)
+    }
+}
+
+/// A venue that takes a request and never answers it.
+#[derive(Debug)]
+struct Hung(Venue);
+
+impl FuturesConnector for Hung {
+    fn exchange_id(&self) -> ExchangeId {
+        self.0.exchange
+    }
+
+    fn environment(&self) -> Environment {
+        self.0.environment
+    }
+
+    fn capabilities(&self) -> FuturesCapabilities {
+        FuturesCapabilities::default()
+    }
+}
+
+#[async_trait]
+impl InstrumentConnector for Hung {
+    async fn instruments(&self) -> Result<Vec<FuturesInstrument>, ExchangeError> {
+        std::future::pending().await
+    }
+
+    async fn prices(&self, instrument: &InstrumentId) -> Result<PriceSnapshot, ExchangeError> {
+        self.0.prices(instrument).await
+    }
+
+    async fn usd_index(&self, asset: &Asset) -> Result<UsdIndex, ExchangeError> {
+        self.0.usd_index(asset).await
     }
 }
 
@@ -91,6 +137,9 @@ pub(crate) fn token(profile: &str) -> String {
 pub(crate) fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
+        // Far past any budget a test gives a listener: one that stops
+        // answering fails its test, and holds up no other.
+        .timeout(Duration::from_secs(30))
         .build()
         .expect("an HTTP client")
 }
@@ -167,7 +216,10 @@ impl Receiver {
         let store = backend.open().any();
         let faults = Arc::new(Faults::default());
         let faulty = Faulty::new(store.within(BUDGET), Arc::clone(&faults));
-        let clock = Arc::new(Manual(AtomicI64::new(DELIVERED_MS)));
+        let clock = Arc::new(Manual {
+            now_ms: AtomicI64::new(DELIVERED_MS),
+            step_ms: AtomicI64::new(0),
+        });
         let within = move |left: Duration| faulty.within(left);
         let inbox = InboxService::open(within, Arc::clone(&clock) as Arc<dyn Clock>, BUDGET);
         let inbox = Arc::new(inbox.expect("an inbox"));
@@ -235,18 +287,29 @@ impl Receiver {
         self.venues_but(&[])
     }
 
-    /// The same, with no answer from the venues of `down`'s profiles.
+    /// The same, with no connector for the venues of `down`'s profiles.
     pub(crate) fn venues_but(&self, down: &[&str]) -> Box<SignalVenues> {
+        self.venues_with(down, &[])
+    }
+
+    /// The same, with venues that never answer for `hung`'s profiles.
+    pub(crate) fn venues_hung(&self, hung: &[&str]) -> Box<SignalVenues> {
+        self.venues_with(&[], hung)
+    }
+
+    fn venues_with(&self, down: &[&str], hung: &[&str]) -> Box<SignalVenues> {
         let mut listed: Vec<(ProfileId, Arc<dyn InstrumentConnector>)> = Vec::new();
         for line in &self.fixture.lines {
+            let profile = line.profile();
             let venue = Venue {
                 exchange: line.policy().exchange(),
                 environment: line.identity.account_ref().environment(),
-                // No list at all is one that cannot be read.
                 instruments: self.fixture.listed_with_others(line),
             };
-            if !down.contains(&line.profile().as_str()) {
-                listed.push((line.profile().clone(), Arc::new(venue)));
+            if hung.contains(&profile.as_str()) {
+                listed.push((profile.clone(), Arc::new(Hung(venue))));
+            } else if !down.contains(&profile.as_str()) {
+                listed.push((profile.clone(), Arc::new(venue)));
             }
         }
         Box::new(move |identity| {

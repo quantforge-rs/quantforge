@@ -33,6 +33,9 @@ pub(crate) struct Faults {
     lost_after: AtomicUsize,
     /// How many of the next commits lose their answers and do not land.
     lost_before: AtomicUsize,
+    /// How many of the next commits lose their answers at once and land
+    /// a second and a half later.
+    late: AtomicUsize,
     /// How many of the next reads of a signal's record are not answered.
     unread: AtomicUsize,
     /// The store reports a setting short of a durable commit.
@@ -52,6 +55,10 @@ impl Faults {
 
     pub(crate) fn lose_before_commit(&self, commits: usize) {
         self.lost_before.store(commits, Ordering::SeqCst);
+    }
+
+    pub(crate) fn land_late(&self, commits: usize) {
+        self.late.store(commits, Ordering::SeqCst);
     }
 
     pub(crate) fn fail_signal_reads(&self, reads: usize) {
@@ -124,6 +131,16 @@ impl ExecutionStore for Faulty {
         self.faults.commits.fetch_add(1, Ordering::SeqCst);
         let lost = || StorageError::OutcomeUnknown("the test's connection was lost".to_string());
         if Faults::take(&self.faults.lost_before) {
+            return Err(lost());
+        }
+        if Faults::take(&self.faults.late) {
+            // The store goes on with the write it gave no answer for.
+            let store = self.store.within(Duration::from_secs(5));
+            let unit = unit.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1_500));
+                store.commit(&unit).expect("the late commit");
+            });
             return Err(lost());
         }
         let committed = self.store.commit(unit)?;

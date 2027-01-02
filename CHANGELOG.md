@@ -23,6 +23,11 @@ All notable changes to this project will be documented in this file.
 - a resend that arrives after its entry has grown too old is answered as the `duplicate` it is, and never judges the delivery it repeats
 - a delivery whose body has not arrived by its deadline is answered `503`, to be sent again
 - the reference edge answers `503` at once where the listener takes no connection (`retries 0`), so TradingView delivers again
+- the reference edge forwards a delivery once its head has arrived and waits for no body, so a body that is slow is the listener's `503` at the delivery's deadline, and not the edge's `408`
+- an entry's age is measured, as its delivery arrives, at the time its record is dated with, so the judge never refuses as stale an entry that was taken in time
+- `InboxService::judge` judges the profiles beside each other and waits 5 seconds for a venue's list (`VENUE_WAIT`), so a venue that does not answer holds up its own profile alone
+- `InboxService::follow` goes on with a pass a second for a minute after a commit lost its answer, so a write that lands late is judged without a resend
+- `InboxService::follow` told to stop leaves a pass in progress where it is
 - `InboxService::follow` judges a signal right after its delivery is recorded, and takes up what an earlier process recorded and did not judge
 - `Webhooks::counts` says how many deliveries a listener answered, by what each came to
 - `deploy/edge/haproxy.cfg` is a reference TLS edge for HAProxy: it requires TradingView's client certificate, verifies it against the authorities its operator names, holds it to the organization, and forwards its subject in a header it sets itself
