@@ -6,6 +6,41 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `automation::Monitor` follows one profile's futures account through the ports of that profile's own route, and is handed none that sends; no command starts it yet
+- a monitor takes an event of its account's stream for what it asks to be read back, and records nothing of the event itself
+- `Monitor::reconcile` reads back each position an event named, under the position's lease, and sends nothing
+- `Monitor::reconcile` reads the whole account back where its stream came up or an event named no instrument: the balances, every position it follows and the closed cycles whose accounting is not final
+- `Monitor::follow` reads its whole account back at least every 60 s (`READ_EVERY`) whatever its stream brings, which finds an event that never came
+- a position a monitor could not read stays to be read, and is read again no sooner than 5 s later (`RETRY_AFTER`)
+- `Monitor::reconcile` dropped before its end leaves whatever it had not read to be read by the next pass
+- a position whose last reading failed holds its entries back as `unreconciled` until a reading of it succeeds, whatever an earlier reading found
+- a closed cycle's ledger that a monitor could not read is read again by the next pass with the other closed cycles', and the whole account is not read again for it
+- what is left of a position sold or bought through flat by hand is shown with the stop that covers it, where one does
+- `Monitor::hold` says why a position's entries are held back, as `stream_down`, `stream_stale`, `settings_changed`, `unreconciled` or `differs`, or that they may go
+- a process that starts holds every entry back until its account's stream is up and the position was read back after that
+- a stream that is connected and brought nothing for longer than its venue keeps one quiet holds its account's entries back as `stream_stale`
+- a position that no cycle of the store's is of is shown read-only and holds its instrument's entries back, and nothing of it is written
+- a monitor does not read a position another writer holds the lease of until that writer gives it back
+- `Monitor::view` shows an account as it was last read: its stream's health, its balances, and each position with whose it is, the venue's snapshot, its protection, its stop and why its entries wait
+- a liquidation price the venue gave none of stays without one in a monitor's view, with the venue's reason
+- `AccountView::unrealized` totals what the held positions have not realized for each settlement asset apart, and counts a position whose venue reported none beside the total
+- `Monitor::new` refuses ports of another product line or environment than its profile's
+- `Monitors::open` builds one monitor for each profile a store holds, through the ports its host gives for that profile's stored identity
+- a profile its host has no route for gets no monitor, and `Monitors::hold` holds its entries back as `stream_down`
+- the outbox is told `stream_lost` when an account's private stream is lost
+- the outbox is told `stream_restored` when an account's private stream comes back
+- the outbox is told `position_changed` once for each fill by hand that an owned cycle keeps, in the write that records the fill
+- the outbox is told `cycle_closed` once as a cycle closes, with its reason and what it made so far
+- the outbox is told `accounting_final` once what a closed cycle made is final
+- the outbox is told `protection_changed` when a held cycle's protection moves on the stops read back with its position
+- the outbox is told `position_differs` once two readings in a row find a position out of step in a way that holds its entries back
+- the outbox is told `position_in_step` when a reading finds such a position in step again
+- the outbox is told `settings_changed` when a leverage, a margin mode or one of an account's own modes changes on the venue
+- the outbox is told `margin_call` when the venue warns that positions are near liquidation
+- `Reconciled::snapshot` is the venue's snapshot of the position a reading read, whole
+- `Reconciled::stop` is the stop that covers all that a position holds, where one does
+- `Reconciled::protection` is where a cycle's protection stands once a reading has written
+- `Reconciled::open_orders` and `Reconciled::open_stops` count what is open on a position's instrument, anyone's
 - `server::serve_webhooks` answers TradingView's alerts at `POST /hooks/{token}`, on a listener of its own behind a TLS edge; no command starts it yet
 - a delivery is answered `200` with its receipt only once `ports::SignalInbox` has recorded it, and a recorded signal is judged after its answer, so an acknowledgement never means that an order exists
 - `automation::InboxService` records a delivery in one durable commit without asking a venue, as `received`, or as `rejected` where its signal names another profile than its URL's or its entry is too old as it arrives

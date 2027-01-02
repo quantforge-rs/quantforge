@@ -70,19 +70,21 @@ fn verified(cycle: &mut PositionCycle, covered: &CoveredStop) -> Result<(), Mode
 /// its stop is placed again is its protector's to decide, on how the stop
 /// ended and on who ended it, which the stop's own record says: one its
 /// operator removed on purpose is not restored (ADR 0002 §10).
-pub(super) fn protect(
+///
+/// Answers the stop that covers it, with whose it is.
+pub(super) fn protect<'s>(
     cycle: &mut PositionCycle,
-    ours: &[&StopOrder],
-    others: &[&StopOrder],
+    ours: &[&'s StopOrder],
+    others: &[&'s StopOrder],
     snapshot: &PositionSnapshot,
-) -> Result<Coverage, ModelError> {
+) -> Result<(Coverage, Option<&'s StopOrder>), ModelError> {
     let mut gap = None;
     if let Some(recorded) = cycle.recorded_stop() {
         for stop in ours {
             match CoveredStop::ours(stop, snapshot, &recorded) {
                 Ok(covered) => {
                     verified(cycle, &covered)?;
-                    return Ok(Coverage::Ours);
+                    return Ok((Coverage::Ours, Some(stop)));
                 }
                 Err(why) => gap = Some(why),
             }
@@ -91,7 +93,7 @@ pub(super) fn protect(
     for stop in others {
         if let Ok(covered) = CoveredStop::operators(stop, snapshot) {
             verified(cycle, &covered)?;
-            return Ok(Coverage::Operators);
+            return Ok((Coverage::Operators, Some(stop)));
         }
     }
     if matches!(
@@ -100,5 +102,17 @@ pub(super) fn protect(
     ) {
         cycle.move_protection(ProtectionState::ProtectionUnknown)?;
     }
-    Ok(Coverage::Gap(gap))
+    Ok((Coverage::Gap(gap), None))
+}
+
+/// The first of `stops`, none of them the store's, that covers all the
+/// snapshot shows held.
+pub(super) fn covering<'s>(
+    stops: &[&'s StopOrder],
+    snapshot: &PositionSnapshot,
+) -> Option<&'s StopOrder> {
+    stops
+        .iter()
+        .copied()
+        .find(|stop| CoveredStop::operators(stop, snapshot).is_ok())
 }

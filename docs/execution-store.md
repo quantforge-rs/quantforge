@@ -233,7 +233,10 @@ The words a column spells a state with:
 - operation kinds: `entry`, `close`, `stop`, `leverage`, `spot_replace`
 - event kinds: `signal_admitted`, `signal_rejected`, `signal_noop`,
   `signal_conflict`, `order_submitted`, `outcome_unknown`, `order_settled`,
-  `incident_opened`, `incident_cleared`
+  `incident_opened`, `incident_cleared`, `stream_lost`, `stream_restored`,
+  `position_differs`, `position_in_step`, `position_changed`,
+  `cycle_closed`, `protection_changed`, `accounting_final`,
+  `settings_changed`, `margin_call`
 <!-- end: state words -->
 
 An order's phase is what is known of it, the most telling first: `reported`
@@ -585,6 +588,19 @@ write is a step: a further fill of an order already partly filled is
 recorded, with the order's newest report, and tells nothing of its own
 until the intent moves. An event is written once under its key, so one
 cause is told once however often it is reached.
+
+A reading of a position tells what its own write makes true, in that
+write: a fill by hand that the cycle keeps (`position_changed`, once for
+its trade), a held cycle's protection that moved (`protection_changed`),
+a cycle that closed, with its reason and what it made so far
+(`cycle_closed`, once), and what it made once that is final
+(`accounting_final`, once). What a monitor saw that no write of the
+ledger's states is an event in a unit of its own: its account's stream
+lost and restored, a setting changed on the venue, a margin call, and a
+position that two readings in a row found out of step, with the reading
+that found it in step again ([futures-monitor.md](futures-monitor.md#what-it-tells)).
+These ten kinds are new words in an event's document and its `kind`
+column, under the same format and schema: no step migrates anything.
 Pending events are listed oldest first, and an event leaves the list when
 its delivery ended: `delivered`, or `outcome_unknown` where the transport
 cannot say, which is never sent again on its own. Delivering them is
@@ -723,8 +739,11 @@ records, each step one unit.
   entries the store then holds (`CycleAccounting::derive`), and written
   with it.
 
-  The reading says what it found: what is held, by whose stop, why the
-  cycle closed, how much it recorded, the open orders and stops the store
+  The reading says what it found: what is held, with the venue's snapshot
+  of it whole, by whose stop and which one, where the cycle's protection
+  then stands, why the
+  cycle closed, how much it recorded, the open orders and stops, and those
+  of them the store
   did not record, the order a stop of the cycle's became not among them,
   and each difference: `position_mismatch`,
   `manual_increase` and `manual_reduction` for a fill by hand that the
@@ -751,6 +770,11 @@ records nothing: `automation::prompt_of` says which positions it asks to be
 read back, and a position is ready only while the stream is up, it was
 read back since the stream came up and since the last event that asked for
 it, and that reading found nothing that holds entries.
+`automation::Monitor` is what runs them for one profile's account: it
+follows the stream, reads back what each event asks for and the whole
+account on a timer, takes up the closed cycles that are not final, and
+answers whether a position's entries may go
+([futures-monitor.md](futures-monitor.md)).
 
 ## What a store keeps for good
 
@@ -871,11 +895,9 @@ where the position's protection stands, and to why its cycle closed.
 - Sizing an entry, sending it and confirming its fill (ALG-745), the stop
   (ALG-746), exits and their races (ALG-747), and recovery drills against
   real venues (ALG-748). They record what they do through this store.
-- The monitor that follows each account's stream, reads its positions back
-  as `Readiness` asks, takes up the cycles `provisional_cycles` lists, and
-  raises what a reading finds (ALG-744), and the drills that take it
-  through a venue's outages (ALG-748). `read_back` and `account` are what
-  it calls.
+- The drills that take the monitor
+  ([futures-monitor.md](futures-monitor.md)) through a venue's outages
+  (ALG-748), and the command that hosts it.
 - A mark of how far a cycle's history was read. A reading asks for the
   cycle's whole history each time, so a cycle that was never read while
   its first days could still be, on a venue that keeps three months, stays

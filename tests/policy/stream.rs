@@ -7,21 +7,30 @@
 //! ledger until it books each trade's commission, which is what
 //! `docs/futures-venues.md` still lacks of an account's own stream and of
 //! how soon income is written (items 11 and 41).
+//!
+//! Beside it, a profile's monitor on the same demo, on a run told to: it
+//! follows each line's account through the profile's own route, reads the
+//! account back into a store of its own, and sends no order.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+use quantforge::automation::{Hold, Monitor, MonitorPorts, Ownership};
 use quantforge::exchange::Lane;
+use quantforge::model::execution::LeaseHolder;
 use quantforge::model::futures::{
     ConnectionChange, FuturesOrderStatus, LedgerKind, LedgerRecord, PrivateEventKind, StreamState,
     TimeWindow,
 };
 use quantforge::model::{Category, PositionSide};
+use quantforge::ports::SystemClock;
+use quantforge::{ExecutionStore, StoreControl};
 use tokio::time::{sleep, timeout};
 
 use crate::account::{demo_route, turn};
 use crate::orders::{DEMO_ORDERS, Ids, left_flat, listed, round_trip};
 use crate::routes::demo_credentials;
+use crate::support::{Backend, Sqlite};
 
 /// How long the demo is given to open an account's stream.
 const OPENS_WITHIN: Duration = Duration::from_secs(30);
@@ -205,6 +214,97 @@ async fn on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger
             "the futures demo, {told}; its stream told of each of its {placed} orders as filled \
              and of each of their {dealt} trades, with {moved} updates of the position, and its \
              ledger held every trade's commission on a reading {lag_ms} ms after the last trade"
+        );
+    }
+}
+
+// Signed reads of Binance's futures demo, on a run told to, and no order:
+// a profile's monitor follows each line's account through the profile's
+// own route, over a store that holds no cycle. Its stream comes up, its
+// account is read whole, whatever the account holds is shown read-only and
+// holds its entries back, a flat contract its profile may enter is ready,
+// and nothing is written of a position that is none of the store's.
+#[tokio::test]
+async fn on_the_futures_demo_a_monitor_reads_each_lines_account_and_writes_nothing_of_it() {
+    let _turn = turn().await;
+    let Some(credentials) = demo_credentials() else {
+        return;
+    };
+    for (category, traded) in [
+        (Category::Linear, "BTCUSDT"),
+        (Category::Inverse, "BTCUSD_PERP"),
+    ] {
+        let (_gateway, route) = demo_route(&credentials, category).await;
+        let instrument = listed(&route, traded).await;
+        let id = instrument.id();
+        let backend = Sqlite::new();
+        let store = backend.open();
+        store
+            .activate(quantforge::now_utc_ms())
+            .expect("an active store");
+        let clock = SystemClock;
+        // A monitor is handed the ports a route reconciles by, and none
+        // that sends: of the protection port it keeps the reads alone.
+        let ports = MonitorPorts {
+            events: route.events(Lane::Monitoring),
+            account: route.account(Lane::Protective),
+            orders: route.orders(Lane::Protective),
+            protection: route.protection(),
+        };
+        let holder = LeaseHolder::new("demo-monitor").expect("a holder");
+        let monitor = Monitor::new(&store, &clock, route.profile().clone(), holder, ports)
+            .expect("a monitor of the profile's own route")
+            .watching([id.clone()])
+            .expect("a contract of the profile's line");
+        assert_eq!(monitor.hold(id), Some(Hold::StreamDown), "{traded}");
+
+        let first = timeout(OPENS_WITHIN, monitor.listen()).await;
+        let first = first
+            .unwrap_or_else(|_| panic!("{traded}: the stream did not open in time"))
+            .unwrap_or_else(|error| panic!("{traded}: {error}"));
+        assert_eq!(
+            first.kind,
+            PrivateEventKind::Connection(ConnectionChange::Connected),
+            "{traded}"
+        );
+        assert_eq!(monitor.hold(id), Some(Hold::Unreconciled), "{traded}");
+        let pass = monitor.reconcile().await;
+        assert!(
+            pass.whole && pass.unread.is_empty(),
+            "{traded}: {:?}",
+            pass.unread
+        );
+
+        let view = monitor.view();
+        assert!(!view.stale, "{traded}: {:?}", view.stream);
+        assert!(view.balances.is_some(), "{traded}: the balances");
+        let mut held = 0;
+        for position in &view.positions {
+            let symbol = &position.instrument.symbol;
+            if position.is_held() {
+                held += 1;
+                assert_eq!(position.ownership, Ownership::Unowned, "{symbol}");
+                assert_eq!(position.hold, Some(Hold::Differs), "{symbol}");
+            } else {
+                assert_eq!(position.ownership, Ownership::Flat, "{symbol}");
+                assert_eq!(position.hold, None, "{symbol}");
+            }
+        }
+        assert!(
+            view.position(id).is_some(),
+            "{traded}: the watched contract"
+        );
+        // The store held no cycle, and holds none: what the account holds
+        // is shown, and is nobody's to record.
+        assert!(store.open_cycles().expect("a read").is_empty(), "{traded}");
+        assert!(
+            store.pending_events(10).expect("a read").is_empty(),
+            "{traded}: one reading tells nothing"
+        );
+        eprintln!(
+            "the futures demo, {traded}: a monitor followed the account's stream and read {} \
+             positions, {held} of them held and shown read-only",
+            view.positions.len()
         );
     }
 }

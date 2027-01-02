@@ -276,6 +276,21 @@ QUANTFORGE_TEST_FUTURES_DEMO=1 QUANTFORGE_TEST_FUTURES_DEMO_ORDERS=1 \
   cargo test --test policy on_the_futures_demo_an_accounts_stream -- --nocapture
 ```
 
+A seventh, beside it, runs a profile's monitor on the same demo
+([docs/futures-monitor.md](docs/futures-monitor.md)). Under the first
+variable and the keys it sends signed reads and asks for the account's
+stream key, and it sends no order, whether the second variable is set or
+not: on each line it opens the stream through the profile's own route,
+reads the whole account back into a store of its own that holds no cycle,
+and shows whatever the account holds as read-only.
+
+```bash
+QUANTFORGE_TEST_FUTURES_DEMO=1 \
+  QF_API_KEY="$(cat ~/.config/quantforge/futures-demo-api-key)" \
+  QF_API_SECRET="$(cat ~/.config/quantforge/futures-demo-api-secret)" \
+  cargo test --test policy on_the_futures_demo_a_monitor -- --nocapture
+```
+
 Two more ask the demo for the futures conformance gate
 (`tests/futures_gate/live.rs`,
 [docs/futures-conformance.md](docs/futures-conformance.md#running-it)), and

@@ -7,11 +7,16 @@
 //! profile's own route, and the store is asked after every step what it
 //! holds of the cycle, and whether its entries may go.
 //!
+//! The process that runs is the profile's [`Monitor`], built from the
+//! ports of the profile's own route: it hears each event, reads the
+//! position back where a step says so, and says whether entries may go.
+//!
 //! What plays the executor and the protector here does the least they do:
 //! an entry's, a close's and a stop's order are in the store with the
-//! fills their executor settled, as each step says. Everything else the
-//! store comes to hold is what [`ExecutionLedger::read_back`] and
-//! [`ExecutionLedger::account`] recorded.
+//! fills their executor settled, as each step says, each written under a
+//! lease of its own. Everything else the store comes to hold is what the
+//! monitor's readings recorded, and what they told the outbox is held to
+//! what the store then holds.
 //!
 //! Beside them, what a cycle made, held to the model's accounting cases.
 //!
@@ -22,26 +27,28 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use quantforge::automation::{
-    Coverage, Difference, ExecutionLedger, LedgerError, PositionReaders, Prompt, Readiness,
+    Coverage, Difference, Hold, LedgerError, Monitor, MonitorError, MonitorPorts, Prompt,
     Reconciled, prompt_of,
 };
-use quantforge::exchange::{ApiCredentials, FuturesGateway, FuturesRoute, Lane};
+use quantforge::exchange::{ApiCredentials, FuturesGateway, Lane};
 use quantforge::model::execution::{
-    Change, Commit, CycleRecord, Fence, FillRecord, NewOperation, OperationKind, OrderEvidence,
-    Record,
+    Change, Commit, CycleRecord, EventKind, FillRecord, LeaseHolder, NewOperation, OperationKind,
+    OrderEvidence, Record,
 };
 use quantforge::model::futures::{
-    CoverageGap, CoveredStop, CycleAccounting, Exposure, FuturesFill, FuturesOrder, HistoryRead,
-    LedgerEntry, Liquidation, LiquidationGap, MarginMode, OrderLeg, PositionCycle, PositionCycleId,
-    PositionSnapshot, RecordedStop, SignalId, StopOrder, StopRef,
+    AccountingStatus, CoverageGap, CoveredStop, CycleAccounting, CycleFills, Exposure, FuturesFill,
+    FuturesOrder, HistoryRead, LedgerEntry, Liquidation, LiquidationGap, MarginMode, OrderLeg,
+    OrderOrigin, PositionCycle, PositionCycleId, PositionSnapshot, PrivateEvent, ProtectionState,
+    RecordedStop, SignalId, StopOrder, StopRef, StreamHealth,
 };
 use quantforge::model::{
-    Environment, InstrumentId, Leverage, OperationId, PositionSide, Price, Quantity,
+    Environment, ExchangeId, InstrumentId, Leverage, OperationId, PositionSide, Price, Quantity,
     Venue as VenueName,
 };
-use quantforge::ports::Clock;
-use quantforge::ports::futures::PrivateEventConnector;
+use quantforge::ports::futures::{FuturesCapabilities, FuturesConnector, PrivateEventConnector};
+use quantforge::ports::{Clock, ExchangeError};
 use quantforge::{ExecutionStore, StoreControl};
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -238,27 +245,74 @@ pub(crate) fn credentials() -> ApiCredentials {
     }
 }
 
+/// A route's stream, with its health as of the step's own time. A
+/// scenario's clock is set from step to step, hours at once, while the
+/// stream keeps its key and counts its silence by the machine's: read
+/// against the scenario's clock, its health would call every such step a
+/// stream gone quiet. What a quiet stream does to entries is the monitor's
+/// own tests' (`monitor`).
+struct Steady {
+    events: Arc<dyn PrivateEventConnector>,
+    clock: Arc<Manual>,
+}
+
+impl FuturesConnector for Steady {
+    fn exchange_id(&self) -> ExchangeId {
+        self.events.exchange_id()
+    }
+
+    fn environment(&self) -> Environment {
+        self.events.environment()
+    }
+
+    fn capabilities(&self) -> FuturesCapabilities {
+        self.events.capabilities()
+    }
+}
+
+#[async_trait]
+impl PrivateEventConnector for Steady {
+    async fn next_event(&self) -> Result<PrivateEvent, ExchangeError> {
+        self.events.next_event().await
+    }
+
+    fn health(&self) -> StreamHealth {
+        StreamHealth {
+            last_frame_ms: Some(self.clock.now_ms()),
+            subscription_until_ms: None,
+            ..self.events.health()
+        }
+    }
+}
+
 /// What follows one position for one scenario: the process that runs, and
 /// the store it writes.
 struct Run<'r, S: ExecutionStore + StoreControl> {
     store: &'r S,
     line: Line,
     venue: &'r AccountVenue,
-    clock: Arc<Manual>,
+    clock: &'r Arc<Manual>,
     told: &'r Scenario,
-    fence: Fence,
     cycle: PositionCycleId,
-    /// The route and the stream of the process that runs, while one does.
-    running: Option<(FuturesRoute, Arc<dyn PrivateEventConnector>)>,
-    readiness: Readiness,
+    /// The monitor of the process that runs, while one does.
+    running: Option<Monitor<'r>>,
+    /// How often a reading moved the held cycle's protection.
+    protection_moved: usize,
 }
 
-impl<S: ExecutionStore + StoreControl> Run<'_, S> {
+impl<'r, S: ExecutionStore + StoreControl> Run<'r, S> {
+    /// What the executor and the protector write, under a lease of their
+    /// own that they give back: the monitor takes the position's lease
+    /// for each of its readings.
     fn apply(&self, changes: Vec<Change>) {
-        let mut unit = fenced(&self.fence, self.clock.now_ms());
+        let now_ms = self.clock.now_ms();
+        let lease = self.line.lease(self.store, "executor-a", now_ms);
+        let mut unit = fenced(&lease.fence(), now_ms);
         unit.changes = changes;
         let applied = self.store.commit(&unit).expect("a commit");
         assert_eq!(applied, Commit::Applied, "{}", self.told.name);
+        let released = self.store.release_lease(&lease.fence());
+        assert!(released.expect("released"), "{}", self.told.name);
     }
 
     /// Numbers an operation of `kind` on the position, for `signal` where
@@ -359,27 +413,43 @@ impl<S: ExecutionStore + StoreControl> Run<'_, S> {
         self.apply(changes);
     }
 
-    /// A process starts: it opens the profile's route, and follows the
-    /// account's stream. Its gateway is its own, as nothing a process read
-    /// is another's to be answered with.
+    /// A process starts: it opens the profile's route, and its monitor
+    /// follows the account's stream through that route's own ports. Its
+    /// gateway is its own, as nothing a process read is another's to be
+    /// answered with.
     async fn start(&mut self) {
-        self.readiness = Readiness::new();
         let gateway =
             FuturesGateway::at_stand_in(VenueName::Binance, Environment::Demo, &self.venue.url)
                 .expect("a gateway")
                 .timed_by(self.clock.clone());
         let route = gateway.open(&self.line.identity, credentials()).await;
         let route = route.unwrap_or_else(|error| panic!("{}: {error}", self.told.name));
-        let events = route.events(Lane::Monitoring);
-        self.running = Some((route, events));
+        // Reconciling an account is the protective lane's, whose answers
+        // are Binance's own, now: a monitoring read may be an answer
+        // another was given a moment ago.
+        let ports = MonitorPorts {
+            events: Arc::new(Steady {
+                events: route.events(Lane::Monitoring),
+                clock: self.clock.clone(),
+            }),
+            account: route.account(Lane::Protective),
+            orders: route.orders(Lane::Protective),
+            protection: route.protection(),
+        };
+        let store: &'r dyn ExecutionStore = self.store;
+        let clock: &'r dyn Clock = self.clock.as_ref();
+        let holder = LeaseHolder::new("monitor-a").expect("a holder");
+        let monitor = Monitor::new(store, clock, self.line.identity.clone(), holder, ports);
+        let monitor = monitor.unwrap_or_else(|error| panic!("{}: {error}", self.told.name));
+        self.running = Some(monitor);
     }
 
     /// Hands on every event the step says its stream brings, each held to
     /// what the step says it is and asks for.
     async fn hear(&mut self, step: &Step, at: &str) {
-        let (_, events) = self.running.as_ref().expect("a process that runs");
+        let monitor = self.running.as_ref().expect("a process that runs");
         for (number, expected) in step.events.iter().enumerate() {
-            let event = timeout(BOUND, events.next_event()).await;
+            let event = timeout(BOUND, monitor.listen()).await;
             let event = event
                 .unwrap_or_else(|_| panic!("{at}: event {number} never came"))
                 .unwrap_or_else(|error| panic!("{at}: event {number}: {error}"));
@@ -393,43 +463,30 @@ impl<S: ExecutionStore + StoreControl> Run<'_, S> {
                 event.meta.received_at_ms, step.at_ms,
                 "{at}: event {number}"
             );
-            self.readiness.told(&event);
         }
     }
 
-    fn readers(&self) -> (FuturesRoute, PositionCycleId) {
-        let (route, _) = self.running.as_ref().expect("a process that runs");
-        (route.clone(), self.cycle)
-    }
-
     /// What a step's reading came to, as the model writes it.
-    async fn read(&mut self, step: &Step) -> Result<Value, LedgerError> {
-        let ledger = ExecutionLedger::new(self.store, self.clock.as_ref());
-        let (route, cycle) = self.readers();
-        // Reconciling an account is the protective lane's, whose answers
-        // are Binance's own, now: a monitoring read may be an answer
-        // another was given a moment ago.
-        let (account, orders) = (
-            route.account(Lane::Protective),
-            route.orders(Lane::Protective),
-        );
-        let protection = route.protection();
+    async fn read(&mut self, step: &Step) -> Result<Value, MonitorError> {
+        let monitor = self.running.as_ref().expect("a process that runs");
         if step.does == "account" {
-            let made = ledger.account(&self.fence, cycle, orders.as_ref()).await?;
+            let made = monitor.settle(self.cycle).await?;
             return Ok(json!({
                 "recorded": made.recorded,
                 "accounting": accounting(&made.accounting),
             }));
         }
-        let venue = PositionReaders {
-            account: account.as_ref(),
-            orders: orders.as_ref(),
-            protection: protection.as_ref(),
-        };
-        let scope = self.line.scope();
-        let read = ledger.read_back(&self.fence, &scope, venue).await?;
+        let before = self.store.cycle(self.cycle).expect("read").expect("held");
+        let read = monitor.read(&self.line.instrument()).await?;
         assert_eq!(read.read_at_ms, step.at_ms, "{}", self.told.name);
-        self.readiness.reconciled(&self.line.instrument(), &read);
+        let after = self.store.cycle(self.cycle).expect("read").expect("held");
+        let (before, after) = (
+            before.record.cycle().protection(),
+            after.record.cycle().protection(),
+        );
+        if before != after && after != ProtectionState::Closed {
+            self.protection_moved += 1;
+        }
         Ok(told(&read))
     }
 
@@ -480,11 +537,79 @@ impl<S: ExecutionStore + StoreControl> Run<'_, S> {
             .map(|entry| json!({ "kind": entry.kind().as_str(), "id": entry.id() }))
             .collect();
         assert_eq!(ledger, step.holds.ledger, "{at}: the ledger");
-        let ready = match self.readiness.hold(&self.line.instrument()) {
+        // A process that does not run follows no stream.
+        let hold = match &self.running {
+            Some(monitor) => monitor.hold(&self.line.instrument()),
+            None => Some(Hold::StreamDown),
+        };
+        let ready = match hold {
             None => json!(true),
             Some(hold) => json!(hold.as_str()),
         };
         assert_eq!(ready, step.ready, "{at}: whether entries may go");
+    }
+
+    /// What the readings told the outbox, held to what the store holds of
+    /// the cycle: a close told once with its reason, a final figure told
+    /// once, a fill by hand that the cycle keeps told with its trade, and
+    /// each move of a held cycle's protection.
+    fn tells(&self) {
+        let name = &self.told.name;
+        let events = self.store.pending_events(10_000).expect("the events");
+        let of = |kind: EventKind| -> Vec<_> {
+            let of_kind = events.iter().filter(|event| event.record.kind() == kind);
+            of_kind.map(|event| &event.record).collect()
+        };
+        let held = self.store.cycle(self.cycle).expect("read").expect("held");
+        let cycle = held.record.cycle();
+        let closed = of(EventKind::CycleClosed);
+        match cycle.close_reason() {
+            None => assert!(closed.is_empty(), "{name}: {closed:?}"),
+            Some(reason) => {
+                let [event] = closed.as_slice() else {
+                    panic!("{name}: a close is told once: {closed:?}");
+                };
+                assert_eq!(event.cycle(), Some(self.cycle), "{name}");
+                let told = event.facts().get("reason").map(String::as_str);
+                assert_eq!(told, Some(reason.as_str()), "{name}");
+            }
+        }
+        let is_final = cycle
+            .pnl()
+            .is_some_and(|pnl| pnl.status() == AccountingStatus::Final);
+        let settled = of(EventKind::AccountingFinal);
+        assert_eq!(settled.len(), usize::from(is_final), "{name}: {settled:?}");
+        if let (Some(pnl), [event]) = (cycle.pnl(), settled.as_slice()) {
+            let net = pnl.net().map(|net| net.amount.amount().to_string());
+            assert_eq!(event.facts().get("net"), net.as_ref(), "{name}");
+        }
+        // A fill of no order of the store's, unless it took the last of
+        // the position: that one closes the cycle, and is told as its
+        // close.
+        let records = self.store.fills(self.cycle).expect("read");
+        let fills: Vec<FuturesFill> = records.iter().map(|held| held.fill().clone()).collect();
+        let walked = CycleFills::walk(cycle.side(), &fills).expect("the cycle's fills");
+        let last = walked.last.map(|fill| &fill.trade_id);
+        let mut by_hand: Vec<&str> = records
+            .iter()
+            .filter(|held| {
+                let fill = held.fill();
+                held.operation().is_none()
+                    && fill.origin == OrderOrigin::Client
+                    && Some(&fill.trade_id) != last
+            })
+            .map(|held| held.fill().trade_id.as_str())
+            .collect();
+        let changed = of(EventKind::PositionChanged);
+        let mut told: Vec<&str> = changed
+            .iter()
+            .filter_map(|event| event.facts().get("trade_id").map(String::as_str))
+            .collect();
+        by_hand.sort_unstable();
+        told.sort_unstable();
+        assert_eq!(told, by_hand, "{name}: the fills by hand that are told");
+        let moved = of(EventKind::ProtectionChanged).len();
+        assert_eq!(moved, self.protection_moved, "{name}: protection moves");
     }
 }
 
@@ -501,19 +626,17 @@ pub(crate) fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
         let venue = AccountVenue::start(&told.account, T).await;
         let line = line(&format!("binance {}", told.line)).trading(told.instrument.symbol.as_str());
         assert_eq!(line.instrument(), told.instrument, "{name}");
-        let lease = line.lease(&store, "monitor-a", seed.entry.recorded_at_ms);
         let mut run = Run {
             store: &store,
-            fence: lease.fence(),
             line,
             venue: &venue,
-            clock: clock.clone(),
+            clock: &clock,
             told,
             // A cycle takes the number of the operation that opened it,
             // and the entry is the store's first.
             cycle: PositionCycleId::new(1).expect("a cycle id"),
             running: None,
-            readiness: Readiness::new(),
+            protection_moved: 0,
         };
         let entry = run.numbered(
             OperationKind::Entry,
@@ -536,7 +659,6 @@ pub(crate) fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
                     // A process that stops takes its stream with it, and
                     // one that starts knows nothing of what was ready.
                     run.running = None;
-                    run.readiness = Readiness::new();
                     None
                 }
                 // What happens while no connection is up comes on none.
@@ -579,7 +701,7 @@ pub(crate) fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
                 (Some(Ok(found)), Some(expected)) => {
                     assert_eq!(Some(&found), expected.ok.as_ref(), "{at}");
                 }
-                (Some(Err(LedgerError::Exchange(error))), Some(expected)) => {
+                (Some(Err(MonitorError::Ledger(LedgerError::Exchange(error)))), Some(expected)) => {
                     let kind = error.kind().as_str().to_string();
                     assert_eq!(Some(&kind), expected.error.as_ref(), "{at}: {error}");
                 }
@@ -588,6 +710,7 @@ pub(crate) fn scenario_on<B: Backend>(backend: &B, told: &Scenario) {
             }
             run.holds(step, &at);
         }
+        run.tells();
     });
 }
 

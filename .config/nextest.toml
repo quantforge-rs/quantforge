@@ -62,6 +62,7 @@ binary(policy) & (
     | test(=orders::on_the_futures_demo_an_entry_is_found_read_back_and_closed_reduce_only)
     | test(=stops::on_the_futures_demo_a_stop_is_created_read_back_replaced_and_triggered)
     | test(=stream::on_the_futures_demo_an_accounts_stream_brings_its_orders_and_its_ledger_books_them)
+    | test(=stream::on_the_futures_demo_a_monitor_reads_each_lines_account_and_writes_nothing_of_it)
 )
 '''
 test-group = 'futures-demo-account'

@@ -163,6 +163,19 @@ venue.
 Nothing of the model changed for it, and no wire type: a delivery's body
 and its receipt are `protocol::signal`'s, as QUA-207 left them.
 
+## Changed by QUA-204
+
+| Change | Where | Reaches the Python FFI |
+| --- | --- | --- |
+| `Monitor`, what follows one profile's account ([futures-monitor.md](futures-monitor.md)): an event heard for what it asks (`hear`, `listen`), a position read back under its lease (`read`), a closed cycle's ledger read on (`settle`), whatever is asked for read in one pass (`reconcile`, with its `Pass`), the loop a host runs (`follow`), and why a position's entries are held back (`hold`). `MonitorError` is what it fails with | `quantforge::automation` | No |
+| `MonitorPorts`, the ports of a profile's own route that its monitor reads by, and `MonitorVenues`, how a host hands them out by a profile's stored identity. `Monitors` opens one monitor for each profile a store holds | `quantforge::automation` | No |
+| `AccountView`, `PositionView`, `Ownership` and `Unrealized`: an account as its monitor last read it, each position with whose it is, the venue's snapshot, its protection, its stop, what differs and why its entries wait | `quantforge::automation` | No |
+| `Hold::StreamStale` is new: a stream that is connected and went quiet, or whose subscription ran out. A `Readiness` never answers it, since it is told events and never the time: a `Monitor` does, by the stream's health | `quantforge::automation` | No |
+| `Reconciled` carries more of what a reading read: the venue's `snapshot` of the position, the `stop` that covers it, where its cycle's `protection` then stands, and `open_orders` and `open_stops` beside the counts of those that are none of the store's | `quantforge::automation` | No |
+| `EventKind` has ten kinds more, which a reading and a monitor tell the outbox ([execution-store.md](execution-store.md#incidents-and-the-outbox)): `StreamLost`, `StreamRestored`, `PositionDiffers`, `PositionInStep`, `PositionChanged`, `CycleClosed`, `ProtectionChanged`, `AccountingFinal`, `SettingsChanged` and `MarginCall`. `EventKey` builds their keys (`of_cycle`, `of_trade`, `of_monitor`). They are new words under the same format of an event's document, and the schema does not move | `quantforge::model::execution` | No |
+
+No port changed for it, and no wire type.
+
 ## Bound to Python by QUA-469
 
 What the tables above mark as reaching the Python FFI, as the Python

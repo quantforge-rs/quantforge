@@ -147,14 +147,13 @@ RECORDS = {
     "futures.sizing": None,
     "futures.venue_equivalence": None,
     "futures.backend_identity": None,
+    "futures.monitoring": None,
     "futures.account_checks": "portfolio margin is told by mainnet's wallet API, which no stand-in may play: the "
                               "adapter's own tests hold those cases, and ALG-767's routing is not written",
     "futures.entry": "ALG-745's executor is not written: what plays it in these lives does the least an executor "
                      "does",
     "futures.exit": "ALG-747's exits are not written: what plays the executor in these lives does the least one does",
     "futures.native_stop": "ALG-746's protector is not written: what plays it in these lives does the least one does",
-    "futures.monitoring": "ALG-744's monitor is not written: these lives call the stream, the readings and the "
-                          "readiness one at a time",
     "futures.accounting": "ALG-747's exits are not written: a cycle's accounting is derived here from fills and "
                           "income that these lives read themselves",
 }

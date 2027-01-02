@@ -1,9 +1,12 @@
 //! The event outbox: what happened, recorded in the transaction that made
 //! it happen, for a notifier to deliver afterwards (ADR 0002 §1).
 
+mod key;
+
+pub use key::EventKey;
+
 use super::{ExecutionScope, disagrees, from_stored, not_the_same, to_stored};
-use crate::model::futures::{PositionCycleId, ProfileId, SignalId};
-use crate::model::identity::text_id;
+use crate::model::futures::{PositionCycleId, SignalId};
 use crate::model::{InstrumentId, ModelError, OperationId, TimestampMs};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -76,10 +79,37 @@ pub enum EventKind {
     IncidentOpened,
     /// An operator cleared an incident.
     IncidentCleared,
+    /// An account's private stream was lost: what moves on the account
+    /// is not seen until it is back, and its entries wait.
+    StreamLost,
+    /// An account's private stream is back. Its positions are read back
+    /// before its entries go on.
+    StreamRestored,
+    /// Two readings in a row found the account and the store out of step
+    /// on a position, in a way that holds its entries back.
+    PositionDiffers,
+    /// A reading found a position in step again that was told to differ.
+    PositionInStep,
+    /// A fill of no order of the store's added to an owned position or
+    /// reduced it, and the cycle keeps it.
+    PositionChanged,
+    /// A cycle closed: its fills brought it to nothing, and a snapshot
+    /// showed the position gone.
+    CycleClosed,
+    /// A held cycle's protection moved, on the stops read back with its
+    /// position.
+    ProtectionChanged,
+    /// What a closed cycle made is final.
+    AccountingFinal,
+    /// A leverage, a margin mode or one of the account's own modes
+    /// changed on the venue.
+    SettingsChanged,
+    /// The venue warned that positions are near liquidation.
+    MarginCall,
 }
 
 impl EventKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 19] = [
         Self::SignalAdmitted,
         Self::SignalRejected,
         Self::SignalNoop,
@@ -89,6 +119,16 @@ impl EventKind {
         Self::OrderSettled,
         Self::IncidentOpened,
         Self::IncidentCleared,
+        Self::StreamLost,
+        Self::StreamRestored,
+        Self::PositionDiffers,
+        Self::PositionInStep,
+        Self::PositionChanged,
+        Self::CycleClosed,
+        Self::ProtectionChanged,
+        Self::AccountingFinal,
+        Self::SettingsChanged,
+        Self::MarginCall,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -102,6 +142,16 @@ impl EventKind {
             Self::OrderSettled => "order_settled",
             Self::IncidentOpened => "incident_opened",
             Self::IncidentCleared => "incident_cleared",
+            Self::StreamLost => "stream_lost",
+            Self::StreamRestored => "stream_restored",
+            Self::PositionDiffers => "position_differs",
+            Self::PositionInStep => "position_in_step",
+            Self::PositionChanged => "position_changed",
+            Self::CycleClosed => "cycle_closed",
+            Self::ProtectionChanged => "protection_changed",
+            Self::AccountingFinal => "accounting_final",
+            Self::SettingsChanged => "settings_changed",
+            Self::MarginCall => "margin_call",
         }
     }
 }
@@ -109,31 +159,6 @@ impl EventKind {
 impl fmt::Display for EventKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
-    }
-}
-
-text_id!(
-    /// What makes an event the same one when its cause is seen again:
-    /// unique within its account and product line, so one cause is told
-    /// once however often it is reached.
-    EventKey,
-    "event key",
-    "1 to 400 characters without control characters",
-    |text| !text.is_empty() && text.chars().count() <= 400 && !text.chars().any(char::is_control)
-);
-
-impl EventKey {
-    /// The key of what `word` says of `profile`'s `signal`. Only the
-    /// signal's ID is free text, and it comes last, so two profiles'
-    /// signals never share a key, nor two signals of one profile.
-    pub fn of_signal(profile: &ProfileId, word: &str, signal: &SignalId) -> Self {
-        Self(format!("sig/{profile}/{word}/{signal}"))
-    }
-
-    /// The key of what `word` says of `operation`, which its store
-    /// numbered.
-    pub fn of_operation(operation: OperationId, word: &str) -> Self {
-        Self(format!("op/{operation}/{word}"))
     }
 }
 

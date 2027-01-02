@@ -2,7 +2,7 @@
 //! a risk-sized, protected position. It uses [`crate::model`] and
 //! [`crate::ports`], as the engines do, and never a candle strategy.
 //!
-//! Five parts are here:
+//! Six parts are here:
 //! - [`policy`], the service an operator's commands keep a profile's policy
 //!   through, which also gives an entry on a known instrument the policy it
 //!   is admitted under;
@@ -18,17 +18,21 @@
 //!   back from its venue, with what a cycle made;
 //! - [`readiness`], what an account's private stream asks to be read back,
 //!   and whether a position's entries may go;
+//! - [`monitor`], what follows one profile's account through the ports of
+//!   its own route, none of which sends: it hears the stream, reads back
+//!   what each event asks for and the whole account on a timer, shows what
+//!   it read, and tells the outbox what it found;
 //! - [`inbox`], what a webhook route hands its deliveries to
 //!   ([`crate::ports::SignalInbox`]): each recorded before it is answered,
 //!   by the store alone and within the delivery's deadline, and judged
 //!   right after through the signal service and the ledger.
 //!
-//! The executor and the monitor that runs these arrive with their own
-//! stories, and so does the command that hosts them with the route
-//! ([`crate::server::serve_webhooks`]).
+//! The executor arrives with its own story, and so does the command that
+//! hosts these with the route ([`crate::server::serve_webhooks`]).
 
 pub mod inbox;
 pub mod ledger;
+pub mod monitor;
 pub mod policy;
 pub mod readiness;
 pub mod signal;
@@ -40,6 +44,10 @@ pub use ledger::{
     Accounted, Accounting, Admission, Coverage, Difference, Evidence, ExecutionLedger,
     HISTORY_OVERLAP_MS, LedgerError, PositionReaders, Reconciled, Recorded, Replaced, Resumed,
     SpotReplacement,
+};
+pub use monitor::{
+    AccountView, Monitor, MonitorError, MonitorPorts, MonitorVenues, Monitors, Ownership, Pass,
+    PositionView, READ_EVERY, READ_LEASE_MS, RETRY_AFTER, Unrealized,
 };
 pub use policy::{AssetSettings, PolicyCheck, PolicyError, PolicyOutcome, PolicyService};
 pub use readiness::{Hold, Prompt, Readiness, prompt_of};
